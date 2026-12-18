@@ -1,0 +1,159 @@
+# 001 · 架构
+
+> 架构事实来源。与实现冲突时，先裁决本文，再改其中一侧。
+
+## 进程拓扑
+
+```
+      双击 / GUI 模式（默认）                --no-gui 模式
+┌───────────────────────────┐      ┌─────────────────────────┐
+│ MaaWeb 壳进程（entry）    │      │ MaaWeb daemon 进程      │
+│  装配 MaaWebDesktop 库    │      │  装配 MaaWebUI 库       │
+│  webview 窗口 / 托盘       │      │  HTTP/WS Server         │
+└────────────┬──────────────┘      │  事件总线                │
+             │                     │  MaaCoreAdapter          │
+             │ spawn (后台)         │   ├ Native (dlopen)     │
+             ▼                     │   └ Stub                │
+┌───────────────────────────┐      │  配置管理                │
+│ MaaWeb daemon 子进程      │◄─────┘
+│  = MaaWeb --no-gui        │  loopback HTTP/WS（唯一通道）
+│  装配 MaaWebUI 库          │
+└────────────┬──────────────┘      ┌─────────────────────────┐
+             ▼ Asst* C API         │ MaaWeb --no-gui 直连     │
+      MaaCore 动态库 + resource/    │ 任意浏览器（局域网/远程， │
+                                     │ token）走同一 API       │
+                                     └─────────────────────────┘
+```
+
+关键点：
+
+- **单二进制、两套装配栈**：`MaaWeb` 一个可执行文件。双击（默认）→ entry 壳进程后台 spawn `MaaWeb --no-gui` 作为 daemon 子进程（re-exec 自身），等端口就绪后装配 desktop 库开窗；`--no-gui` → 本进程直接装配 webui 库即 daemon，不碰 desktop。两个 SHARED 库按模式各取所需，分发仍是一个文件。
+- **daemon 是唯一的业务持有者**（MaaCore 句柄、任务队列、配置、事件总线）。壳与浏览器是同一 API 的两个客户端，无特权通道。
+- **崩溃隔离回归**：MaaCore 崩溃只带走 daemon，壳存活可报错/引导重启；壳崩溃 daemon 无感，任务继续执行。
+- **生命周期联动**：壳启动时先探测已有 daemon（`GET /api/status`，多开去重，活则直接开窗）；托盘退出 → 通知 daemon 优雅停机；关窗行为可配置为缩托盘常驻（daemon 继续跑）。
+- 远程访问即“浏览器客户端 + 非 loopback 绑定 + token”，无额外代码路径。
+
+## webui 内部分层
+
+```
+webui/src/
+├── main/            # entry 之后的进程初始化：日志、参数、装配
+├── http/            # cpp-httplib 封装：路由注册、静态挂载、WS 升级、token 校验
+├── bus/             # 事件总线：MaaCore 回调 → 订阅者（WS 广播、desktop 通知）
+├── core/            # MaaCoreAdapter 接口 + Native(dlopen) / Stub 两实现
+├── tasks/           # 任务队列模型：类型、参数 schema、编排（对 AsstAppendTask 的封装）
+├── config/          # config/maaweb.json 读写（防抖落盘、.bak 备份、版本号迁移）
+└── app/             # 上述组件的装配层（依赖注入点，便于 doctest 装配 Stub）
+```
+
+依赖方向：`http → app → { bus, core, tasks, config }`；`core` 与 `bus` 不感知 `http`。
+
+## MaaCoreAdapter
+
+接口面收敛为 AsstCaller.h 中 webui 实际需要的子集（异步优先）：
+
+```cpp
+struct CoreCallbacks {
+    std::function<void(AsstMsgId, std::string_view details_json)> on_message;
+};
+
+class MaaCoreAdapter {
+public:
+    virtual ~MaaCoreAdapter() = default;
+    virtual bool load(const CorePaths&) = 0;          // SetUserDir + LoadResource(上级目录)
+    virtual std::string version() const = 0;          // AsstGetVersion
+    virtual AsyncHandle async_connect(ConnectParams) = 0;   // AsstAsyncConnect
+    virtual TaskId append_task(TaskType, json params) = 0;  // AsstAppendTask
+    virtual bool set_task_params(TaskId, json) = 0;
+    virtual bool start() = 0;                         // AsstStart
+    virtual bool stop() = 0;                          // AsstStop
+    virtual bool running() const = 0;                 // AsstRunning / AsstConnected
+    virtual bool set_instance_option(key, value) = 0; // TouchMode / ClientType
+    virtual std::optional<Image> screencap() = 0;      // AsstGetImage
+};
+```
+
+- **Native 实现**：`dlopen`/`LoadLibrary` + 函数指针表（参考 MaaUtils `LibraryHolder.hpp`、MAAUnified `MaaCoreBridgeNative` 的符号解析顺序），回调注册在 `AsstCreateEx` 时一次完成。
+- **Stub 实现**：无 core 环境下的全功能假体（假连接、假任务进度事件回放），驱动前端开发与 doctest。构建产物两种都带，运行时按"找不到 core 自动降级 + 明确警告"切换。
+- 连接/截图等异步结果的回传统一走回调里的 `AsyncCallInfo` 消息（参考 MaaMacGui `MaaHandle` 的 continuation 模式），不在 Adapter 层轮询。
+
+## 事件流（回调 → WS）
+
+```
+MaaCore 内部线程
+  AsstApiCallback(msg, details_json)          ← 只做一件事：投递
+        │
+        ▼  无锁队列（bus 线程消费）
+bus: 归一化为 Event{type, payload}
+        │
+        ├─▶ HTTP 层：WS 广播（每连接一个发送队列，慢连接丢弃旧日志事件）
+        └─▶ spdlog 侧：结构化落盘 debug/events.log
+
+WS 消息（草案，前端消费契约）：
+  { "type": "connection",  ... }   // AsstMsg::ConnectionInfo 展开
+  { "type": "task_chain",  ... }   // TaskChain* 开始/完成/出错
+  { "type": "subtask",     ... }   // SubTask* → 日志卡片
+  { "type": "async_call",  ... }    // 异步连接/截图结果
+  { "type": "completed",   ... }    // AllTasksCompleted
+```
+
+背压原则：日志类事件可丢（前端重连即清），状态类事件（connection/task_chain/completed）必达且当前值通过 REST 快照接口补发。
+
+## REST API（草案）
+
+| 方法/路径 | 用途 |
+| --- | --- |
+| `GET /api/status` | `{ webui_version, core_version, core_loaded, connected, running, current_chain }` |
+| `POST /api/connect` | `{ adb_path, address, client_type, touch_mode? }` → 202，结果走 WS `async_call` |
+| `POST /api/disconnect` | 断开 |
+| `GET /api/tasks` / `PUT /api/tasks` | 任务队列读写（增删改排序、参数 JSON） |
+| `POST /api/start` / `POST /api/stop` | AsstStart / AsstStop |
+| `GET /api/screenshot` | 截图 base64（MVP 手动触发，不做流） |
+| `GET /api/config` / `PUT /api/config` | 配置读写（含 listen 地址、token） |
+| `POST /api/copilot` | `{ filename }` 指向上传后的作业文件；`POST /api/copilot/upload` 接收粘贴/导入的作业 JSON，校验后落盘 |
+| `WS /ws/events` | 上节事件流 |
+
+鉴权：`set_pre_routing_handler` + WS 升级前统一校验（loopback 免验；非 loopback 校验 `Authorization: Bearer <token>`）。
+
+## 配置 schema（草案）
+
+`config/maaweb.json`，顶层带 `version` 字段：
+
+```jsonc
+{
+  "version": 1,
+  "listen": { "host": "127.0.0.1", "port": 9527, "token": "…" },
+  "connection": { "adb_path": "", "address": "", "client_type": "", "touch_mode": "adb" },
+  "task_queue": [ { "type": "Fight", "enabled": true, "params": {} } ],
+  "gui": {}
+}
+```
+
+- 防抖落盘 + `.bak` 备份（沿用 MaaWpfGui `ConfigFactory` 的成熟做法）。
+- 迁移策略：`version` 不识别即拒绝启动并报错，不做静默猜测。
+- WPF 导入器（P1）：存在 `maaweb.json` 时不读旧文件；否则提示一次性导入 `gui.json` / `gui.new.json`。
+
+## core 装载约定
+
+查找顺序：`MAA_CORE_DIR` 环境变量 → 可执行文件同目录 → 启动参数指定。
+目录内应含 `MaaCore.dll`/`libMaaCore.so` 与 `resource/`；`AsstSetUserDir` 指向用户数据目录，`AsstLoadResource` 传 resource 的**上级目录**。
+任一环节失败 → 结构化错误（哪个路径、缺什么、怎么修），禁止半初始化状态。
+
+## desktop 模块结构
+
+```
+desktop/src/
+├── shell.cpp          # 窗口生命周期：zserge-webview，URL 指向 webui（含 token 参数）
+├── tray/              # win32 / gtk / mac 三文件，接口收敛为 TrayMenu 描述
+├── notify/            # WinRT Toast / libnotify / UserNotifications
+└── devtools.cpp       # 环境变量 MAAWEB_DEVTOOLS=1 时启用各平台调试口
+```
+
+托盘菜单动作 = 调 webui REST（Start/Stop/显示/退出），desktop 不自持状态。
+
+## 技术事实备查
+
+- MaaCore = `Asst*` C API（`include/AsstCaller.h`），SHARED 动态库；本仓库**不是** MaaFramework 的 `Maa*` API。
+- 回调为创建实例时注入的单函数，消息 = `AsstMsgId` + JSON 详情字符串；`AsstMsg` 枚举见 `src/MaaCore/Common/AsstMsg.h`。
+- 任务类型全集（`AsstAppendTask` 的 `type` 串）参考 `src/MaaWpfGui/Services/MaaService.cs` 的 `AsstTaskType`。
+- cpp-httplib 为阻塞 I/O、一线程一连接；本场景连接数个位数，可接受，但 handler 内禁止长阻塞（长操作一律异步 + WS 回报）。

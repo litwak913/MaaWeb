@@ -1,0 +1,14 @@
+# 构建产物
+build/
+cmake-build-debug/
+
+# IDE
+.idea/
+.vscode/
+.vs/
+
+# CMake 用户本地预设（不入库，按 CMake 官方约定）
+CMakeUserPresets.json
+
+# vcpkg
+vcpkg_installed/

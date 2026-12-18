@@ -1,0 +1,69 @@
+# 000 · 总览与决策记录
+
+> MaaWeb 立项文档。本文回答"为什么是这个项目、为什么是这个架构"。
+> 状态：grilling 完成（2026-12-18），决策已由项目负责人确认。
+
+## 背景
+
+MAA 的 GUI 前端现状割裂、功能不一：
+
+| 前端 | 技术 | 状态 |
+| --- | --- | --- |
+| MaaWpfGui | C# WPF（Windows，经 Wine 桥可跑 Linux） | 正统、功能最全 |
+| MAAUnified | C# Avalonia | 社区统一前端，连接/任务队列/Start-Stop 状态机/Copilot 仍 InProgress |
+| MaaMacGui | Swift/SwiftUI | macOS 原生 |
+| maa-cli | Rust | 无头前端 + MaaCore 安装器 |
+
+每个前端各自维护一套 MaaCore 绑定（P/Invoke / 手写符号解析 / Swift module / Rust FFI）与一套配置 schema，同一功能四种实现、四种 bug。
+
+## 定位
+
+MaaWeb 以 **C++ + Web** 两种语言收敛全部前端职责：
+
+1. **Web 原生**：webui 是独立 HTTP/WS 服务。desktop 壳与任意浏览器同等访问 → 远程访问（局域网手机控制电脑上的 MAA）是架构的第一性产物，非附加功能。这是 WPF/Avalonia 给不了、也是 MaaWeb 存在的理由。
+2. **与 core 零胶水**：与 MaaCore 同语言同 ABI，直接消费 `Asst*` C API（`include/AsstCaller.h`），无绑定层。
+3. **体积轻**：系统 WebView（zserge-webview），无运行时捆绑。
+
+与 MAAUnified 的关系：**不竞争全功能对齐**。MaaWeb 的胜负手是把核心闭环（连接 → 任务队列 → Start/Stop → 实时日志）先做到稳定，并给出 Web 差异化。将来合并进 MAA 主线是远期话题，接口按可合并设计（干净分层、配置可导入）。
+
+## MVP 范围（详见 002）
+
+- 连接（仅 ADB 路线；Win32 窗口连接不进首批）
+- 任务队列编辑与执行
+- Start / Stop / 实时日志流
+- 基础设置（连接参数、客户端类型）
+- **Copilot 自动战斗**（作业 JSON 粘贴/导入 + 执行）
+
+## 显式非目标
+
+- SSR / 服务端渲染 HTML（已砍掉，见决策 D4）
+- MaaWpfGui 全功能对齐（Overlay、外部通知十件套、防睡眠、远程控制轮询 → P1+）
+- 任何更新器（资源更新 P1、自更新 P2）
+- 32 位平台
+- 与 MaaWpfGui 配置双向同步（只做单向只读导入，P1）
+
+## 决策记录
+
+| # | 决策 | 结论 | 关键理由 |
+| --- | --- | --- | --- |
+| D1 | 项目定位 | 立项验证；差异化 = Web 原生 + 零胶水 + 轻 | MAAUnified 已存在，必须有明确胜负手 |
+| D2 | 平台顺序 | Windows 优先，Linux/macOS 第二 | 用户基本盘；ADB 生态最成熟 |
+| D3 | 进程拓扑 | **再修订（2026-12-18，二次）**：单二进制 `MaaWeb` 两套装配栈——双击默认 → entry 壳进程后台 spawn `MaaWeb --no-gui` daemon 子进程（re-exec 自身）+ 装配 desktop 库开窗；`--no-gui` → 本进程装配 webui 库即 daemon。壳与 daemon 间仅 loopback HTTP/WS | 回归 daemon+壳双进程的崩溃隔离（core 崩溃不连带壳、壳崩溃不中断任务），同时保持单二进制分发；远程访问目标不变 |
+| D4 | SSR | 砍掉。webui 只做静态文件 + REST/WS，TS 全权渲染 | 本地 WebView 场景 SSR 零收益；双渲染栈是维护负债 |
+| D5 | 模板引擎 | 删除 mstch（待执行：从 `vcpkg.json` 移除） | D4 的推论 |
+| D6 | 前端栈 | Svelte 5 + Vite + TypeScript，单一渲染栈 | 轻量、反应式适合事件流 UI |
+| D7 | 通信 | REST + WebSocket，全部由 cpp-httplib 提供（v0.71+ 已含服务端 WS） | 单依赖包揽三职；可 curl/wscat 调试；浏览器可开发 |
+| D8 | WebView | zserge-webview（WebView2 / WebKitGTK / WKWebView） | 轻、系统原生、纯 C++ 生态；代价（per-platform 集成、devtools 手动开）已接受 |
+| D9 | MaaCore 集成 | 进程内 + 运行时 `dlopen`/`LoadLibrary`；`MaaCoreAdapter` 接口 + Stub 实现 | 社区清一色运行时加载；core 可独立更换无需重编 |
+| D10 | 配置 | 新 schema `config/maaweb.json`（带版本号）；WPF `gui.json`/`gui.new.json` 只读导入器列 P1 | 照抄 MAAUnified 先例（`avalonia.json` 模式） |
+| D11 | core 获取 | 约定目录 + 清晰报错；不做下载器 | MVP 用户自带 MAA 官方包 |
+| D12 | MVP 边界 | 四件套 + Copilot；Win32 连接不进首批 | 见 002 |
+| D13 | C++ 基建 | 全 vcpkg（spdlog、doctest）；不链 MaaUtils | 与 MAA 构建生态解耦；重复成本可控 |
+| D14 | 更新分发 | MVP 完全不做 | 防范围蠕变，写死边界 |
+| D15 | 安全模型 | 默认 `127.0.0.1` 免 token；非回环绑定强制 token | 决定 API 形态，必须 MVP 即做 |
+| D16 | 测试 | doctest；只测 Adapter 契约 + 配置 + 队列逻辑 | 最小骨架，不为覆盖率立 KPI |
+| D17 | 文档语言 | 中文（命令/路径/术语英文） | 与 MAA 主仓库一致 |
+
+## 修改规程
+
+推翻任一决策：先改本表 + 对应架构文档，再动代码。禁止只改代码不改文档。

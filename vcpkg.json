@@ -1,0 +1,9 @@
+{
+  "dependencies": [
+    "cpp-httplib",
+    "doctest",
+    "spdlog",
+    "zserge-webview",
+    "nlohmann-json"
+  ]
+}
