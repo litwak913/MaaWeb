@@ -1,5 +1,6 @@
 {
   "dependencies": [
+    "concurrentqueue",
     "cpp-httplib",
     "doctest",
     "nlohmann-json",

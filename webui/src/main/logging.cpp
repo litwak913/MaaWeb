@@ -67,4 +67,40 @@ bool init_logging(const std::filesystem::path& data_dir, LogLevel level)
     }
 }
 
+std::shared_ptr<spdlog::logger> init_events_log(const std::filesystem::path& data_dir)
+{
+    namespace fs = std::filesystem;
+
+    const fs::path debug_dir = data_dir / "debug";
+    std::error_code ec;
+    fs::create_directories(debug_dir, ec);
+    if (ec || !fs::is_directory(debug_dir)) {
+        spdlog::warn("无法创建事件日志目录 \"{}\": {}（事件落盘降级关闭）", debug_dir.string(),
+            ec.message());
+        return nullptr;
+    }
+
+    // 与主 logger 同款轮转参数（Q7）；pattern 仅 %v：文件即纯 JSONL 流
+    constexpr std::size_t kMaxSize = 5 * 1024 * 1024;
+    constexpr std::size_t kMaxFiles = 5;
+
+    try {
+        auto file = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
+            (debug_dir / "events.log").native(), kMaxSize, kMaxFiles);
+        file->set_pattern("%v");
+
+        auto logger = std::make_shared<spdlog::logger>("events", std::move(file));
+        // 事件流不受 --log-level 过滤（心跳按 info 走，落盘是数据流不是诊断日志）
+        logger->set_level(spdlog::level::debug);
+        // 每条落盘即 flush：events.log 可 tail -f 观察，且崩溃不丢尾巴
+        logger->flush_on(spdlog::level::info);
+
+        spdlog::register_logger(logger); // 停机时随 spdlog::shutdown() 一并 flush
+        return logger;
+    } catch (const spdlog::spdlog_ex& e) {
+        spdlog::warn("事件日志初始化失败: {}（事件落盘降级关闭）", e.what());
+        return nullptr;
+    }
+}
+
 } // namespace maaweb::webui

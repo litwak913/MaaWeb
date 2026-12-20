@@ -1,7 +1,9 @@
 #include "main/daemon.h"
 
+#include "bus/event_bus.h"
 #include "http/http_server.h"
 
+#include "main/heartbeat.h"
 #include "main/logging.h"
 #include "main/signals.h"
 #include "main/version.h"
@@ -92,7 +94,8 @@ int run_daemon(const DaemonOptions& options)
         || listen.host == "localhost";
     if (!loopback_listen && options.token.empty()) {
         spdlog::error("监听地址 {} 非回环，要求访问 token：请以 --token <token> 提供"
-            "（配置条目落地后亦可写入 maaweb.json）", listen.host);
+                      "（配置条目落地后亦可写入 maaweb.json）",
+            listen.host);
         spdlog::default_logger()->flush();
         spdlog::shutdown();
         return 1;
@@ -116,6 +119,16 @@ int run_daemon(const DaemonOptions& options)
         return 1;
     }
 
+    // ---- [M1 · 事件总线装配]（001 事件流；Q7a 固定扇出直连两落点）----
+    // events_log 可空（目录创建失败降级为仅广播，不拒启）
+    bus::EventBus event_bus { http_server, init_events_log(data_dir) };
+    event_bus.start();
+
+    // Q8b：心跳生产者是独立组件（与 M2 真回调生产者同形态），daemon 持有线程。
+    // Q3a：永久保留，1s 一发，兼作 WS 应用层存活探测。
+    std::jthread heartbeat = start_heartbeat_producer(event_bus);
+    spdlog::info("事件总线就绪：心跳间隔 1s，事件落盘 debug/events.log");
+
     // ---- 停机顺序骨架（Q12）：对外服务 -> 内部组件 -> 日志 ----
     spdlog::info("daemon 就绪，等待停机请求");
     shutdown.wait();
@@ -123,7 +136,14 @@ int run_daemon(const DaemonOptions& options)
 
     // [插槽 1] http stop：先礼貌关闭 WS，再打断 accept（Q7a）
     http_server.stop();
-    // [插槽 2] bus drain：M1 "事件总线"条目落地时在此插入
+
+    // [插槽 2] bus drain（Q5a）：先停生产者（心跳），再让 bus 有界排空残余
+    // （≤200ms，写盘留痕；广播侧 http 已停，落空无害——状态类当前值由客户端
+    // 重连后 REST 快照补发，见 001）
+    heartbeat.request_stop();
+    heartbeat.join();
+    event_bus.request_stop_and_drain();
+    spdlog::info("事件总线已停止");
 
     spdlog::info("MaaWeb daemon 已停止");
     spdlog::default_logger()->flush();
