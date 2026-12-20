@@ -36,14 +36,16 @@
 ## webui 内部分层
 
 ```
-webui/src/
-├── main/            # entry 之后的进程初始化：日志、参数、装配
-├── http/            # cpp-httplib 封装：路由注册、静态挂载、WS 升级、token 校验
-├── bus/             # 事件总线：MaaCore 回调 → 订阅者（WS 广播、desktop 通知）
-├── core/            # MaaCoreAdapter 接口 + Native(dlopen) / Stub 两实现
-├── tasks/           # 任务队列模型：类型、参数 schema、编排（对 AsstAppendTask 的封装）
-├── config/          # config/maaweb.json 读写（防抖落盘、.bak 备份、版本号迁移）
-└── app/             # 上述组件的装配层（依赖注入点，便于 doctest 装配 Stub）
+webui/
+├── include/         # 对外头文件，与 src/ 镜像分层（如 include/main/、include/core/）
+└── src/
+    ├── main/        # entry 之后的进程初始化：日志、参数、装配
+    ├── http/        # cpp-httplib 封装：路由注册、静态挂载、WS 升级、token 校验
+    ├── bus/         # 事件总线：MaaCore 回调 → 订阅者（WS 广播、desktop 通知）
+    ├── core/        # MaaCoreAdapter 接口 + Native(dlopen) / Stub 两实现
+    ├── tasks/       # 任务队列模型：类型、参数 schema、编排（对 AsstAppendTask 的封装）
+    ├── config/      # config/maaweb.json 读写（防抖落盘、.bak 备份、版本号迁移）
+    └── app/         # 上述组件的装配层（依赖注入点，便于 doctest 装配 Stub）
 ```
 
 依赖方向：`http → app → { bus, core, tasks, config }`；`core` 与 `bus` 不感知 `http`。

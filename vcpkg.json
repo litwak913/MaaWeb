@@ -2,8 +2,9 @@
   "dependencies": [
     "cpp-httplib",
     "doctest",
+    "nlohmann-json",
     "spdlog",
     "zserge-webview",
-    "nlohmann-json"
+    "cli11"
   ]
 }
