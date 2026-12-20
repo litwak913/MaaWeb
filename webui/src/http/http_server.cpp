@@ -1,0 +1,392 @@
+#include "http/http_server.h"
+
+#include "main/version.h"
+
+#include <httplib.h>
+#include <nlohmann/json.hpp>
+#include <spdlog/spdlog.h>
+
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <ctime>
+#include <deque>
+#include <mutex>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+namespace maaweb::webui::http {
+
+namespace {
+
+    // 每连接有界发送队列深度（Q19a）
+    constexpr std::size_t kWsQueueLimit = 256;
+
+    // WS read 超时 = 连接线程自排空的节奏上界（Q17a）
+    constexpr time_t kWsDrainIntervalSec = 0;
+    constexpr time_t kWsDrainIntervalUsec = 100 * 1000;
+
+    // 统一 JSON 错误体（Q12a）：扁平 {"error":"..."}，前端一行判断
+    void set_json_error(httplib::Response& res, int status, std::string_view error)
+    {
+        res.status = status;
+        res.set_content(nlohmann::json { { "error", error } }.dump(), "application/json");
+    }
+
+    // 501 占位（Q2b）：001 路由表中 M2/M3 端点契约提前冻结
+    void placeholder(const httplib::Request&, httplib::Response& res)
+    {
+        set_json_error(res, httplib::StatusCode::NotImplemented_501, "not_implemented");
+    }
+
+    // loopback 判定（Q6a）：按请求来源，不按监听地址
+    bool is_loopback_peer(const std::string& remote_addr)
+    {
+        return remote_addr == "127.0.0.1" || remote_addr == "::1"
+            || remote_addr == "::ffff:127.0.0.1";
+    }
+
+    // 常数时间比较，防时序侧信道
+    bool token_equal(const std::string& given, const std::string& expected)
+    {
+        const auto a = reinterpret_cast<const unsigned char*>(given.data());
+        const auto b = reinterpret_cast<const unsigned char*>(expected.data());
+        const std::size_t size = given.size() < expected.size() ? given.size() : expected.size();
+        unsigned char diff = static_cast<unsigned char>(given.size() ^ expected.size());
+        for (std::size_t i = 0; i < size; ++i) {
+            diff = static_cast<unsigned char>(diff | (a[i] ^ b[i]));
+        }
+        return diff == 0;
+    }
+
+    // WS 帧序列化（Q9a）：{"type":"<type>","data":<payload>} 外层统一帧
+    std::string make_ws_frame(const std::string& type, const nlohmann::json& payload)
+    {
+        return nlohmann::json { { "type", type }, { "data", payload } }.dump();
+    }
+
+} // namespace
+
+struct HttpServer::Impl {
+    // ---- WS 会话：连接线程即排空线程（Q17a），有界队列丢最旧（Q19a）----
+    struct WsSession {
+        explicit WsSession(httplib::ws::WebSocket& socket)
+            : ws(socket)
+        {
+        }
+
+        httplib::ws::WebSocket& ws;
+        std::uint64_t id = 0;
+        std::mutex mutex;
+        std::deque<std::string> pending;
+        std::uint64_t dropped = 0;
+    };
+
+    explicit Impl(HttpServerConfig cfg)
+        : config(std::move(cfg))
+    {
+    }
+
+    HttpServerConfig config;
+
+    httplib::Server server;
+    std::thread accept_thread;
+    std::atomic<bool> running { false };
+
+    // 第一个命中的静态目录；空 = 全部未命中，仅 API 降级（Q3b）
+    std::filesystem::path static_root;
+    // SPA fallback 素材缓存（Q4a/Q22a）；空 = fallback 关闭
+    std::string index_html;
+
+    std::mutex sessions_mutex;
+    std::vector<std::shared_ptr<WsSession>> sessions;
+    std::uint64_t next_session_id = 1;
+
+    void configure();
+    httplib::Server::HandlerResponse auth_filter(const httplib::Request& req, httplib::Response& res);
+    void handle_ws(httplib::ws::WebSocket& ws);
+    void drain(WsSession& session);
+    std::shared_ptr<WsSession> register_session(httplib::ws::WebSocket& ws);
+    void unregister_session(const std::shared_ptr<WsSession>& session);
+};
+
+// ---- 装配 ----
+
+void HttpServer::Impl::configure()
+{
+    // Q15a：防护默认值（httplib 默认无超时，挂起连接会永久占用线程）
+    server.set_read_timeout(5);
+    server.set_write_timeout(10);
+    server.set_payload_max_length(8 * 1024 * 1024);
+
+    // 静态挂载（Q3b）：搜索序第一个命中者
+    for (const auto& dir : config.static_dirs) {
+        std::error_code ec;
+        if (std::filesystem::is_directory(dir, ec)) {
+            static_root = dir;
+            break;
+        }
+    }
+    if (static_root.empty()) {
+        spdlog::warn("静态目录未找到（已搜索 {} 处），仅 API 模式", config.static_dirs.size());
+    } else {
+        server.set_mount_point("/", static_root.string());
+
+        // SPA fallback 素材（Q4a）：dist 缺 index.html 属于残缺构建，只禁 fallback 不禁挂载
+        std::error_code ec;
+        const auto index_path = static_root / "index.html";
+        if (const auto size = std::filesystem::file_size(index_path, ec); !ec && size > 0) {
+            std::FILE* file = std::fopen(index_path.string().c_str(), "rb");
+            if (file) {
+                index_html.resize(size);
+                const auto read = std::fread(index_html.data(), 1, size, file);
+                std::fclose(file);
+                if (read != size) {
+                    index_html.clear();
+                }
+            }
+        }
+        if (index_html.empty()) {
+            spdlog::warn("静态目录缺 index.html，SPA fallback 关闭（前端构建残缺？）");
+        }
+    }
+
+    // 鉴权（Q6a/Q16a）：pre-routing 单点，覆盖 REST、WS 升级与静态文件
+    // （v0.71：routing() 先 pre_routing 后文件匹配；WS 升级前亦先过 pre_routing）
+    server.set_pre_routing_handler(
+        [this](const httplib::Request& req, httplib::Response& res) {
+            return auth_filter(req, res);
+        });
+
+    // 错误兜底（Q12a/Q22a）：status >= 400 时触发（含占位 501）
+    server.set_error_handler(
+        [this](const httplib::Request& req, httplib::Response& res) -> httplib::Server::HandlerResponse {
+            // 未知 API 路由 → 统一 JSON 404（已带体的 401/501 原样放行）
+            if (req.path.rfind("/api", 0) == 0) {
+                if (res.body.empty()) {
+                    set_json_error(res, httplib::StatusCode::NotFound_404, "not_found");
+                }
+                return httplib::Server::HandlerResponse::Unhandled;
+            }
+            // SPA fallback（Q4a/Q22a）：仅限静态族 GET 的 404；
+            // 401 等鉴权失败必须原样穿透，否则远程无凭据者会拿到 200 的空壳页
+            if (req.method == "GET" && res.status == httplib::StatusCode::NotFound_404
+                && !index_html.empty() && req.path.rfind("/ws", 0) != 0) {
+                res.status = httplib::StatusCode::OK_200;
+                res.set_content(index_html, "text/html; charset=utf-8");
+                return httplib::Server::HandlerResponse::Handled;
+            }
+            return httplib::Server::HandlerResponse::Unhandled;
+        });
+
+    // 异常兜底（Q12a）
+    server.set_exception_handler(
+        [](const httplib::Request&, httplib::Response& res, std::exception_ptr) {
+            set_json_error(res, httplib::StatusCode::InternalServerError_500, "internal");
+        });
+
+    // ---- 路由表（Q2b）----
+
+    // M1 唯一真实端点：001 状态字段全集，未落地能力以 null/false 如实上报
+    server.Get("/api/status", [](const httplib::Request&, httplib::Response& res) {
+        const nlohmann::json body = {
+            { "webui_version", kWebUiVersion },
+            { "core_version", nullptr },
+            { "core_loaded", false },
+            { "connected", false },
+            { "running", false },
+            { "current_chain", nullptr },
+        };
+        res.status = httplib::StatusCode::OK_200;
+        res.set_content(body.dump(), "application/json");
+    });
+
+    // 占位端点：M2/M3 落地前统一 501
+    server.Post("/api/connect", placeholder);
+    server.Post("/api/disconnect", placeholder);
+    server.Get("/api/tasks", placeholder);
+    server.Put("/api/tasks", placeholder);
+    server.Post("/api/start", placeholder);
+    server.Post("/api/stop", placeholder);
+    server.Get("/api/screenshot", placeholder);
+    server.Get("/api/config", placeholder);
+    server.Put("/api/config", placeholder);
+    server.Post("/api/copilot", placeholder);
+    server.Post("/api/copilot/upload", placeholder);
+
+    // /ws/events（Q1：只留接缝无生产者；Q11a：连接建立不主动发初始帧）
+    server.WebSocket(
+        "/ws/events", [this](const httplib::Request&, httplib::ws::WebSocket& ws) {
+            handle_ws(ws);
+        });
+}
+
+// ---- 鉴权 ----
+
+httplib::Server::HandlerResponse HttpServer::Impl::auth_filter(
+    const httplib::Request& req, httplib::Response& res)
+{
+    // Q6a：回环来源免验
+    if (is_loopback_peer(req.remote_addr)) {
+        return httplib::Server::HandlerResponse::Unhandled;
+    }
+
+    // Q13a 的守卫在 daemon 侧；此处防御性兜底：非回环且无 token 一律拒绝
+    if (config.token.empty()) {
+        set_json_error(res, httplib::StatusCode::Unauthorized_401, "unauthorized");
+        return httplib::Server::HandlerResponse::Handled;
+    }
+
+    // Q16a：Bearer 头或 ?token= 查询参数，两者等价（浏览器导航与 WS 升级依赖后者）
+    bool authorized = false;
+    const std::string auth = req.get_header_value("Authorization");
+    if (auth.rfind("Bearer ", 0) == 0) {
+        authorized = token_equal(auth.substr(sizeof("Bearer ") - 1), config.token);
+    }
+    if (!authorized) {
+        authorized = token_equal(req.get_param_value("token"), config.token);
+    }
+    if (!authorized) {
+        set_json_error(res, httplib::StatusCode::Unauthorized_401, "unauthorized");
+        return httplib::Server::HandlerResponse::Handled;
+    }
+    return httplib::Server::HandlerResponse::Unhandled;
+}
+
+// ---- WS 会话 ----
+
+std::shared_ptr<HttpServer::Impl::WsSession> HttpServer::Impl::register_session(
+    httplib::ws::WebSocket& ws)
+{
+    auto session = std::make_shared<WsSession>(ws);
+    std::lock_guard<std::mutex> lock(sessions_mutex);
+    session->id = next_session_id++;
+    sessions.push_back(session);
+    return session;
+}
+
+void HttpServer::Impl::unregister_session(const std::shared_ptr<WsSession>& session)
+{
+    std::lock_guard<std::mutex> lock(sessions_mutex);
+    std::erase(sessions, session);
+}
+
+void HttpServer::Impl::drain(WsSession& session)
+{
+    for (;;) {
+        std::string frame;
+        {
+            std::lock_guard<std::mutex> lock(session.mutex);
+            if (session.pending.empty()) {
+                return;
+            }
+            frame = std::move(session.pending.front());
+            session.pending.pop_front();
+        }
+        // 发送失败 = 对端已死，read() 会随即 Fail 结束 handler
+        if (!session.ws.send(frame)) {
+            return;
+        }
+    }
+}
+
+void HttpServer::Impl::handle_ws(httplib::ws::WebSocket& ws)
+{
+    auto session = register_session(ws);
+    // Q17a：read 超时既是最长等待也是排空节奏上界
+    ws.set_read_timeout(kWsDrainIntervalSec, kWsDrainIntervalUsec);
+    spdlog::debug("WS #{} 连接建立", session->id);
+
+    std::string msg;
+    for (;;) {
+        const auto result = ws.read(msg);
+        drain(*session);
+        if (result == httplib::ws::ReadResult::Fail) {
+            break;
+        }
+        if (result == httplib::ws::ReadResult::Text) {
+            // M1 契约：客户端 → 服务端无消息语义（Q11a），仅观测记录
+            spdlog::debug("WS #{} 收到客户端消息 {} 字节", session->id, msg.size());
+        }
+        // Binary / Timeout：无语义，继续循环
+    }
+
+    drain(*session); // 收尾尽力清空在途事件
+    spdlog::debug(
+        "WS #{} 连接结束（close_status={}）", session->id, static_cast<int>(ws.close_status()));
+    unregister_session(session);
+}
+
+// ---- 对外接口 ----
+
+HttpServer::HttpServer(HttpServerConfig config)
+    : impl_(std::make_unique<Impl>(std::move(config)))
+{
+    impl_->configure();
+}
+
+HttpServer::~HttpServer()
+{
+    stop();
+}
+
+bool HttpServer::start()
+{
+    if (impl_->running.exchange(true)) {
+        return true;
+    }
+
+    // Q7a：bind 同步（绑定失败结构化报错），accept 循环入专用线程
+    if (!impl_->server.bind_to_port(
+            impl_->config.listen.host, impl_->config.listen.port)) {
+        impl_->running = false;
+        spdlog::error("HTTP 监听绑定失败: {}:{}（端口被占用或地址不可用）",
+            impl_->config.listen.host, impl_->config.listen.port);
+        return false;
+    }
+
+    impl_->accept_thread = std::thread([this] { impl_->server.listen_after_bind(); });
+    spdlog::info("HTTP/WS 服务就绪: http://{}:{}", impl_->config.listen.host,
+        impl_->config.listen.port);
+    return true;
+}
+
+void HttpServer::stop()
+{
+    if (!impl_->running.exchange(false)) {
+        return;
+    }
+
+    // Q7a：先逐个礼貌关闭 WS，再 stop() 打断 accept 与阻塞 read（v0.71 修复已含）
+    {
+        std::lock_guard<std::mutex> lock(impl_->sessions_mutex);
+        for (const auto& session : impl_->sessions) {
+            session->ws.close();
+        }
+    }
+    impl_->server.stop();
+    if (impl_->accept_thread.joinable()) {
+        impl_->accept_thread.join();
+    }
+    spdlog::info("HTTP/WS 服务已停止");
+}
+
+void HttpServer::broadcast_event(const std::string& type, const nlohmann::json& payload)
+{
+    const std::string frame = make_ws_frame(type, payload);
+
+    std::lock_guard<std::mutex> lock(impl_->sessions_mutex);
+    for (const auto& session : impl_->sessions) {
+        std::lock_guard<std::mutex> queue_lock(session->mutex);
+        if (session->pending.size() >= kWsQueueLimit) {
+            session->pending.pop_front(); // Q19a：满则丢最旧
+            ++session->dropped;
+            spdlog::warn("WS #{} 发送队列满，丢弃最旧事件（累计 {}）", session->id,
+                session->dropped);
+        }
+        session->pending.push_back(frame);
+    }
+}
+
+} // namespace maaweb::webui::http

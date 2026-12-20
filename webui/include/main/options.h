@@ -33,6 +33,10 @@ struct DaemonOptions {
     // --skip-core：同上，M2 生效（Q5）
     bool skip_core = false;
 
+    // --token（Q5a）：非回环监听时的访问凭据；空 = 未提供。
+    // 配置条目落地后并入 Q4 三层优先级（CLI 仍为最高层）。
+    std::string token;
+
     LogLevel log_level = LogLevel::Info;
 };
 

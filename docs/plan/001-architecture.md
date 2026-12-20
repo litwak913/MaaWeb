@@ -86,17 +86,22 @@ MaaCore 内部线程
   AsstApiCallback(msg, details_json)          ← 只做一件事：投递
         │
         ▼  无锁队列（bus 线程消费）
+         队列实现预记录：vcpkg concurrentqueue（moodycamel）——
+         回调线程仅无锁 enqueue（规则 3），bus 线程 wait_dequeue_timed 阻塞消费
 bus: 归一化为 Event{type, payload}
         │
         ├─▶ HTTP 层：WS 广播（每连接一个发送队列，慢连接丢弃旧日志事件）
         └─▶ spdlog 侧：结构化落盘 debug/events.log
 
 WS 消息（草案，前端消费契约）：
-  { "type": "connection",  ... }   // AsstMsg::ConnectionInfo 展开
-  { "type": "task_chain",  ... }   // TaskChain* 开始/完成/出错
-  { "type": "subtask",     ... }   // SubTask* → 日志卡片
-  { "type": "async_call",  ... }    // 异步连接/截图结果
-  { "type": "completed",   ... }    // AllTasksCompleted
+  外层统一帧 { "type": "<type>", "data": <payload> }（帧序列化收敛于 http 层）
+  type = connection   // AsstMsg::ConnectionInfo 展开
+       | task_chain   // TaskChain* 开始/完成/出错
+       | subtask      // SubTask* → 日志卡片
+       | async_call   // 异步连接/截图结果
+       | completed    // AllTasksCompleted
+       | heartbeat    // M1 联调心跳（事件总线条目投递）
+  连接建立时服务端不主动发初始帧，前端自拉 REST 快照（见下）
 ```
 
 背压原则：日志类事件可丢（前端重连即清），状态类事件（connection/task_chain/completed）必达且当前值通过 REST 快照接口补发。
@@ -115,7 +120,7 @@ WS 消息（草案，前端消费契约）：
 | `POST /api/copilot` | `{ filename }` 指向上传后的作业文件；`POST /api/copilot/upload` 接收粘贴/导入的作业 JSON，校验后落盘 |
 | `WS /ws/events` | 上节事件流 |
 
-鉴权：`set_pre_routing_handler` + WS 升级前统一校验（loopback 免验；非 loopback 校验 `Authorization: Bearer <token>`）。
+鉴权（M1 httplib 装配已实现）：`set_pre_routing_handler` 单点校验，覆盖 REST、WS 升级与静态文件；loopback 免验按**请求来源**（`remote_addr` 为回环）而非监听地址；非 loopback 校验 `Authorization: Bearer <token>` **或** `?token=` 查询参数（两者等价——浏览器导航带不了 Authorization 头，desktop 壳与远程页面靠后者）。错误响应统一扁平 JSON `{"error":"..."}`；M2/M3 端点 M1 期占位 501。token 的 M1 来源为 CLI `--token`；非回环监听且 token 为空时拒绝启动。配置条目落地后 token 并入三层优先级（CLI 最高）并首次启动生成写入。
 
 ## 配置 schema（草案）
 

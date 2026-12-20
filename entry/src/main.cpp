@@ -83,6 +83,10 @@ int main(int argc, char* argv[])
     bool skip_core = false;
     app.add_flag("--skip-core", skip_core, "跳过 MaaCore 装载（M2 生效）");
 
+    std::string token;
+    app.add_option("--token", token,
+        "访问 token：非回环监听（如 --listen 0.0.0.0）时必须提供（M1 来源为 CLI，配置条目落地后并入三层优先级）");
+
     std::string log_level = "info";
     app.add_option("--log-level", log_level, "日志级别: debug|info|warn|error")
         ->capture_default_str()
@@ -97,6 +101,8 @@ int main(int argc, char* argv[])
         options.core_dir = core_dir;
     options.skip_core = skip_core;
     options.log_level = parse_log_level(log_level);
+    if (!token.empty())
+        options.token = token;
 
     (void)no_gui; // M1：GUI 壳（M4）落地前，两种模式都直接装配 daemon（Q2）
     return maaweb::webui::run_daemon(options);

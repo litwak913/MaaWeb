@@ -1,5 +1,7 @@
 #include "main/daemon.h"
 
+#include "http/http_server.h"
+
 #include "main/logging.h"
 #include "main/signals.h"
 #include "main/version.h"
@@ -8,6 +10,7 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <vector>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -81,12 +84,45 @@ int run_daemon(const DaemonOptions& options)
         return 1;
     }
 
+    // ---- [M1 · cpp-httplib 装配]（Q8a：daemon 直接装配，不设独立 app 层）----
+
+    // Q13a：非回环监听强制 token；未提供即拒绝启动——
+    // 否则形成"远程全 401 + 本地无人"的死锁态，用户无法自救
+    const bool loopback_listen = listen.host == "127.0.0.1" || listen.host == "::1"
+        || listen.host == "localhost";
+    if (!loopback_listen && options.token.empty()) {
+        spdlog::error("监听地址 {} 非回环，要求访问 token：请以 --token <token> 提供"
+            "（配置条目落地后亦可写入 maaweb.json）", listen.host);
+        spdlog::default_logger()->flush();
+        spdlog::shutdown();
+        return 1;
+    }
+
+    // 静态目录搜索序（Q3b/Q14a）：exe 同目录优先，开发回落源码树
+    std::vector<std::filesystem::path> static_dirs;
+    static_dirs.push_back(data_dir / "front" / "dist");
+#if defined(MAAWEB_SOURCE_DIR)
+    static_dirs.push_back(std::filesystem::path { MAAWEB_SOURCE_DIR } / "front" / "dist");
+#endif
+
+    http::HttpServerConfig http_config;
+    http_config.listen = listen;
+    http_config.token = options.token;
+    http_config.static_dirs = std::move(static_dirs);
+    http::HttpServer http_server { std::move(http_config) };
+    if (!http_server.start()) {
+        spdlog::default_logger()->flush();
+        spdlog::shutdown();
+        return 1;
+    }
+
     // ---- 停机顺序骨架（Q12）：对外服务 -> 内部组件 -> 日志 ----
     spdlog::info("daemon 就绪，等待停机请求");
     shutdown.wait();
     spdlog::info("收到停机请求，开始优雅停机");
 
-    // [插槽 1] http stop：M1 "cpp-httplib 装配"条目落地时在此插入
+    // [插槽 1] http stop：先礼貌关闭 WS，再打断 accept（Q7a）
+    http_server.stop();
     // [插槽 2] bus drain：M1 "事件总线"条目落地时在此插入
 
     spdlog::info("MaaWeb daemon 已停止");
