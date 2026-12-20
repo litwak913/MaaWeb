@@ -1,0 +1,386 @@
+#include "config/config_store.h"
+
+#include <nlohmann/json.hpp>
+#include <spdlog/spdlog.h>
+
+#include <fstream>
+#include <iterator>
+#include <mutex>
+#include <random>
+#include <system_error>
+
+namespace maaweb::webui::config {
+
+namespace {
+
+    // Q3：访问 token = 32 位十六进制（16 字节 CSPRNG）。std::random_device 在
+    // Linux(libstdc++) 读 /dev/urandom、MSVC 走 BCryptGenRandom，目标平台均为 CSPRNG。
+    std::string generate_token()
+    {
+        static constexpr char kHex[] = "0123456789abcdef";
+        std::random_device device;
+        std::string token;
+        token.reserve(32);
+        for (int word = 0; word < 4; ++word) {
+            const unsigned value = device();
+            for (int shift = 28; shift >= 0; shift -= 4) {
+                token.push_back(kHex[(value >> shift) & 0xF]);
+            }
+        }
+        return token;
+    }
+
+    // Q14a：首建完整骨架——字段即 001 schema 草案，文件自文档
+    nlohmann::json make_skeleton(const std::string& token)
+    {
+        return nlohmann::json {
+            { "version", kSchemaVersion },
+            { "listen", { { "host", "127.0.0.1" }, { "port", 9527 }, { "token", token } } },
+            { "connection",
+                { { "adb_path", "" },
+                    { "address", "" },
+                    { "client_type", "" },
+                    { "touch_mode", "adb" } } },
+            { "task_queue", nlohmann::json::array() },
+            { "gui", nlohmann::json::object() },
+        };
+    }
+
+    // listen 字段读取与校验同源（启动读取 / PUT 校验共用一份判定）
+    std::optional<ListenSpec> parse_listen(const nlohmann::json& listen)
+    {
+        if (!listen.is_object())
+            return std::nullopt;
+        const auto host = listen.find("host");
+        const auto port = listen.find("port");
+        if (host == listen.end() || !host->is_string() || host->get_ref<const std::string&>().empty())
+            return std::nullopt;
+        if (port == listen.end() || !port->is_number_integer())
+            return std::nullopt;
+        const long long value = port->get<long long>();
+        if (value < 1 || value > 65535)
+            return std::nullopt;
+        return ListenSpec { host->get_ref<const std::string&>(), static_cast<int>(value) };
+    }
+
+    // version 校验（001 迁移策略）：不识别即拒启。校验失败信息自足（含实际值与支持值），
+    // 启动拒启与 PUT 400 共用。
+    bool check_version(const nlohmann::json& doc, std::string& error)
+    {
+        const auto version = doc.find("version");
+        if (version == doc.end() || !version->is_number_integer()) {
+            error = "version 字段缺失或非整数（应为 " + std::to_string(kSchemaVersion) + "）";
+            return false;
+        }
+        const long long value = version->get<long long>();
+        if (value != kSchemaVersion) {
+            error = "不支持的配置版本 " + std::to_string(value)
+                + "（当前支持: " + std::to_string(kSchemaVersion) + "）";
+            return false;
+        }
+        return true;
+    }
+
+} // namespace
+
+// ---- 纯函数：三层优先级合并 ----
+
+std::optional<ListenSpec> doc_listen(const nlohmann::json& doc)
+{
+    if (!doc.is_object())
+        return std::nullopt;
+    const auto listen = doc.find("listen");
+    if (listen == doc.end())
+        return std::nullopt;
+    return parse_listen(*listen);
+}
+
+std::string doc_token(const nlohmann::json& doc)
+{
+    if (!doc.is_object())
+        return { };
+    const auto listen = doc.find("listen");
+    if (listen == doc.end() || !listen->is_object())
+        return { };
+    const auto token = listen->find("token");
+    if (token == listen->end() || !token->is_string())
+        return { };
+    return token->get_ref<const std::string&>();
+}
+
+ListenSpec resolve_listen(const std::optional<ListenSpec>& cli, const nlohmann::json& doc)
+{
+    if (cli)
+        return *cli;
+    return doc_listen(doc).value_or(kDefaultListen);
+}
+
+std::string resolve_token(const std::string& cli, const nlohmann::json& doc)
+{
+    if (!cli.empty())
+        return cli;
+    return doc_token(doc);
+}
+
+RestartHint restart_hint(const std::optional<ListenSpec>& cli_listen, const std::string& cli_token,
+    const nlohmann::json& before, const nlohmann::json& after)
+{
+    // 有效值变化 → 需重启。CLI 覆盖时新旧有效值相同，该部分天然为 false（Q15）
+    RestartHint hint;
+    hint.restart_required = resolve_listen(cli_listen, before) != resolve_listen(cli_listen, after)
+        || resolve_token(cli_token, before) != resolve_token(cli_token, after);
+
+    // CLI 覆盖 + 文档字段被改 → 提示"改了也不生效"
+    std::string warning;
+    if (cli_listen && doc_listen(before) != doc_listen(after)) {
+        warning = "listen 由 --listen 参数覆盖，配置文件中的修改不生效";
+    }
+    if (!cli_token.empty() && doc_token(before) != doc_token(after)) {
+        if (!warning.empty())
+            warning += "；";
+        warning += "token 由 --token 参数覆盖，配置文件中的修改不生效";
+    }
+    hint.warning = std::move(warning);
+    return hint;
+}
+
+// ---- ConfigStore 本体 ----
+
+struct ConfigStore::Impl {
+    explicit Impl(std::filesystem::path p)
+        : file(std::move(p))
+    {
+    }
+
+    std::filesystem::path file;
+    nlohmann::json doc;
+    mutable std::mutex mutex;
+
+    std::filesystem::path bak_path() const
+    {
+        std::filesystem::path bak = file;
+        bak += ".bak";
+        return bak;
+    }
+
+    // 读 + 解析（不含版本校验）：损坏（打不开/非 JSON/非 object）→ nullopt + error
+    std::optional<nlohmann::json> read_document(
+        const std::filesystem::path& path, std::string& error);
+    // 落盘：make_bak = 先滚动 .bak（Q6）；tmp + rename 原子替换；POSIX 0600
+    bool write_file(const nlohmann::json& content, bool make_bak, std::string& error);
+};
+
+std::optional<nlohmann::json> ConfigStore::Impl::read_document(
+    const std::filesystem::path& path, std::string& error)
+{
+    std::ifstream in { path, std::ios::binary };
+    if (!in) {
+        error = "无法打开（" + path.string() + "）";
+        return std::nullopt;
+    }
+    const std::string content { std::istreambuf_iterator<char> { in }, std::istreambuf_iterator<char> { } };
+    nlohmann::json parsed = nlohmann::json::parse(content, nullptr, /*allow_exceptions=*/false);
+    if (parsed.is_discarded()) {
+        error = "JSON 解析失败（" + path.string() + "）";
+        return std::nullopt;
+    }
+    if (!parsed.is_object()) {
+        error = "顶层不是 JSON object（" + path.string() + "）";
+        return std::nullopt;
+    }
+    return std::optional<nlohmann::json> { std::move(parsed) };
+}
+
+bool ConfigStore::Impl::write_file(
+    const nlohmann::json& content, bool make_bak, std::string& error)
+{
+    std::error_code ec;
+
+    // 父目录（首建时 config/ 可能不存在）
+    const auto parent = file.parent_path();
+    if (!parent.empty()) {
+        std::filesystem::create_directories(parent, ec);
+        if (ec) {
+            error = "目录创建失败: " + ec.message();
+            return false;
+        }
+    }
+
+    // Q6：主文件存在才滚动 .bak（首建/恢复回写路径不碰备份——恢复源即 .bak 本身）
+    if (make_bak && std::filesystem::exists(file, ec)) {
+        std::filesystem::copy_file(file, bak_path(),
+            std::filesystem::copy_options::overwrite_existing, ec);
+        if (ec) {
+            error = "备份写入失败: " + ec.message();
+            return false;
+        }
+    }
+
+    // tmp + rename 原子替换：中断至多留下一个 .tmp 残骸，主文件不半写
+    std::filesystem::path tmp = file;
+    tmp += ".tmp";
+    {
+        std::ofstream out { tmp, std::ios::binary | std::ios::trunc };
+        if (!out) {
+            error = "临时文件打开失败（" + tmp.string() + "）";
+            return false;
+        }
+        out << content.dump(2) << '\n';
+        out.flush();
+        if (!out) {
+            out.close();
+            std::filesystem::remove(tmp, ec);
+            error = "临时文件写入失败（" + tmp.string() + "）";
+            return false;
+        }
+    }
+
+    // 秘密文件（含 token）收紧权限；失败不阻断（平台差异容忍，仅日志级别问题）
+#if !defined(_WIN32)
+    std::filesystem::permissions(tmp,
+        std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+        std::filesystem::perm_options::replace, ec);
+#endif
+
+    std::filesystem::rename(tmp, file, ec);
+    if (ec) {
+        std::filesystem::remove(tmp, ec);
+        error = "原子替换失败: " + ec.message();
+        return false;
+    }
+    return true;
+}
+
+ConfigStore::ConfigStore(std::filesystem::path file_path)
+    : impl_(std::make_unique<Impl>(std::move(file_path)))
+{
+}
+
+ConfigStore::~ConfigStore() = default;
+
+InitResult ConfigStore::load_and_init()
+{
+    InitResult result;
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    std::error_code ec;
+
+    if (!std::filesystem::exists(impl_->file, ec)) {
+        // Q14a：首建完整骨架；Q3：token 无条件生成（与监听地址无关，
+        // 保证"先回环跑、后切 0.0.0.0"零二次干预）
+        impl_->doc = make_skeleton(generate_token());
+        std::string error;
+        if (impl_->write_file(impl_->doc, /*make_bak=*/false, error)) {
+            spdlog::info("配置文件不存在，已创建默认配置: {}", impl_->file.string());
+        } else {
+            // Q13a：启动写盘失败不拒启——token 留内存继续跑，重启后重新生成
+            spdlog::error("默认配置写盘失败（{}）：token 仅存于内存，重启后将重新生成", error);
+        }
+        result.ok = true;
+        return result;
+    }
+
+    std::string error;
+    auto parsed = impl_->read_document(impl_->file, error);
+    // disk_doc_ok：主文件在盘上处于可信状态（.bak 滚动只在此时进行，Q6）
+    bool disk_doc_ok = false;
+    if (parsed) {
+        // version 不识别 → 拒启；不尝试 .bak——静默丢弃用户的新版本配置比拒绝更危险
+        std::string version_error;
+        if (!check_version(*parsed, version_error)) {
+            result.error = version_error + "（" + impl_->file.string() + "）";
+            return result;
+        }
+        impl_->doc = std::move(*parsed);
+        disk_doc_ok = true;
+    } else {
+        // Q5a：主文件损坏 → .bak 采纳回写；.bak 缺失/同坏 → 拒启
+        const auto bak = impl_->bak_path();
+        if (!std::filesystem::exists(bak, ec)) {
+            result.error = "配置文件损坏: " + error + "，且不存在备份（" + bak.string() + "）";
+            return result;
+        }
+        std::string bak_error;
+        auto bak_doc = impl_->read_document(bak, bak_error);
+        std::string version_error;
+        if (!bak_doc || !check_version(*bak_doc, version_error)) {
+            result.error = "配置文件损坏: " + error + "；备份不可用: "
+                + (bak_doc ? version_error : bak_error);
+            return result;
+        }
+        impl_->doc = std::move(*bak_doc);
+        spdlog::warn("主配置文件损坏（{}），已从备份采纳: {}", error, bak.string());
+        std::string write_error;
+        if (impl_->write_file(impl_->doc, /*make_bak=*/false, write_error)) {
+            disk_doc_ok = true; // 主文件已回写为采纳内容
+        } else {
+            spdlog::error("恢复内容回写主配置失败: {}", write_error);
+        }
+    }
+
+    // Q3：token 缺失/为空 → 无条件生成补写。
+    // .bak 仅在主文件可信时滚动——避免用未知状态的主文件覆盖好备份
+    if (doc_token(impl_->doc).empty()) {
+        impl_->doc["listen"]["token"] = generate_token();
+        std::string write_error;
+        if (impl_->write_file(impl_->doc, disk_doc_ok, write_error)) {
+            spdlog::info("已生成访问 token 并写入配置文件");
+        } else {
+            spdlog::error("token 写盘失败（{}）：token 仅存于内存，重启后将重新生成", write_error);
+        }
+    }
+
+    result.ok = true;
+    return result;
+}
+
+nlohmann::json ConfigStore::document() const
+{
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return impl_->doc;
+}
+
+ApplyResult ConfigStore::apply(const nlohmann::json& body)
+{
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    ApplyResult result;
+
+    // ---- 校验（Q4a 严格 schema；未知字段放行透传，Q7）----
+    if (!body.is_object()) {
+        result.error = "配置必须为 JSON object";
+        return result;
+    }
+    std::string version_error;
+    if (!check_version(body, version_error)) {
+        result.error = version_error;
+        return result;
+    }
+    const auto listen = body.find("listen");
+    if (listen == body.end() || !listen->is_object()) {
+        result.error = "缺少 listen object（host/port/token）";
+        return result;
+    }
+    if (!parse_listen(*listen)) {
+        result.error = "listen 字段无效（host 需非空字符串，port 需 1-65535 整数）";
+        return result;
+    }
+    const auto token = listen->find("token");
+    if (token != listen->end() && !token->is_string()) {
+        result.error = "listen.token 必须为字符串";
+        return result;
+    }
+
+    // ---- 落盘：.bak 滚动（Q6）→ tmp+rename 原子写；失败则内存不变（Q13b）----
+    std::string write_error;
+    if (!impl_->write_file(body, /*make_bak=*/true, write_error)) {
+        result.status = 500;
+        result.error = "配置写盘失败: " + write_error;
+        return result;
+    }
+
+    impl_->doc = body; // 成功才更新内存：GET 与磁盘严格一致
+    result.ok = true;
+    result.status = 200;
+    return result;
+}
+
+} // namespace maaweb::webui::config

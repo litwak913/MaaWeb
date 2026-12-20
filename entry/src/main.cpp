@@ -85,7 +85,10 @@ int main(int argc, char* argv[])
 
     std::string token;
     app.add_option("--token", token,
-        "访问 token：非回环监听（如 --listen 0.0.0.0）时必须提供（M1 来源为 CLI，配置条目落地后并入三层优先级）");
+        "访问 token：三层优先级 CLI > maaweb.json > 首启自动生成；非回环监听时必须非空");
+
+    std::string config_path;
+    app.add_option("--config", config_path, "配置文件路径（默认: 可执行文件同目录 config/maaweb.json）");
 
     std::string log_level = "info";
     app.add_option("--log-level", log_level, "日志级别: debug|info|warn|error")
@@ -103,6 +106,8 @@ int main(int argc, char* argv[])
     options.log_level = parse_log_level(log_level);
     if (!token.empty())
         options.token = token;
+    if (!config_path.empty())
+        options.config_path = config_path;
 
     (void)no_gui; // M1：GUI 壳（M4）落地前，两种模式都直接装配 daemon（Q2）
     return maaweb::webui::run_daemon(options);

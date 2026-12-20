@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <optional>
 #include <string>
 
@@ -16,10 +17,12 @@ enum class LogLevel {
 struct ListenSpec {
     std::string host;
     int port = 0;
+
+    // config 三层合并 / restart 提示的有效值比较（Q15）
+    bool operator==(const ListenSpec&) const = default;
 };
 
-// 进程内置默认（Q4 三层优先级的兜底层：显式 CLI > 配置文件 > 此默认；
-// M1 配置条目落地前，中间层悬空）
+// 三层优先级的兜底层：显式 CLI > 配置文件 > 此默认（M1 配置条目已落地，Q2）
 inline constexpr ListenSpec kDefaultListen { "127.0.0.1", 9527 };
 
 // daemon 装配参数。entry 解析 CLI 后组装，webui 不接触 argc/argv（Q1）。
@@ -33,9 +36,11 @@ struct DaemonOptions {
     // --skip-core：同上，M2 生效（Q5）
     bool skip_core = false;
 
-    // --token（Q5a）：非回环监听时的访问凭据；空 = 未提供。
-    // 配置条目落地后并入 Q4 三层优先级（CLI 仍为最高层）。
+    // --token：三层优先级最高层（CLI > maaweb.json > 首启自动生成，Q3）；空 = 未提供
     std::string token;
+
+    // --config：显式配置文件路径（Q2c）；缺省 = <exe>/config/maaweb.json
+    std::optional<std::filesystem::path> config_path;
 
     LogLevel log_level = LogLevel::Info;
 };

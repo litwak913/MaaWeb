@@ -3,6 +3,7 @@
 #include "main/options.h"
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -11,18 +12,30 @@
 
 namespace maaweb::webui::http {
 
+// PUT /api/config 钩子的响应形态（Q10a）。http 层不感知 config 模块，
+// 以字符串为界——JSON 解析/序列化与 restart 提示策略归 daemon 侧闭包。
+struct ConfigReply {
+    int status = 200;
+    std::string body; // 已序列化的 JSON 文本
+};
+
 // HTTP/WS 服务装配参数（daemon.cpp 组装；Q8a：M1 不设独立 app 装配层）
 struct HttpServerConfig {
     // 生效监听地址（Q4 三层优先级已由 daemon 侧解析完毕）
     ListenSpec listen;
 
-    // 访问 token（Q5a：CLI --token；Q13a：非回环监听时必须非空，daemon 侧守卫，
+    // 生效访问 token（三层优先级已在 daemon 侧合并；Q13a 守卫在 daemon 侧，
     // 此处只做校验不做来源决策）
     std::string token;
 
     // 静态目录搜索序（Q3b：可执行文件同目录优先，开发回落源码树；
     // 全部未命中 = 仅 API 降级模式，warn 不拒启）
     std::vector<std::filesystem::path> static_dirs;
+
+    // Q10a：config 端点钩子，daemon 装配注入（http 与 config 模块零耦合）。
+    // 未设置 = 路由保持 501 占位（无配置装配的测试路径不受影响）。
+    std::function<std::string()> get_config;
+    std::function<ConfigReply(const std::string& body)> put_config;
 };
 
 // cpp-httplib 封装：REST 路由表、静态挂载、/ws/events 升级、token 校验。

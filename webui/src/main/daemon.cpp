@@ -1,6 +1,7 @@
 #include "main/daemon.h"
 
 #include "bus/event_bus.h"
+#include "config/config_store.h"
 #include "http/http_server.h"
 
 #include "main/heartbeat.h"
@@ -8,6 +9,7 @@
 #include "main/signals.h"
 #include "main/version.h"
 
+#include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
 #include <cstdio>
@@ -58,13 +60,36 @@ int run_daemon(const DaemonOptions& options)
         return 1; // init_logging 已向 stderr 输出结构化原因（Q13：启动失败）
     }
 
+    // ---- [M1 · 配置装载]（Q2c：exe 同目录默认，--config 覆盖）----
+    // 拒启类失败（version 不识别 / 主备双坏）结构化报错退出（001 迁移策略：不做静默猜测）
+    const std::filesystem::path config_file =
+        options.config_path.value_or(data_dir / "config" / "maaweb.json");
+    config::ConfigStore config_store { config_file };
+    const auto config_init = config_store.load_and_init();
+    if (!config_init.ok) {
+        spdlog::error("配置装载失败，拒绝启动: {}", config_init.error);
+        spdlog::default_logger()->flush();
+        spdlog::shutdown();
+        return 1;
+    }
+
+    // ---- Q4 三层优先级落地：显式 CLI > 配置文件 > 内置默认 ----
+    const nlohmann::json config_doc = config_store.document();
+    const ListenSpec listen = config::resolve_listen(options.listen, config_doc);
+    const std::string token = config::resolve_token(options.token, config_doc);
+    if (!options.listen && !config::doc_listen(config_doc)) {
+        spdlog::warn("配置 listen 字段缺失或无效，回退内置默认 {}:{}",
+            kDefaultListen.host, kDefaultListen.port);
+    }
+
     // ---- 启动日志四要素：版本 / 生效 listen / 数据根目录 / core 状态 ----
-    // Q4 三层优先级：显式 CLI > 配置文件 > 内置默认；M1 配置层暂缺，此处理解为两层。
-    const ListenSpec listen = options.listen.value_or(kDefaultListen);
     spdlog::info("MaaWeb daemon v{} 启动", kWebUiVersion);
     spdlog::info("生效监听地址: {}:{} （来源: {}）", listen.host, listen.port,
-        options.listen.has_value() ? "命令行" : "内置默认");
+        options.listen.has_value() ? "命令行"
+            : config::doc_listen(config_doc).has_value() ? "配置文件" : "内置默认");
+    spdlog::info("访问 token 来源: {}", options.token.empty() ? "配置文件" : "命令行");
     spdlog::info("数据根目录: {}", data_dir.string());
+    spdlog::info("配置文件: {}", config_file.string());
 
     if (options.skip_core) {
         spdlog::info("core 装载: --skip-core 已指定（MaaCoreAdapter 于 M2 落地）");
@@ -88,13 +113,13 @@ int run_daemon(const DaemonOptions& options)
 
     // ---- [M1 · cpp-httplib 装配]（Q8a：daemon 直接装配，不设独立 app 层）----
 
-    // Q13a：非回环监听强制 token；未提供即拒绝启动——
-    // 否则形成"远程全 401 + 本地无人"的死锁态，用户无法自救
+    // Q13a：非回环监听强制 token。三层合并后正常流程恒非空
+    // （Q3 首启无条件生成），此处为防御性兜底（http 层另有同款拦截）
     const bool loopback_listen = listen.host == "127.0.0.1" || listen.host == "::1"
         || listen.host == "localhost";
-    if (!loopback_listen && options.token.empty()) {
-        spdlog::error("监听地址 {} 非回环，要求访问 token：请以 --token <token> 提供"
-                      "（配置条目落地后亦可写入 maaweb.json）",
+    if (!loopback_listen && token.empty()) {
+        spdlog::error("监听地址 {} 非回环且 token 为空（防御性拦截，不应到达）："
+                      "请以 --token <token> 提供或写入 maaweb.json 的 listen.token",
             listen.host);
         spdlog::default_logger()->flush();
         spdlog::shutdown();
@@ -110,8 +135,38 @@ int run_daemon(const DaemonOptions& options)
 
     http::HttpServerConfig http_config;
     http_config.listen = listen;
-    http_config.token = options.token;
+    http_config.token = token;
     http_config.static_dirs = std::move(static_dirs);
+    // Q10a：config 端点钩子。闭包按引用捕获 store 与 options（生命周期 = 本函数
+    // 作用域；http_server.stop() 在作用域结束前 join 全部 handler 线程，无悬挂）。
+    http_config.get_config = [&config_store] {
+        return config_store.document().dump();
+    };
+    http_config.put_config = [&config_store, &options](const std::string& body) -> http::ConfigReply {
+        // 外层包装（"config" 键）：避免 restart 提示混入文档、经"GET→PUT 回传"
+        // 被未知字段透传策略持久化（Q12/Q7 联动裁决）
+        const nlohmann::json before = config_store.document();
+        const nlohmann::json parsed = nlohmann::json::parse(body, nullptr, /*allow_exceptions=*/false);
+        if (parsed.is_discarded()) {
+            return { 400, nlohmann::json { { "error", "invalid_json" } }.dump() };
+        }
+        const config::ApplyResult applied = config_store.apply(parsed);
+        if (!applied.ok) {
+            return { applied.status, nlohmann::json { { "error", applied.error } }.dump() };
+        }
+        // Q15 两档语义：有效值变化 → restart_required；CLI 覆盖 → 不生效提示。
+        // after = 落盘文档（apply 成功时即传入 body 本身）
+        const config::RestartHint hint =
+            config::restart_hint(options.listen, options.token, before, parsed);
+        nlohmann::json response = {
+            { "config", parsed },
+            { "restart_required", hint.restart_required },
+        };
+        if (!hint.warning.empty()) {
+            response["warning"] = hint.warning;
+        }
+        return { 200, response.dump() };
+    };
     http::HttpServer http_server { std::move(http_config) };
     if (!http_server.start()) {
         spdlog::default_logger()->flush();

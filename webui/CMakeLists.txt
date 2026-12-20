@@ -1,6 +1,7 @@
 add_library(
     MaaWebUI SHARED
     src/bus/event_bus.cpp
+    src/config/config_store.cpp
     src/http/http_server.cpp
     src/main/daemon.cpp
     src/main/heartbeat.cpp

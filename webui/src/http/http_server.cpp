@@ -210,10 +210,27 @@ void HttpServer::Impl::configure()
     server.Post("/api/start", placeholder);
     server.Post("/api/stop", placeholder);
     server.Get("/api/screenshot", placeholder);
-    server.Get("/api/config", placeholder);
-    server.Put("/api/config", placeholder);
     server.Post("/api/copilot", placeholder);
     server.Post("/api/copilot/upload", placeholder);
+
+    // config 读写（Q10a）：钩子由 daemon 装配注入，未注入 = 保持 501 占位
+    server.Get("/api/config", [this](const httplib::Request& req, httplib::Response& res) {
+        if (!config.get_config) {
+            placeholder(req, res);
+            return;
+        }
+        res.status = httplib::StatusCode::OK_200;
+        res.set_content(config.get_config(), "application/json");
+    });
+    server.Put("/api/config", [this](const httplib::Request& req, httplib::Response& res) {
+        if (!config.put_config) {
+            placeholder(req, res);
+            return;
+        }
+        const ConfigReply reply = config.put_config(req.body);
+        res.status = reply.status;
+        res.set_content(reply.body, "application/json");
+    });
 
     // /ws/events（Q1：只留接缝无生产者；Q11a：连接建立不主动发初始帧）
     server.WebSocket(

@@ -1,0 +1,339 @@
+// M1 配置模块契约测试：首建骨架（Q14a）、token 无条件生成（Q3）、version 拒启
+// （001 迁移策略）、损坏恢复与 .bak 滚动（Q5a/Q6）、PUT 整份替换/透传/校验
+// （Q4a/Q7）、写失败内存不变（Q13b）、三层优先级与重启提示纯逻辑（Q2/Q15）。
+// 磁盘用例一律走临时目录注入，不碰真实 config/。
+#include "config/config_store.h"
+
+#include "main/options.h"
+
+#include <doctest/doctest.h>
+#include <nlohmann/json.hpp>
+
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <random>
+#include <string>
+#include <system_error>
+#include <vector>
+
+namespace {
+
+namespace cfg = maaweb::webui::config;
+using maaweb::webui::ListenSpec;
+using maaweb::webui::kDefaultListen;
+
+std::filesystem::path make_temp_dir()
+{
+    static int counter = 0;
+    const auto dir = std::filesystem::temp_directory_path()
+        / ("maaweb-config-test-" + std::to_string(std::random_device { }()) + "-"
+            + std::to_string(++counter));
+    std::filesystem::create_directories(dir);
+    return dir;
+}
+
+// RAII：用例结束自动清场
+struct TempDir {
+    std::filesystem::path path;
+    TempDir()
+        : path(make_temp_dir())
+    {
+    }
+    ~TempDir()
+    {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+};
+
+void write_text(const std::filesystem::path& path, const std::string& content)
+{
+    std::ofstream out { path, std::ios::binary | std::ios::trunc };
+    out << content;
+}
+
+std::string read_text(const std::filesystem::path& path)
+{
+    std::ifstream in { path, std::ios::binary };
+    return std::string { std::istreambuf_iterator<char> { in }, std::istreambuf_iterator<char> { } };
+}
+
+bool is_hex32(const std::string& token)
+{
+    return token.size() == 32 && token.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+
+// 最小合法文档（可指定 listen 三件套）
+nlohmann::json make_doc(const char* host, int port, const char* token)
+{
+    return nlohmann::json {
+        { "version", 1 },
+        { "listen", { { "host", host }, { "port", port }, { "token", token } } },
+    };
+}
+
+} // namespace
+
+// ---- 首建与 token 生成 ----
+
+TEST_CASE("首建：完整骨架 + token 无条件生成（Q14a/Q3）")
+{
+    TempDir tmp;
+    const auto file = tmp.path / "config" / "maaweb.json"; // 父目录一并创建
+    cfg::ConfigStore store { file };
+    REQUIRE(store.load_and_init().ok);
+
+    CHECK(std::filesystem::exists(file));
+    const auto doc = store.document();
+    CHECK(doc["version"] == 1);
+    CHECK(is_hex32(doc["listen"]["token"].get<std::string>()));
+    CHECK(doc["listen"]["host"] == "127.0.0.1");
+    CHECK(doc["listen"]["port"] == 9527);
+    CHECK(doc["connection"]["touch_mode"] == "adb");
+    CHECK(doc["task_queue"].is_array());
+    CHECK(doc["gui"].is_object());
+}
+
+TEST_CASE("listen.token 缺失 → 生成补写且 .bak 滚动（Q3/Q6）")
+{
+    TempDir tmp;
+    const auto file = tmp.path / "maaweb.json";
+    write_text(file, R"({"version":1,"listen":{"host":"0.0.0.0","port":9000}})");
+
+    cfg::ConfigStore store { file };
+    REQUIRE(store.load_and_init().ok);
+
+    const std::string token = store.document()["listen"]["token"];
+    CHECK(is_hex32(token));
+    // 磁盘已同步（GET 与磁盘一致）
+    const auto disk = nlohmann::json::parse(read_text(file));
+    CHECK(disk["listen"]["token"] == token);
+    // .bak = 补写前的原文（主文件存在时先滚动，Q6）
+    const auto bak = nlohmann::json::parse(read_text(file.string() + ".bak"));
+    CHECK(bak["listen"]["host"] == "0.0.0.0");
+    CHECK_FALSE(bak["listen"].contains("token"));
+}
+
+// ---- version 拒启（001 迁移策略：不识别即拒绝，不做静默猜测）----
+
+TEST_CASE("version 缺失/非整数/不识别 → 拒启")
+{
+    const std::vector<std::string> bad_files = {
+        R"({"version":2,"listen":{"host":"127.0.0.1","port":9527,"token":"x"}})",
+        R"({"listen":{"host":"127.0.0.1","port":9527,"token":"x"}})",
+        R"({"version":"1","listen":{"host":"127.0.0.1","port":9527,"token":"x"}})",
+    };
+    for (const auto& content : bad_files) {
+        TempDir tmp;
+        const auto file = tmp.path / "maaweb.json";
+        write_text(file, content);
+        cfg::ConfigStore store { file };
+        const auto init = store.load_and_init();
+        CHECK_FALSE(init.ok);
+        CHECK_FALSE(init.error.empty());
+    }
+}
+
+TEST_CASE("version 不识别时不采纳 .bak（静默猜测比拒绝更危险）")
+{
+    TempDir tmp;
+    const auto file = tmp.path / "maaweb.json";
+    // version=2 主文件 + version=1 备份：拒启，不静默从 .bak 恢复
+    write_text(tmp.path / "maaweb.json.bak", make_doc("1.2.3.4", 1, "bak").dump());
+    write_text(file, R"({"version":2,"listen":{"host":"0.0.0.0","port":2}})");
+
+    cfg::ConfigStore store { file };
+    const auto init = store.load_and_init();
+    CHECK_FALSE(init.ok); // 拒启，不从 .bak 静默恢复
+    CHECK(init.error.find("不支持的配置版本") != std::string::npos);
+}
+
+// ---- 损坏恢复（Q5a）----
+
+TEST_CASE("主文件损坏 → .bak 采纳回写；token 保留不重生成")
+{
+    TempDir tmp;
+    const auto file = tmp.path / "maaweb.json";
+    write_text(tmp.path / "maaweb.json.bak", make_doc("10.0.0.9", 9000, "keepme").dump());
+    write_text(file, "{ corrupted !!");
+
+    cfg::ConfigStore store { file };
+    REQUIRE(store.load_and_init().ok);
+    CHECK(store.document()["listen"]["host"] == "10.0.0.9");
+    CHECK(store.document()["listen"]["token"] == "keepme"); // .bak 的 token 原样保留
+
+    // 回写后主文件可解析且与采纳内容一致
+    const auto disk = nlohmann::json::parse(read_text(file));
+    CHECK(disk["listen"]["host"] == "10.0.0.9");
+    CHECK(disk["listen"]["token"] == "keepme");
+}
+
+TEST_CASE("主文件损坏且无备份 / 备份同坏 → 拒启（Q5a）")
+{
+    {
+        TempDir tmp;
+        const auto file = tmp.path / "maaweb.json";
+        write_text(file, "bad main");
+        cfg::ConfigStore store { file };
+        CHECK_FALSE(store.load_and_init().ok);
+    }
+    {
+        TempDir tmp;
+        const auto file = tmp.path / "maaweb.json";
+        write_text(file, "bad main");
+        write_text(tmp.path / "maaweb.json.bak", "bad bak");
+        cfg::ConfigStore store { file };
+        const auto init = store.load_and_init();
+        CHECK_FALSE(init.ok);
+        CHECK(init.error.find("备份不可用") != std::string::npos);
+    }
+}
+
+// ---- PUT：整份替换 / 透传 / 校验（Q4a/Q7）----
+
+TEST_CASE("PUT 整份替换：未知字段透传且重启仍在（Q7/Q4a）")
+{
+    TempDir tmp;
+    const auto file = tmp.path / "maaweb.json";
+    cfg::ConfigStore store { file };
+    REQUIRE(store.load_and_init().ok);
+
+    nlohmann::json body = store.document();
+    body["future_field"] = nlohmann::json { { "nested", 7 } }; // 未知顶层字段
+    body["listen"]["port"] = 9528;
+    REQUIRE(store.apply(body).ok);
+    CHECK(store.document()["listen"]["port"] == 9528);
+    CHECK(store.document()["future_field"]["nested"] == 7);
+
+    // "重启仍生效"：新 store 从磁盘重读
+    cfg::ConfigStore reloaded { file };
+    REQUIRE(reloaded.load_and_init().ok);
+    CHECK(reloaded.document()["listen"]["port"] == 9528);
+    CHECK(reloaded.document()["future_field"]["nested"] == 7);
+}
+
+TEST_CASE("PUT 校验拒绝：400 且内存不变（Q4a/Q13b）")
+{
+    TempDir tmp;
+    const auto file = tmp.path / "maaweb.json";
+    cfg::ConfigStore store { file };
+    REQUIRE(store.load_and_init().ok);
+    const auto before = store.document();
+
+    const std::vector<nlohmann::json> bad_bodies = {
+        nlohmann::json::array({ 1, 2 }), // 非 object
+        nlohmann::json { { "listen", nlohmann::json { { "host", "h" }, { "port", 9527 } } } }, // 缺 version
+        nlohmann::json { { "version", 2 },
+            { "listen", nlohmann::json { { "host", "h" }, { "port", 9527 } } } }, // version 不识别
+        nlohmann::json { { "version", 1 } }, // 缺 listen
+        nlohmann::json { { "version", 1 },
+            { "listen", { { "host", "" }, { "port", 9527 } } } }, // host 空
+        nlohmann::json { { "version", 1 },
+            { "listen", { { "host", "h" }, { "port", 0 } } } }, // port 越界
+        nlohmann::json { { "version", 1 },
+            { "listen", { { "host", "h" }, { "port", 70000 } } } },
+        nlohmann::json { { "version", 1 },
+            { "listen", { { "host", "h" }, { "port", 9527 }, { "token", 5 } } } }, // token 非串
+    };
+    for (const auto& body : bad_bodies) {
+        const auto result = store.apply(body);
+        CHECK_FALSE(result.ok);
+        CHECK(result.status == 400);
+        CHECK_FALSE(result.error.empty());
+    }
+    CHECK(store.document() == before); // 校验失败不落内存
+}
+
+TEST_CASE(".bak 每次落盘前滚动（Q6）")
+{
+    TempDir tmp;
+    const auto file = tmp.path / "maaweb.json";
+    cfg::ConfigStore store { file };
+    REQUIRE(store.load_and_init().ok);
+    const auto first = store.document();
+
+    nlohmann::json second = first;
+    second["listen"]["port"] = 9530;
+    REQUIRE(store.apply(second).ok);
+
+    // .bak 即上一版文档
+    const auto bak = nlohmann::json::parse(read_text(file.string() + ".bak"));
+    CHECK(bak == first);
+}
+
+TEST_CASE("写盘失败：启动不拒启、PUT 500 且内存不变（Q13a/Q13b）")
+{
+    TempDir tmp;
+    // 占位普通文件作父路径 → 目录创建必然失败（写盘故障注入）
+    const auto blocker = tmp.path / "blocker";
+    write_text(blocker, "x");
+    const auto file = tmp.path / "blocker" / "maaweb.json";
+
+    cfg::ConfigStore store { file };
+    REQUIRE(store.load_and_init().ok); // Q13a：写失败不拒启
+    const auto before = store.document();
+    CHECK(is_hex32(before["listen"]["token"].get<std::string>())); // token 留内存
+
+    const auto applied = store.apply(before);
+    CHECK_FALSE(applied.ok);
+    CHECK(applied.status == 500);
+    CHECK(store.document() == before); // Q13b：内存不接受未落盘的修改
+}
+
+// ---- 纯逻辑：三层优先级与重启提示 ----
+
+TEST_CASE("三层优先级：CLI > 配置文件 > 内置默认（Q2）")
+{
+    const auto conf = make_doc("10.0.0.5", 7777, "cfg-token");
+    const ListenSpec cli { "1.1.1.1", 80 };
+
+    CHECK(cfg::resolve_listen(std::nullopt, conf) == (ListenSpec { "10.0.0.5", 7777 }));
+    CHECK(cfg::resolve_listen(cli, conf) == cli);
+    CHECK(cfg::resolve_listen(std::nullopt, nlohmann::json::object()) == kDefaultListen);
+    // 无效字段（port 越界）回默认
+    CHECK(cfg::resolve_listen(std::nullopt,
+              nlohmann::json { { "listen", { { "host", "h" }, { "port", 0 } } } })
+        == kDefaultListen);
+
+    CHECK(cfg::resolve_token("", conf) == "cfg-token");
+    CHECK(cfg::resolve_token("cli", conf) == "cli");
+    CHECK(cfg::resolve_token("", nlohmann::json::object()).empty());
+}
+
+TEST_CASE("restart_hint：无 CLI 时按有效值变化判定（Q15）")
+{
+    const auto before = make_doc("127.0.0.1", 9527, "aaa");
+
+    CHECK(cfg::restart_hint(std::nullopt, "", before, make_doc("127.0.0.1", 9528, "aaa"))
+              .restart_required); // listen 变
+    CHECK(cfg::restart_hint(std::nullopt, "", before, make_doc("127.0.0.1", 9527, "bbb"))
+              .restart_required); // token 变
+
+    const auto unchanged = cfg::restart_hint(std::nullopt, "", before, before);
+    CHECK_FALSE(unchanged.restart_required);
+    CHECK(unchanged.warning.empty());
+}
+
+TEST_CASE("restart_hint：CLI 覆盖 → 不生效提示（Q15）")
+{
+    const auto before = make_doc("127.0.0.1", 9527, "aaa");
+    const auto after = make_doc("0.0.0.0", 80, "bbb");
+
+    // CLI listen 覆盖：listen 改动不生效 → 提示；token 无覆盖仍变 → 仍需重启
+    const auto hint = cfg::restart_hint(ListenSpec { "9.9.9.9", 1 }, "", before, after);
+    CHECK(hint.restart_required);
+    CHECK(hint.warning.find("--listen") != std::string::npos);
+
+    // CLI token 同时覆盖 → 全部不生效
+    const auto both = cfg::restart_hint(ListenSpec { "9.9.9.9", 1 }, "cli-token", before, after);
+    CHECK_FALSE(both.restart_required);
+    CHECK(both.warning.find("--listen") != std::string::npos);
+    CHECK(both.warning.find("--token") != std::string::npos);
+
+    // CLI 覆盖存在但相关字段未改 → 无提示
+    const auto untouched =
+        cfg::restart_hint(ListenSpec { "9.9.9.9", 1 }, "cli-token", before, before);
+    CHECK_FALSE(untouched.restart_required);
+    CHECK(untouched.warning.empty());
+}
