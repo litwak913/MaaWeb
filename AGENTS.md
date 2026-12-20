@@ -57,6 +57,8 @@ pnpm build    # 产物输出供 webui 挂载
 
 代码风格：C++ 使用 `.clang-format`（C++20）；前端遵循现有 Svelte/TS 约定，不做服务端格式化。
 
+Skill：前端涉及 shadcn-svelte 组件（新增/更新/定制/组合）时，加载 `shadcn-svelte` skill——`front/components.json` 的存在即为其触发条件，它提供项目上下文、组件文档与用法示例。
+
 ## 测试约定
 
 - C++ 侧测试框架：**doctest**（vcpkg）。测试重点：`MaaCoreAdapter` 接口契约（Stub 驱动）、配置读写、任务队列纯逻辑。

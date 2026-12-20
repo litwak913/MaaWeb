@@ -63,6 +63,7 @@ MaaWeb 以 **C++ + Web** 两种语言收敛全部前端职责：
 | D15 | 安全模型 | 默认 `127.0.0.1` 免 token；非回环绑定强制 token | 决定 API 形态，必须 MVP 即做 |
 | D16 | 测试 | doctest；只测 Adapter 契约 + 配置 + 队列逻辑 | 最小骨架，不为覆盖率立 KPI |
 | D17 | 文档语言 | 中文（命令/路径/术语英文） | 与 MAA 主仓库一致 |
+| D18 | 前端 UI 基建 | Tailwind CSS 4 + shadcn-svelte（nova 风格、bits-ui 底座、lucide 图标）+ sv-router 文件路由；不引入 SvelteKit | 组件源码按需拷入仓库、无运行时库锁定；保持纯 Vite SPA，与 D4 无 SSR 一致 |
 
 ## 修改规程
 

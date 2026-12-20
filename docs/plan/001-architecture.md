@@ -153,6 +153,26 @@ desktop/src/
 
 托盘菜单动作 = 调 webui REST（Start/Stop/显示/退出），desktop 不自持状态。
 
+## front 模块结构
+
+```
+front/
+├── components.json          # shadcn-svelte 配置（nova 风格、neutral 基色、lucide 图标）
+├── vite.config.ts            # dev 代理：/api、/ws → webui daemon
+└── src/
+    ├── main.ts / App.svelte  # SPA 入口，挂载 sv-router
+    ├── app.css               # Tailwind 4 + shadcn 主题变量（oklch，亮/暗双主题）+ Noto Sans 变量字体
+    ├── routes/               # sv-router 文件路由（index、copilot；路由表由 Vite 插件构建期生成）
+    └── lib/
+        ├── utils.ts          # cn() 等 shadcn 工具
+        └── components/ui/    # shadcn-svelte 组件（按需引入，现含 button、tabs）
+```
+
+- **UI 栈（D18）**：Tailwind CSS 4（`@tailwindcss/vite`，CSS-first 配置）+ shadcn-svelte。组件源码按需拷入 `$lib/components/ui`，不依赖运行时组件库；bits-ui 为无头底座，`tailwind-variants`/`tw-animate-css` 随附。
+- **路由**：sv-router 文件路由（`sv-router/generated`），保持纯 Vite SPA，不引入 SvelteKit，与 D4 一致。
+- **开发流**：`pnpm dev` 由 Vite 将 `/api`、`/ws` 代理至 webui daemon，目标地址可用环境变量 `MAAWEB_DEV_SERVER` 覆盖（默认 `http://127.0.0.1:9527`）；`pnpm build` 产物 `front/dist` 交 webui 静态挂载。
+- 日志流等长列表预留 `@tanstack/svelte-virtual` 虚拟滚动。
+
 ## 技术事实备查
 
 - MaaCore = `Asst*` C API（`include/AsstCaller.h`），SHARED 动态库；本仓库**不是** MaaFramework 的 `Maa*` API。
