@@ -48,11 +48,13 @@ namespace {
         return false;
     }
 
-    // TouchMode 值域（core 内部 AsstTypes.h InstanceOptionKey::TouchMode）
+    // TouchMode 值域（core Assistant.cpp:176-259 实测：白名单外 Log.error + false；
+    // 与 Stub 首轮副本的差异补齐——MacPlayTools / MaaFwAdb(弃用，core 回落 maatouch)）
     bool is_valid_touch_mode(std::string_view value)
     {
         return value == "minitouch" || value == "maatouch" || value == "adb" || value == "MumuExtras"
-            || value == "ModAvdExtras" || value == "MaaFw";
+            || value == "ModAvdExtras" || value == "MaaFw" || value == "MacPlayTools"
+            || value == "MaaFwAdb";
     }
 
     // screencap 假图：1x1 RGBA 透明 PNG（68 字节，chunk CRC 已验证；
@@ -478,6 +480,9 @@ AsyncCallId CoreStub::async_connect(const ConnectParams& params)
 bool CoreStub::set_instance_option(InstanceOptionKey key, std::string_view value)
 {
     std::lock_guard lock(impl_->mutex);
+    if (!impl_->loaded) {
+        return false; // 对齐 Native：无实例即拒绝（handle 是 AsstSetInstanceOption 的必要参数）
+    }
     switch (key) {
     case InstanceOptionKey::TouchMode:
         if (!is_valid_touch_mode(value)) {
@@ -489,6 +494,13 @@ bool CoreStub::set_instance_option(InstanceOptionKey key, std::string_view value
     default:
         return false; // 未识别键（对齐 core：AsstSetInstanceOption 未知键失败）
     }
+}
+
+bool CoreStub::set_connection_extras(std::string_view name, const nlohmann::json& extras)
+{
+    std::lock_guard lock(impl_->mutex);
+    // 校验对齐 Native（装载前置 + 非空 name + 对象 extras）；MVP 回放无行为差异
+    return impl_->loaded && !name.empty() && extras.is_object();
 }
 
 TaskId CoreStub::append_task(std::string_view type, const nlohmann::json& params)

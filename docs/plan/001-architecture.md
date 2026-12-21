@@ -84,6 +84,7 @@ public:
     virtual bool running() const = 0;                   // AsstRunning
     virtual AsyncCallId async_connect(const ConnectParams&) = 0; // AsstAsyncConnect(block=0)，≤0 = 提交失败
     virtual bool set_instance_option(InstanceOptionKey, std::string_view) = 0; // TouchMode / ClientType
+    virtual bool set_connection_extras(std::string_view, const json&) = 0; // AsstSetConnectionExtras（M2 Native 轮）：name = touch mode 取值，extras 须为对象；连接前调用
     virtual TaskId append_task(TaskType, json params) = 0;  // AsstAppendTask，0 = 拒绝
     virtual bool set_task_params(TaskId, json) = 0;
     virtual bool start() = 0;                         // AsstStart
@@ -93,7 +94,7 @@ public:
 ```
 
 - **类型事实来源**：vendored `AsstCaller.h`/`AsstPort.h` 原样副本位于 `webui/include/core/asst/`（出处与许可证见同目录 README）；`AsstMsg` 数值常量与 `InstanceOptionKey` 数值不在公开头内（core 内部 `AsstMsg.h`/`AsstTypes.h`），由 `core/asst_msg.h` 自带副本。
-- **Native 实现**：`dlopen`/`LoadLibrary` + 函数指针表（参考 MaaUtils `LibraryHolder.hpp`、MAAUnified `MaaCoreBridgeNative` 的符号解析顺序），回调注册在 `AsstCreateEx` 时一次完成。
+- **Native 实现**：`dlopen`/`LoadLibrary` + 函数指针表（参考 MaaUtils `LibraryHolder.hpp`、MAAUnified `MaaCoreBridgeNative` 的符号解析顺序），回调注册在 `AsstCreateEx` 时一次完成。装载序列每步结构化报错（`lib_missing` / `dlopen_failed` / `symbol_missing` / `set_user_dir_failed` / `resource_load_failed` / `create_failed`，禁止半初始化）；`nlohmann::json{}` 为 null 而非空对象，透传前归一化 null → `"{}"`（core 侧 meojson 拒绝 null 字面量）。**不 dlclose**（M2 裁决）：析构只 `AsstStop` + `AsstDestroy`，句柄泄漏至进程退出——MaaCore 全局静态状态多、teardown 顺序不可控，MaaWpfGui / MAAUnified 先例均为永不卸载；daemon 生命周期 = 进程生命周期，泄漏量恒定。回调 trampoline 只读构造期冻结的 callbacks、不加锁（规则 3 线程边界在 Native 下同样成立）。
 - **Stub 实现**：无 core 环境下的全功能假体（假连接、任务进度事件回放），驱动前端开发与 doctest。单回调线程 + 可注入步进间隔（`StubConfig::step_interval`，默认 150ms，测试注 1ms），回放序列对齐真 core 的事实结构（`Assistant.cpp`/`AdbController.cpp`/`AbstractTask.cpp`）；`address == "__fail__"` 为模拟连接失败开关。构建产物两种都带，运行时按"找不到 core 自动降级 + 明确警告"切换。
 - **异步结果回传**：统一走回调里的 `AsyncCallInfo` 消息（`async_call_id` 关联调用、`details.ret` 判定成功——MaaMacGui continuation 同款语义），但不在 Adapter 层建 pending 表/轮询：结果原样流出，daemon 侧状态查询走 `connected()`/`running()`。
 - **stop 语义**（对齐 `Assistant.cpp:707-744`）：手动 Stop → 在飞 subtask `SubTaskStopped` + 当前链 `TaskChainStopped`，**不发** `AllTasksCompleted`；自然跑完全部链才发 `AllTasksCompleted`（含 `finished_tasks`）。
@@ -132,7 +133,7 @@ WS 消息（草案，前端消费契约）：
 | 方法/路径 | 用途 |
 | --- | --- |
 | `GET /api/status` | `{ webui_version, core_mode, core_version, core_loaded, connected, running, current_chain }`；`core_mode = "stub" \| "native" \| "none"`（M2 新增，前端据此显示演示模式标记） |
-| `POST /api/connect` | `{ adb_path*, address*, client_type*, touch_mode?, config? }`（`touch_mode` 缺省 `"adb"`、`config` 缺省 `"General"`，均透传 core）→ `202 + {call_id}`，结果走 WS `async_call` 帧（`async_call_id` 关联）；错误：`400` 字段缺失/非法、`409` running 中、`502` 提交失败、`503` core 未装配；已连接时允许重复 connect（重连语义） |
+| `POST /api/connect` | `{ adb_path*, address*, client_type*, touch_mode?, config?, extras? }`（`touch_mode` 缺省 `"adb"`、`config` 缺省 `"General"`，均透传 core；`extras` 可选对象（M2 Native 轮），透传 `AsstSetConnectionExtras`，name = `touch_mode` 取值——MaaFw 的 MaaLinuxControlUnit / MumuExtras 等依赖此通道，须为 JSON 对象否则 400）→ `202 + {call_id}`，结果走 WS `async_call` 帧（`async_call_id` 关联）；错误：`400` 字段缺失/非法、`409` running 中、`502` 提交失败、`503` core 未装配；已连接时允许重复 connect（重连语义） |
 | `POST /api/disconnect` | 断开 |
 | `GET /api/tasks` / `PUT /api/tasks` | 任务队列读写（增删改排序、参数 JSON） |
 | `POST /api/start` / `POST /api/stop` | AsstStart / AsstStop |
@@ -166,7 +167,8 @@ WS 消息（草案，前端消费契约）：
 查找顺序（与配置三层优先级原则一致，CLI 显式最高）：`--core-dir` 启动参数 → `MAA_CORE_DIR` 环境变量 → 可执行文件同目录。
 目录内应含 `MaaCore.dll`/`libMaaCore.so` 与 `resource/`；`AsstSetUserDir` 指向用户数据目录，`AsstLoadResource` 传 resource 的**上级目录**。
 任一环节失败 → 结构化错误（哪个路径、缺什么、怎么修），禁止半初始化状态。
-降级链（M2 Stub 轮先行）：`--skip-core` 显式 Stub；非 skip 时探测候选链，未命中 → 警告 + 自动降级 Stub（Native 轮落地后，降级点替换为"尝试 dlopen → 失败降级"）；降级事实经 `core_mode` 如实上报。
+探测结果经 `CoreDirProbe` 携带 `lib_path`（命中目录内的动态库完整路径，符号链接原样保留），Native 装载直接消费（002 条目②）。
+降级链（M2 Native 轮定稿，裁决 D-a）：`--skip-core` 显式 Stub；**`--core-dir` 显式给出时独占候选链**（CLI 显式即整体覆盖，不做链内回落），探测或装载失败一律拒启——显式意图不容静默回落；非 skip 自动探测（env / exe 同目录）命中后 `dlopen` → 失败警告 + 降级 Stub，未命中警告 + 降级 Stub；降级事实经 `core_mode` 如实上报。
 
 ## desktop 模块结构
 

@@ -1,8 +1,10 @@
 // M2 MaaCoreAdapter 契约测试（002 条目④）：以 Stub 驱动全接口
 // （连接 → append → start → 事件序列 → stop），回放序列断言对齐真 core 的
 // details_json 事实结构（Assistant.cpp / AdbController.cpp / AbstractTask.cpp）。
-// 本套用例将来以同款断言跑 Native（002 风险表：防 stub 与 native 行为漂移）。
+// Native 以 env 门控安全子集同文件跑（MAAWEB_TEST_CORE_DIR，M2 裁决 D-d）；
+// 全流程（真连接 + 任务执行）防漂移走手动冒烟（002 风险表）。
 // 时序：StubConfig 注入 1ms 步进，等待一律走 condvar + 超时（5s 上界，远大于节奏）。
+#include "core/core_native.h"
 #include "core/core_paths.h"
 #include "core/core_stub.h"
 #include "core/maa_core_adapter.h"
@@ -13,6 +15,8 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -193,14 +197,37 @@ TEST_CASE("未装载先连接：提交失败（id ≤ 0）且无任何事件")
 TEST_CASE("set_instance_option 值域：TouchMode 白名单、ClientType 任意、未知键拒绝")
 {
     core::CoreStub stub(core::CoreCallbacks { }, fast_stub());
+    // 装载前置（对齐 Native：AsstSetInstanceOption 需要实例 handle）
+    CHECK_FALSE(stub.set_instance_option(core::InstanceOptionKey::TouchMode, "adb"));
+    REQUIRE(stub.load(core::CorePaths { }).ok);
     CHECK(stub.set_instance_option(core::InstanceOptionKey::TouchMode, "adb"));
     CHECK(stub.set_instance_option(core::InstanceOptionKey::TouchMode, "minitouch"));
     CHECK(stub.set_instance_option(core::InstanceOptionKey::TouchMode, "MumuExtras"));
     CHECK(stub.set_instance_option(core::InstanceOptionKey::TouchMode, "MaaFw"));
+    CHECK(stub.set_instance_option(core::InstanceOptionKey::TouchMode, "MacPlayTools"));
+    CHECK(stub.set_instance_option(core::InstanceOptionKey::TouchMode, "MaaFwAdb")); // 弃用值 core 仍受理
     CHECK_FALSE(stub.set_instance_option(core::InstanceOptionKey::TouchMode, "OpenTouch")); // 不存在的老值
     CHECK(stub.set_instance_option(core::InstanceOptionKey::ClientType, "Official"));
     CHECK(stub.set_instance_option(core::InstanceOptionKey::ClientType, "YoStarJP"));
     CHECK_FALSE(stub.set_instance_option(static_cast<core::InstanceOptionKey>(99), "x"));
+}
+
+// ---- 连接附加配置（M2 Native 轮 D-c）----
+
+TEST_CASE("set_connection_extras 契约：非空 name + 对象 extras 受理；空名/非对象拦截")
+{
+    core::CoreStub stub(core::CoreCallbacks { }, fast_stub());
+    REQUIRE(stub.load(core::CorePaths { }).ok);
+    // 校验对齐 Native（C API 返回 void 且 core 对非对象输入行为未定义，适配器层拦截）
+    CHECK(stub.set_connection_extras(
+        "MaaFw", nlohmann::json { { "control_unit", "MaaLinuxControlUnit" } }));
+    CHECK(stub.set_connection_extras("MumuExtras", nlohmann::json::object()));
+    CHECK_FALSE(stub.set_connection_extras("", nlohmann::json::object()));
+    CHECK_FALSE(stub.set_connection_extras("MaaFw", nlohmann::json::array()));
+    CHECK_FALSE(stub.set_connection_extras("MaaFw", nlohmann::json("str")));
+    // 未装载同样拦截（对齐其他操作方法的装载前置）
+    core::CoreStub unloaded(core::CoreCallbacks { }, fast_stub());
+    CHECK_FALSE(unloaded.set_connection_extras("MaaFw", nlohmann::json::object()));
 }
 
 // ---- 任务队列 ----
@@ -372,10 +399,11 @@ TEST_CASE("core 目录探测：齐备命中 / 缺件清单 / 人读修复指引"
     lib2.close();
     fs::create_directories(base / "empty", ec);
 
-    // 命中：lib + resource/ 齐备
+    // 命中：lib + resource/ 齐备（lib_path = dir / 平台库名，Native 装载直接消费）
     const auto hit = core::probe_core_dir({ base / "hit" });
     CHECK(hit.found);
     CHECK(hit.dir == base / "hit");
+    CHECK(hit.lib_path == base / "hit" / "libMaaCore.so");
 
     // 缺 resource：给出具体缺失描述
     const auto no_res = core::probe_core_dir({ base / "no-res" });
@@ -399,4 +427,83 @@ TEST_CASE("core 目录探测：齐备命中 / 缺件清单 / 人读修复指引"
     CHECK_FALSE(empty.detail.empty());
 
     fs::remove_all(base, ec);
+}
+
+// ---- Native 契约（M2 Native 轮，D-d：env 门控安全子集）----
+// 门控变量 MAAWEB_TEST_CORE_DIR 指向含 core 动态库 + resource/ 的目录
+// （本地验证：~/maarepl）。不设则跳过——真实 core 全量装载秒级耗时且依赖
+// 本地环境；全流程（真连接 + 任务执行）防漂移走手动冒烟（002 风险表）。
+// 时序：AsstLoadResource 全量装载 + 假 adb 连接失败回传均放宽至 30s。
+
+TEST_CASE("Native 契约（安全子集）：装载/版本/选项值域/任务校验/连接失败异步回传")
+{
+    const char* core_dir = std::getenv("MAAWEB_TEST_CORE_DIR");
+    if (core_dir == nullptr || *core_dir == '\0') {
+        std::puts("[SKIP] MAAWEB_TEST_CORE_DIR 未设置，跳过 Native 契约子集");
+        return;
+    }
+
+    namespace fs = std::filesystem;
+    const core::CoreDirProbe probe = core::probe_core_dir({ fs::path { core_dir } });
+    REQUIRE_MESSAGE(probe.found, probe.detail.c_str());
+
+    // 独立 user_dir：core 侧在其下建 debug/ cache/（不污染仓库与测试目录）
+    const fs::path user_dir = fs::temp_directory_path() / "maaweb-test-core-native-user";
+    std::error_code ec;
+    fs::create_directories(user_dir, ec);
+
+    Collector collector;
+    core::CoreNative native(collector.callbacks());
+    const core::CoreLoadResult result
+        = native.load(core::CorePaths { probe.lib_path, probe.dir, user_dir });
+    REQUIRE_MESSAGE(result.ok, result.detail.c_str()); // 失败时展开结构化诊断
+
+    // 装载/版本：真版本串（AsstGetVersion，如 "v5.x.x"），非空且区别于假体标识
+    CHECK_FALSE(native.version().empty());
+    CHECK(native.version() != "stub");
+    CHECK_FALSE(native.connected());
+    CHECK_FALSE(native.running());
+    CHECK_FALSE(native.screencap().has_value()); // 未连接无缓存帧（AsstGetImage → 空 → nullopt）
+    CHECK_FALSE(native.stop()); // 非运行中 stop 无效果（适配器契约对齐 Stub）
+
+    // 选项值域由真 core 拒绝（Assistant.cpp:176-259：白名单外 Log.error + false）
+    CHECK(native.set_instance_option(core::InstanceOptionKey::TouchMode, "adb"));
+    CHECK(native.set_instance_option(core::InstanceOptionKey::TouchMode, "MaaFw"));
+    // 归位 adb：MaaFw 连接期会走 MaaLinuxControlUnit 路径（extras 不齐即异常路径）
+    CHECK(native.set_instance_option(core::InstanceOptionKey::TouchMode, "adb"));
+    CHECK(native.set_instance_option(core::InstanceOptionKey::ClientType, "Official"));
+    CHECK_FALSE(native.set_instance_option(core::InstanceOptionKey::TouchMode, "OpenTouch"));
+    CHECK_FALSE(native.set_instance_option(static_cast<core::InstanceOptionKey>(99), "x"));
+
+    // extras 契约：对象透传受理；空名/非对象在适配器层拦截（core 对非对象行为未定义）。
+    // name 取 "UnitTestExtras"：非 touch mode 取值，连接期不会被消费（真值名
+    // 会触发对应 control-unit 装配，留给手动冒烟）
+    CHECK(native.set_connection_extras(
+        "UnitTestExtras", nlohmann::json { { "control_unit", "MaaLinuxControlUnit" } }));
+    CHECK_FALSE(native.set_connection_extras("", nlohmann::json::object()));
+    CHECK_FALSE(native.set_connection_extras("MaaFw", nlohmann::json::array()));
+
+    // 任务校验（真 core：type 级白名单——Assistant::append_task 未知 type → 0；
+    // 参数级校验在执行期，append 不拒绝，与 Stub 的差异点由 M3 tasks 层收敛）
+    CHECK(native.append_task("StartUp", nlohmann::json { { "client_type", "Official" } }) > 0);
+    CHECK(native.append_task("Fight", nlohmann::json { }) > 0);
+    CHECK(native.append_task("NotATask", nlohmann::json { }) == core::kInvalidTaskId);
+
+    // 连接失败异步回传：假 adb 路径受理（id>0）→ 回调流 AsyncCallInfo
+    // （what=Connect、async_call_id 关联、details.ret=false）——无需真实设备
+    const auto call_id = native.async_connect({ "/nonexistent/adb", "127.0.0.1:5555", "General" });
+    REQUIRE(call_id > 0);
+    REQUIRE(collector.wait_for_msg(AsstMsg::AsyncCallInfo, std::chrono::milliseconds(30000)));
+    bool connect_result_seen = false;
+    for (const auto& entry : collector.entries()) {
+        if (entry.msg == static_cast<AsstMsgId>(AsstMsg::AsyncCallInfo)
+            && entry.details.value("what", "") == "Connect") {
+            connect_result_seen = true;
+            CHECK(entry.details["async_call_id"] == call_id);
+            CHECK(entry.details["details"]["ret"] == false);
+        }
+    }
+    CHECK(connect_result_seen);
+    CHECK_FALSE(native.connected());
+    // user_dir 留给 core 析构期收尾（debug 日志 flush）；/tmp 由系统清理
 }

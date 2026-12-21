@@ -47,10 +47,11 @@ cmake --build build-embed
 
 daemon 启动时按以下顺序查找 MaaCore：
 
-1. `MAA_CORE_DIR` 环境变量指定的目录
-2. 可执行文件同目录
+1. `--core-dir <dir>` 启动参数（显式指定时**独占**：该目录探测或装载失败将拒绝启动，不做静默回落）
+2. `MAA_CORE_DIR` 环境变量指定的目录
+3. 可执行文件同目录
 
-目录内应含 `MaaCore.dll` / `libMaaCore.so` 与 `resource/` 子目录。注意 `AsstLoadResource` 接收的是 resource 的**上级目录**。任一环节失败将给出结构化报错（缺哪个路径、怎么修）；无 core 环境可用 `--skip-core` 以 Stub 驱动开发与测试。
+目录内应含 `MaaCore.dll` / `libMaaCore.so` 与 `resource/` 子目录。注意 `AsstLoadResource` 接收的是 resource 的**上级目录**。任一环节失败将给出结构化报错（缺哪个路径、怎么修）；自动探测命中但装载失败时降级 Stub 并警告（`GET /api/status` 的 `core_mode` 如实上报 `native` / `stub`）。无 core 环境可用 `--skip-core` 以 Stub 驱动开发与测试。
 
 ## 计划
 

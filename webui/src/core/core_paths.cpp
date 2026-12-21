@@ -1,11 +1,13 @@
 #include "core/core_paths.h"
 
+#include <optional>
+
 namespace maaweb::webui::core {
 
 namespace {
 
     // 平台动态库名（Native 轮 dlopen 侧同名解析，此处只做存在性检查）
-    bool has_core_lib(const std::filesystem::path& dir)
+    std::optional<std::filesystem::path> find_core_lib(const std::filesystem::path& dir)
     {
 #if defined(_WIN32)
         const std::filesystem::path lib_names[] = { "MaaCore.dll" };
@@ -17,10 +19,10 @@ namespace {
         for (const auto& name : lib_names) {
             std::error_code ec;
             if (std::filesystem::is_regular_file(dir / name, ec)) {
-                return true;
+                return dir / name;
             }
         }
-        return false;
+        return std::nullopt;
     }
 
 } // namespace
@@ -37,11 +39,13 @@ CoreDirProbe probe_core_dir(const std::vector<std::filesystem::path>& candidates
             probe.missing.push_back("目录不存在: " + dir.string());
             continue;
         }
-        const bool has_lib = has_core_lib(dir);
+        const auto lib_path = find_core_lib(dir);
+        const bool has_lib = lib_path.has_value();
         const bool has_resource = std::filesystem::is_directory(dir / "resource", ec);
         if (has_lib && has_resource) {
             probe.found = true;
             probe.dir = dir;
+            probe.lib_path = *lib_path;
             probe.detail = "core 目录命中: " + dir.string();
             return probe;
         }

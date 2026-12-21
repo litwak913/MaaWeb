@@ -27,7 +27,7 @@ inline constexpr AsyncCallId kInvalidAsyncCallId = 0;
 // 此处自带常量副本——MaaWpfGui AsstProxy.cs / MaaMacGui Maa.swift 同款做法）----
 
 enum class InstanceOptionKey : AsstInstanceOptionKey {
-    TouchMode = 2, // 值域: "minitouch" | "maatouch" | "adb" | "MumuExtras" | "ModAvdExtras" | "MaaFw"
+    TouchMode = 2, // 值域（core Assistant.cpp:176-259）: "minitouch" | "maatouch" | "adb" | "MumuExtras"(构建期 EMULATOR_EXTRAS 门控) | "ModAvdExtras" | "MaaFw" | "MacPlayTools" | "MaaFwAdb"(已弃用，core 回落 maatouch)
     ClientType = 6, // 渠道字符串；仅 Androws/WSA 连接配置依赖 [PackageName] 时需要，空串 = 未设置
 };
 
@@ -94,6 +94,14 @@ public:
 
     // AsstSetInstanceOption：值域见 InstanceOptionKey 注释；非法值 → false
     virtual bool set_instance_option(InstanceOptionKey key, std::string_view value) = 0;
+
+    // AsstSetConnectionExtras（M2 Native 轮，D-c）：touch mode 对应 control-unit
+    // 的附加配置（MaaFw 的 MaaLinuxControlUnit / MumuExtras 的 mumu 路径等）。
+    // name 即 touch mode 取值；extras 必须为 JSON 对象（C API 侧 core 非对象
+    // 输入行为未定义，适配器层先行校验拦截）。注意 C API 返回 void，此处的
+    // false 只代表"校验未过未透传"，透传成功不代表 core 侧配置合法。
+    // 时序约束：须在 async_connect 之前调用
+    virtual bool set_connection_extras(std::string_view name, const nlohmann::json& extras) = 0;
 
     // AsstAppendTask：非法 type / 参数被拒绝时返回 kInvalidTaskId。
     // type 值域对齐 MaaWpfGui MaaService.AsstTaskType；参数 schema 校验归 M3 tasks 注册表

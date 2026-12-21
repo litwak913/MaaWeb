@@ -10,6 +10,9 @@ namespace maaweb::webui::core {
 struct CoreDirProbe {
     bool found = false;
     std::filesystem::path dir; // 命中的候选目录（found 时有效）
+    // 命中目录内的 core 动态库完整路径（found 时有效；平台库名与探测一致，
+    // 符号链接原样保留——Native dlopen 直接消费，$ORIGIN 语义不受影响）
+    std::filesystem::path lib_path;
     std::vector<std::string> missing; // 未命中原因（每候选 0~2 条：缺动态库 / 缺 resource/）
     std::string detail; // 人读汇总（探测了哪些路径、缺什么、怎么修）
 };

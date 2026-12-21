@@ -6,6 +6,7 @@ add_library(
     MaaWebUI SHARED
     src/bus/event_bus.cpp
     src/config/config_store.cpp
+    src/core/core_native.cpp
     src/core/core_paths.cpp
     src/core/core_stub.cpp
     src/http/embedded_front.cpp
@@ -34,6 +35,9 @@ target_link_libraries(MaaWebUI PRIVATE nlohmann_json::nlohmann_json)
 # 事件总线队列（001 事件流预记录：moodycamel，回调侧零阻塞；pimpl 私有链接）
 find_package(concurrentqueue CONFIG REQUIRED)
 target_link_libraries(MaaWebUI PRIVATE concurrentqueue::concurrentqueue)
+
+# Native core 运行时装载（dlopen / LoadLibrary，D9：构建期零链接 core）
+target_link_libraries(MaaWebUI PRIVATE ${CMAKE_DL_LIBS})
 
 find_package(doctest CONFIG REQUIRED)
 add_subdirectory(tests)

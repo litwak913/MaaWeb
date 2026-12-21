@@ -2,6 +2,7 @@
 
 #include "bus/event_bus.h"
 #include "config/config_store.h"
+#include "core/core_native.h"
 #include "core/core_paths.h"
 #include "core/core_stub.h"
 #include "http/embedded_front.h"
@@ -97,30 +98,39 @@ int run_daemon(const DaemonOptions& options)
     spdlog::info("数据根目录: {}", data_dir.string());
     spdlog::info("配置文件: {}", config_file.string());
 
-    // ---- [M2 · core 装配]（Q8b 降级链先行；Native 轮落地后替换降级点）----
+    // ---- [M2 · core 装配探测]（001 core 装载约定；Native 轮 D-a）----
     // adapter 声明先于 http 装配：钩子闭包按引用捕获，装配完成前到达的请求
-    // 由闭包内空指针检查 503 兜底（竞态窗口毫秒级，不应到达）
+    // 由闭包内空指针检查 503 兜底（竞态窗口毫秒级，不应到达）。
+    // core_mode 同理闭包捕获，装配槽内按实际结果置 "native" / "stub"
     std::unique_ptr<core::MaaCoreAdapter> core_adapter;
-    if (options.skip_core) {
-        spdlog::info("core 装载: --skip-core 已指定，使用 Stub（回放假体）");
+    std::string core_mode = "stub";
+    // 候选链三层优先级（001）：--core-dir（CLI 显式）> MAA_CORE_DIR > exe 同目录。
+    // 显式 --core-dir 独占候选链（CLI 显式即整体覆盖，与配置三层优先级同款），
+    // 探测/装载失败一律拒启——显式意图不容静默回落（D-a）
+    std::vector<std::filesystem::path> core_candidates;
+    const bool core_dir_explicit = options.core_dir.has_value();
+    if (core_dir_explicit) {
+        core_candidates.emplace_back(*options.core_dir);
     } else {
-        // 候选链（001 core 装载约定）：--core-dir（CLI 显式）> MAA_CORE_DIR > exe 同目录
-        std::vector<std::filesystem::path> core_candidates;
-        if (options.core_dir) {
-            core_candidates.emplace_back(*options.core_dir);
-        }
-        if (const char* env_dir = std::getenv("MAA_CORE_DIR"); env_dir != nullptr && *env_dir != '\0') {
+        if (const char* env_dir = std::getenv("MAA_CORE_DIR");
+            env_dir != nullptr && *env_dir != '\0') {
             core_candidates.emplace_back(env_dir);
         }
         core_candidates.push_back(data_dir);
-        const core::CoreDirProbe probe = core::probe_core_dir(core_candidates);
-        if (probe.found) {
-            spdlog::warn("core 目录已命中（{}），但 Native 适配未落地（M2 后续轮），"
-                         "本轮降级 Stub——连接/任务行为均为回放假体",
-                probe.dir.string());
-        } else {
-            spdlog::warn("未找到可用的 core 目录，自动降级 Stub: {}", probe.detail);
-        }
+    }
+    const core::CoreDirProbe core_probe = core::probe_core_dir(core_candidates);
+    if (options.skip_core) {
+        spdlog::info("core 装载: --skip-core 已指定，使用 Stub（回放假体）");
+    } else if (core_probe.found) {
+        spdlog::info("core 目录命中: {}（动态库: {}），Native 装载于服务装配后进行",
+            core_probe.dir.string(), core_probe.lib_path.string());
+    } else if (core_dir_explicit) {
+        spdlog::error("显式 --core-dir 探测失败，拒绝启动: {}", core_probe.detail);
+        spdlog::default_logger()->flush();
+        spdlog::shutdown();
+        return 1;
+    } else {
+        spdlog::warn("未找到可用的 core 目录，自动降级 Stub: {}", core_probe.detail);
     }
 
     ShutdownSignal shutdown;
@@ -206,14 +216,15 @@ int run_daemon(const DaemonOptions& options)
         return { 200, response.dump() };
     };
     // M2：status 钩子——core 状态如实上报（001 REST 草案 + core_mode 字段）。
-    // current_chain 留 null（M3 任务状态机条目落地）
-    http_config.get_status = [&core_adapter]() -> http::ConfigReply {
+    // core_mode 为装配槽写入的实际值（native / stub）；current_chain 留 null
+    // （M3 任务状态机条目落地）
+    http_config.get_status = [&core_adapter, &core_mode]() -> http::ConfigReply {
         if (!core_adapter) {
             return { 503, nlohmann::json { { "error", "core_not_ready" } }.dump() };
         }
         const nlohmann::json body = {
             { "webui_version", kWebUiVersion },
-            { "core_mode", "stub" },
+            { "core_mode", core_mode },
             { "core_version", core_adapter->version() },
             { "core_loaded", true },
             { "connected", core_adapter->connected() },
@@ -268,6 +279,16 @@ int run_daemon(const DaemonOptions& options)
             return error(400, "invalid_touch_mode");
         }
         core_adapter->set_instance_option(core::InstanceOptionKey::ClientType, *client_type);
+        // 可选 extras（M2 Native 轮 D-c）：touch mode 对应 control-unit 的附加
+        // 配置对象，透传 AsstSetConnectionExtras（name = touch_mode 取值）——
+        // MaaFw（MaaLinuxControlUnit）与 MumuExtras 等依赖此通道。
+        // 时序：实例选项后、连接前（001 接口节约定）
+        if (const auto it = parsed.find("extras"); it != parsed.end()) {
+            if (!it->is_object()
+                || !core_adapter->set_connection_extras(touch_mode, *it)) {
+                return error(400, "invalid_extras");
+            }
+        }
         const core::AsyncCallId call_id = core_adapter->async_connect(
             core::ConnectParams { *adb_path, *address, connect_config });
         if (call_id <= core::kInvalidAsyncCallId) {
@@ -287,26 +308,60 @@ int run_daemon(const DaemonOptions& options)
     bus::EventBus event_bus { http_server, init_events_log(data_dir) };
     event_bus.start();
 
-    // ---- [M2 · Stub 装配与接线]----
-    // 回调只投递（规则 3）：on_message = publish_raw（拷贝 + 无锁入队，零解析零阻塞）
-    core_adapter = std::make_unique<core::CoreStub>(
-        core::CoreCallbacks {
-            [&event_bus](core::AsstMsgId msg, std::string_view details) {
-                event_bus.publish_raw(msg, details);
-            },
+    // ---- [M2 · core 装配：Native 优先，失败按来源分派（D-a）]----
+    // 回调只投递（规则 3）：on_message = publish_raw（拷贝 + 无锁入队，零解析零阻塞）。
+    // Native 装载消费探测命中结果（002 条目②）：lib_path/resource_root 来自
+    // CoreDirProbe，user_dir = 数据根目录（debug/asst.log 与 events.log 同住
+    // debug/，cache/ 落数据根目录）。装载需数秒（全量资源）——装载窗口内
+    // core_adapter 未发布，/api/status 由空指针检查 503 兜底
+    const core::CoreCallbacks core_callbacks {
+        [&event_bus](core::AsstMsgId msg, std::string_view details) {
+            event_bus.publish_raw(msg, details);
         },
-        core::StubConfig { }); // 默认 150ms 步进：前端日志滚动有真实节奏
-    const core::CoreLoadResult core_load = core_adapter->load(core::CorePaths { { }, { }, data_dir });
-    if (!core_load.ok) {
-        // Stub 恒 ok：防御性兜底（Native 轮接入真实失败路径后此分支才可达）
-        spdlog::error("core 装载失败，拒绝启动: [{}] {}", core_load.code, core_load.detail);
-        http_server.stop();
-        event_bus.request_stop_and_drain();
-        spdlog::default_logger()->flush();
-        spdlog::shutdown();
-        return 1;
+    };
+    bool core_ready = false;
+    if (!options.skip_core && core_probe.found) {
+        auto native = std::make_unique<core::CoreNative>(core_callbacks);
+        const core::CoreLoadResult native_load = native->load(
+            core::CorePaths { core_probe.lib_path, core_probe.dir, data_dir });
+        if (native_load.ok) {
+            core_adapter = std::move(native);
+            core_mode = "native";
+            core_ready = true;
+            spdlog::info("core 就绪: MaaCore v{}（模式: native，事件经总线归一化至 WS）",
+                core_adapter->version());
+        } else if (core_dir_explicit) {
+            // 显式来源拒启（D-a）：--core-dir 指明路径仍装载失败，
+            // 降级 Stub 会违背显式意图，结构化报错退出
+            spdlog::error("Native core 装载失败（--core-dir 显式），拒绝启动: [{}] {}",
+                native_load.code, native_load.detail);
+            http_server.stop();
+            event_bus.request_stop_and_drain();
+            spdlog::default_logger()->flush();
+            spdlog::shutdown();
+            return 1;
+        } else {
+            // 自动来源（env / exe 同目录探测命中）降级 Stub（001 降级链）
+            spdlog::warn("Native core 装载失败，自动降级 Stub（连接/任务行为均为回放假体）"
+                         ": [{}] {}",
+                native_load.code, native_load.detail);
+        }
     }
-    spdlog::info("core 就绪: 版本 {}（模式: stub，事件经总线归一化至 WS）", core_adapter->version());
+    if (!core_ready) {
+        core_adapter = std::make_unique<core::CoreStub>(
+            core_callbacks, core::StubConfig { }); // 默认 150ms 步进：前端日志滚动有真实节奏
+        const core::CoreLoadResult core_load = core_adapter->load(core::CorePaths { { }, { }, data_dir });
+        if (!core_load.ok) {
+            // Stub 恒 ok：防御性兜底（Native 装载失败已在上文分派处理）
+            spdlog::error("core 装载失败，拒绝启动: [{}] {}", core_load.code, core_load.detail);
+            http_server.stop();
+            event_bus.request_stop_and_drain();
+            spdlog::default_logger()->flush();
+            spdlog::shutdown();
+            return 1;
+        }
+        spdlog::info("core 就绪: 版本 {}（模式: stub，事件经总线归一化至 WS）", core_adapter->version());
+    }
 
     // Q8b：心跳生产者是独立组件（与 M2 真回调生产者同形态），daemon 持有线程。
     // Q3a：永久保留，1s 一发，兼作 WS 应用层存活探测。
