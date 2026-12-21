@@ -25,6 +25,7 @@
 - 连接管理增强：模拟器探测（进程枚举参考 `MaaWpfGui/Helper/EmulatorHelper.cs`）。
 - `AsstSetConnectionExtras`：MuMu / 雷电 / ModAvd 专有参数（对齐 WPF `ConnectionExtra/*`）。
 - 日志回放：WS 断线重连时按事件 id 补发（现为快照覆盖）。
+- **仓库整体许可证决策**：vendor 的 MAA 头文件为 AGPL-3.0 文本（`webui/include/core/asst/`），发布形态（含嵌入前端产物）前需定 MaaWeb 自身许可证并补 LICENSE 文件（M2 轮 Q11a：归属标注先行，决策单开）。
 
 ## P2
 

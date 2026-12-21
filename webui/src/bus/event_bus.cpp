@@ -9,6 +9,7 @@
 #include <memory>
 #include <thread>
 #include <utility>
+#include <variant>
 
 namespace maaweb::webui::bus {
 
@@ -19,6 +20,40 @@ namespace {
         std::string type;
         nlohmann::json payload;
     };
+
+    // 待归一化 raw（publish_raw 入队形态；drain 线程转换为 Event 或落盘留痕）
+    struct RawEvent {
+        AsstMsgId msg;
+        std::string details;
+    };
+
+    // AsstMsgId → WS type 映射（001 事件流五类；映射表外 → 空 = 不广播仅落盘）
+    std::string_view map_msg_to_type(AsstMsgId msg)
+    {
+        using M = core::AsstMsg;
+        switch (static_cast<M>(msg)) {
+        case M::ConnectionInfo:
+            return "connection";
+        case M::TaskChainError:
+        case M::TaskChainStart:
+        case M::TaskChainCompleted:
+        case M::TaskChainExtraInfo:
+        case M::TaskChainStopped:
+            return "task_chain";
+        case M::SubTaskError:
+        case M::SubTaskStart:
+        case M::SubTaskCompleted:
+        case M::SubTaskExtraInfo:
+        case M::SubTaskStopped:
+            return "subtask";
+        case M::AsyncCallInfo:
+            return "async_call";
+        case M::AllTasksCompleted:
+            return "completed";
+        default:
+            return { };
+        }
+    }
 
     // drain 线程空闲阻塞等待粒度 = 停机感知延迟上界
     constexpr std::int64_t kIdleTickUs = 100 * 1000;
@@ -38,7 +73,9 @@ struct EventBus::Impl {
     http::HttpServer& http;
     std::shared_ptr<spdlog::logger> events_log; // 可空：跳过落盘仅广播
 
-    moodycamel::BlockingConcurrentQueue<Event> queue;
+    // publish（归一化）与 publish_raw（待归一化）共用一队列，保序
+    using QueueItem = std::variant<Event, RawEvent>;
+    moodycamel::BlockingConcurrentQueue<QueueItem> queue;
     std::thread drain_thread;
     std::atomic<bool> stop_requested { false };
 
@@ -55,17 +92,62 @@ struct EventBus::Impl {
         }
     }
 
+    // raw 归一化（drain 线程内）：映射 + parse；未映射 / 解析失败 → 落盘留痕不广播
+    void dispatch_raw(const RawEvent& raw)
+    {
+        const std::string_view type = map_msg_to_type(raw.msg);
+        if (type.empty()) {
+            // 未映射 msg（ReportRequest / InternalError / …，M2 Q9a）：events.log 留痕
+            if (events_log) {
+                events_log->info("{}",
+                    nlohmann::json {
+                        { "type", "unmapped" },
+                        { "data",
+                            { { "msg", raw.msg },
+                                { "name", std::string(core::asst_msg_name(static_cast<core::AsstMsg>(raw.msg))) },
+                                { "details", raw.details } } },
+                    }
+                        .dump());
+            }
+            return;
+        }
+        const nlohmann::json payload
+            = nlohmann::json::parse(raw.details, nullptr, /*allow_exceptions=*/false);
+        if (payload.is_discarded()) {
+            // 非法 JSON：落盘留痕不广播（防坏帧进 WS）
+            if (events_log) {
+                events_log->info("{}",
+                    nlohmann::json {
+                        { "type", "invalid" },
+                        { "data", { { "msg", raw.msg }, { "details", raw.details } } },
+                    }
+                        .dump());
+            }
+            return;
+        }
+        dispatch(Event { std::string(type), payload });
+    }
+
+    void process(const QueueItem& item)
+    {
+        if (const auto* event = std::get_if<Event>(&item)) {
+            dispatch(*event);
+        } else if (const auto* raw = std::get_if<RawEvent>(&item)) {
+            dispatch_raw(*raw);
+        }
+    }
+
     // 停机残余有界排空：预算内尽力消费（写盘留痕），超时即弃
     void bounded_drain()
     {
         const auto deadline = std::chrono::steady_clock::now() + kDrainBudget;
         for (;;) {
-            Event event;
-            if (!queue.try_dequeue(event)) {
+            QueueItem item;
+            if (!queue.try_dequeue(item)) {
                 // 队列空；与迟来生产者的竞态可接受（生产者由 daemon 先行停止）
                 return;
             }
-            dispatch(event);
+            process(item);
             if (std::chrono::steady_clock::now() >= deadline) {
                 return;
             }
@@ -75,17 +157,17 @@ struct EventBus::Impl {
     void run()
     {
         for (;;) {
-            Event event;
-            if (queue.try_dequeue(event)) {
-                dispatch(event);
+            QueueItem item;
+            if (queue.try_dequeue(item)) {
+                process(item);
                 continue;
             }
             if (stop_requested.load()) {
                 break;
             }
             // 空闲阻塞消费（001：wait_dequeue_timed），停机位置起后最长 kIdleTick 内感知
-            if (queue.wait_dequeue_timed(event, kIdleTickUs)) {
-                dispatch(event);
+            if (queue.wait_dequeue_timed(item, kIdleTickUs)) {
+                process(item);
             }
         }
         // 残余写盘留痕；广播侧 http 已停，落空无害（Q5a）
@@ -109,6 +191,12 @@ void EventBus::publish(const std::string& type, const nlohmann::json& payload)
     impl_->queue.enqueue(Event { type, payload });
 }
 
+void EventBus::publish_raw(AsstMsgId msg, std::string_view details_json)
+{
+    // 回调线程侧只做拷贝 + 无锁入队（规则 3：零阻塞、零解析）
+    impl_->queue.enqueue(RawEvent { msg, std::string(details_json) });
+}
+
 void EventBus::start()
 {
     impl_->drain_thread = std::thread([this] { impl_->run(); });
@@ -126,11 +214,11 @@ void EventBus::request_stop_and_drain()
 
 bool EventBus::drain_once()
 {
-    Event event;
-    if (!impl_->queue.try_dequeue(event)) {
+    Impl::QueueItem item;
+    if (!impl_->queue.try_dequeue(item)) {
         return false;
     }
-    impl_->dispatch(event);
+    impl_->process(item);
     return true;
 }
 

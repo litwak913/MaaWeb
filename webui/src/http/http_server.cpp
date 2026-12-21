@@ -196,10 +196,18 @@ void HttpServer::Impl::configure()
 
     // ---- 路由表（Q2b）----
 
-    // M1 唯一真实端点：001 状态字段全集，未落地能力以 null/false 如实上报
-    server.Get("/api/status", [](const httplib::Request&, httplib::Response& res) {
+    // M2：钩子注入后为真实端点；未注入保持静态占位（core_mode "none"，
+    // 未落地能力以 null/false 如实上报——无 core 装配的测试路径）
+    server.Get("/api/status", [this](const httplib::Request&, httplib::Response& res) {
+        if (config.get_status) {
+            const ConfigReply reply = config.get_status();
+            res.status = reply.status;
+            res.set_content(reply.body, "application/json");
+            return;
+        }
         const nlohmann::json body = {
             { "webui_version", kWebUiVersion },
+            { "core_mode", "none" },
             { "core_version", nullptr },
             { "core_loaded", false },
             { "connected", false },
@@ -210,8 +218,19 @@ void HttpServer::Impl::configure()
         res.set_content(body.dump(), "application/json");
     });
 
-    // 占位端点：M2/M3 落地前统一 501
-    server.Post("/api/connect", placeholder);
+    // 连接受理（M2）：body 解析与"先选项后连接"编排归 daemon 闭包；
+    // 响应 202 + call_id，结果走 WS async_call 帧（001 REST 草案）
+    server.Post("/api/connect", [this](const httplib::Request& req, httplib::Response& res) {
+        if (!config.connect) {
+            placeholder(req, res);
+            return;
+        }
+        const ConfigReply reply = config.connect(req.body);
+        res.status = reply.status;
+        res.set_content(reply.body, "application/json");
+    });
+
+    // 占位端点：M3 落地前统一 501（connect 已于 M2 落地，见上）
     server.Post("/api/disconnect", placeholder);
     server.Get("/api/tasks", placeholder);
     server.Put("/api/tasks", placeholder);

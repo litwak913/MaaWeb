@@ -2,6 +2,8 @@
 
 #include "bus/event_bus.h"
 #include "config/config_store.h"
+#include "core/core_paths.h"
+#include "core/core_stub.h"
 #include "http/embedded_front.h"
 #include "http/http_server.h"
 
@@ -16,6 +18,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <memory>
+#include <optional>
 #include <vector>
 
 #if defined(_WIN32)
@@ -93,17 +97,30 @@ int run_daemon(const DaemonOptions& options)
     spdlog::info("数据根目录: {}", data_dir.string());
     spdlog::info("配置文件: {}", config_file.string());
 
+    // ---- [M2 · core 装配]（Q8b 降级链先行；Native 轮落地后替换降级点）----
+    // adapter 声明先于 http 装配：钩子闭包按引用捕获，装配完成前到达的请求
+    // 由闭包内空指针检查 503 兜底（竞态窗口毫秒级，不应到达）
+    std::unique_ptr<core::MaaCoreAdapter> core_adapter;
     if (options.skip_core) {
-        spdlog::info("core 装载: --skip-core 已指定（MaaCoreAdapter 于 M2 落地）");
+        spdlog::info("core 装载: --skip-core 已指定，使用 Stub（回放假体）");
     } else {
-        spdlog::info("core 装载: MaaCoreAdapter 于 M2 落地");
-    }
-    // Q5：M1 仅解析存入；验收要求提示行只在 debug 级别出现
-    if (options.core_dir) {
-        spdlog::debug("core-dir=\"{}\": core 装载条目（M2）落地后生效", *options.core_dir);
-    }
-    if (options.skip_core) {
-        spdlog::debug("--skip-core: core 装载条目（M2）落地后生效");
+        // 候选链（001 core 装载约定）：--core-dir（CLI 显式）> MAA_CORE_DIR > exe 同目录
+        std::vector<std::filesystem::path> core_candidates;
+        if (options.core_dir) {
+            core_candidates.emplace_back(*options.core_dir);
+        }
+        if (const char* env_dir = std::getenv("MAA_CORE_DIR"); env_dir != nullptr && *env_dir != '\0') {
+            core_candidates.emplace_back(env_dir);
+        }
+        core_candidates.push_back(data_dir);
+        const core::CoreDirProbe probe = core::probe_core_dir(core_candidates);
+        if (probe.found) {
+            spdlog::warn("core 目录已命中（{}），但 Native 适配未落地（M2 后续轮），"
+                         "本轮降级 Stub——连接/任务行为均为回放假体",
+                probe.dir.string());
+        } else {
+            spdlog::warn("未找到可用的 core 目录，自动降级 Stub: {}", probe.detail);
+        }
     }
 
     ShutdownSignal shutdown;
@@ -188,6 +205,76 @@ int run_daemon(const DaemonOptions& options)
         }
         return { 200, response.dump() };
     };
+    // M2：status 钩子——core 状态如实上报（001 REST 草案 + core_mode 字段）。
+    // current_chain 留 null（M3 任务状态机条目落地）
+    http_config.get_status = [&core_adapter]() -> http::ConfigReply {
+        if (!core_adapter) {
+            return { 503, nlohmann::json { { "error", "core_not_ready" } }.dump() };
+        }
+        const nlohmann::json body = {
+            { "webui_version", kWebUiVersion },
+            { "core_mode", "stub" },
+            { "core_version", core_adapter->version() },
+            { "core_loaded", true },
+            { "connected", core_adapter->connected() },
+            { "running", core_adapter->running() },
+            { "current_chain", nullptr },
+        };
+        return { 200, body.dump() };
+    };
+    // M2：connect 钩子——字段校验 + "先选项后连接"编排（001 接口节）。
+    // 202 + call_id；结果经 WS async_call 帧（async_call_id 关联）回传
+    http_config.connect = [&core_adapter](const std::string& body) -> http::ConfigReply {
+        const auto error = [](int status, std::string_view code) {
+            return http::ConfigReply { status, nlohmann::json { { "error", code } }.dump() };
+        };
+        if (!core_adapter) {
+            return error(503, "core_not_ready");
+        }
+        const nlohmann::json parsed
+            = nlohmann::json::parse(body, nullptr, /*allow_exceptions=*/false);
+        if (parsed.is_discarded()) {
+            return error(400, "invalid_json");
+        }
+        // 必填字段：非空字符串（client_type 为游戏客户端类型，表单必选）
+        const auto string_field = [&](const char* key) -> std::optional<std::string> {
+            const auto it = parsed.find(key);
+            if (it == parsed.end() || !it->is_string() || it->get_ref<const std::string&>().empty()) {
+                return std::nullopt;
+            }
+            return it->get<std::string>();
+        };
+        const auto adb_path = string_field("adb_path");
+        const auto address = string_field("address");
+        const auto client_type = string_field("client_type");
+        if (!adb_path || !address || !client_type) {
+            return error(400, "missing_field");
+        }
+        // 可选字段缺省（Q13/Q14：config 默认 General、touch_mode 默认 adb——均透传 core）
+        std::string touch_mode = "adb";
+        std::string connect_config = "General";
+        if (const auto it = parsed.find("touch_mode"); it != parsed.end() && it->is_string()) {
+            touch_mode = it->get<std::string>();
+        }
+        if (const auto it = parsed.find("config"); it != parsed.end() && it->is_string()) {
+            connect_config = it->get<std::string>();
+        }
+        // running 中拒绝重连（重复 Start 由状态机拒绝——002 M3 验收同款语义）；
+        // 已连接（idle）允许重复 connect = 重连语义
+        if (core_adapter->running()) {
+            return error(409, "task_running");
+        }
+        if (!core_adapter->set_instance_option(core::InstanceOptionKey::TouchMode, touch_mode)) {
+            return error(400, "invalid_touch_mode");
+        }
+        core_adapter->set_instance_option(core::InstanceOptionKey::ClientType, *client_type);
+        const core::AsyncCallId call_id = core_adapter->async_connect(
+            core::ConnectParams { *adb_path, *address, connect_config });
+        if (call_id <= core::kInvalidAsyncCallId) {
+            return error(502, "connect_submit_failed");
+        }
+        return { 202, nlohmann::json { { "call_id", call_id } }.dump() };
+    };
     http::HttpServer http_server { std::move(http_config) };
     if (!http_server.start()) {
         spdlog::default_logger()->flush();
@@ -199,6 +286,27 @@ int run_daemon(const DaemonOptions& options)
     // events_log 可空（目录创建失败降级为仅广播，不拒启）
     bus::EventBus event_bus { http_server, init_events_log(data_dir) };
     event_bus.start();
+
+    // ---- [M2 · Stub 装配与接线]----
+    // 回调只投递（规则 3）：on_message = publish_raw（拷贝 + 无锁入队，零解析零阻塞）
+    core_adapter = std::make_unique<core::CoreStub>(
+        core::CoreCallbacks {
+            [&event_bus](core::AsstMsgId msg, std::string_view details) {
+                event_bus.publish_raw(msg, details);
+            },
+        },
+        core::StubConfig { }); // 默认 150ms 步进：前端日志滚动有真实节奏
+    const core::CoreLoadResult core_load = core_adapter->load(core::CorePaths { { }, { }, data_dir });
+    if (!core_load.ok) {
+        // Stub 恒 ok：防御性兜底（Native 轮接入真实失败路径后此分支才可达）
+        spdlog::error("core 装载失败，拒绝启动: [{}] {}", core_load.code, core_load.detail);
+        http_server.stop();
+        event_bus.request_stop_and_drain();
+        spdlog::default_logger()->flush();
+        spdlog::shutdown();
+        return 1;
+    }
+    spdlog::info("core 就绪: 版本 {}（模式: stub，事件经总线归一化至 WS）", core_adapter->version());
 
     // Q8b：心跳生产者是独立组件（与 M2 真回调生产者同形态），daemon 持有线程。
     // Q3a：永久保留，1s 一发，兼作 WS 应用层存活探测。
@@ -213,11 +321,18 @@ int run_daemon(const DaemonOptions& options)
     // [插槽 1] http stop：先礼貌关闭 WS，再打断 accept（Q7a）
     http_server.stop();
 
-    // [插槽 2] bus drain（Q5a）：先停生产者（心跳），再让 bus 有界排空残余
-    // （≤200ms，写盘留痕；广播侧 http 已停，落空无害——状态类当前值由客户端
-    // 重连后 REST 快照补发，见 001）
+    // [插槽 2] 生产者停止：心跳 → core adapter。adapter 先 stop（运行中则触发
+    // 回放停止）再析构 join 回放线程——此后无新事件入队（M2 修订）
     heartbeat.request_stop();
     heartbeat.join();
+    if (core_adapter) {
+        core_adapter->stop();
+        core_adapter.reset();
+    }
+
+    // [插槽 3] bus drain（Q5a）：生产者全停后残余有界排空
+    // （≤200ms，写盘留痕；广播侧 http 已停，落空无害——状态类当前值由客户端
+    // 重连后 REST 快照补发，见 001）
     event_bus.request_stop_and_drain();
     spdlog::info("事件总线已停止");
 

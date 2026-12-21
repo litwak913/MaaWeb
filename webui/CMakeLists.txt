@@ -6,6 +6,8 @@ add_library(
     MaaWebUI SHARED
     src/bus/event_bus.cpp
     src/config/config_store.cpp
+    src/core/core_paths.cpp
+    src/core/core_stub.cpp
     src/http/embedded_front.cpp
     src/http/http_server.cpp
     src/http/mime_types.cpp

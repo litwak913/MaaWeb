@@ -71,8 +71,7 @@ Skill：前端涉及 shadcn-svelte 组件（新增/更新/定制/组合）时，
 
 - `include/AsstCaller.h` —— MaaCore 的 C API 全集（本项目的接口事实来源）。
 - `src/MaaWpfGui/Main/AsstProxy.cs` —— 回调分发、连接、任务编排的"正统"参考实现。
-- `src/MAAUnified/CoreBridge/` —— 异步抽象 + Stub 分离的先例。
-- `src/MAAUnified/Platform/` —— 托盘/通知/热键的 per-platform 降级链先例。
+- MAAUnified（独立仓库 `github.com/MaaAssistantArknights/MAAUnified`；主仓 #19684 已移除子模块）的 `CoreBridge/` —— 异步抽象 + Stub 分离的先例；`Platform/` —— 托盘/通知/热键的 per-platform 降级链先例。
 - 配置格式参考：`src/MaaWpfGui/Configuration/`（`gui.new.json` schema）。
 
 ## 计划与决策

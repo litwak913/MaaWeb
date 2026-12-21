@@ -21,8 +21,8 @@ enum class StaticSource {
     Embedded,
 };
 
-// PUT /api/config 钩子的响应形态（Q10a）。http 层不感知 config 模块，
-// 以字符串为界——JSON 解析/序列化与 restart 提示策略归 daemon 侧闭包。
+// 端点钩子的通用响应形态（Q10a 模式，M2 起 status / connect 复用）：
+// http 层不感知任何业务模块，以字符串为界——JSON 解析/序列化与策略归 daemon 侧闭包。
 struct ConfigReply {
     int status = 200;
     std::string body; // 已序列化的 JSON 文本
@@ -49,6 +49,12 @@ struct HttpServerConfig {
     // 未设置 = 路由保持 501 占位（无配置装配的测试路径不受影响）。
     std::function<std::string()> get_config;
     std::function<ConfigReply(const std::string& body)> put_config;
+
+    // M2：status / connect 端点钩子（与 config 同款注入模式；http 与 core 模块零耦合）。
+    // 未设置 = status 静态占位（core_mode "none"，未落地能力如实上报）/
+    // connect 保持 501 占位（测试路径不受影响）。
+    std::function<ConfigReply()> get_status;
+    std::function<ConfigReply(const std::string& body)> connect;
 };
 
 // cpp-httplib 封装：REST 路由表、静态挂载、/ws/events 升级、token 校验。

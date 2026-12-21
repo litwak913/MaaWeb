@@ -52,32 +52,51 @@ webui/
 
 ## MaaCoreAdapter
 
-接口面收敛为 AsstCaller.h 中 webui 实际需要的子集（异步优先）：
+接口面收敛为 AsstCaller.h 中 webui 实际需要的子集（异步优先）。M2 Stub 轮定稿签名：
 
 ```cpp
 struct CoreCallbacks {
     std::function<void(AsstMsgId, std::string_view details_json)> on_message;
 };
 
+// 实例选项键数值不在公开 AsstCaller.h 中（core 内部 AsstTypes.h 定义），
+// 各 GUI 前端均自带常量副本——本项目同款，见 core/asst_msg.h
+enum class InstanceOptionKey : std::int32_t { TouchMode = 2, ClientType = 6 };
+
+struct ConnectParams {                              // 纯透传 AsstAsyncConnect 三参；
+    std::string adb_path;                           // client_type / touch_mode 属实例选项，
+    std::string address;                            // 经 set_instance_option 在连接前设置，
+    std::string config = "General";                 // "先选项后连接"编排归 daemon
+};
+
+struct CoreLoadResult {                             // 结构化报错（002 条目③）：
+    bool ok;                                        // 禁止半初始化状态
+    std::string code;                               // 机器可读（"lib_missing" 等）
+    std::string detail;                             // 人读：哪个路径、缺什么、怎么修
+};
+
 class MaaCoreAdapter {
 public:
     virtual ~MaaCoreAdapter() = default;
-    virtual bool load(const CorePaths&) = 0;          // SetUserDir + LoadResource(上级目录)
-    virtual std::string version() const = 0;          // AsstGetVersion
-    virtual AsyncHandle async_connect(ConnectParams) = 0;   // AsstAsyncConnect
-    virtual TaskId append_task(TaskType, json params) = 0;  // AsstAppendTask
+    virtual CoreLoadResult load(const CorePaths&) = 0;  // SetUserDir + LoadResource(上级目录)
+    virtual std::string version() const = 0;            // AsstGetVersion（Stub 返回 "stub"）
+    virtual bool connected() const = 0;                 // AsstConnected（与 running 分立）
+    virtual bool running() const = 0;                   // AsstRunning
+    virtual AsyncCallId async_connect(const ConnectParams&) = 0; // AsstAsyncConnect(block=0)，≤0 = 提交失败
+    virtual bool set_instance_option(InstanceOptionKey, std::string_view) = 0; // TouchMode / ClientType
+    virtual TaskId append_task(TaskType, json params) = 0;  // AsstAppendTask，0 = 拒绝
     virtual bool set_task_params(TaskId, json) = 0;
     virtual bool start() = 0;                         // AsstStart
     virtual bool stop() = 0;                          // AsstStop
-    virtual bool running() const = 0;                 // AsstRunning / AsstConnected
-    virtual bool set_instance_option(key, value) = 0; // TouchMode / ClientType
-    virtual std::optional<Image> screencap() = 0;      // AsstGetImage
+    virtual std::optional<Image> screencap() = 0;     // AsstGetImage（PNG 字节流）
 };
 ```
 
+- **类型事实来源**：vendored `AsstCaller.h`/`AsstPort.h` 原样副本位于 `webui/include/core/asst/`（出处与许可证见同目录 README）；`AsstMsg` 数值常量与 `InstanceOptionKey` 数值不在公开头内（core 内部 `AsstMsg.h`/`AsstTypes.h`），由 `core/asst_msg.h` 自带副本。
 - **Native 实现**：`dlopen`/`LoadLibrary` + 函数指针表（参考 MaaUtils `LibraryHolder.hpp`、MAAUnified `MaaCoreBridgeNative` 的符号解析顺序），回调注册在 `AsstCreateEx` 时一次完成。
-- **Stub 实现**：无 core 环境下的全功能假体（假连接、假任务进度事件回放），驱动前端开发与 doctest。构建产物两种都带，运行时按"找不到 core 自动降级 + 明确警告"切换。
-- 连接/截图等异步结果的回传统一走回调里的 `AsyncCallInfo` 消息（参考 MaaMacGui `MaaHandle` 的 continuation 模式），不在 Adapter 层轮询。
+- **Stub 实现**：无 core 环境下的全功能假体（假连接、任务进度事件回放），驱动前端开发与 doctest。单回调线程 + 可注入步进间隔（`StubConfig::step_interval`，默认 150ms，测试注 1ms），回放序列对齐真 core 的事实结构（`Assistant.cpp`/`AdbController.cpp`/`AbstractTask.cpp`）；`address == "__fail__"` 为模拟连接失败开关。构建产物两种都带，运行时按"找不到 core 自动降级 + 明确警告"切换。
+- **异步结果回传**：统一走回调里的 `AsyncCallInfo` 消息（`async_call_id` 关联调用、`details.ret` 判定成功——MaaMacGui continuation 同款语义），但不在 Adapter 层建 pending 表/轮询：结果原样流出，daemon 侧状态查询走 `connected()`/`running()`。
+- **stop 语义**（对齐 `Assistant.cpp:707-744`）：手动 Stop → 在飞 subtask `SubTaskStopped` + 当前链 `TaskChainStopped`，**不发** `AllTasksCompleted`；自然跑完全部链才发 `AllTasksCompleted`（含 `finished_tasks`）。
 
 ## 事件流（回调 → WS）
 
@@ -106,12 +125,14 @@ WS 消息（草案，前端消费契约）：
 
 背压原则：日志类事件可丢（前端重连即清），状态类事件（connection/task_chain/completed）必达且当前值通过 REST 快照接口补发。
 
+归一化落地（M2 Stub 轮）：core 回调 → `EventBus::publish_raw(msg, details_json)`（回调线程仅拷贝 + 无锁入队，规则 3），drain 线程做 msg → type 映射（上表五类）+ JSON parse，payload 原样透传；**映射表之外的 msg**（ReportRequest/InternalError/InitFailed/Destroyed…）与**解析失败** → 仅落盘 events.log（`unmapped`/`invalid` 留痕），不广播。
+
 ## REST API（草案）
 
 | 方法/路径 | 用途 |
 | --- | --- |
-| `GET /api/status` | `{ webui_version, core_version, core_loaded, connected, running, current_chain }` |
-| `POST /api/connect` | `{ adb_path, address, client_type, touch_mode? }` → 202，结果走 WS `async_call` |
+| `GET /api/status` | `{ webui_version, core_mode, core_version, core_loaded, connected, running, current_chain }`；`core_mode = "stub" \| "native" \| "none"`（M2 新增，前端据此显示演示模式标记） |
+| `POST /api/connect` | `{ adb_path*, address*, client_type*, touch_mode?, config? }`（`touch_mode` 缺省 `"adb"`、`config` 缺省 `"General"`，均透传 core）→ `202 + {call_id}`，结果走 WS `async_call` 帧（`async_call_id` 关联）；错误：`400` 字段缺失/非法、`409` running 中、`502` 提交失败、`503` core 未装配；已连接时允许重复 connect（重连语义） |
 | `POST /api/disconnect` | 断开 |
 | `GET /api/tasks` / `PUT /api/tasks` | 任务队列读写（增删改排序、参数 JSON） |
 | `POST /api/start` / `POST /api/stop` | AsstStart / AsstStop |
@@ -142,9 +163,10 @@ WS 消息（草案，前端消费契约）：
 
 ## core 装载约定
 
-查找顺序：`MAA_CORE_DIR` 环境变量 → 可执行文件同目录 → 启动参数指定。
+查找顺序（与配置三层优先级原则一致，CLI 显式最高）：`--core-dir` 启动参数 → `MAA_CORE_DIR` 环境变量 → 可执行文件同目录。
 目录内应含 `MaaCore.dll`/`libMaaCore.so` 与 `resource/`；`AsstSetUserDir` 指向用户数据目录，`AsstLoadResource` 传 resource 的**上级目录**。
 任一环节失败 → 结构化错误（哪个路径、缺什么、怎么修），禁止半初始化状态。
+降级链（M2 Stub 轮先行）：`--skip-core` 显式 Stub；非 skip 时探测候选链，未命中 → 警告 + 自动降级 Stub（Native 轮落地后，降级点替换为"尝试 dlopen → 失败降级"）；降级事实经 `core_mode` 如实上报。
 
 ## desktop 模块结构
 

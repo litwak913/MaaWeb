@@ -1,0 +1,23 @@
+#pragma once
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace maaweb::webui::core {
+
+// core 目录探测结果（002 条目③前半：结构化报错素材）
+struct CoreDirProbe {
+    bool found = false;
+    std::filesystem::path dir; // 命中的候选目录（found 时有效）
+    std::vector<std::string> missing; // 未命中原因（每候选 0~2 条：缺动态库 / 缺 resource/）
+    std::string detail; // 人读汇总（探测了哪些路径、缺什么、怎么修）
+};
+
+// 候选链内逐目录检查：MaaCore 动态库（MaaCore.dll / libMaaCore.so / libMaaCore.dylib）
+// + resource/ 目录，二者齐备才算命中。纯函数（可测），daemon 侧组装候选链：
+// --core-dir（CLI 显式）> MAA_CORE_DIR > exe 同目录（001 core 装载约定，
+// 与配置三层优先级原则一致）。
+CoreDirProbe probe_core_dir(const std::vector<std::filesystem::path>& candidates);
+
+} // namespace maaweb::webui::core

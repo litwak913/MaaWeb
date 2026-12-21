@@ -1,0 +1,402 @@
+// M2 MaaCoreAdapter 契约测试（002 条目④）：以 Stub 驱动全接口
+// （连接 → append → start → 事件序列 → stop），回放序列断言对齐真 core 的
+// details_json 事实结构（Assistant.cpp / AdbController.cpp / AbstractTask.cpp）。
+// 本套用例将来以同款断言跑 Native（002 风险表：防 stub 与 native 行为漂移）。
+// 时序：StubConfig 注入 1ms 步进，等待一律走 condvar + 超时（5s 上界，远大于节奏）。
+#include "core/core_paths.h"
+#include "core/core_stub.h"
+#include "core/maa_core_adapter.h"
+
+#include <doctest/doctest.h>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+namespace {
+
+namespace core = maaweb::webui::core;
+
+using core::AsstMsg;
+using core::AsstMsgId;
+
+// 回调采集器：模拟 bus 生产者侧的线程边界（回调发生在 Stub 回放线程，
+// 消费/断言在测试线程——规则 3 的并发形态在测试中同样成立）
+class Collector {
+public:
+    struct Entry {
+        AsstMsgId msg;
+        nlohmann::json details;
+    };
+
+    core::CoreCallbacks callbacks()
+    {
+        return core::CoreCallbacks { [this](AsstMsgId msg, std::string_view details) {
+            std::lock_guard lock(mutex_);
+            entries_.push_back(Entry { msg, nlohmann::json::parse(details) });
+            cv_.notify_all();
+        } };
+    }
+
+    // 等待累计事件数达到 count（超时 false）
+    bool wait_for(std::size_t count,
+        std::chrono::milliseconds timeout = std::chrono::milliseconds(5000))
+    {
+        std::unique_lock lock(mutex_);
+        return cv_.wait_for(lock, timeout, [&] { return entries_.size() >= count; });
+    }
+
+    // 等待指定 msg 出现（超时 false）
+    bool wait_for_msg(AsstMsg msg, std::chrono::milliseconds timeout = std::chrono::milliseconds(5000))
+    {
+        const auto target = static_cast<AsstMsgId>(msg);
+        std::unique_lock lock(mutex_);
+        return cv_.wait_for(lock, timeout, [&] {
+            return std::any_of(entries_.begin(), entries_.end(),
+                [&](const Entry& e) { return e.msg == target; });
+        });
+    }
+
+    std::vector<Entry> entries() const
+    {
+        std::lock_guard lock(mutex_);
+        return entries_;
+    }
+
+private:
+    mutable std::mutex mutex_;
+    std::condition_variable cv_;
+    std::vector<Entry> entries_;
+};
+
+// 测试专用快速步进（daemon 装配用默认 150ms）
+core::StubConfig fast_stub()
+{
+    return core::StubConfig { std::chrono::milliseconds(1) };
+}
+
+// 轮询等待状态位翻转（允许回放线程与断言线程的微小竞态）
+bool eventually_true(const std::function<bool()>& probe)
+{
+    for (int i = 0; i < 500; ++i) { // 500 x 2ms = 1s 上界
+        if (probe()) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return probe();
+}
+
+// 连接到就绪态的公共前奏
+void connect_stub(core::MaaCoreAdapter& adapter, Collector& collector)
+{
+    REQUIRE(adapter.load(core::CorePaths { }).ok);
+    REQUIRE(adapter.async_connect({ "adb", "127.0.0.1:5555", "General" }) > 0);
+    REQUIRE(collector.wait_for(3)); // UuidGot + Connected + AsyncCallInfo
+    REQUIRE(eventually_true([&] { return adapter.connected(); }));
+}
+
+} // namespace
+
+// ---- 装载与版本 ----
+
+TEST_CASE("load/version 契约：Stub 装载恒成功，版本为明确假体标识，初始无连接")
+{
+    core::CoreStub stub(core::CoreCallbacks { }, fast_stub());
+    const core::CoreLoadResult result = stub.load(core::CorePaths { });
+    CHECK(result.ok);
+    CHECK(stub.version() == "stub");
+    CHECK_FALSE(stub.connected());
+    CHECK_FALSE(stub.running());
+    CHECK_FALSE(stub.screencap().has_value());
+}
+
+// ---- 连接 ----
+
+TEST_CASE("连接成功契约：UuidGot → Connected → AsyncCallInfo(ret=true, id 匹配)")
+{
+    Collector collector;
+    core::CoreStub stub(collector.callbacks(), fast_stub());
+    REQUIRE(stub.load(core::CorePaths { }).ok);
+
+    const auto call_id = stub.async_connect({ "adb", "127.0.0.1:5555", "MuMuEmulator12" });
+    CHECK(call_id > 0);
+
+    REQUIRE(collector.wait_for(3));
+    const auto entries = collector.entries();
+    REQUIRE(entries.size() == 3); // 无后续事件（此连接不再产生回调）
+
+    // UuidGot：顶层 uuid 空（未取得前），details 内补 uuid（AdbController.cpp:1338）
+    CHECK(entries[0].msg == static_cast<AsstMsgId>(AsstMsg::ConnectionInfo));
+    CHECK(entries[0].details["what"] == "UuidGot");
+    CHECK(entries[0].details["uuid"] == "");
+    CHECK(entries[0].details["details"]["uuid"] == "STUB-DEVICE");
+    CHECK(entries[0].details["details"]["adb"] == "adb");
+
+    // Connected：顶层 uuid 已置（AdbController.cpp:1454）
+    CHECK(entries[1].msg == static_cast<AsstMsgId>(AsstMsg::ConnectionInfo));
+    CHECK(entries[1].details["what"] == "Connected");
+    CHECK(entries[1].details["uuid"] == "STUB-DEVICE");
+    CHECK(entries[1].details["why"] == "");
+
+    // AsyncCallInfo：async_call_id 关联 + details.ret 判定成功（Assistant.cpp:854）
+    CHECK(entries[2].msg == static_cast<AsstMsgId>(AsstMsg::AsyncCallInfo));
+    CHECK(entries[2].details["what"] == "Connect");
+    CHECK(entries[2].details["async_call_id"] == call_id);
+    CHECK(entries[2].details["details"]["ret"] == true);
+
+    CHECK(eventually_true([&] { return stub.connected(); }));
+}
+
+TEST_CASE("连接失败契约：保留地址 __fail__ → ConnectFailed + AsyncCallInfo(ret=false)")
+{
+    Collector collector;
+    core::CoreStub stub(collector.callbacks(), fast_stub());
+    REQUIRE(stub.load(core::CorePaths { }).ok);
+
+    const auto call_id = stub.async_connect(
+        { "adb", std::string(core::kStubFailAddress), "General" });
+    CHECK(call_id > 0); // 受理成功；失败经回调回传（异步语义）
+
+    REQUIRE(collector.wait_for(2));
+    const auto entries = collector.entries();
+    REQUIRE(entries.size() == 2);
+    CHECK(entries[0].msg == static_cast<AsstMsgId>(AsstMsg::ConnectionInfo));
+    CHECK(entries[0].details["what"] == "ConnectFailed");
+    CHECK(entries[0].details["why"].get<std::string>().empty() == false);
+    CHECK(entries[1].msg == static_cast<AsstMsgId>(AsstMsg::AsyncCallInfo));
+    CHECK(entries[1].details["async_call_id"] == call_id);
+    CHECK(entries[1].details["details"]["ret"] == false);
+    CHECK_FALSE(stub.connected());
+}
+
+TEST_CASE("未装载先连接：提交失败（id ≤ 0）且无任何事件")
+{
+    Collector collector;
+    core::CoreStub stub(collector.callbacks(), fast_stub());
+    CHECK(stub.async_connect({ "adb", "127.0.0.1:5555", "General" }) <= core::kInvalidAsyncCallId);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    CHECK(collector.entries().empty());
+}
+
+// ---- 实例选项 ----
+
+TEST_CASE("set_instance_option 值域：TouchMode 白名单、ClientType 任意、未知键拒绝")
+{
+    core::CoreStub stub(core::CoreCallbacks { }, fast_stub());
+    CHECK(stub.set_instance_option(core::InstanceOptionKey::TouchMode, "adb"));
+    CHECK(stub.set_instance_option(core::InstanceOptionKey::TouchMode, "minitouch"));
+    CHECK(stub.set_instance_option(core::InstanceOptionKey::TouchMode, "MumuExtras"));
+    CHECK(stub.set_instance_option(core::InstanceOptionKey::TouchMode, "MaaFw"));
+    CHECK_FALSE(stub.set_instance_option(core::InstanceOptionKey::TouchMode, "OpenTouch")); // 不存在的老值
+    CHECK(stub.set_instance_option(core::InstanceOptionKey::ClientType, "Official"));
+    CHECK(stub.set_instance_option(core::InstanceOptionKey::ClientType, "YoStarJP"));
+    CHECK_FALSE(stub.set_instance_option(static_cast<core::InstanceOptionKey>(99), "x"));
+}
+
+// ---- 任务队列 ----
+
+TEST_CASE("append_task 白名单：已知类型 id 递增，未知类型 / 未装载返回 0")
+{
+    core::CoreStub stub(core::CoreCallbacks { }, fast_stub());
+    CHECK(stub.append_task("Fight", nlohmann::json { }) == core::kInvalidTaskId); // 未 load
+    REQUIRE(stub.load(core::CorePaths { }).ok);
+    CHECK(stub.append_task("Fight", nlohmann::json { }) == 1);
+    CHECK(stub.append_task("StartUp", nlohmann::json { }) == 2);
+    CHECK(stub.append_task("Copilot", nlohmann::json { { "filename", "x.json" } }) == 3);
+    CHECK(stub.append_task("NotATask", nlohmann::json { }) == core::kInvalidTaskId);
+}
+
+// ---- 启动前置条件 ----
+
+TEST_CASE("start 前置条件：未连接 / 空队列拒绝；连接且非空受理，running 同步为真")
+{
+    Collector collector;
+    core::CoreStub stub(collector.callbacks(), fast_stub());
+    REQUIRE(stub.load(core::CorePaths { }).ok);
+    CHECK(stub.append_task("Fight", nlohmann::json { }) > 0);
+    CHECK_FALSE(stub.start()); // 未连接
+    connect_stub(stub, collector);
+    CHECK(stub.set_task_params(1, nlohmann::json { { "stage", "CE-6" } }));
+    REQUIRE(stub.start());
+    CHECK(stub.running()); // start() 返回即真（同步置位契约）
+    REQUIRE(collector.wait_for(3 + 9)); // 连接 3 + 单链 8 + AllTasksCompleted 1
+    CHECK(eventually_true([&] { return !stub.running(); }));
+    CHECK_FALSE(stub.start()); // 队列已空（自然跑完）
+}
+
+// ---- 全流程 ----
+
+TEST_CASE("全流程契约：连接 → append → start → 逐链事件序列 → AllTasksCompleted")
+{
+    Collector collector;
+    core::CoreStub stub(collector.callbacks(), fast_stub());
+    connect_stub(stub, collector);
+
+    const auto fight = stub.append_task("Fight", nlohmann::json { });
+    const auto award = stub.append_task("Award", nlohmann::json { });
+    REQUIRE(fight == 1);
+    REQUIRE(award == 2);
+    CHECK(stub.screencap().has_value()); // 连接后可截图
+
+    REQUIRE(stub.start());
+    CHECK(stub.running());
+
+    // 事件预算：2 链 x (TaskChainStart + 3x(SubTaskStart/SubTaskCompleted)
+    // + TaskChainCompleted) + AllTasksCompleted = 17；加连接 3 = 20
+    REQUIRE(collector.wait_for(3 + 17));
+
+    const auto entries = collector.entries();
+    REQUIRE(entries.size() == 3 + 17);
+    const auto at = [&](std::size_t i) -> const Collector::Entry& { return entries[3 + i]; };
+    const auto is_msg = [&](std::size_t i, AsstMsg msg) {
+        return at(i).msg == static_cast<AsstMsgId>(msg);
+    };
+
+    // 链 1（Fight）：Start → (SubTaskStart, SubTaskCompleted) x3 → Completed
+    REQUIRE(is_msg(0, AsstMsg::TaskChainStart));
+    CHECK(at(0).details["taskchain"] == "Fight");
+    CHECK(at(0).details["taskid"] == fight);
+    CHECK(at(0).details["uuid"] == "STUB-DEVICE");
+    for (int step = 0; step < 3; ++step) {
+        const std::size_t base = 1 + static_cast<std::size_t>(step) * 2;
+        REQUIRE(is_msg(base, AsstMsg::SubTaskStart));
+        REQUIRE(is_msg(base + 1, AsstMsg::SubTaskCompleted));
+        CHECK(at(base).details["taskchain"] == "Fight");
+        CHECK(at(base).details["subtask"].get<std::string>().find("Fight-step-") == 0);
+        CHECK(at(base).details["class"] == "StubTask");
+        CHECK(at(base).details["details"].is_object());
+    }
+    REQUIRE(is_msg(7, AsstMsg::TaskChainCompleted));
+    CHECK(at(7).details["taskchain"] == "Fight");
+
+    // 链 2（Award）同构
+    REQUIRE(is_msg(8, AsstMsg::TaskChainStart));
+    CHECK(at(8).details["taskchain"] == "Award");
+    REQUIRE(is_msg(15, AsstMsg::TaskChainCompleted));
+
+    // 收尾：AllTasksCompleted（末链名 + finished_tasks 全集，Assistant.cpp:731）
+    REQUIRE(is_msg(16, AsstMsg::AllTasksCompleted));
+    CHECK(at(16).details["taskchain"] == "Award");
+    CHECK(at(16).details["finished_tasks"]
+        == nlohmann::json::array({ fight, award }));
+
+    // 终态：running 复位、连接保持
+    CHECK(eventually_true([&] { return !stub.running(); }));
+    CHECK(stub.connected());
+    CHECK(stub.screencap().has_value());
+}
+
+// ---- stop 中断 ----
+
+TEST_CASE("stop 中断契约：SubTaskStopped + TaskChainStopped，无 AllTasksCompleted，剩余链丢弃")
+{
+    Collector collector;
+    core::CoreStub stub(collector.callbacks(), fast_stub());
+    connect_stub(stub, collector);
+    REQUIRE(stub.append_task("Fight", nlohmann::json { }) == 1);
+    REQUIRE(stub.append_task("Award", nlohmann::json { }) == 2);
+
+    REQUIRE(stub.start());
+    // 等第一链进入原子任务再停（保证 stop 打在运行中）
+    REQUIRE(collector.wait_for_msg(AsstMsg::SubTaskStart));
+    REQUIRE(stub.stop());
+
+    REQUIRE(collector.wait_for_msg(AsstMsg::TaskChainStopped));
+    // stop 生效后 running 复位（异步：以事件 + 轮询双确认）
+    CHECK(eventually_true([&] { return !stub.running(); }));
+
+    // 负向断言：等待充分超窗口（步进 1ms，100ms = 100x 余量）后，
+    // 无 AllTasksCompleted、无第二链 TaskChainStart（剩余链已丢弃）
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    const auto entries = collector.entries();
+    const auto any_of = [&](AsstMsg msg) {
+        return std::any_of(entries.begin(), entries.end(),
+            [&](const Collector::Entry& e) { return e.msg == static_cast<AsstMsgId>(msg); });
+    };
+    CHECK_FALSE(any_of(AsstMsg::AllTasksCompleted)); // 手动 Stop 不发 completed（core :716-728）
+    bool second_chain = false;
+    for (const auto& e : entries) {
+        if (e.msg == static_cast<AsstMsgId>(AsstMsg::TaskChainStart)
+            && e.details["taskchain"] == "Award") {
+            second_chain = true;
+        }
+    }
+    CHECK_FALSE(second_chain); // 剩余链被丢弃，不再回放
+
+    // stop 不断开连接；停止后再 stop 无效果
+    CHECK(stub.connected());
+    CHECK_FALSE(stub.stop());
+}
+
+// ---- screencap ----
+
+TEST_CASE("screencap 契约：未连接 nullopt；连接后返回带 PNG magic 的字节流")
+{
+    Collector collector;
+    core::CoreStub stub(collector.callbacks(), fast_stub());
+    REQUIRE(stub.load(core::CorePaths { }).ok);
+    CHECK_FALSE(stub.screencap().has_value());
+    connect_stub(stub, collector);
+    const auto image = stub.screencap();
+    REQUIRE(image.has_value());
+    REQUIRE(image->size() >= 8);
+    CHECK((*image)[0] == 0x89);
+    CHECK((*image)[1] == 'P');
+    CHECK((*image)[2] == 'N');
+    CHECK((*image)[3] == 'G');
+}
+
+// ---- core 目录探测（002 条目③前半，Native 轮复用）----
+
+TEST_CASE("core 目录探测：齐备命中 / 缺件清单 / 人读修复指引")
+{
+    namespace fs = std::filesystem;
+    const fs::path base = fs::temp_directory_path() / "maaweb-test-core-probe";
+    std::error_code ec;
+    fs::remove_all(base, ec);
+    fs::create_directories(base / "hit" / "resource", ec);
+    std::ofstream lib(base / "hit" / "libMaaCore.so"); // 平台库名（Linux 测试环境）
+    lib.close();
+    fs::create_directories(base / "no-res", ec);
+    std::ofstream lib2(base / "no-res" / "libMaaCore.so");
+    lib2.close();
+    fs::create_directories(base / "empty", ec);
+
+    // 命中：lib + resource/ 齐备
+    const auto hit = core::probe_core_dir({ base / "hit" });
+    CHECK(hit.found);
+    CHECK(hit.dir == base / "hit");
+
+    // 缺 resource：给出具体缺失描述
+    const auto no_res = core::probe_core_dir({ base / "no-res" });
+    CHECK_FALSE(no_res.found);
+    CHECK(no_res.missing.size() == 1);
+
+    // 候选链：逐个检查，命中即止
+    const auto chained = core::probe_core_dir({ base / "empty", base / "no-res", base / "hit" });
+    CHECK(chained.found);
+    CHECK(chained.dir == base / "hit");
+
+    // 全未命中：人读指引含修复路径（--core-dir / MAA_CORE_DIR）
+    const auto none = core::probe_core_dir({ base / "empty", base / "nonexistent" });
+    CHECK_FALSE(none.found);
+    CHECK(none.missing.size() >= 2); // 空目录缺件 + 不存在目录各留痕
+    CHECK(none.detail.find("--core-dir") != std::string::npos);
+
+    // 空候选链：不炸，给出指引
+    const auto empty = core::probe_core_dir({ });
+    CHECK_FALSE(empty.found);
+    CHECK_FALSE(empty.detail.empty());
+
+    fs::remove_all(base, ec);
+}

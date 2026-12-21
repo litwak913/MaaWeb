@@ -93,6 +93,43 @@ TEST_CASE("未 start 时 request_stop_and_drain 同步有界排空")
     CHECK_FALSE(bus.drain_once()); // 已清空
 }
 
+TEST_CASE("publish_raw 归一化：msg → type 五类映射，payload 原样透传")
+{
+    std::ostringstream stream;
+    maaweb::webui::http::HttpServer http_server { dummy_http_config() };
+    maaweb::webui::bus::EventBus bus { http_server, memory_events_log(stream) };
+
+    // AsyncCallInfo(4) → async_call；payload 即 details_json parse 结果，字段无损
+    bus.publish_raw(4, R"({"what":"Connect","async_call_id":1,"details":{"ret":true}})");
+    CHECK(bus.drain_once());
+    CHECK(nlohmann::json::parse(stream.str())
+        == nlohmann::json { { "type", "async_call" },
+            { "data", { { "what", "Connect" }, { "async_call_id", 1 }, { "details", { { "ret", true } } } } } });
+}
+
+TEST_CASE("publish_raw 未映射 msg 与非法 JSON：落盘留痕（unmapped/invalid）不进广播帧")
+{
+    std::ostringstream stream;
+    maaweb::webui::http::HttpServer http_server { dummy_http_config() };
+    maaweb::webui::bus::EventBus bus { http_server, memory_events_log(stream) };
+
+    // ReportRequest(30000) 在五类映射表之外 → unmapped 留痕（含 msg 名称）
+    bus.publish_raw(30000, R"({"x":1})");
+    // 映射表内但 JSON 非法 → invalid 留痕
+    bus.publish_raw(2, "{not-json");
+    CHECK(bus.drain_once());
+    CHECK(bus.drain_once());
+    CHECK_FALSE(bus.drain_once());
+
+    const std::string logged = stream.str();
+    CHECK(logged.find("\"type\":\"unmapped\"") != std::string::npos);
+    CHECK(logged.find("ReportRequest") != std::string::npos);
+    CHECK(logged.find("\"type\":\"invalid\"") != std::string::npos);
+    // 未映射/非法事件不产生广播帧：观测通道为落盘流（HttpServer 无会话时广播本就
+    // 空遍历），其帧型（connection/task_chain/subtask/async_call/completed）不出现在留痕中
+    CHECK(logged.find("\"type\":\"connection\"") == std::string::npos);
+}
+
 TEST_CASE("start 后 request_stop_and_drain 干净停机（join 不悬挂）")
 {
     std::ostringstream stream;

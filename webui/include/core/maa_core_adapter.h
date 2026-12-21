@@ -1,0 +1,113 @@
+#pragma once
+
+#include "core/asst_msg.h"
+
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <nlohmann/json_fwd.hpp>
+
+namespace maaweb::webui::core {
+
+// ---- id 类型（对齐 vendored AsstCaller.h：AsstId/AsstTaskId/AsstAsyncCallId = int32_t）----
+
+using TaskId = AsstTaskId;
+using AsyncCallId = AsstAsyncCallId;
+
+// AsstAppendTask / AsstAsyncConnect 的失败哨兵值（core 语义：0 = 拒绝/提交失败）
+inline constexpr TaskId kInvalidTaskId = 0;
+inline constexpr AsyncCallId kInvalidAsyncCallId = 0;
+
+// ---- 实例选项（001：数值不在公开 AsstCaller.h 中，core 内部 AsstTypes.h 定义，
+// 此处自带常量副本——MaaWpfGui AsstProxy.cs / MaaMacGui Maa.swift 同款做法）----
+
+enum class InstanceOptionKey : AsstInstanceOptionKey {
+    TouchMode = 2, // 值域: "minitouch" | "maatouch" | "adb" | "MumuExtras" | "ModAvdExtras" | "MaaFw"
+    ClientType = 6, // 渠道字符串；仅 Androws/WSA 连接配置依赖 [PackageName] 时需要，空串 = 未设置
+};
+
+// ---- 值装载与连接参数 ----
+
+// 装载路径（001 core 装载约定）。resource_root = resource/ 的上级目录
+// （AsstLoadResource 语义）；user_dir = 用户数据目录（AsstSetUserDir）。
+struct CorePaths {
+    std::filesystem::path lib_path;
+    std::filesystem::path resource_root;
+    std::filesystem::path user_dir;
+};
+
+// 装载结果（002 条目③：结构化报错——哪个路径、缺什么、怎么修；禁止半初始化状态）
+struct CoreLoadResult {
+    bool ok = false;
+    std::string code; // 机器可读（"lib_missing" / "resource_missing" / …）
+    std::string detail; // 人读诊断
+
+    static CoreLoadResult success() { return { true, { }, { } }; }
+};
+
+// 连接参数：纯透传 AsstAsyncConnect 三参。client_type / touch_mode 属实例选项，
+// 经 set_instance_option 在连接前设置，"先选项后连接"编排归 daemon（001 接口节）。
+struct ConnectParams {
+    std::string adb_path;
+    std::string address;
+    std::string config = "General"; // 合法取值见 core resource/config.json 的 connection[].configName
+};
+
+// Stub 模拟连接失败开关（契约测试失败路径；保留地址不与真实设备地址冲突）
+inline constexpr std::string_view kStubFailAddress = "__fail__";
+
+// ---- 回调 ----
+
+// 回调投递通道（规则 3：回调在 core 内部线程触发，实现方只允许把
+// (msg, details_json) 投递进事件总线，禁止阻塞/锁链/IO）。
+struct CoreCallbacks {
+    std::function<void(AsstMsgId msg, std::string_view details_json)> on_message;
+};
+
+// ---- 接口 ----
+
+// MaaWeb 对 MaaCore 的唯一访问面（D9）。Native(dlopen) / Stub 两实现同构，
+// 选择是装配期决策（daemon）；契约测试同套用例跑两实现（002 风险表）。
+class MaaCoreAdapter {
+public:
+    virtual ~MaaCoreAdapter() = default;
+
+    // SetUserDir + LoadResource(resource_root) + 实例建立；失败给结构化原因
+    virtual CoreLoadResult load(const CorePaths& paths) = 0;
+
+    // AsstGetVersion（Stub 返回 "stub"）
+    virtual std::string version() const = 0;
+
+    // AsstConnected / AsstRunning（001 修订：分立查询，/api/status 两字段）
+    virtual bool connected() const = 0;
+    virtual bool running() const = 0;
+
+    // AsstAsyncConnect(block=0)：返回调用 id（>0 受理），≤0 = 提交失败。
+    // 结果经回调流 AsyncCallInfo{what:"Connect", async_call_id, details.ret} 回传
+    // （001：不在 Adapter 层建 pending 表/轮询）
+    virtual AsyncCallId async_connect(const ConnectParams& params) = 0;
+
+    // AsstSetInstanceOption：值域见 InstanceOptionKey 注释；非法值 → false
+    virtual bool set_instance_option(InstanceOptionKey key, std::string_view value) = 0;
+
+    // AsstAppendTask：非法 type / 参数被拒绝时返回 kInvalidTaskId。
+    // type 值域对齐 MaaWpfGui MaaService.AsstTaskType；参数 schema 校验归 M3 tasks 注册表
+    virtual TaskId append_task(std::string_view type, const nlohmann::json& params) = 0;
+    virtual bool set_task_params(TaskId id, const nlohmann::json& params) = 0;
+
+    // AsstStart：loaded && connected && !running && 队列非空 才受理
+    virtual bool start() = 0;
+
+    // AsstStop（001 stop 语义：当前链 TaskChainStopped，不发 AllTasksCompleted）
+    virtual bool stop() = 0;
+
+    // AsstGetImage：PNG 字节流；未连接/无截图 → nullopt
+    virtual std::optional<std::vector<std::uint8_t>> screencap() = 0;
+};
+
+} // namespace maaweb::webui::core
