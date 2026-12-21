@@ -1,8 +1,14 @@
+# 发布构建形态（D19）：front/dist 经 CMakeRC 编入本库，发布物无需旁置静态目录。
+# 默认关闭——开发流沿用目录搜索链（Q3b/Q14a）。
+option(MAAWEB_EMBED_FRONT "将 front/dist 嵌入 MaaWebUI（发布构建形态）" OFF)
+
 add_library(
     MaaWebUI SHARED
     src/bus/event_bus.cpp
     src/config/config_store.cpp
+    src/http/embedded_front.cpp
     src/http/http_server.cpp
+    src/http/mime_types.cpp
     src/main/daemon.cpp
     src/main/heartbeat.cpp
     src/main/logging.cpp
@@ -29,3 +35,31 @@ target_link_libraries(MaaWebUI PRIVATE concurrentqueue::concurrentqueue)
 
 find_package(doctest CONFIG REQUIRED)
 add_subdirectory(tests)
+
+if(MAAWEB_EMBED_FRONT)
+    # CMakeRC 走 vcpkg（D13：cmakerc port 与 vendor 同源的 2.0.0 脚本）
+    find_package(CMakeRC CONFIG REQUIRED)
+    set(MAAWEB_FRONT_DIST "${CMAKE_SOURCE_DIR}/front/dist")
+    if(NOT EXISTS "${MAAWEB_FRONT_DIST}/index.html")
+        message(FATAL_ERROR
+            "MAAWEB_EMBED_FRONT=ON 但 ${MAAWEB_FRONT_DIST} 缺失或无 index.html："
+            "先在 front/ 执行 pnpm build")
+    endif()
+    # Vite 产物文件名带内容 hash，前端重建后 CONFIGURE_DEPENDS 触发 cmake 重扫
+    file(GLOB_RECURSE MAAWEB_FRONT_FILES CONFIGURE_DEPENDS LIST_DIRECTORIES false
+        "${MAAWEB_FRONT_DIST}/*")
+    # OBJECT 库随本 SHARED 库链接（CMake 自动为链接入共享库的对象库启用 PIC），
+    # PRIVATE：资源符号不外泄，MAAWEB_FRONT_EMBEDDED 守卫源码双态编译
+    cmrc_add_resource_library(
+        front_resources
+        TYPE OBJECT
+        ALIAS maaweb::front_resources
+        NAMESPACE maaweb_front
+        WHENCE "${MAAWEB_FRONT_DIST}"
+        ${MAAWEB_FRONT_FILES}
+    )
+    # 编入共享库的对象必须 PIC——CMake 不随消费方自动传播，需显式开启
+    set_target_properties(front_resources PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_link_libraries(MaaWebUI PRIVATE front_resources)
+    target_compile_definitions(MaaWebUI PRIVATE MAAWEB_FRONT_EMBEDDED)
+endif()

@@ -1,5 +1,6 @@
 #include "http/http_server.h"
 
+#include "http/embedded_front.h"
 #include "main/version.h"
 
 #include <httplib.h>
@@ -105,6 +106,7 @@ struct HttpServer::Impl {
 
     void configure();
     httplib::Server::HandlerResponse auth_filter(const httplib::Request& req, httplib::Response& res);
+    void serve_embedded(const httplib::Request& req, httplib::Response& res);
     void handle_ws(httplib::ws::WebSocket& ws);
     void drain(WsSession& session);
     std::shared_ptr<WsSession> register_session(httplib::ws::WebSocket& ws);
@@ -120,35 +122,39 @@ void HttpServer::Impl::configure()
     server.set_write_timeout(10);
     server.set_payload_max_length(8 * 1024 * 1024);
 
-    // 静态挂载（Q3b）：搜索序第一个命中者
-    for (const auto& dir : config.static_dirs) {
-        std::error_code ec;
-        if (std::filesystem::is_directory(dir, ec)) {
-            static_root = dir;
-            break;
-        }
-    }
-    if (static_root.empty()) {
-        spdlog::warn("静态目录未找到（已搜索 {} 处），仅 API 模式", config.static_dirs.size());
-    } else {
-        server.set_mount_point("/", static_root.string());
-
-        // SPA fallback 素材（Q4a）：dist 缺 index.html 属于残缺构建，只禁 fallback 不禁挂载
-        std::error_code ec;
-        const auto index_path = static_root / "index.html";
-        if (const auto size = std::filesystem::file_size(index_path, ec); !ec && size > 0) {
-            std::FILE* file = std::fopen(index_path.string().c_str(), "rb");
-            if (file) {
-                index_html.resize(size);
-                const auto read = std::fread(index_html.data(), 1, size, file);
-                std::fclose(file);
-                if (read != size) {
-                    index_html.clear();
-                }
+    // 静态挂载（Q3b，Directory 模式）：搜索序第一个命中者。
+    // Embedded 模式不做目录挂载（httplib mount 只认文件系统，读不了 cmrc
+    // 内存 FS），改由 configure 尾部的 catch-all 处理器服务（D19）
+    if (config.static_source == StaticSource::Directory) {
+        for (const auto& dir : config.static_dirs) {
+            std::error_code ec;
+            if (std::filesystem::is_directory(dir, ec)) {
+                static_root = dir;
+                break;
             }
         }
-        if (index_html.empty()) {
-            spdlog::warn("静态目录缺 index.html，SPA fallback 关闭（前端构建残缺？）");
+        if (static_root.empty()) {
+            spdlog::warn("静态目录未找到（已搜索 {} 处），仅 API 模式", config.static_dirs.size());
+        } else {
+            server.set_mount_point("/", static_root.string());
+
+            // SPA fallback 素材（Q4a）：dist 缺 index.html 属于残缺构建，只禁 fallback 不禁挂载
+            std::error_code ec;
+            const auto index_path = static_root / "index.html";
+            if (const auto size = std::filesystem::file_size(index_path, ec); !ec && size > 0) {
+                std::FILE* file = std::fopen(index_path.string().c_str(), "rb");
+                if (file) {
+                    index_html.resize(size);
+                    const auto read = std::fread(index_html.data(), 1, size, file);
+                    std::fclose(file);
+                    if (read != size) {
+                        index_html.clear();
+                    }
+                }
+            }
+            if (index_html.empty()) {
+                spdlog::warn("静态目录缺 index.html，SPA fallback 关闭（前端构建残缺？）");
+            }
         }
     }
 
@@ -239,6 +245,27 @@ void HttpServer::Impl::configure()
         "/ws/events", [this](const httplib::Request&, httplib::ws::WebSocket& ws) {
             handle_ws(ws);
         });
+
+    // ---- 嵌入式静态服务（D19）----
+    // 注册序必须在 /api /ws 具体路由之后：httplib 按 get_handlers_ 注册序
+    // 匹配，catch-all 先注册会吞掉一切；WS 升级不经 get_handlers_（升级在
+    // routing 前单独分发），不受影响。HEAD 由 httplib 并入 get_handlers_，
+    // 一条 Get 注册双方法覆盖。未嵌入构建（daemon 不会选此来源）防御性跳过
+    if (config.static_source == StaticSource::Embedded) {
+        if (!embedded_available()) {
+            spdlog::warn("嵌入资源构建缺失，仅 API 模式（不应到达：daemon 侧来源判定错位）");
+        } else {
+            // SPA fallback 素材检查（Q4a 同语义）：缺 index.html 只禁 fallback
+            // 不禁其余文件服务（CMake 侧已 fail-fast，此处为防御性兜底）
+            if (!embedded_open("index.html")) {
+                spdlog::warn("嵌入资源缺 index.html，SPA fallback 关闭（前端构建残缺？）");
+            }
+            server.Get(
+                "/(.*)", [this](const httplib::Request& req, httplib::Response& res) {
+                    serve_embedded(req, res);
+                });
+        }
+    }
 }
 
 // ---- 鉴权 ----
@@ -278,6 +305,30 @@ httplib::Server::HandlerResponse HttpServer::Impl::auth_filter(
         return httplib::Server::HandlerResponse::Handled;
     }
     return httplib::Server::HandlerResponse::Unhandled;
+}
+
+// ---- 嵌入式静态服务 ----
+
+void HttpServer::Impl::serve_embedded(const httplib::Request& req, httplib::Response& res)
+{
+    // /api、/ws 前缀的具体路由已先行消费，漏网到此 = 未知端点。
+    // 与 Directory 模式 error_handler 语义对齐：JSON 404，绝不 SPA 回退
+    if (req.path.rfind("/api", 0) == 0 || req.path.rfind("/ws", 0) == 0) {
+        set_json_error(res, httplib::StatusCode::NotFound_404, "not_found");
+        return;
+    }
+    // SPA fallback 判定收敛于 provider（embedded_resolve，Q4a 同语义）
+    const auto file = embedded_resolve(req.path);
+    if (!file) {
+        res.status = httplib::StatusCode::NotFound_404;
+        return;
+    }
+    res.status = httplib::StatusCode::OK_200;
+    res.set_content(std::string(file->content), std::string(file->mime));
+    // 缓存头（D19）：assets/* 文件名含内容 hash 可长效缓存；index.html 与
+    // 根级文件每次回源校验——远程端旧页面必然被换下，前端升级必然生效
+    res.set_header(
+        "Cache-Control", file->immutable ? "public, max-age=31536000, immutable" : "no-cache");
 }
 
 // ---- WS 会话 ----

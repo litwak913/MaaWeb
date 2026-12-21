@@ -40,7 +40,7 @@ webui/
 ├── include/         # 对外头文件，与 src/ 镜像分层（如 include/main/、include/core/）
 └── src/
     ├── main/        # entry 之后的进程初始化：日志、参数、装配
-    ├── http/        # cpp-httplib 封装：路由注册、静态挂载、WS 升级、token 校验
+    ├── http/        # cpp-httplib 封装：路由注册、静态服务（目录挂载/嵌入资源两形态，D19）、WS 升级、token 校验
     ├── bus/         # 事件总线：MaaCore 回调 → 订阅者（WS 广播、desktop 通知）
     ├── core/        # MaaCoreAdapter 接口 + Native(dlopen) / Stub 两实现
     ├── tasks/       # 任务队列模型：类型、参数 schema、编排（对 AsstAppendTask 的封装）
@@ -177,6 +177,7 @@ front/
 - **UI 栈（D18）**：Tailwind CSS 4（`@tailwindcss/vite`，CSS-first 配置）+ shadcn-svelte。组件源码按需拷入 `$lib/components/ui`，不依赖运行时组件库；bits-ui 为无头底座，`tailwind-variants`/`tw-animate-css` 随附。
 - **路由**：sv-router 文件路由（`sv-router/generated`），保持纯 Vite SPA，不引入 SvelteKit，与 D4 一致。
 - **开发流**：`pnpm dev` 由 Vite 将 `/api`、`/ws` 代理至 webui daemon，目标地址可用环境变量 `MAAWEB_DEV_SERVER` 覆盖（默认 `http://127.0.0.1:9527`）；`pnpm build` 产物 `front/dist` 交 webui 静态挂载。
+- **发布形态（D19）**：`MAAWEB_EMBED_FRONT=ON` 构建经 CMakeRC（vcpkg `cmakerc`，OBJECT 库 PRIVATE 链入）把 `front/dist` 编入 `libMaaWebUI`（preset `vcpkg-embed`）；`front/dist` 残缺即 configure 报错。运行时来源解析序：`MAAWEB_FRONT_DIR`（env 逃生口，指向不存在即拒启）> 嵌入资源 > 目录搜索链（仅未嵌入构建可达）。嵌入模式以 catch-all GET/HEAD 处理器直读内存 FS（httplib mount 只认文件系统；注册序在 `/api` `/ws` 具体路由之后），SPA fallback 语义与 Q4a 对齐；缓存头 `assets/*` immutable（文件名含内容 hash）、`index.html` 及其余 no-cache。
 - 日志流等长列表预留 `@tanstack/svelte-virtual` 虚拟滚动。
 
 ## 技术事实备查

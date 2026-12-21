@@ -12,6 +12,15 @@
 
 namespace maaweb::webui::http {
 
+// 静态资源服务来源（D19 发布嵌入轮）：daemon 侧解析完毕（MAAWEB_FRONT_DIR
+// 逃生口 > 嵌入 > 目录搜索链），http 层只消费不决策。
+// Directory = static_dirs 搜索序（dev / 逃生口）；Embedded = cmrc 内存 FS
+// （仅 MAAWEB_EMBED_FRONT=ON 构建产物存在，见 http/embedded_front.h）。
+enum class StaticSource {
+    Directory,
+    Embedded,
+};
+
 // PUT /api/config 钩子的响应形态（Q10a）。http 层不感知 config 模块，
 // 以字符串为界——JSON 解析/序列化与 restart 提示策略归 daemon 侧闭包。
 struct ConfigReply {
@@ -27,6 +36,10 @@ struct HttpServerConfig {
     // 生效访问 token（三层优先级已在 daemon 侧合并；Q13a 守卫在 daemon 侧，
     // 此处只做校验不做来源决策）
     std::string token;
+
+    // 静态资源服务来源（D19）：Directory 模式走 static_dirs 搜索序；
+    // Embedded 模式忽略 static_dirs，由 catch-all 处理器直读内存 FS
+    StaticSource static_source = StaticSource::Directory;
 
     // 静态目录搜索序（Q3b：可执行文件同目录优先，开发回落源码树；
     // 全部未命中 = 仅 API 降级模式，warn 不拒启）

@@ -6,6 +6,7 @@
     "nlohmann-json",
     "spdlog",
     "zserge-webview",
-    "cli11"
+    "cli11",
+    "cmakerc"
   ]
 }

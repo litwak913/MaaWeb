@@ -64,6 +64,7 @@ MaaWeb 以 **C++ + Web** 两种语言收敛全部前端职责：
 | D16 | 测试 | doctest；只测 Adapter 契约 + 配置 + 队列逻辑 | 最小骨架，不为覆盖率立 KPI |
 | D17 | 文档语言 | 中文（命令/路径/术语英文） | 与 MAA 主仓库一致 |
 | D18 | 前端 UI 基建 | Tailwind CSS 4 + shadcn-svelte（nova 风格、bits-ui 底座、lucide 图标）+ sv-router 文件路由；不引入 SvelteKit | 组件源码按需拷入仓库、无运行时库锁定；保持纯 Vite SPA，与 D4 无 SSR 一致 |
+| D19 | 前端资源发布形态（2026-12-22 嵌入轮） | 发布构建 `MAAWEB_EMBED_FRONT=ON` 经 CMakeRC（vcpkg `cmakerc`，OBJECT 库 PRIVATE 链入）把 `front/dist` 编入 `libMaaWebUI`；运行时来源解析序 `MAAWEB_FRONT_DIR`（env 逃生口，指向不存在即拒启）> 嵌入 > 目录搜索链（仅未嵌入构建可达）；缓存头 `assets/*` immutable、其余 no-cache；SPA fallback 语义与 Q4a 对齐 | 单二进制分发无需旁置静态目录；httplib mount 只认文件系统 → 嵌入模式以 catch-all 处理器直读内存 FS；默认 OFF，开发流目录搜索链不变 |
 
 ## 修改规程
 

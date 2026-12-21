@@ -31,6 +31,18 @@ pnpm dev     # 开发：Vite dev server，/api 与 /ws 代理到 webui daemon
 pnpm build  # 产物输出到 front/dist，供 webui 静态挂载
 ```
 
+## 发布构建（前端资源嵌入）
+
+先 `pnpm build` 产出 `front/dist`，再开启嵌入选项配置（产物目录 `build-embed`）：
+
+```bash
+cd front && pnpm build && cd ..
+cmake --preset vcpkg-embed   # = vcpkg + MAAWEB_EMBED_FRONT=ON
+cmake --build build-embed
+```
+
+`front/dist` 缺失或残缺（无 `index.html`）时 configure 直接报错。嵌入构建的页面由 `libMaaWebUI` 内存 FS 直接服务，无需旁置静态目录；`MAAWEB_FRONT_DIR` 环境变量可强制指回文件系统目录（指向不存在即拒启），用于不重编 C++ 替换前端调试。
+
 ## core 装载
 
 daemon 启动时按以下顺序查找 MaaCore：

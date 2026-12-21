@@ -2,6 +2,7 @@
 
 #include "bus/event_bus.h"
 #include "config/config_store.h"
+#include "http/embedded_front.h"
 #include "http/http_server.h"
 
 #include "main/heartbeat.h"
@@ -13,6 +14,7 @@
 #include <spdlog/spdlog.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <vector>
 
@@ -62,8 +64,7 @@ int run_daemon(const DaemonOptions& options)
 
     // ---- [M1 · 配置装载]（Q2c：exe 同目录默认，--config 覆盖）----
     // 拒启类失败（version 不识别 / 主备双坏）结构化报错退出（001 迁移策略：不做静默猜测）
-    const std::filesystem::path config_file =
-        options.config_path.value_or(data_dir / "config" / "maaweb.json");
+    const std::filesystem::path config_file = options.config_path.value_or(data_dir / "config" / "maaweb.json");
     config::ConfigStore config_store { config_file };
     const auto config_init = config_store.load_and_init();
     if (!config_init.ok) {
@@ -85,8 +86,9 @@ int run_daemon(const DaemonOptions& options)
     // ---- 启动日志四要素：版本 / 生效 listen / 数据根目录 / core 状态 ----
     spdlog::info("MaaWeb daemon v{} 启动", kWebUiVersion);
     spdlog::info("生效监听地址: {}:{} （来源: {}）", listen.host, listen.port,
-        options.listen.has_value() ? "命令行"
-            : config::doc_listen(config_doc).has_value() ? "配置文件" : "内置默认");
+        options.listen.has_value()                       ? "命令行"
+            : config::doc_listen(config_doc).has_value() ? "配置文件"
+                                                         : "内置默认");
     spdlog::info("访问 token 来源: {}", options.token.empty() ? "配置文件" : "命令行");
     spdlog::info("数据根目录: {}", data_dir.string());
     spdlog::info("配置文件: {}", config_file.string());
@@ -126,14 +128,34 @@ int run_daemon(const DaemonOptions& options)
         return 1;
     }
 
-    // 静态目录搜索序（Q3b/Q14a）：exe 同目录优先，开发回落源码树
+    // ---- 静态资源来源解析（D19）：MAAWEB_FRONT_DIR 逃生口 > 嵌入 > 目录搜索链 ----
     std::vector<std::filesystem::path> static_dirs;
-    static_dirs.push_back(data_dir / "front" / "dist");
-#if defined(MAAWEB_SOURCE_DIR)
-    static_dirs.push_back(std::filesystem::path { MAAWEB_SOURCE_DIR } / "front" / "dist");
-#endif
-
     http::HttpServerConfig http_config;
+    if (const char* front_override = std::getenv("MAAWEB_FRONT_DIR");
+        front_override != nullptr && *front_override != '\0') {
+        // 逃生口语义：指了就必须生效——目录不存在即拒启，不做静默回落
+        std::error_code ec;
+        const std::filesystem::path override_dir { front_override };
+        if (!std::filesystem::is_directory(override_dir, ec)) {
+            spdlog::error("MAAWEB_FRONT_DIR=\"{}\" 不是有效目录，拒绝启动", override_dir.string());
+            spdlog::default_logger()->flush();
+            spdlog::shutdown();
+            return 1;
+        }
+        static_dirs.push_back(override_dir);
+        spdlog::info("静态资源来源: MAAWEB_FRONT_DIR=\"{}\"（显式逃生口）", override_dir.string());
+    } else if (http::embedded_available()) {
+        http_config.static_source = http::StaticSource::Embedded;
+        spdlog::info("静态资源来源: 嵌入资源（{} 个文件）", http::embedded_file_count());
+    } else {
+        // 目录搜索链（Q3b/Q14a）：exe 同目录优先，开发回落源码树
+        static_dirs.push_back(data_dir / "front" / "dist");
+#if defined(MAAWEB_SOURCE_DIR)
+        static_dirs.push_back(std::filesystem::path { MAAWEB_SOURCE_DIR } / "front" / "dist");
+#endif
+        spdlog::info("静态资源来源: 目录搜索链（{} 处，未嵌入构建）", static_dirs.size());
+    }
+
     http_config.listen = listen;
     http_config.token = token;
     http_config.static_dirs = std::move(static_dirs);
@@ -156,8 +178,7 @@ int run_daemon(const DaemonOptions& options)
         }
         // Q15 两档语义：有效值变化 → restart_required；CLI 覆盖 → 不生效提示。
         // after = 落盘文档（apply 成功时即传入 body 本身）
-        const config::RestartHint hint =
-            config::restart_hint(options.listen, options.token, before, parsed);
+        const config::RestartHint hint = config::restart_hint(options.listen, options.token, before, parsed);
         nlohmann::json response = {
             { "config", parsed },
             { "restart_required", hint.restart_required },

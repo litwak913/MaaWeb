@@ -8,6 +8,14 @@
       "cacheVariables": {
         "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
       }
+    },
+    {
+      "name": "vcpkg-embed",
+      "inherits": "vcpkg",
+      "binaryDir": "${sourceDir}/build-embed",
+      "cacheVariables": {
+        "MAAWEB_EMBED_FRONT": "ON"
+      }
     }
   ]
 }
