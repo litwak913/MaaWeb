@@ -20,7 +20,7 @@
     "paths": {
       "$lib": ["./src/lib"],
       "$lib/*": ["./src/lib/*"],
-      "sv-router/generated": ["./.router/generated"]
+      "sv-router/generated": ["./.router/router.ts"]
     }
   },
   "include": ["src/**/*.ts", "src/**/*.js", "src/**/*.svelte"]

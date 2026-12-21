@@ -1,0 +1,82 @@
+<script lang="ts">
+	import { Router } from "sv-router";
+	import { navigate, route } from "sv-router/generated";
+	import * as Tabs from "$lib/components/ui/tabs/index.js";
+	import * as Drawer from "$lib/components/ui/drawer/index.js";
+	import { Button } from "$lib/components/ui/button/index.js";
+	import MenuIcon from "@lucide/svelte/icons/menu";
+	import { cn } from "$lib/utils.js";
+	import { navItems } from "$lib/nav.js";
+
+	let drawerOpen = $state(false);
+
+	// 未注册路径（如直接深链）回退到长草，保证 Tabs 选中态始终有落点
+	const activePath = $derived(
+		navItems.some((item) => item.path === route.pathname) ? route.pathname : "/"
+	);
+	const activeLabel = $derived(
+		navItems.find((item) => item.path === activePath)?.label ?? "MaaWeb"
+	);
+</script>
+
+<div class="flex min-h-svh flex-col">
+	<!-- 桌面（≥md）：全宽 Tabs 即页面最高层，选中值与 URL 双向同步 -->
+	<Tabs.Root
+		value={activePath}
+		onValueChange={(value) => navigate(value as (typeof navItems)[number]["path"])}
+		class="hidden w-full border-b bg-background md:flex"
+	>
+		<Tabs.List variant="line" class="w-full px-2">
+			{#each navItems as item (item.path)}
+				<Tabs.Trigger value={item.path}>
+					<item.icon />
+					{item.label}
+				</Tabs.Trigger>
+			{/each}
+		</Tabs.List>
+	</Tabs.Root>
+
+	<!-- 移动（<md）：汉堡顶栏 + 左侧 Drawer（拇指可达，便于单手操作） -->
+	<header class="flex items-center gap-1 border-b bg-background px-1 py-1 md:hidden">
+		<Button
+			variant="ghost"
+			size="icon"
+			aria-label="打开导航"
+			onclick={() => (drawerOpen = true)}
+		>
+			<MenuIcon />
+		</Button>
+		<span class="text-sm font-medium">{activeLabel}</span>
+	</header>
+
+	<Drawer.Root bind:open={drawerOpen} direction="left">
+		<Drawer.Content>
+			<Drawer.Header>
+				<Drawer.Title>MaaWeb</Drawer.Title>
+				<Drawer.Description class="sr-only">切换页面</Drawer.Description>
+			</Drawer.Header>
+			<nav class="flex flex-col gap-1 px-2 pb-4">
+				{#each navItems as item (item.path)}
+					<Button
+						variant="ghost"
+						class={cn(
+							"w-full justify-start",
+							item.path === activePath && "bg-muted font-semibold"
+						)}
+						onclick={() => {
+							drawerOpen = false;
+							if (item.path !== activePath) navigate(item.path);
+						}}
+					>
+						<item.icon data-icon="inline-start" />
+						{item.label}
+					</Button>
+				{/each}
+			</nav>
+		</Drawer.Content>
+	</Drawer.Root>
+
+	<main class="flex-1">
+		<Router />
+	</main>
+</div>
