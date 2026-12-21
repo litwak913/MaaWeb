@@ -152,8 +152,9 @@ void HttpServer::Impl::configure()
         }
     }
 
-    // 鉴权（Q6a/Q16a）：pre-routing 单点，覆盖 REST、WS 升级与静态文件
-    // （v0.71：routing() 先 pre_routing 后文件匹配；WS 升级前亦先过 pre_routing）
+    // 鉴权（Q6a/Q16a）：pre-routing 单点，覆盖 REST 与 WS 升级
+    // （v0.71：routing() 先 pre_routing 后文件匹配；WS 升级前亦先过 pre_routing；
+    //   M1 前端收尾裁决：静态 SPA 壳放开，见 auth_filter）
     server.set_pre_routing_handler(
         [this](const httplib::Request& req, httplib::Response& res) {
             return auth_filter(req, res);
@@ -169,8 +170,9 @@ void HttpServer::Impl::configure()
                 }
                 return httplib::Server::HandlerResponse::Unhandled;
             }
-            // SPA fallback（Q4a/Q22a）：仅限静态族 GET 的 404；
-            // 401 等鉴权失败必须原样穿透，否则远程无凭据者会拿到 200 的空壳页
+            // SPA fallback（Q4a/Q22a）：仅限静态族 GET 的 404；API/WS 404 已在上一分支
+            // 归为 JSON。401 原样穿透——鉴权只覆盖 /api 与 /ws（见 auth_filter），
+            // 401 只会出现在这两个前缀，不能被 fallback 吞掉
             if (req.method == "GET" && res.status == httplib::StatusCode::NotFound_404
                 && !index_html.empty() && req.path.rfind("/ws", 0) != 0) {
                 res.status = httplib::StatusCode::OK_200;
@@ -246,6 +248,13 @@ httplib::Server::HandlerResponse HttpServer::Impl::auth_filter(
 {
     // Q6a：回环来源免验
     if (is_loopback_peer(req.remote_addr)) {
+        return httplib::Server::HandlerResponse::Unhandled;
+    }
+
+    // M1 前端收尾裁决：鉴权只覆盖 REST（/api）与 WS 升级（/ws），静态 SPA 壳放开
+    // ——前端产物开源无机密，数据全在 API/WS 鉴权后；远程无凭据冷开由前端
+    // 门页引导输入 token，而非裸 401（001 鉴权段已同步修订）
+    if (req.path.rfind("/api", 0) != 0 && req.path.rfind("/ws", 0) != 0) {
         return httplib::Server::HandlerResponse::Unhandled;
     }
 

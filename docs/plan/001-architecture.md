@@ -120,7 +120,7 @@ WS 消息（草案，前端消费契约）：
 | `POST /api/copilot` | `{ filename }` 指向上传后的作业文件；`POST /api/copilot/upload` 接收粘贴/导入的作业 JSON，校验后落盘 |
 | `WS /ws/events` | 上节事件流 |
 
-鉴权（M1 httplib 装配已实现）：`set_pre_routing_handler` 单点校验，覆盖 REST、WS 升级与静态文件；loopback 免验按**请求来源**（`remote_addr` 为回环）而非监听地址；非 loopback 校验 `Authorization: Bearer <token>` **或** `?token=` 查询参数（两者等价——浏览器导航带不了 Authorization 头，desktop 壳与远程页面靠后者）。错误响应统一扁平 JSON `{"error":"..."}`；M2/M3 端点 M1 期占位 501。token 的 M1 来源为 CLI `--token`；非回环监听且 token 为空时拒绝启动。配置条目落地后 token 并入三层优先级（CLI 最高）并首次启动生成写入。
+鉴权（M1 httplib 装配已实现；M1 前端收尾轮修订）：`set_pre_routing_handler` 单点校验，覆盖 REST（`/api`）与 WS 升级（`/ws`），**静态 SPA 壳放开**——前端产物开源无机密，数据全在 API/WS 鉴权后，远程无凭据冷开由前端门页引导输入 token，而非裸 401；loopback 免验按**请求来源**（`remote_addr` 为回环）而非监听地址；非 loopback 校验 `Authorization: Bearer <token>` **或** `?token=` 查询参数（两者等价——浏览器导航带不了 Authorization 头，desktop 壳与远程页面靠后者）。错误响应统一扁平 JSON `{"error":"..."}`；M2/M3 端点 M1 期占位 501。token 的 M1 来源为 CLI `--token`；非回环监听且 token 为空时拒绝启动。配置条目落地后 token 并入三层优先级（CLI 最高）并首次启动生成写入。
 
 ## 配置 schema（草案）
 
@@ -167,8 +167,9 @@ front/
 └── src/
     ├── main.ts / App.svelte  # SPA 入口，挂载 sv-router
     ├── app.css               # Tailwind 4 + shadcn 主题变量（oklch，亮/暗双主题）+ Noto Sans 变量字体
-    ├── routes/               # sv-router 文件路由（index、copilot；路由表由 Vite 插件构建期生成）
+    ├── routes/               # sv-router 文件路由（index、copilot、tools、settings、debug；路由表由 Vite 插件构建期生成）
     └── lib/
+        ├── api/              # daemon 客户端（token 处理、fetch 封装、WS 重连单例、status 快照）
         ├── utils.ts          # cn() 等 shadcn 工具
         └── components/ui/    # shadcn-svelte 组件（按需引入，现含 button、tabs）
 ```

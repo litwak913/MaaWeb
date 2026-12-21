@@ -1,6 +1,39 @@
 <script lang="ts">
 	import './app.css';
 	import AppShell from '$lib/components/layout/app-shell.svelte';
+	import AuthGate from '$lib/components/auth-gate.svelte';
+	import { captureTokenFromUrl } from '$lib/api/token.js';
+	import { probeAuth } from '$lib/api/client.js';
+	import { ws } from '$lib/api/ws.svelte.js';
+
+	// 启动流程（Q10）：捕获 URL token → 探针 → 决定进门页还是开壳。
+	// 探针非 401 的失败（daemon 未起等）也放行进壳，由状态点与 WS 退避兜底。
+	captureTokenFromUrl();
+
+	let authState = $state<'checking' | 'authorized' | 'unauthorized'>('checking');
+
+	void probeAuth().then((result) => {
+		if (result === 'unauthorized') {
+			authState = 'unauthorized';
+		} else {
+			authState = 'authorized';
+			ws.start();
+		}
+	});
+
+	// 中途 token 轮换：WS 探针转 unauthorized 时同样要进门页
+	const gateNeeded = $derived(authState === 'unauthorized' || ws.connection === 'unauthorized');
+
+	function onGateResolved() {
+		ws.resume();
+		authState = 'authorized';
+	}
 </script>
 
-<AppShell />
+{#if authState === 'checking'}
+	<!-- 启动探针毫秒级完成，留白即可 -->
+{:else if gateNeeded}
+	<AuthGate onresolved={onGateResolved} />
+{:else}
+	<AppShell />
+{/if}

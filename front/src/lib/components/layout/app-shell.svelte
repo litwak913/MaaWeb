@@ -5,6 +5,7 @@
 	import * as Drawer from "$lib/components/ui/drawer/index.js";
 	import { Button } from "$lib/components/ui/button/index.js";
 	import MenuIcon from "@lucide/svelte/icons/menu";
+	import ConnectionDot from "$lib/components/connection-dot.svelte";
 	import { cn } from "$lib/utils.js";
 	import { navItems } from "$lib/nav.js";
 
@@ -26,14 +27,19 @@
 		onValueChange={(value) => navigate(value as (typeof navItems)[number]["path"])}
 		class="hidden w-full border-b bg-background md:flex"
 	>
-		<Tabs.List variant="line" class="w-full px-2">
-			{#each navItems as item (item.path)}
-				<Tabs.Trigger value={item.path}>
-					<item.icon />
-					{item.label}
-				</Tabs.Trigger>
-			{/each}
-		</Tabs.List>
+		<!-- Root 基类在横向模式是 flex-col（垂直页签用），故 List 与状态点
+			包一层横向行容器，避免状态点被排到第二行 -->
+		<div class="flex w-full items-center">
+			<Tabs.List variant="line" class="min-w-0 flex-1 px-2">
+				{#each navItems as item (item.path)}
+					<Tabs.Trigger value={item.path}>
+						<item.icon />
+						{item.label}
+					</Tabs.Trigger>
+				{/each}
+			</Tabs.List>
+			<ConnectionDot />
+		</div>
 	</Tabs.Root>
 
 	<!-- 移动（<md）：汉堡顶栏 + 左侧 Drawer（拇指可达，便于单手操作） -->
@@ -47,6 +53,7 @@
 			<MenuIcon />
 		</Button>
 		<span class="text-sm font-medium">{activeLabel}</span>
+		<ConnectionDot />
 	</header>
 
 	<Drawer.Root bind:open={drawerOpen} direction="left">
