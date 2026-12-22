@@ -1,0 +1,53 @@
+#pragma once
+
+#include <cstdint>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include <nlohmann/json_fwd.hpp>
+
+namespace maaweb::webui::bus {
+struct Event;
+}
+
+namespace maaweb::webui::tasks {
+
+// M3 运行跟踪者：在 drain 线程串行消费归一化事件，维护当前链、各链起止时间/
+// 状态/错误与 completed 汇总；current_chain() 线程安全供 /api/status 读取。
+// 后续 Start/Stop 状态机复用本读模型。
+class TaskRunTracker {
+public:
+    // 消费归一化事件并按 tracker 语义就地补全 payload
+    // （task_chain 的 duration_ms / 空 stopped 的链补齐；completed 的 duration_ms/chains）。
+    void observe(bus::Event& event);
+
+    // 当前运行中的任务链名；空闲/chain 间等待返回 nullopt。
+    std::optional<std::string> current_chain() const;
+
+    // 清空全部运行态（停机/重新装配时使用）
+    void reset();
+
+private:
+    struct ChainState {
+        std::int64_t task_id = 0;
+        std::string task_chain;
+        std::string status; // running / completed / error / stopped
+        std::int64_t started_ms = 0;
+        std::optional<std::int64_t> duration_ms;
+        std::optional<std::string> error_kind;
+    };
+
+    void observe_task_chain(nlohmann::json& payload);
+    void observe_completed(nlohmann::json& payload);
+    std::optional<std::size_t> find_chain(std::int64_t task_id) const;
+
+    mutable std::mutex mutex_;
+    bool run_active_ = false;
+    std::int64_t run_started_ms_ = 0;
+    std::vector<ChainState> chains_;
+    std::optional<std::size_t> current_;
+};
+
+} // namespace maaweb::webui::tasks

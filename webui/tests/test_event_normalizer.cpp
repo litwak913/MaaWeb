@@ -1,0 +1,426 @@
+// M3 事件归一化契约测试：TaskChain*/SubTask*/AllTasksCompleted → 稳定语义负载、
+// 精选 kind / 兜底 / 高频过滤、TaskRunTracker 状态与汇总、EventBus 集成、
+// 以及 CoreStub 六链回放经归一化后的端到端事件序列。
+#include "bus/event_normalizer.h"
+#include "core/core_stub.h"
+#include "tasks/task_run_tracker.h"
+
+#include <doctest/doctest.h>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace {
+
+namespace bus = maaweb::webui::bus;
+namespace core = maaweb::webui::core;
+namespace tasks = maaweb::webui::tasks;
+
+using core::AsstMsg;
+
+struct Harness {
+    tasks::TaskRunTracker tracker;
+    std::int64_t now = 1000;
+    bus::EventNormalizer normalizer { tracker, [this] { return now; } };
+
+    bus::NormalizeOutput raw(AsstMsg msg, const nlohmann::json& details)
+    {
+        return normalizer.normalize(
+            bus::RawEvent { static_cast<core::AsstMsgId>(msg), details.dump() });
+    }
+
+    bus::NormalizeOutput raw_string(AsstMsg msg, const std::string& details)
+    {
+        return normalizer.normalize(
+            bus::RawEvent { static_cast<core::AsstMsgId>(msg), details });
+    }
+};
+
+nlohmann::json chain_details(const char* chain, int id)
+{
+    return nlohmann::json {
+        { "taskchain", chain },
+        { "taskid", id },
+        { "uuid", "DEVICE" },
+    };
+}
+
+nlohmann::json subtask_details(const char* chain, int id, const char* subtask,
+    const char* what, const nlohmann::json& details)
+{
+    nlohmann::json value = {
+        { "taskchain", chain },
+        { "taskid", id },
+        { "class", "StubTask" },
+        { "subtask", subtask },
+        { "details", details },
+    };
+    if (what != nullptr) {
+        value["what"] = what;
+    }
+    return value;
+}
+
+nlohmann::json process_details(const char* chain, int id, const char* task)
+{
+    return subtask_details(chain, id, "ProcessTask", nullptr,
+        {
+            { "task", task },
+            { "exec_times", 1 },
+        });
+}
+
+} // namespace
+
+TEST_CASE("task_chain 归一化：action / ts / duration_ms / error_kind / extra")
+{
+    Harness h;
+
+    h.now = 1000;
+    auto out = h.raw(AsstMsg::TaskChainStart, chain_details("Fight", 1));
+    REQUIRE(out.kind == bus::NormalizeKind::Event);
+    CHECK(out.event.type == "task_chain");
+    CHECK(out.event.payload.at("action") == "start");
+    CHECK(out.event.payload.at("task_chain") == "Fight");
+    CHECK(out.event.payload.at("task_id") == 1);
+    CHECK(out.event.payload.at("ts") == 1000);
+    CHECK_FALSE(out.event.payload.contains("duration_ms"));
+    CHECK(h.tracker.current_chain() == "Fight");
+
+    h.now = 1500;
+    out = h.raw(AsstMsg::TaskChainCompleted, chain_details("Fight", 1));
+    CHECK(out.event.payload.at("action") == "completed");
+    CHECK(out.event.payload.at("duration_ms") == 500);
+    CHECK_FALSE(h.tracker.current_chain().has_value());
+
+    h.now = 2000;
+    h.raw(AsstMsg::TaskChainStart, chain_details("Fight", 2));
+    h.now = 2300;
+    nlohmann::json error = chain_details("Fight", 2);
+    error["details"] = { { "error", "OutOfMemory" } };
+    out = h.raw(AsstMsg::TaskChainError, error);
+    CHECK(out.event.payload.at("action") == "error");
+    CHECK(out.event.payload.at("error_kind") == "OutOfMemory");
+    CHECK(out.event.payload.at("duration_ms") == 300);
+    CHECK_FALSE(h.tracker.current_chain().has_value());
+
+    h.now = 2400;
+    out = h.raw(AsstMsg::TaskChainExtraInfo,
+        {
+            { "what", "RoutingRestart" },
+            { "why", "TooManyBattlesAhead" },
+            { "node_cost", 30 },
+        });
+    CHECK(out.event.type == "task_chain");
+    CHECK(out.event.payload.at("action") == "extra");
+    CHECK(out.event.payload.at("what") == "RoutingRestart");
+    CHECK(out.event.payload.at("why") == "TooManyBattlesAhead");
+    CHECK(out.event.payload.at("params").at("node_cost") == 30);
+}
+
+TEST_CASE("SubTaskExtraInfo 精选 kind：params 结构化、source 诊断、不重复带 details")
+{
+    Harness h;
+    h.now = 1200;
+
+    const auto stage_details = subtask_details("Fight", 2, "StageDropsTask", "StageDrops",
+        {
+            { "stars", 3 },
+            { "cur_times", 2 },
+            { "stats", nlohmann::json::array() },
+            { "stage", { { "stageCode", "CE-6" } } },
+        });
+    auto out = h.raw(AsstMsg::SubTaskExtraInfo, stage_details);
+    REQUIRE(out.kind == bus::NormalizeKind::Event);
+    CHECK(out.event.type == "subtask");
+    CHECK(out.event.payload.at("kind") == "stage_drops");
+    CHECK(out.event.payload.at("level") == "info");
+    CHECK(out.event.payload.at("task_chain") == "Fight");
+    CHECK(out.event.payload.at("task_id") == 2);
+    CHECK(out.event.payload.at("ts") == 1200);
+    CHECK(out.event.payload.at("params") == stage_details.at("details"));
+    CHECK(out.event.payload.at("source").at("msg") == "SubTaskExtraInfo");
+    CHECK(out.event.payload.at("source").at("subtask") == "StageDropsTask");
+    CHECK(out.event.payload.at("source").at("what") == "StageDrops");
+    CHECK_FALSE(out.event.payload.contains("details"));
+
+    out = h.raw(AsstMsg::SubTaskExtraInfo,
+        subtask_details("Recruit", 3, "AutoRecruitTask", "RecruitResult",
+            { { "level", 5 }, { "tags", nlohmann::json::array() } }));
+    CHECK(out.event.payload.at("kind") == "recruit_result");
+    CHECK(out.event.payload.at("level") == "success");
+
+    out = h.raw(AsstMsg::SubTaskExtraInfo,
+        subtask_details("Recruit", 3, "AutoRecruitTask", "RecruitResult",
+            { { "level", 3 }, { "tags", nlohmann::json::array() } }));
+    CHECK(out.event.payload.at("level") == "info");
+
+    out = h.raw(AsstMsg::SubTaskExtraInfo,
+        subtask_details("Infrast", 4, "InfrastProductionTask", "ProductIncorrect",
+            { { "facility", "Trade" } }));
+    CHECK(out.event.payload.at("kind") == "product_incorrect");
+    CHECK(out.event.payload.at("level") == "error");
+
+    out = h.raw(AsstMsg::SubTaskExtraInfo,
+        subtask_details("Mall", 5, "CreditShoppingTask", "CreditFullOnlyBuyDiscount",
+            { { "credit", 300 } }));
+    CHECK(out.event.payload.at("kind") == "credit_full_only_buy_discount");
+    CHECK(out.event.payload.at("params").at("credit") == 300);
+}
+
+TEST_CASE("未知 SubTaskExtraInfo 走 core_event 兜底并保留原始 details")
+{
+    Harness h;
+    const auto raw = subtask_details("Custom", 7, "FutureTask", "FutureEvent",
+        { { "answer", 42 } });
+    const auto out = h.raw(AsstMsg::SubTaskExtraInfo, raw);
+    REQUIRE(out.kind == bus::NormalizeKind::Event);
+    CHECK(out.event.payload.at("kind") == "core_event");
+    CHECK(out.event.payload.at("level") == "info");
+    CHECK(out.event.payload.at("params").at("subtask") == "FutureTask");
+    CHECK(out.event.payload.at("params").at("what") == "FutureEvent");
+    CHECK(out.event.payload.at("details").at("answer") == 42);
+}
+
+TEST_CASE("SubTaskError：精选错误与 subtask_error 通用兜底")
+{
+    Harness h;
+
+    nlohmann::json recruit_error = subtask_details("Recruit", 2, "AutoRecruitTask",
+        "RecruitError", { { "refresh_limit", 3 } });
+    recruit_error["why"] = "refresh count reached the limit";
+    auto out = h.raw(AsstMsg::SubTaskError, recruit_error);
+    REQUIRE(out.kind == bus::NormalizeKind::Event);
+    CHECK(out.event.payload.at("kind") == "recruit_error");
+    CHECK(out.event.payload.at("level") == "error");
+    CHECK(out.event.payload.at("params").at("why") == "refresh count reached the limit");
+    CHECK(out.event.payload.at("params").at("refresh_limit") == 3);
+    CHECK_FALSE(out.event.payload.contains("details"));
+
+    out = h.raw(AsstMsg::SubTaskError,
+        subtask_details("Fight", 2, "ProcessTask", "UnknownTask",
+            { { "tasks", nlohmann::json::array({ "Foo@Bar" }) } }));
+    CHECK(out.event.payload.at("kind") == "unknown_task");
+    CHECK(out.event.payload.at("params").at("tasks").at(0) == "Foo@Bar");
+
+    out = h.raw(AsstMsg::SubTaskError,
+        subtask_details("Custom", 2, "MysteryTask", nullptr, { { "code", 9 } }));
+    CHECK(out.event.payload.at("kind") == "subtask_error");
+    CHECK(out.event.payload.at("level") == "error");
+    CHECK(out.event.payload.at("params").at("subtask") == "MysteryTask");
+    CHECK(out.event.payload.at("details").at("code") == 9);
+}
+
+TEST_CASE("ProcessTask 精选节点出日志，高频/未命中步骤过滤")
+{
+    Harness h;
+
+    auto out = h.raw(AsstMsg::SubTaskStart, process_details("Fight", 1, "StartButton2"));
+    REQUIRE(out.kind == bus::NormalizeKind::Event);
+    CHECK(out.event.payload.at("kind") == "mission_started");
+    CHECK(out.event.payload.at("params").at("task") == "StartButton2");
+
+    out = h.raw(AsstMsg::SubTaskCompleted, process_details("Mall", 2, "StageDrops-Stars-3"));
+    REQUIRE(out.kind == bus::NormalizeKind::Event);
+    CHECK(out.event.payload.at("kind") == "credit_fight_completed");
+    CHECK(out.event.payload.at("level") == "success");
+
+    out = h.raw(AsstMsg::SubTaskCompleted, process_details("Infrast", 2, "UnlockClues"));
+    REQUIRE(out.kind == bus::NormalizeKind::Event);
+    CHECK(out.event.payload.at("kind") == "clue_exchange_unlocked");
+
+    out = h.raw(AsstMsg::SubTaskStart, process_details("Fight", 1, "SomeNoise"));
+    CHECK(out.kind == bus::NormalizeKind::Filtered);
+
+    out = h.raw(AsstMsg::SubTaskStart, process_details("StartUp", 1, "OfflineConfirm"));
+    CHECK(out.kind == bus::NormalizeKind::Filtered);
+
+    out = h.raw(AsstMsg::SubTaskStopped, process_details("Fight", 1, "StartButton2"));
+    CHECK(out.kind == bus::NormalizeKind::Filtered);
+
+    out = h.raw(AsstMsg::SubTaskStart,
+        subtask_details("Fight", 1, "NotProcessTask", nullptr, nlohmann::json::object()));
+    CHECK(out.kind == bus::NormalizeKind::Filtered);
+}
+
+TEST_CASE("completed 汇总：duration_ms / chains 状态 / finished_tasks；stop 不发 completed")
+{
+    Harness h;
+
+    h.now = 1000;
+    h.raw(AsstMsg::TaskChainStart, chain_details("StartUp", 1));
+    h.now = 1800;
+    h.raw(AsstMsg::TaskChainCompleted, chain_details("StartUp", 1));
+
+    h.now = 2000;
+    h.raw(AsstMsg::TaskChainStart, chain_details("Fight", 2));
+    h.now = 3500;
+    h.raw(AsstMsg::TaskChainCompleted, chain_details("Fight", 2));
+
+    h.now = 3600;
+    nlohmann::json all = chain_details("Fight", 2);
+    all["finished_tasks"] = nlohmann::json::array({ 1, 2 });
+    auto out = h.raw(AsstMsg::AllTasksCompleted, all);
+    REQUIRE(out.kind == bus::NormalizeKind::Event);
+    CHECK(out.event.type == "completed");
+    CHECK(out.event.payload.at("duration_ms") == 2600);
+    CHECK(out.event.payload.at("finished_tasks") == nlohmann::json::array({ 1, 2 }));
+    REQUIRE(out.event.payload.at("chains").size() == 2);
+    CHECK(out.event.payload.at("chains")[0].at("task_chain") == "StartUp");
+    CHECK(out.event.payload.at("chains")[0].at("status") == "completed");
+    CHECK(out.event.payload.at("chains")[0].at("duration_ms") == 800);
+    CHECK(out.event.payload.at("chains")[0].at("error_kind").is_null());
+    CHECK(out.event.payload.at("chains")[1].at("task_chain") == "Fight");
+    CHECK(out.event.payload.at("chains")[1].at("duration_ms") == 1500);
+    CHECK_FALSE(h.tracker.current_chain().has_value());
+
+    // Stop 路径：core 异常兜底空 payload 的 TaskChainStopped 也能补齐当前链并清理 run
+    h.now = 5000;
+    h.raw(AsstMsg::TaskChainStart, chain_details("Fight", 3));
+    CHECK(h.tracker.current_chain() == "Fight");
+    h.now = 5300;
+    out = h.raw(AsstMsg::TaskChainStopped, nlohmann::json::object());
+    CHECK(out.event.payload.at("action") == "stopped");
+    CHECK(out.event.payload.at("task_chain") == "Fight");
+    CHECK(out.event.payload.at("task_id") == 3);
+    CHECK(out.event.payload.at("duration_ms") == 300);
+    CHECK_FALSE(h.tracker.current_chain().has_value());
+
+    // 下一轮重新从空 chains 开始（无残留）
+    h.now = 6000;
+    h.raw(AsstMsg::TaskChainStart, chain_details("Award", 4));
+    h.now = 6100;
+    h.raw(AsstMsg::TaskChainCompleted, chain_details("Award", 4));
+    all = chain_details("Award", 4);
+    all["finished_tasks"] = nlohmann::json::array({ 4 });
+    out = h.raw(AsstMsg::AllTasksCompleted, all);
+    CHECK(out.event.payload.at("duration_ms") == 100);
+    REQUIRE(out.event.payload.at("chains").size() == 1);
+    CHECK(out.event.payload.at("chains")[0].at("task_chain") == "Award");
+}
+
+TEST_CASE("connection/async_call 补 ts；unmapped 与 invalid 分派")
+{
+    Harness h;
+    h.now = 777;
+
+    auto out = h.raw(AsstMsg::ConnectionInfo,
+        { { "what", "Connected" }, { "uuid", "U" }, { "why", "" } });
+    REQUIRE(out.kind == bus::NormalizeKind::Event);
+    CHECK(out.event.type == "connection");
+    CHECK(out.event.payload.at("ts") == 777);
+    CHECK(out.event.payload.at("what") == "Connected");
+
+    out = h.raw(AsstMsg::AsyncCallInfo,
+        { { "what", "Connect" }, { "async_call_id", 1 }, { "details", { { "ret", true } } } });
+    REQUIRE(out.kind == bus::NormalizeKind::Event);
+    CHECK(out.event.type == "async_call");
+    CHECK(out.event.payload.at("ts") == 777);
+
+    CHECK(h.raw(AsstMsg::ReportRequest, { { "x", 1 } }).kind == bus::NormalizeKind::Unmapped);
+    CHECK(h.raw_string(AsstMsg::ConnectionInfo, "{not-json").kind == bus::NormalizeKind::Invalid);
+    CHECK(h.raw_string(AsstMsg::ConnectionInfo, "[]").kind == bus::NormalizeKind::Invalid);
+}
+
+TEST_CASE("CoreStub 六链回放经归一化：task_chain/subtask 精选 kind/completed 汇总")
+{
+    tasks::TaskRunTracker tracker;
+    std::int64_t clock_ms = 1000;
+    bus::EventNormalizer normalizer { tracker, [&] { return clock_ms += 10; } };
+
+    struct Collected {
+        std::string type;
+        nlohmann::json payload;
+    };
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::vector<Collected> events;
+
+    const core::CoreCallbacks callbacks {
+        [&](core::AsstMsgId msg, std::string_view details) {
+            const bus::NormalizeOutput out
+                = normalizer.normalize(bus::RawEvent { msg, std::string(details) });
+            if (out.kind == bus::NormalizeKind::Event) {
+                std::lock_guard lock(mutex);
+                events.push_back({ out.event.type, out.event.payload });
+                cv.notify_all();
+            }
+        },
+    };
+
+    core::CoreStub stub(callbacks, core::StubConfig { std::chrono::milliseconds(1) });
+    REQUIRE(stub.load(core::CorePaths { }).ok);
+    REQUIRE(stub.async_connect({ "adb", "127.0.0.1:5555", "General" }) > 0);
+    {
+        std::unique_lock lock(mutex);
+        REQUIRE(cv.wait_for(lock, std::chrono::seconds(5), [&] {
+            return std::any_of(events.begin(), events.end(),
+                [](const Collected& e) { return e.type == "async_call"; });
+        }));
+    }
+
+    const char* chains[] = { "StartUp", "Fight", "Award", "Mall", "Infrast", "Recruit" };
+    for (const char* chain : chains) {
+        REQUIRE(stub.append_task(chain, nlohmann::json::object()) > 0);
+    }
+    REQUIRE(stub.start());
+    {
+        std::unique_lock lock(mutex);
+        REQUIRE(cv.wait_for(lock, std::chrono::seconds(10), [&] {
+            return std::any_of(events.begin(), events.end(),
+                [](const Collected& e) { return e.type == "completed"; });
+        }));
+    }
+
+    bool saw_mission = false;
+    bool saw_drops = false;
+    bool saw_facility = false;
+    bool saw_recruit_result = false;
+    bool saw_mall = false;
+    bool saw_clue = false;
+    std::vector<std::string> chain_starts;
+    for (const Collected& e : events) {
+        if (e.type == "task_chain" && e.payload.at("action") == "start") {
+            chain_starts.push_back(e.payload.at("task_chain").get<std::string>());
+        }
+        if (e.type == "task_chain" && e.payload.at("action") == "error") {
+            CHECK(false); // Stub 正常路径不应产 TaskChainError
+        }
+        if (e.type == "subtask") {
+            const std::string kind = e.payload.at("kind").get<std::string>();
+            saw_mission |= kind == "mission_started";
+            saw_drops |= kind == "stage_drops";
+            saw_facility |= kind == "enter_facility";
+            saw_recruit_result |= kind == "recruit_result";
+            saw_mall |= kind == "credit_full_only_buy_discount";
+            saw_clue |= kind == "clue_exchange_unlocked";
+        }
+    }
+    CHECK(chain_starts.size() == 6);
+    CHECK(chain_starts.front() == "StartUp");
+    CHECK(chain_starts.back() == "Recruit");
+    CHECK(saw_mission);
+    CHECK(saw_drops);
+    CHECK(saw_facility);
+    CHECK(saw_recruit_result);
+    CHECK(saw_mall);
+    CHECK(saw_clue);
+
+    const auto completed = std::find_if(events.begin(), events.end(),
+        [](const Collected& e) { return e.type == "completed"; });
+    REQUIRE(completed != events.end());
+    CHECK(completed->payload.at("finished_tasks").size() == 6);
+    REQUIRE(completed->payload.at("chains").size() == 6);
+    CHECK(completed->payload.at("chains")[0].at("task_chain") == "StartUp");
+    CHECK(completed->payload.at("chains")[5].at("task_chain") == "Recruit");
+    CHECK(completed->payload.at("duration_ms").get<std::int64_t>() > 0);
+    CHECK_FALSE(tracker.current_chain().has_value());
+}

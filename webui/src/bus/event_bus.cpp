@@ -15,46 +15,6 @@ namespace maaweb::webui::bus {
 
 namespace {
 
-    // 归一化事件（001：Event{type, payload}，与 broadcast_event 接缝签名对齐）
-    struct Event {
-        std::string type;
-        nlohmann::json payload;
-    };
-
-    // 待归一化 raw（publish_raw 入队形态；drain 线程转换为 Event 或落盘留痕）
-    struct RawEvent {
-        AsstMsgId msg;
-        std::string details;
-    };
-
-    // AsstMsgId → WS type 映射（001 事件流五类；映射表外 → 空 = 不广播仅落盘）
-    std::string_view map_msg_to_type(AsstMsgId msg)
-    {
-        using M = core::AsstMsg;
-        switch (static_cast<M>(msg)) {
-        case M::ConnectionInfo:
-            return "connection";
-        case M::TaskChainError:
-        case M::TaskChainStart:
-        case M::TaskChainCompleted:
-        case M::TaskChainExtraInfo:
-        case M::TaskChainStopped:
-            return "task_chain";
-        case M::SubTaskError:
-        case M::SubTaskStart:
-        case M::SubTaskCompleted:
-        case M::SubTaskExtraInfo:
-        case M::SubTaskStopped:
-            return "subtask";
-        case M::AsyncCallInfo:
-            return "async_call";
-        case M::AllTasksCompleted:
-            return "completed";
-        default:
-            return { };
-        }
-    }
-
     // drain 线程空闲阻塞等待粒度 = 停机感知延迟上界
     constexpr std::int64_t kIdleTickUs = 100 * 1000;
 
@@ -64,14 +24,17 @@ namespace {
 } // namespace
 
 struct EventBus::Impl {
-    Impl(EventSink broadcast_sink, std::shared_ptr<spdlog::logger> log)
+    Impl(EventSink broadcast_sink, std::shared_ptr<spdlog::logger> log,
+        RawNormalizer raw_normalizer)
         : broadcast(std::move(broadcast_sink))
         , events_log(std::move(log))
+        , normalizer(std::move(raw_normalizer))
     {
     }
 
     EventSink broadcast; // 可空：跳过广播
     std::shared_ptr<spdlog::logger> events_log; // 可空：跳过落盘仅广播
+    RawNormalizer normalizer; // 可空：raw 事件忽略
     std::vector<Listener> listeners; // start() 前注册，drain 线程顺序调用
 
     // publish（归一化）与 publish_raw（待归一化）共用一队列，保序
@@ -103,29 +66,36 @@ struct EventBus::Impl {
         }
     }
 
-    // raw 归一化（drain 线程内）：映射 + parse；未映射 / 解析失败 → 落盘留痕不广播
+    // raw 归一化（drain 线程内）：经注入 normalizer 转换；未映射 / 解析失败
+    // 仅落盘留痕不广播；有意过滤（高频噪声）不落盘不广播
     void dispatch_raw(const RawEvent& raw)
     {
-        const std::string_view type = map_msg_to_type(raw.msg);
-        if (type.empty()) {
-            // 未映射 msg（ReportRequest / InternalError / …，M2 Q9a）：events.log 留痕
+        if (!normalizer) {
+            return;
+        }
+        const NormalizeOutput output = normalizer(raw);
+        switch (output.kind) {
+        case NormalizeKind::Event:
+            dispatch(output.event);
+            return;
+        case NormalizeKind::Filtered:
+            return;
+        case NormalizeKind::Unmapped:
             if (events_log) {
                 events_log->info("{}",
                     nlohmann::json {
                         { "type", "unmapped" },
                         { "data",
                             { { "msg", raw.msg },
-                                { "name", std::string(core::asst_msg_name(static_cast<core::AsstMsg>(raw.msg))) },
+                                { "name",
+                                    std::string(core::asst_msg_name(
+                                        static_cast<core::AsstMsg>(raw.msg))) },
                                 { "details", raw.details } } },
                     }
                         .dump());
             }
             return;
-        }
-        const nlohmann::json payload
-            = nlohmann::json::parse(raw.details, nullptr, /*allow_exceptions=*/false);
-        if (payload.is_discarded()) {
-            // 非法 JSON：落盘留痕不广播（防坏帧进 WS）
+        case NormalizeKind::Invalid:
             if (events_log) {
                 events_log->info("{}",
                     nlohmann::json {
@@ -136,7 +106,6 @@ struct EventBus::Impl {
             }
             return;
         }
-        dispatch(Event { std::string(type), payload });
     }
 
     void process(const QueueItem& item)
@@ -186,8 +155,10 @@ struct EventBus::Impl {
     }
 };
 
-EventBus::EventBus(EventSink broadcast, std::shared_ptr<spdlog::logger> events_log)
-    : impl_(std::make_unique<Impl>(std::move(broadcast), std::move(events_log)))
+EventBus::EventBus(
+    EventSink broadcast, std::shared_ptr<spdlog::logger> events_log, RawNormalizer normalizer)
+    : impl_(std::make_unique<Impl>(
+          std::move(broadcast), std::move(events_log), std::move(normalizer)))
 {
 }
 

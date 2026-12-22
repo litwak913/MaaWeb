@@ -6,6 +6,7 @@ add_library(
     MaaWebUI SHARED
     src/app/daemon_app.cpp
     src/bus/event_bus.cpp
+    src/bus/event_normalizer.cpp
     src/config/config_store.cpp
     src/core/core_native.cpp
     src/core/core_paths.cpp
@@ -13,12 +14,14 @@ add_library(
     src/http/embedded_front.cpp
     src/http/http_server.cpp
     src/http/mime_types.cpp
+    src/http/ws_frame_queue.cpp
     src/main/daemon.cpp
     src/main/heartbeat.cpp
     src/main/logging.cpp
     src/main/signals.cpp
     src/tasks/task_queue.cpp
     src/tasks/task_registry.cpp
+    src/tasks/task_run_tracker.cpp
 )
 
 # entry / tests 以 "main/xxx.h" 形式消费头文件（include/ 与 src/ 镜像分层）

@@ -2,6 +2,7 @@
 
 #include "http/embedded_front.h"
 #include "http/mime_types.h"
+#include "http/ws_frame_queue.h"
 #include "main/version.h"
 
 #include <httplib.h>
@@ -94,18 +95,18 @@ namespace {
 } // namespace
 
 struct HttpServer::Impl {
-    // ---- WS 会话：连接线程即排空线程（Q17a），有界队列丢最旧（Q19a）----
+    // ---- WS 会话：连接线程即排空线程（Q17a），有界队列按可丢性背压（M3）----
     struct WsSession {
         explicit WsSession(httplib::ws::WebSocket& socket)
             : ws(socket)
+            , queue(kWsQueueLimit)
         {
         }
 
         httplib::ws::WebSocket& ws;
         std::uint64_t id = 0;
         std::mutex mutex;
-        std::deque<std::string> pending;
-        std::uint64_t dropped = 0;
+        WsFrameQueue queue;
     };
 
     explicit Impl(HttpServerConfig cfg)
@@ -425,11 +426,11 @@ void HttpServer::Impl::drain(WsSession& session)
         std::string frame;
         {
             std::lock_guard<std::mutex> lock(session.mutex);
-            if (session.pending.empty()) {
+            auto next = session.queue.pop();
+            if (!next) {
                 return;
             }
-            frame = std::move(session.pending.front());
-            session.pending.pop_front();
+            frame = std::move(*next);
         }
         // 发送失败 = 对端已死，read() 会随即 Fail 结束 handler
         if (!session.ws.send(frame)) {
@@ -450,6 +451,16 @@ void HttpServer::Impl::handle_ws(httplib::ws::WebSocket& ws)
         const auto result = ws.read(msg);
         drain(*session);
         if (result == httplib::ws::ReadResult::Fail) {
+            break;
+        }
+        bool close_requested = false;
+        {
+            std::lock_guard<std::mutex> lock(session->mutex);
+            close_requested = session->queue.close_requested();
+        }
+        if (close_requested) {
+            // 状态帧积压触及队列上限：主动关闭慢连接，客户端重连后拉 REST 快照
+            ws.close();
             break;
         }
         if (result == httplib::ws::ReadResult::Text) {
@@ -522,17 +533,21 @@ void HttpServer::stop()
 void HttpServer::broadcast_event(const std::string& type, const nlohmann::json& payload)
 {
     const std::string frame = make_ws_frame(type, payload);
+    // 001 背压原则：日志类（subtask/heartbeat）可丢，状态类必达
+    const bool droppable = type == "subtask" || type == "heartbeat";
 
     std::lock_guard<std::mutex> lock(impl_->sessions_mutex);
     for (const auto& session : impl_->sessions) {
         std::lock_guard<std::mutex> queue_lock(session->mutex);
-        if (session->pending.size() >= kWsQueueLimit) {
-            session->pending.pop_front(); // Q19a：满则丢最旧
-            ++session->dropped;
-            spdlog::warn("WS #{} 发送队列满，丢弃最旧事件（累计 {}）", session->id,
-                session->dropped);
+        const bool was_closing = session->queue.close_requested();
+        const WsFrameQueue::PushResult result = session->queue.push(frame, droppable);
+        if (result.dropped_oldest_droppable) {
+            spdlog::warn("WS #{} 发送队列满，丢弃最旧日志事件（累计 {}）", session->id,
+                session->queue.dropped_count());
         }
-        session->pending.push_back(frame);
+        if (result.close_requested && !was_closing) {
+            spdlog::warn("WS #{} 状态事件积压达上限，关闭慢连接", session->id);
+        }
     }
 }
 

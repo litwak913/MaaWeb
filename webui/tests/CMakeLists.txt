@@ -3,6 +3,8 @@ add_executable(
     maaweb-tests
     test_smoke.cpp
     test_event_bus.cpp
+    test_event_normalizer.cpp
+    test_ws_frame_queue.cpp
     test_config.cpp
     test_core_adapter.cpp
     test_tasks.cpp

@@ -1,6 +1,7 @@
 #include "app/daemon_app.h"
 
 #include "bus/event_bus.h"
+#include "bus/event_normalizer.h"
 #include "config/config_store.h"
 #include "core/core_native.h"
 #include "core/core_paths.h"
@@ -12,6 +13,7 @@
 #include "main/version.h"
 #include "tasks/task_queue.h"
 #include "tasks/task_registry.h"
+#include "tasks/task_run_tracker.h"
 
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
@@ -74,6 +76,8 @@ struct DaemonApp::Impl {
     // 正常停机顺序由 stop() 显式固定。
     std::unique_ptr<config::ConfigStore> config_store;
     std::unique_ptr<http::HttpServer> http_server;
+    std::unique_ptr<tasks::TaskRunTracker> task_tracker;
+    std::unique_ptr<bus::EventNormalizer> event_normalizer;
     std::unique_ptr<bus::EventBus> event_bus;
     std::unique_ptr<core::MaaCoreAdapter> core_adapter;
     std::jthread heartbeat;
@@ -279,13 +283,19 @@ struct DaemonApp::Impl {
             }
             return json_reply(200, nlohmann::json { { "queue", validation.normalized } });
         };
+        // M3：运行跟踪与事件归一化（drain 线程更新 tracker；status 只读当前链）
+        task_tracker = std::make_unique<tasks::TaskRunTracker>();
+        event_normalizer = std::make_unique<bus::EventNormalizer>(*task_tracker);
+
         // M2：status 钩子——core 状态如实上报（001 REST 草案 + core_mode 字段）。
-        // core_mode 为装配槽写入的实际值（native / stub）；current_chain 留 null
-        // （M3 任务状态机条目落地）
+        // core_mode 为装配槽写入的实际值（native / stub）；current_chain 由 M3
+        // tracker 填充当前运行链名，空闲为 null
         http_config.get_status = [this]() -> http::ConfigReply {
             if (!core_adapter) {
                 return { 503, nlohmann::json { { "error", "core_not_ready" } }.dump() };
             }
+            const std::optional<std::string> current_chain
+                = task_tracker ? task_tracker->current_chain() : std::nullopt;
             const nlohmann::json body = {
                 { "webui_version", kWebUiVersion },
                 { "core_mode", core_mode },
@@ -293,7 +303,7 @@ struct DaemonApp::Impl {
                 { "core_loaded", true },
                 { "connected", core_adapter->connected() },
                 { "running", core_adapter->running() },
-                { "current_chain", nullptr },
+                { "current_chain", current_chain ? nlohmann::json(*current_chain) : nlohmann::json(nullptr) },
             };
             return { 200, body.dump() };
         };
@@ -370,11 +380,15 @@ struct DaemonApp::Impl {
         // events_log 可空（目录创建失败降级为仅广播，不拒启）；
         // WS 广播以 sink 注入，总线不感知 http 模块。
         http::HttpServer* const http_ptr = http_server.get();
+        bus::EventNormalizer* const normalizer_ptr = event_normalizer.get();
         event_bus = std::make_unique<bus::EventBus>(
             [http_ptr](const std::string& type, const nlohmann::json& payload) {
                 http_ptr->broadcast_event(type, payload);
             },
-            init_events_log(data_dir));
+            init_events_log(data_dir),
+            [normalizer_ptr](const bus::RawEvent& raw) {
+                return normalizer_ptr->normalize(raw);
+            });
         event_bus->start();
 
         // ---- [M2 · core 装配：Native 优先，失败按来源分派（D-a）]----
@@ -464,6 +478,9 @@ struct DaemonApp::Impl {
         if (event_bus) {
             event_bus->request_stop_and_drain();
             spdlog::info("事件总线已停止");
+        }
+        if (task_tracker) {
+            task_tracker->reset();
         }
     }
 

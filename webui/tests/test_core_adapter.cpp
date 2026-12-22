@@ -256,7 +256,7 @@ TEST_CASE("start 前置条件：未连接 / 空队列拒绝；连接且非空受
     CHECK(stub.set_task_params(1, nlohmann::json { { "stage", "CE-6" } }));
     REQUIRE(stub.start());
     CHECK(stub.running()); // start() 返回即真（同步置位契约）
-    REQUIRE(collector.wait_for(3 + 9)); // 连接 3 + 单链 8 + AllTasksCompleted 1
+    REQUIRE(collector.wait_for_msg(AsstMsg::AllTasksCompleted));
     CHECK(eventually_true([&] { return !stub.running(); }));
     CHECK_FALSE(stub.start()); // 队列已空（自然跑完）
 }
@@ -278,43 +278,47 @@ TEST_CASE("全流程契约：连接 → append → start → 逐链事件序列 
     REQUIRE(stub.start());
     CHECK(stub.running());
 
-    // 事件预算：2 链 x (TaskChainStart + 3x(SubTaskStart/SubTaskCompleted)
-    // + TaskChainCompleted) + AllTasksCompleted = 17；加连接 3 = 20
-    REQUIRE(collector.wait_for(3 + 17));
+    // 事件预算（Stub 六链精选脚本）：Fight = Start + 5 脚本事件 + Completed = 7；
+    // Award = Start + 2 脚本事件 + Completed = 4；AllTasksCompleted = 1；合计 12 + 连接 3 = 15
+    REQUIRE(collector.wait_for(3 + 12));
 
     const auto entries = collector.entries();
-    REQUIRE(entries.size() == 3 + 17);
+    REQUIRE(entries.size() == 3 + 12);
     const auto at = [&](std::size_t i) -> const Collector::Entry& { return entries[3 + i]; };
     const auto is_msg = [&](std::size_t i, AsstMsg msg) {
         return at(i).msg == static_cast<AsstMsgId>(msg);
     };
 
-    // 链 1（Fight）：Start → (SubTaskStart, SubTaskCompleted) x3 → Completed
+    // 链 1（Fight）：Start → SanityBeforeStage/FightTimes/StageDrops 精选脚本 → Completed
     REQUIRE(is_msg(0, AsstMsg::TaskChainStart));
     CHECK(at(0).details["taskchain"] == "Fight");
     CHECK(at(0).details["taskid"] == fight);
     CHECK(at(0).details["uuid"] == "STUB-DEVICE");
-    for (int step = 0; step < 3; ++step) {
-        const std::size_t base = 1 + static_cast<std::size_t>(step) * 2;
-        REQUIRE(is_msg(base, AsstMsg::SubTaskStart));
-        REQUIRE(is_msg(base + 1, AsstMsg::SubTaskCompleted));
-        CHECK(at(base).details["taskchain"] == "Fight");
-        CHECK(at(base).details["subtask"].get<std::string>().find("Fight-step-") == 0);
-        CHECK(at(base).details["class"] == "StubTask");
-        CHECK(at(base).details["details"].is_object());
-    }
-    REQUIRE(is_msg(7, AsstMsg::TaskChainCompleted));
-    CHECK(at(7).details["taskchain"] == "Fight");
+    REQUIRE(is_msg(1, AsstMsg::SubTaskStart));
+    CHECK(at(1).details["subtask"] == "ProcessTask");
+    CHECK(at(1).details["details"]["task"] == "StartButton2");
+    REQUIRE(is_msg(2, AsstMsg::SubTaskExtraInfo));
+    CHECK(at(2).details["what"] == "SanityBeforeStage");
+    REQUIRE(is_msg(3, AsstMsg::SubTaskExtraInfo));
+    CHECK(at(3).details["what"] == "FightTimes");
+    REQUIRE(is_msg(4, AsstMsg::SubTaskExtraInfo));
+    CHECK(at(4).details["what"] == "StageDrops");
+    REQUIRE(is_msg(5, AsstMsg::SubTaskCompleted));
+    CHECK(at(5).details["details"]["task"] == "StartButton2");
+    REQUIRE(is_msg(6, AsstMsg::TaskChainCompleted));
+    CHECK(at(6).details["taskchain"] == "Fight");
 
-    // 链 2（Award）同构
-    REQUIRE(is_msg(8, AsstMsg::TaskChainStart));
-    CHECK(at(8).details["taskchain"] == "Award");
-    REQUIRE(is_msg(15, AsstMsg::TaskChainCompleted));
+    // 链 2（Award）：Start → (SubTaskStart, SubTaskCompleted) → Completed
+    REQUIRE(is_msg(7, AsstMsg::TaskChainStart));
+    CHECK(at(7).details["taskchain"] == "Award");
+    REQUIRE(is_msg(8, AsstMsg::SubTaskStart));
+    REQUIRE(is_msg(9, AsstMsg::SubTaskCompleted));
+    REQUIRE(is_msg(10, AsstMsg::TaskChainCompleted));
 
     // 收尾：AllTasksCompleted（末链名 + finished_tasks 全集，Assistant.cpp:731）
-    REQUIRE(is_msg(16, AsstMsg::AllTasksCompleted));
-    CHECK(at(16).details["taskchain"] == "Award");
-    CHECK(at(16).details["finished_tasks"]
+    REQUIRE(is_msg(11, AsstMsg::AllTasksCompleted));
+    CHECK(at(11).details["taskchain"] == "Award");
+    CHECK(at(11).details["finished_tasks"]
         == nlohmann::json::array({ fight, award }));
 
     // 终态：running 复位、连接保持

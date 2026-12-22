@@ -1,14 +1,12 @@
 #pragma once
 
-#include "core/asst_msg.h"
+#include "bus/event_normalizer.h"
 
 #include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
-
-#include <nlohmann/json_fwd.hpp>
 
 namespace spdlog {
 class logger;
@@ -27,8 +25,10 @@ public:
     using Listener = EventSink;
 
     // broadcast 可为空（测试 / 无 WS 路径跳过广播）；events_log 可为空
-    // （目录创建失败等），此时跳过落盘仅广播。
-    explicit EventBus(EventSink broadcast, std::shared_ptr<spdlog::logger> events_log);
+    // （目录创建失败等），此时跳过落盘仅广播；normalizer 由组合根注入
+    // （core raw → EventNormalizer + TaskRunTracker），为空时 raw 事件被忽略。
+    explicit EventBus(EventSink broadcast, std::shared_ptr<spdlog::logger> events_log,
+        RawNormalizer normalizer = { });
     ~EventBus();
 
     EventBus(const EventBus&) = delete;
@@ -38,14 +38,13 @@ public:
     // 不做任何扇出工作（规则 3：回调内只投递）。
     void publish(const std::string& type, const nlohmann::json& payload);
 
-    // 生产者侧（MaaCore 回调线程，M2）：拷贝 details 后无锁入队立即返回（规则 3：
-    // 零阻塞、零解析）。drain 线程归一化：AsstMsgId → WS type（001 事件流五类
-    // 映射）+ JSON parse，payload 原样透传；映射表外 / 解析失败 → 仅落盘
-    // 留痕（unmapped/invalid），不广播也不通知监听者（M2 轮 Q9a 裁决）。
+    // 生产者侧（MaaCore 回调线程，M2/M3）：拷贝 details 后无锁入队立即返回
+    // （规则 3：零阻塞、零解析）。drain 线程经注入的 RawNormalizer 归一化：
+    // 成功事件扇出；Filtered 丢弃；Unmapped / Invalid 仅落盘留痕。
     void publish_raw(AsstMsgId msg, std::string_view details_json);
 
     // 订阅归一化事件（drain 线程回调，实现须非阻塞；须在 start() 前注册）。
-    // 仅收到成功归一化的事件；未映射/非法 JSON 不通知。
+    // 仅收到成功归一化的事件；未映射/非法 JSON/过滤事件不通知。
     void add_listener(Listener listener);
 
     // 起 drain 线程。重复调用不做保护，生命周期由 daemon 控制（同 HttpServer 约定）。

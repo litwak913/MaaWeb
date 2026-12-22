@@ -132,9 +132,6 @@ namespace {
         0x82, // IEND
     };
 
-    // 每链回放的原子任务步数（确定性优先，固定 3 步）
-    constexpr int kSubTaskSteps = 3;
-
     // 回调线程步进等待的结果
     enum class WaitResult {
         Continue, // 正常到点
@@ -215,6 +212,141 @@ struct CoreStub::Impl {
 
     // ---- 回放脚本（事实来源：AdbController.cpp / Assistant.cpp / AbstractTask.cpp）----
 
+    struct ScriptEvent {
+        AsstMsg msg;
+        nlohmann::json details;
+    };
+
+    nlohmann::json stub_envelope(const PendingTask& task, const char* class_name,
+        const char* subtask, const nlohmann::json& details) const
+    {
+        return nlohmann::json {
+            { "taskchain", task.type },
+            { "taskid", task.id },
+            { "uuid", "STUB-DEVICE" },
+            { "class", class_name },
+            { "subtask", subtask },
+            { "details", details },
+        };
+    }
+
+    nlohmann::json process_task_info(const PendingTask& task, const char* task_name,
+        int exec_times = 1) const
+    {
+        return stub_envelope(task, "ProcessTask", "ProcessTask",
+            {
+                { "task", task_name },
+                { "exec_times", exec_times },
+                { "max_times", -1 },
+                { "action", "Click" },
+                { "algorithm", "Match" },
+            });
+    }
+
+    nlohmann::json extra_info(const PendingTask& task, const char* subtask, const char* what,
+        const nlohmann::json& details) const
+    {
+        nlohmann::json info = stub_envelope(task, "StubTask", subtask, details);
+        info["what"] = what;
+        return info;
+    }
+
+    // 六条验收链回放贴近真 core 的精选事件；其余类型走通用步骤 + core_event 兜底
+    std::vector<ScriptEvent> build_task_script(const PendingTask& task) const
+    {
+        std::vector<ScriptEvent> script;
+        const auto add_subtask = [&](const char* task_name) {
+            const auto info = process_task_info(task, task_name);
+            script.push_back({ AsstMsg::SubTaskStart, info });
+            script.push_back({ AsstMsg::SubTaskCompleted, info });
+        };
+
+        if (task.type == "StartUp") {
+            add_subtask("StartAtHome");
+        } else if (task.type == "Fight") {
+            const auto start_button = process_task_info(task, "StartButton2", 1);
+            script.push_back({ AsstMsg::SubTaskStart, start_button });
+            script.push_back({ AsstMsg::SubTaskExtraInfo,
+                extra_info(task, "FightTimesTask", "SanityBeforeStage",
+                    {
+                        { "current_sanity", 120 },
+                        { "max_sanity", 135 },
+                        { "report_time", "2026-01-01 00:00:00" },
+                    }) });
+            script.push_back({ AsstMsg::SubTaskExtraInfo,
+                extra_info(task, "FightTimesTask", "FightTimes",
+                    {
+                        { "times_finished", 1 },
+                        { "series", 1 },
+                        { "sanity_cost", 6 },
+                    }) });
+            script.push_back({ AsstMsg::SubTaskExtraInfo,
+                extra_info(task, "StageDropsTask", "StageDrops",
+                    {
+                        { "stars", 3 },
+                        { "cur_times", 1 },
+                        { "stats",
+                            nlohmann::json::array({ {
+                                { "itemId", "30011" },
+                                { "itemName", "固源岩" },
+                                { "quantity", 1 },
+                                { "addQuantity", 1 },
+                            } }) },
+                        { "drops", nlohmann::json::array() },
+                        { "stage", { { "stageCode", "1-7" } } },
+                    }) });
+            script.push_back({ AsstMsg::SubTaskCompleted, start_button });
+        } else if (task.type == "Award") {
+            add_subtask("AwardBegin");
+        } else if (task.type == "Mall") {
+            const auto visit = process_task_info(task, "VisitLimited", 1);
+            script.push_back({ AsstMsg::SubTaskStart, visit });
+            script.push_back({ AsstMsg::SubTaskExtraInfo,
+                extra_info(task, "CreditShoppingTask", "CreditFullOnlyBuyDiscount",
+                    { { "credit", 300 } }) });
+            script.push_back({ AsstMsg::SubTaskCompleted, visit });
+        } else if (task.type == "Infrast") {
+            const auto infrast = process_task_info(task, "UnlockClues", 1);
+            script.push_back({ AsstMsg::SubTaskStart, infrast });
+            script.push_back({ AsstMsg::SubTaskExtraInfo,
+                extra_info(task, "InfrastProductionTask", "EnterFacility",
+                    { { "facility", "Trade" }, { "index", 0 } }) });
+            script.push_back({ AsstMsg::SubTaskExtraInfo,
+                extra_info(task, "InfrastProductionTask", "ProductChanged",
+                    { { "facility", "Trade" }, { "index", 0 } }) });
+            script.push_back({ AsstMsg::SubTaskExtraInfo,
+                extra_info(task, "InfrastRewardRecycleProductTaskPlugin", "InfrastRecycleProduct",
+                    { { "drops",
+                        nlohmann::json::array({ {
+                            { "itemId", "30011" },
+                            { "itemName", "固源岩" },
+                            { "quantity", 1 },
+                        } }) } }) });
+            script.push_back({ AsstMsg::SubTaskCompleted, infrast });
+        } else if (task.type == "Recruit") {
+            const auto recruit = process_task_info(task, "RecruitConfirm", 1);
+            script.push_back({ AsstMsg::SubTaskStart, recruit });
+            script.push_back({ AsstMsg::SubTaskExtraInfo,
+                extra_info(task, "AutoRecruitTask", "RecruitTagsDetected",
+                    { { "tags", nlohmann::json::array({ "近战位", "治疗", "支援机械" }) } }) });
+            script.push_back({ AsstMsg::SubTaskExtraInfo,
+                extra_info(task, "AutoRecruitTask", "RecruitResult",
+                    {
+                        { "level", 4 },
+                        { "tags", nlohmann::json::array({ "近战位", "治疗" }) },
+                        { "opers", nlohmann::json::array({ { { "name", "古米" }, { "level", 30 } } }) },
+                    }) });
+            script.push_back({ AsstMsg::SubTaskCompleted, recruit });
+        } else {
+            const auto generic = process_task_info(task, "StubGenericStep", 1);
+            script.push_back({ AsstMsg::SubTaskStart, generic });
+            script.push_back({ AsstMsg::SubTaskExtraInfo,
+                extra_info(task, "StubTask", "StubStep", { { "step", 1 } }) });
+            script.push_back({ AsstMsg::SubTaskCompleted, generic });
+        }
+        return script;
+    }
+
     // 连接回放：UuidGot → Connected → AsyncCallInfo(ret)；失败路径 __fail__：
     // ConnectFailed → AsyncCallInfo(ret=false)
     void replay_connect(const Job& job)
@@ -278,7 +410,7 @@ struct CoreStub::Impl {
         }
     }
 
-    // 任务回放：逐链 TaskChainStart → 3x(SubTaskStart/Completed) → TaskChainCompleted，
+    // 任务回放：逐链 TaskChainStart → 脚本事件序列 → TaskChainCompleted，
     // 全链毕 AllTasksCompleted(finished_tasks)；stop → SubTaskStopped + TaskChainStopped，
     // 不发 AllTasksCompleted（Assistant.cpp:707-744 语义）。
     // 逐链从队列取任务（锁内快取）——运行中 append 的任务自然排在后续执行。
@@ -308,25 +440,18 @@ struct CoreStub::Impl {
                                               { "uuid", "STUB-DEVICE" },
                                           });
 
-            for (int step = 1; step <= kSubTaskSteps; ++step) {
-                const std::string subtask = task.type + "-step-" + std::to_string(step);
-                const nlohmann::json subtask_info = {
-                    { "what", subtask },
-                    { "taskchain", task.type },
-                    { "taskid", task.id },
-                    { "class", "StubTask" },
-                    { "subtask", subtask },
-                    { "details", nlohmann::json::object() },
-                    { "uuid", "STUB-DEVICE" },
-                };
-                emit(AsstMsg::SubTaskStart, subtask_info);
+            const std::vector<ScriptEvent> script = build_task_script(task);
+            for (const ScriptEvent& event : script) {
+                emit(event.msg, event.details);
                 const WaitResult wait = wait_step();
                 if (wait == WaitResult::Stopped) {
                     shutdown = true;
                     break;
                 }
                 if (wait == WaitResult::Cancelled) {
-                    emit(AsstMsg::SubTaskStopped, subtask_info);
+                    if (event.msg == AsstMsg::SubTaskStart) {
+                        emit(AsstMsg::SubTaskStopped, event.details);
+                    }
                     emit(AsstMsg::TaskChainStopped, {
                                                         { "taskchain", task.type },
                                                         { "taskid", task.id },
@@ -335,7 +460,6 @@ struct CoreStub::Impl {
                     user_stopped = true;
                     break;
                 }
-                emit(AsstMsg::SubTaskCompleted, subtask_info);
             }
             if (shutdown || user_stopped) {
                 break;
