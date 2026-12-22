@@ -1,6 +1,7 @@
 # 001 · 架构
 
 > 架构事实来源。与实现冲突时，先裁决本文，再改其中一侧。
+> 实现进度（M2 完成）：webui daemon、HTTP/WS、事件总线、配置、Native/Stub Adapter 已落地；M3 任务与截图端点仍为 501 占位；M4 前 entry 两种模式均直接运行 daemon，desktop 为占位。
 
 ## 进程拓扑
 
@@ -52,7 +53,7 @@ webui/
 
 ## MaaCoreAdapter
 
-接口面收敛为 AsstCaller.h 中 webui 实际需要的子集（异步优先）。M2 Stub 轮定稿签名：
+接口面收敛为 AsstCaller.h 中 webui 实际需要的子集（异步优先）。M2 定稿签名：
 
 ```cpp
 struct CoreCallbacks {
@@ -105,15 +106,15 @@ public:
 MaaCore 内部线程
   AsstApiCallback(msg, details_json)          ← 只做一件事：投递
         │
-        ▼  无锁队列（bus 线程消费）
-         队列实现预记录：vcpkg concurrentqueue（moodycamel）——
-         回调线程仅无锁 enqueue（规则 3），bus 线程 wait_dequeue_timed 阻塞消费
+        ▼  无锁队列（bus drain 线程消费）
+         队列实现：vcpkg concurrentqueue（moodycamel）——
+         回调线程仅无锁 enqueue（规则 3），drain 线程 wait_dequeue_timed 阻塞消费
 bus: 归一化为 Event{type, payload}
         │
         ├─▶ HTTP 层：WS 广播（每连接一个发送队列，慢连接丢弃旧日志事件）
         └─▶ spdlog 侧：结构化落盘 debug/events.log
 
-WS 消息（草案，前端消费契约）：
+WS 消息（M1/M2 已落地，前端消费契约；M3 扩展 task_chain/subtask/completed 负载）：
   外层统一帧 { "type": "<type>", "data": <payload> }（帧序列化收敛于 http 层）
   type = connection   // AsstMsg::ConnectionInfo 展开
        | task_chain   // TaskChain* 开始/完成/出错
@@ -128,23 +129,25 @@ WS 消息（草案，前端消费契约）：
 
 归一化落地（M2 Stub 轮）：core 回调 → `EventBus::publish_raw(msg, details_json)`（回调线程仅拷贝 + 无锁入队，规则 3），drain 线程做 msg → type 映射（上表五类）+ JSON parse，payload 原样透传；**映射表之外的 msg**（ReportRequest/InternalError/InitFailed/Destroyed…）与**解析失败** → 仅落盘 events.log（`unmapped`/`invalid` 留痕），不广播。
 
-## REST API（草案）
+## REST API
 
-| 方法/路径 | 用途 |
-| --- | --- |
-| `GET /api/status` | `{ webui_version, core_mode, core_version, core_loaded, connected, running, current_chain }`；`core_mode = "stub" \| "native" \| "none"`（M2 新增，前端据此显示演示模式标记） |
-| `POST /api/connect` | `{ adb_path*, address*, client_type*, touch_mode?, config?, extras? }`（`touch_mode` 缺省 `"adb"`、`config` 缺省 `"General"`，均透传 core；`extras` 可选对象（M2 Native 轮），透传 `AsstSetConnectionExtras`，name = `touch_mode` 取值——MaaFw 的 MaaLinuxControlUnit / MumuExtras 等依赖此通道，须为 JSON 对象否则 400）→ `202 + {call_id}`，结果走 WS `async_call` 帧（`async_call_id` 关联）；错误：`400` 字段缺失/非法、`409` running 中、`502` 提交失败、`503` core 未装配；已连接时允许重复 connect（重连语义） |
-| `POST /api/disconnect` | 断开 |
-| `GET /api/tasks` / `PUT /api/tasks` | 任务队列读写（增删改排序、参数 JSON） |
-| `POST /api/start` / `POST /api/stop` | AsstStart / AsstStop |
-| `GET /api/screenshot` | 截图 base64（MVP 手动触发，不做流） |
-| `GET /api/config` / `PUT /api/config` | 配置读写（含 listen 地址、token） |
-| `POST /api/copilot` | `{ filename }` 指向上传后的作业文件；`POST /api/copilot/upload` 接收粘贴/导入的作业 JSON，校验后落盘 |
-| `WS /ws/events` | 上节事件流 |
+> 状态列如实标注落地进度；未落地端点保持 `501 {"error":"not_implemented"}` 占位，未知 `/api` 路由返回 JSON 404。
 
-鉴权（M1 httplib 装配已实现；M1 前端收尾轮修订）：`set_pre_routing_handler` 单点校验，覆盖 REST（`/api`）与 WS 升级（`/ws`），**静态 SPA 壳放开**——前端产物开源无机密，数据全在 API/WS 鉴权后，远程无凭据冷开由前端门页引导输入 token，而非裸 401；loopback 免验按**请求来源**（`remote_addr` 为回环）而非监听地址；非 loopback 校验 `Authorization: Bearer <token>` **或** `?token=` 查询参数（两者等价——浏览器导航带不了 Authorization 头，desktop 壳与远程页面靠后者）。错误响应统一扁平 JSON `{"error":"..."}`；M2/M3 端点 M1 期占位 501。token 的 M1 来源为 CLI `--token`；非回环监听且 token 为空时拒绝启动。配置条目落地后 token 并入三层优先级（CLI 最高）并首次启动生成写入。
+| 方法/路径 | 状态 | 用途 |
+| --- | --- | --- |
+| `GET /api/status` | M1/M2 已实现 | `{ webui_version, core_mode, core_version, core_loaded, connected, running, current_chain }`；`core_mode = "stub" \| "native" \| "none"`（M2 新增，前端据此显示演示模式标记）；`current_chain` 在 M3 状态机落地前为 `null` |
+| `POST /api/connect` | M2 已实现 | `{ adb_path*, address*, client_type*, touch_mode?, config?, extras? }`（`touch_mode` 缺省 `"adb"`、`config` 缺省 `"General"`，均透传 core；`extras` 可选对象（M2 Native 轮），透传 `AsstSetConnectionExtras`，name = `touch_mode` 取值——MaaFw 的 MaaLinuxControlUnit / MumuExtras 等依赖此通道，须为 JSON 对象否则 400）→ `202 + {call_id}`，结果走 WS `async_call` 帧（`async_call_id` 关联）；错误：`400` 字段缺失/非法、`409` running 中、`502` 提交失败、`503` core 未装配；已连接时允许重复 connect（重连语义） |
+| `POST /api/disconnect` | 占位 501 | 断开 |
+| `GET /api/tasks` / `PUT /api/tasks` | 占位 501（M3） | 任务队列读写（增删改排序、参数 JSON） |
+| `POST /api/start` / `POST /api/stop` | 占位 501（M3） | AsstStart / AsstStop |
+| `GET /api/screenshot` | 占位 501（M3） | 截图 base64（MVP 手动触发，不做流） |
+| `GET /api/config` / `PUT /api/config` | M1 已实现 | 配置读写（含 listen 地址、token）；PUT 整份替换，响应含 `restart_required` 与 CLI 覆盖 `warning` |
+| `POST /api/copilot` | 占位 501（M4） | `{ filename }` 指向上传后的作业文件；`POST /api/copilot/upload` 接收粘贴/导入的作业 JSON，校验后落盘 |
+| `WS /ws/events` | M1/M2 已实现 | 上节事件流 |
 
-## 配置 schema（草案）
+鉴权（M1 httplib 装配已实现；M1 前端收尾轮修订）：`set_pre_routing_handler` 单点校验，覆盖 REST（`/api`）与 WS 升级（`/ws`），**静态 SPA 壳放开**——前端产物开源无机密，数据全在 API/WS 鉴权后，远程无凭据冷开由前端门页引导输入 token，而非裸 401；loopback 免验按**请求来源**（`remote_addr` 为回环）而非监听地址；非 loopback 校验 `Authorization: Bearer <token>` **或** `?token=` 查询参数（两者等价——浏览器导航带不了 Authorization 头，desktop 壳与远程页面靠后者）。错误响应统一扁平 JSON `{"error":"..."}`；尚未落地端点统一 501 占位。token 融入三层优先级（CLI `--token` 最高）并首次启动生成写入配置；非回环监听且 token 为空时拒绝启动。
+
+## 配置 schema（M1 落地，M2 增 `connection.extras`）
 
 `config/maaweb.json`，顶层带 `version` 字段：
 
@@ -160,7 +163,8 @@ WS 消息（草案，前端消费契约）：
 
 - `connection.extras`（M2 连接页轮加入）：连接附加配置对象，透传 `AsstSetConnectionExtras`（name = `touch_mode` 取值）——MaaFw 的 `control_unit` / wlr socket 等依赖此通道；可缺席，前端清空 extras 即从配置删除该键。
 
-- 防抖落盘 + `.bak` 备份（沿用 MaaWpfGui `ConfigFactory` 的成熟做法）。
+- 默认路径 `<可执行文件同目录>/config/maaweb.json`（`--config` 覆盖）；数据根目录同为可执行文件同目录，`logs/maaweb.log` 放主日志、`debug/events.log` 放事件流、`cache/` 与 `debug/asst.log` 归 core 使用。
+- 落盘：`PUT` 前滚动 `.bak`、tmp+rename 原子替换、POSIX 0600；未知字段原样透传。启动时主文件损坏优先采纳 `.bak` 回写，双坏拒启。
 - 迁移策略：`version` 不识别即拒绝启动并报错，不做静默猜测。
 - WPF 导入器（P1）：存在 `maaweb.json` 时不读旧文件；否则提示一次性导入 `gui.json` / `gui.new.json`。
 
@@ -173,6 +177,8 @@ WS 消息（草案，前端消费契约）：
 降级链（M2 Native 轮定稿，裁决 D-a）：`--skip-core` 显式 Stub；**`--core-dir` 显式给出时独占候选链**（CLI 显式即整体覆盖，不做链内回落），探测或装载失败一律拒启——显式意图不容静默回落；非 skip 自动探测（env / exe 同目录）命中后 `dlopen` → 失败警告 + 降级 Stub，未命中警告 + 降级 Stub；降级事实经 `core_mode` 如实上报。
 
 ## desktop 模块结构
+
+M4 规划；当前 `desktop/src/shell.cpp` 为占位，无实际窗口/托盘。
 
 ```
 desktop/src/
@@ -193,15 +199,17 @@ front/
 └── src/
     ├── main.ts / App.svelte  # SPA 入口，挂载 sv-router
     ├── app.css               # Tailwind 4 + shadcn 主题变量（oklch，亮/暗双主题）+ Noto Sans 变量字体
-    ├── routes/               # sv-router 文件路由（index、copilot、tools、settings、debug；路由表由 Vite 插件构建期生成）
+    ├── routes/               # sv-router 文件路由（index、copilot、tools、debug、settings/{connection,appearance,advanced}；路由表由 Vite 插件构建期生成）
     └── lib/
-        ├── api/              # daemon 客户端（token 处理、fetch 封装、WS 重连单例、status 快照）
-        ├── utils.ts          # cn() 等 shadcn 工具
-        └── components/ui/    # shadcn-svelte 组件（按需引入，现含 button、tabs）
+        ├── api/              # daemon 客户端单例：client.ts、token.ts、ws.svelte.ts（WS 重连）、status.svelte.ts（快照）、connect.svelte.ts（连接会话）、types.ts
+        ├── components/       # layout/（应用壳导航）、auth-gate、connection-dot、ui/（shadcn-svelte 组件按需引入）
+        ├── nav.ts            # 应用级导航单一数据源（桌面 Tabs 与移动 Drawer 共用）
+        └── utils.ts          # cn() 等 shadcn 工具
 ```
 
-- **UI 栈（D18）**：Tailwind CSS 4（`@tailwindcss/vite`，CSS-first 配置）+ shadcn-svelte。组件源码按需拷入 `$lib/components/ui`，不依赖运行时组件库；bits-ui 为无头底座，`tailwind-variants`/`tw-animate-css` 随附。
-- **路由**：sv-router 文件路由（`sv-router/generated`），保持纯 Vite SPA，不引入 SvelteKit，与 D4 一致。
+- **UI 栈（D18）**：Tailwind CSS 4（`@tailwindcss/vite`，CSS-first 配置）+ shadcn-svelte。组件源码按需拷入 `$lib/components/ui`，不依赖运行时组件库；bits-ui 为无头底座，`shadcn-svelte` / `tailwind-variants` / `tw-animate-css` / `mode-watcher` 随附。
+- **路由**：sv-router 文件路由（`sv-router/generated`），保持纯 Vite SPA，不引入 SvelteKit，与 D4 一致；设置页为子路由布局（`/settings` 重定向到连接分区）。
+- **连接页（M2 已落地）**：`settings/connection.svelte` 表单 + 连接会话单例 `lib/api/connect.svelte.ts`——提交走 `POST /api/connect`，结果按 `call_id` 关联 WS `async_call` 帧定音，`connection` 帧作过程日志，成功后 `GET → merge → PUT` best-effort 持久化 `connection`（含可选 `extras` 对象）；Stub 模式显示演示横幅；外观页含亮/暗切换，高级页与更丰富的连接配置对齐见 `004-connection-settings.md`。
 - **开发流**：`pnpm dev` 由 Vite 将 `/api`、`/ws` 代理至 webui daemon，目标地址可用环境变量 `MAAWEB_DEV_SERVER` 覆盖（默认 `http://127.0.0.1:9527`）；`pnpm build` 产物 `front/dist` 交 webui 静态挂载。
 - **发布形态（D19）**：`MAAWEB_EMBED_FRONT=ON` 构建经 CMakeRC（vcpkg `cmakerc`，OBJECT 库 PRIVATE 链入）把 `front/dist` 编入 `libMaaWebUI`（preset `vcpkg-embed`）；`front/dist` 残缺即 configure 报错。运行时来源解析序：`MAAWEB_FRONT_DIR`（env 逃生口，指向不存在即拒启）> 嵌入资源 > 目录搜索链（仅未嵌入构建可达）。嵌入模式以 catch-all GET/HEAD 处理器直读内存 FS（httplib mount 只认文件系统；注册序在 `/api` `/ws` 具体路由之后），SPA fallback 语义与 Q4a 对齐；缓存头 `assets/*` immutable（文件名含内容 hash）、`index.html` 及其余 no-cache。
 - 日志流等长列表预留 `@tanstack/svelte-virtual` 虚拟滚动。

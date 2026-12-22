@@ -1,7 +1,7 @@
 # 000 · 总览与决策记录
 
 > MaaWeb 立项文档。本文回答"为什么是这个项目、为什么是这个架构"。
-> 状态：grilling 完成（2026-12-18），决策已由项目负责人确认。
+> 状态：grilling 完成（2026-12-18），决策已由项目负责人确认；MVP 里程碑 M0–M2 已完成（2026-12-22），当前进行 M3。
 
 ## 背景
 
@@ -50,7 +50,7 @@ MaaWeb 以 **C++ + Web** 两种语言收敛全部前端职责：
 | D2 | 平台顺序 | Windows 优先，Linux/macOS 第二 | 用户基本盘；ADB 生态最成熟 |
 | D3 | 进程拓扑 | **再修订（2026-12-18，二次）**：单二进制 `MaaWeb` 两套装配栈——双击默认 → entry 壳进程后台 spawn `MaaWeb --no-gui` daemon 子进程（re-exec 自身）+ 装配 desktop 库开窗；`--no-gui` → 本进程装配 webui 库即 daemon。壳与 daemon 间仅 loopback HTTP/WS | 回归 daemon+壳双进程的崩溃隔离（core 崩溃不连带壳、壳崩溃不中断任务），同时保持单二进制分发；远程访问目标不变 |
 | D4 | SSR | 砍掉。webui 只做静态文件 + REST/WS，TS 全权渲染 | 本地 WebView 场景 SSR 零收益；双渲染栈是维护负债 |
-| D5 | 模板引擎 | 删除 mstch（待执行：从 `vcpkg.json` 移除） | D4 的推论 |
+| D5 | 模板引擎 | 删除 mstch（M0 已从 `vcpkg.json` 移除） | D4 的推论 |
 | D6 | 前端栈 | Svelte 5 + Vite + TypeScript，单一渲染栈 | 轻量、反应式适合事件流 UI |
 | D7 | 通信 | REST + WebSocket，全部由 cpp-httplib 提供（v0.71+ 已含服务端 WS） | 单依赖包揽三职；可 curl/wscat 调试；浏览器可开发 |
 | D8 | WebView | zserge-webview（WebView2 / WebKitGTK / WKWebView） | 轻、系统原生、纯 C++ 生态；代价（per-platform 集成、devtools 手动开）已接受 |
@@ -65,6 +65,7 @@ MaaWeb 以 **C++ + Web** 两种语言收敛全部前端职责：
 | D17 | 文档语言 | 中文（命令/路径/术语英文） | 与 MAA 主仓库一致 |
 | D18 | 前端 UI 基建 | Tailwind CSS 4 + shadcn-svelte（nova 风格、bits-ui 底座、lucide 图标）+ sv-router 文件路由；不引入 SvelteKit | 组件源码按需拷入仓库、无运行时库锁定；保持纯 Vite SPA，与 D4 无 SSR 一致 |
 | D19 | 前端资源发布形态（2026-12-22 嵌入轮） | 发布构建 `MAAWEB_EMBED_FRONT=ON` 经 CMakeRC（vcpkg `cmakerc`，OBJECT 库 PRIVATE 链入）把 `front/dist` 编入 `libMaaWebUI`；运行时来源解析序 `MAAWEB_FRONT_DIR`（env 逃生口，指向不存在即拒启）> 嵌入 > 目录搜索链（仅未嵌入构建可达）；缓存头 `assets/*` immutable、其余 no-cache；SPA fallback 语义与 Q4a 对齐 | 单二进制分发无需旁置静态目录；httplib mount 只认文件系统 → 嵌入模式以 catch-all 处理器直读内存 FS；默认 OFF，开发流目录搜索链不变 |
+| D20 | M2 Core 集成落地（2026-12-22 Native 轮） | Native 永不 `dlclose`（析构只 `AsstStop` + `AsstDestroy`）；`--core-dir` 显式独占候选链、探测/装载失败拒启，自动探测命中后失败警告降级 Stub；`AsstSetConnectionExtras` 经 `POST /api/connect` 的 `extras` 对象透传（name = `touch_mode`，适配器层校验对象），为连接附加配置唯一通道；Native 契约测试由 `MAAWEB_TEST_CORE_DIR` 门控安全子集 | M2 Native 轮裁决 D-a~D-d：core 全局静态状态 teardown 不可控（GUI 先例均永不卸载）；显式意图不静默回落；C API 对非对象行为未定义；防漂移用 Stub 全量 + Native 门控子集 + 手动冒烟 |
 
 ## 修改规程
 

@@ -32,14 +32,19 @@ MAAWEB_DEV_SERVER=http://127.0.0.1:9528 pnpm dev
 src/
 ├── main.ts / App.svelte   # SPA 入口，挂载 sv-router
 ├── app.css                # Tailwind 4 + shadcn 主题变量 + Noto Sans 变量字体
-├── routes/                # 页面（文件路由）
+├── routes/                # 页面（文件路由）：/ /copilot /tools /debug /settings/{connection,appearance,advanced}
 └── lib/
-    ├── utils.ts           # cn() 等 shadcn 工具
-    └── components/ui/     # shadcn-svelte 组件（按需引入）
+    ├── api/               # daemon 客户端单例：client/token/ws/status/connect 与 types
+    ├── components/        # layout、auth-gate、connection-dot 与 ui/（shadcn-svelte 组件）
+    ├── nav.ts             # 应用级导航单一数据源
+    └── utils.ts           # cn() 等 shadcn 工具
 ```
+
+当前页面：长草（`/`）、战斗（`/copilot` 占位）、工具（`/tools` 占位）、设置（`/settings`：连接表单已随 M2 落地，外观含亮暗切换，高级占位待 M3）、Debug（事件流）。连接会话单例在 `lib/api/connect.svelte.ts`，WS 连接与重连在 `lib/api/ws.svelte.ts`。
 
 ## 约定
 
 - 依赖只走 pnpm；C++ 侧依赖只在根 `vcpkg.json`，互不越界。
-- 后端 API 契约以 `docs/plan/001-architecture.md` 的 REST/WS 草案为准，前端消费方变更先改文档。
+- 后端 API 契约以 `docs/plan/001-architecture.md` 为准（M1/M2 已落地状态、配置读写、WS 事件帧与连接端点；M3/M4 端点当前为 501 占位），前端消费方变更先改文档。
+- 长列表（日志流等）预留 `@tanstack/svelte-virtual` 虚拟滚动。
 - 涉及 shadcn-svelte 组件的新增 / 更新 / 定制 / 组合时，AI 协作者应加载 **`shadcn-svelte` skill**（本目录含 `components.json` 即为其触发条件），获取项目上下文、组件文档与用法示例。

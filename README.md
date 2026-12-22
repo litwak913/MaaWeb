@@ -1,6 +1,6 @@
 # MaaWeb
 
-MAA（明日方舟小助手）的 C++ + Web 跨平台前端，当前处于立项验证阶段。
+MAA（明日方舟小助手）的 C++ + Web 跨平台前端。当前 MVP 已完成 M0–M2（daemon 骨架、前端资源嵌入、`MaaCoreAdapter` Native/Stub 与连接设置页），正在进行 M3（任务队列与执行）。
 
 ## 定位
 
@@ -29,6 +29,25 @@ cd front
 pnpm install
 pnpm dev     # 开发：Vite dev server，/api 与 /ws 代理到 webui daemon
 pnpm build  # 产物输出到 front/dist，供 webui 静态挂载
+pnpm check   # svelte-check + tsc
+```
+
+## 运行
+
+M4 desktop 壳落地前，默认模式与 `--no-gui` 都直接运行 daemon：
+
+```bash
+./build/MaaWeb --no-gui --skip-core       # Stub 模式（无 core 开发）
+./build/MaaWeb --no-gui --core-dir <dir>  # 指定真实 core 目录
+./build/MaaWeb --no-gui                   # 自动探测 core（失败降级 Stub）
+```
+
+默认监听 `http://127.0.0.1:9527`（loopback 免 token），浏览器打开该地址即可。其他参数：`--listen host:port|port|host`、`--token`、`--config`、`--log-level`。首次启动会在可执行文件同目录生成 `config/maaweb.json` 并写入随机 token；数据根目录（配置、`logs/` 主日志、`debug/events.log` 事件日志、`cache/`）均位于可执行文件同目录。监听非回环地址时须提供 token（`?token=` 或 `Authorization: Bearer <token>`，前端远程冷开由门页引导输入）。
+
+可选运行真实 core 的 Adapter 契约子集（未设置则跳过该用例）：
+
+```bash
+MAAWEB_TEST_CORE_DIR=/path/to/core ctest --test-dir build
 ```
 
 ## 发布构建（前端资源嵌入）
@@ -55,4 +74,10 @@ daemon 启动时按以下顺序查找 MaaCore：
 
 ## 计划
 
-现行计划与决策记录见 `docs/plan/`（定位与决策、架构与 API、MVP 里程碑、P1/P2 与非目标）。
+现行计划与决策记录见 `docs/plan/`：
+
+- `000-overview.md`：定位与决策记录
+- `001-architecture.md`：架构与 API
+- `002-mvp.md`：MVP 里程碑与完成状态
+- `003-backlog.md`：P1/P2 与非目标
+- `004-connection-settings.md`：连接设置页对标 MaaWpfGui 的对齐计划

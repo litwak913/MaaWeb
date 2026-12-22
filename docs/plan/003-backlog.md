@@ -15,15 +15,16 @@
 - **WPF 配置只读导入器**：`gui.json` / `gui.new.json` → `maaweb.json`，一次性导入（照抄 MAAUnified `GuiJsonConfigImporter` 模式；存在 maaweb.json 时不读旧文件）。
 - **定时任务**：计划时间执行队列（参考 `MaaWpfGui` TimerSettings + PostAction）。
 - **工具箱**：公招识别（RecruitStartCalc）、仓库/干员识别快照页。
-- **Win32 窗口连接**：`AsstAsyncAttachWindow` + 截图/输入方法枚举选择（`AsstWin32ScreencapMethodEnum` / `AsstWin32InputMethodEnum`）。
+- **Win32 窗口连接**：`AsstAsyncAttachWindow` + 截图/输入方法枚举选择（`AsstWin32ScreencapMethodEnum` / `AsstWin32InputMethodEnum`）；连接页 PC 模式对齐计划见 `004-connection-settings.md` C3。
 - **全局热键**（ShowGui / LinkStart 两动作即可起步）。
 - **移动端 Web 体验**：窄屏布局、常驻刷新策略（远程访问场景的主用端）。
 - **多客户端类型资源切换**：CN / 全球服资源重载（`AsstLoadResource` 切换路径）。
 
 ### 工程质量
 
-- 连接管理增强：模拟器探测（进程枚举参考 `MaaWpfGui/Helper/EmulatorHelper.cs`）。
-- `AsstSetConnectionExtras`：MuMu / 雷电 / ModAvd 专有参数（对齐 WPF `ConnectionExtra/*`）。
+- 连接设置页对齐（`004-connection-settings.md` C1–C4）：ConnectConfig 下拉、地址历史与规范化、高级选项、触控模式确认、运行中锁定、结构化 extras 表单等。
+- 连接管理增强：模拟器探测（进程枚举参考 `MaaWpfGui/Helper/EmulatorHelper.cs`；计划见 004 C3）。
+- `AsstSetConnectionExtras`：底层透传通道已随 M2 落地（`POST /api/connect` 的 `extras` 对象，适配器校验）；剩余的 MuMu / 雷电 / ModAvd 结构化参数表单与预设见 004 C2/C3。
 - 日志回放：WS 断线重连时按事件 id 补发（现为快照覆盖）。
 - **仓库整体许可证决策**：vendor 的 MAA 头文件为 AGPL-3.0 文本（`webui/include/core/asst/`），发布形态（含嵌入前端产物）前需定 MaaWeb 自身许可证并补 LICENSE 文件（M2 轮 Q11a：归属标注先行，决策单开）。
 
