@@ -26,7 +26,7 @@
 | Q5 | 日志长列表用已装 `@tanstack/svelte-virtual` 虚拟滚动 |
 | Q6 | 截图预览不纳入（归 004 C2） |
 | Q7 | 未知 subtask kind 直显 `what`/`why` 原文（core 输出即人读，WPF 同款），不藏进 Debug |
-| Q8 | 添加任务 20 型平铺；`fields: []` 的 12 型带「JSON 高级」标识 |
+| Q8 | 添加任务列表对齐原版 WPF `TaskQueueViewModel.TaskTypeList`（发布可见项 ∩ 后端注册表支持：StartUp / Fight / Infrast / Recruit / Mall / Award / OperProgress / Roguelike / SwitchTheme，按 WPF 顺序平铺）；卫戍协议 / 生息演算 / 仓库识别 / 干员识别 / 自动战斗等工具箱或其它页面任务不进入添加菜单（已在配置中的条目仍可展示与编辑）；`fields: []` 的型带「JSON 高级」标识 |
 | Q9 | dirty 时 Start 自动先 `PUT /api/tasks` 再 `POST /api/start`；保存失败 toast 并中止 Start |
 | Q10 | 空闲与运行中统一走 `PUT /api/tasks`（params-only 变化热更，读响应 `live_indices` 出反馈）；`PUT /api/tasks/{index}/params` 留给 API 消费者（M4 托盘等） |
 | Q11 | 日志统一渲染兜底；仅 `stage_drops` / `recruit_result` 特化小渲染器 |
@@ -35,7 +35,7 @@
 
 ## 页面形态
 
-三栏（WPF 同构）：左栏固定宽队列列表（选中态 master、排序、enabled、增删、LinkStart/Stop 主按钮）；中栏当前选中任务的参数表单（master-detail，20 型表单不内联全展开，切换渲染对齐 WPF `TransitioningContentControl` 语义）；右栏日志流（独立滚动 + 虚拟列表）。移动端：队列 → 选中条目内联展开表单 → 日志，自上而下堆叠。
+三栏（WPF 同构）：左栏固定宽队列列表（选中态 master、排序、enabled、增删、LinkStart/Stop 主按钮）；中栏当前选中任务的参数表单（master-detail，所有队列类型表单不内联全展开，切换渲染对齐 WPF `TransitioningContentControl` 语义）；右栏日志流（独立滚动 + 虚拟列表）。移动端：队列 → 选中条目内联展开表单 → 日志，自上而下堆叠。
 
 ## 新增文件面
 

@@ -29,6 +29,26 @@ export interface RunChainState {
 	error_kind?: string;
 }
 
+/**
+ * 「添加任务」菜单可加类型：对齐 MaaWpfGui TaskQueueViewModel.TaskTypeList 的发布可见项
+ * （排除 debug-only 的 Custom），并取其后端任务注册表支持的子集。
+ * 卫戍协议 / 生息演算 / 仓库识别 / 干员识别 / 自动战斗等在原版 WPF 属工具箱或其它页面，
+ * 不进入长草队列添加菜单；已在配置中的此类条目仍可展示、排序与编辑参数。
+ * 注意：原版 TaskTypeList 中的 UserDataUpdate / DepotMaintain 依赖 WPF 侧胶水，
+ * MaaWeb 后端注册表未登记，故不在此列。
+ */
+export const ADDABLE_TASK_TYPES = [
+	"StartUp",
+	"Fight",
+	"Infrast",
+	"Recruit",
+	"Mall",
+	"Award",
+	"OperProgress",
+	"Roguelike",
+	"SwitchTheme",
+] as const;
+
 /** 运行中状态轮询间隔（Q4：running 期间 3s 拉 status 补 active_tasks/current_chain） */
 const STATUS_POLL_MS = 3_000;
 
@@ -102,11 +122,18 @@ class TasksSession {
 	descriptorsLoaded = $state(false);
 	queue = $state<TaskEntry[]>([]);
 	loaded = $state(false);
+	/** 当前选中条目下标（master-detail 选择源；模块单例保证切路由不丢） */
+	selectedIndex = $state<number | null>(null);
 
 	saving = $state(false);
 	starting = $state(false);
 	/** Stop 已发起/已受理，等待 running 收敛为 false */
 	stopping = $state(false);
+
+	/** 保存撞 409 task_structure_locked：Alert 提示 + 已强制重拉队列 */
+	structureConflict = $state(false);
+	/** 启动撞 not_connected：引导用户前往连接设置 */
+	connectionRequired = $state(false);
 
 	running = $state(false);
 	/** 当前链（WS task_chain / status 轮询同步；空闲为 null） */
@@ -136,6 +163,15 @@ class TasksSession {
 		return !jsonEqual(this.queue, this.#baseline);
 	}
 
+	/** 当前选中条目（无选中或队列为空返回 null） */
+	get selectedEntry(): TaskEntry | null {
+		const index = this.selectedIndex;
+		if (index === null) {
+			return null;
+		}
+		return this.queue[index] ?? null;
+	}
+
 	/** App 启动调用一次：监听 WS 重连并自拉 status + 队列 */
 	init(): void {
 		if (this.#initialized) {
@@ -163,6 +199,98 @@ class TasksSession {
 
 	descriptorFor(type: string): TaskTypeDescriptor | undefined {
 		return this.descriptors.find((descriptor) => descriptor.type === type);
+	}
+
+	select(index: number): void {
+		if (index >= 0 && index < this.queue.length) {
+			this.selectedIndex = index;
+		}
+	}
+
+	/** 添加任务：新条目 {type, enabled:true, params:{}}，并选中之（运行中结构锁定） */
+	addTask(type: string): boolean {
+		if (this.running) {
+			return false;
+		}
+		this.queue.push({ type, enabled: true, params: {} });
+		this.selectedIndex = this.queue.length - 1;
+		return true;
+	}
+
+	removeTask(index: number): boolean {
+		if (this.running || index < 0 || index >= this.queue.length) {
+			return false;
+		}
+		this.queue.splice(index, 1);
+		const selected = this.selectedIndex;
+		if (this.queue.length === 0) {
+			this.selectedIndex = null;
+		} else if (selected === null) {
+			this.selectedIndex = 0;
+		} else if (index < selected) {
+			this.selectedIndex = selected - 1;
+		} else if (index === selected) {
+			this.selectedIndex = Math.min(index, this.queue.length - 1);
+		}
+		return true;
+	}
+
+	moveTask(index: number, delta: -1 | 1): boolean {
+		if (this.running) {
+			return false;
+		}
+		const target = index + delta;
+		if (index < 0 || index >= this.queue.length || target < 0 || target >= this.queue.length) {
+			return false;
+		}
+		const [entry] = this.queue.splice(index, 1);
+		this.queue.splice(target, 0, entry);
+		if (this.selectedIndex === index) {
+			this.selectedIndex = target;
+		} else if (this.selectedIndex === target) {
+			this.selectedIndex = index;
+		}
+		return true;
+	}
+
+	setEnabled(index: number, enabled: boolean): boolean {
+		if (this.running) {
+			return false;
+		}
+		const entry = this.queue[index];
+		if (!entry) {
+			return false;
+		}
+		entry.enabled = enabled;
+		return true;
+	}
+
+	setParams(index: number, params: Record<string, unknown>): boolean {
+		const entry = this.queue[index];
+		if (!entry) {
+			return false;
+		}
+		entry.params = params;
+		return true;
+	}
+
+	dismissStructureConflict(): void {
+		this.structureConflict = false;
+	}
+
+	dismissConnectionRequired(): void {
+		this.connectionRequired = false;
+	}
+
+	#normalizeSelection(): void {
+		if (this.queue.length === 0) {
+			this.selectedIndex = null;
+			return;
+		}
+		const selected = this.selectedIndex;
+		if (selected === null || selected < 0 || selected >= this.queue.length) {
+			this.selectedIndex = 0;
+		}
 	}
 
 	/** 首次进页面（或初始化）确保描述符与队列各拉一次（在途去重） */
@@ -210,6 +338,7 @@ class TasksSession {
 				this.queue = next;
 				this.#baseline = cloneQueue(next);
 				this.loaded = true;
+				this.#normalizeSelection();
 				return true;
 			} catch {
 				return false;
@@ -236,6 +365,8 @@ class TasksSession {
 			const next = Array.isArray(res?.queue) ? cloneQueue(res.queue) : cloneQueue(this.queue);
 			this.queue = next;
 			this.#baseline = cloneQueue(next);
+			this.structureConflict = false;
+			this.#normalizeSelection();
 			const liveCount = Array.isArray(res?.live_indices) ? res.live_indices.length : 0;
 			if (liveCount > 0) {
 				const message: Message = {
@@ -247,10 +378,13 @@ class TasksSession {
 			return true;
 		} catch (error) {
 			this.#toastError(error);
-			if (
+			if (error instanceof ApiError && error.code === "task_structure_locked") {
+				// 他端并发修改结构：Alert 提示并强制重拉服务端真值
+				this.structureConflict = true;
+				await this.loadQueue();
+			} else if (
 				error instanceof ApiError &&
-				(error.code === "task_structure_locked" ||
-					error.code === "task_params_rejected" ||
+				(error.code === "task_params_rejected" ||
 					(error.status === 400 && error.code === "invalid_task_entry"))
 			) {
 				await this.loadQueue();
@@ -281,12 +415,16 @@ class TasksSession {
 			}
 			this.running = true;
 			this.stopping = false;
+			this.connectionRequired = false;
 			this.#startPolling();
 			return true;
 		} catch (error) {
 			this.#toastError(error);
 			if (error instanceof ApiError && error.code === "task_running") {
 				// 本地状态滞后（如漏帧/他端已启动）：拉快照对齐
+				await this.#syncStatus();
+			} else if (error instanceof ApiError && error.code === "not_connected") {
+				this.connectionRequired = true;
 				await this.#syncStatus();
 			}
 			return false;
@@ -338,6 +476,9 @@ class TasksSession {
 	}
 
 	#applySnapshot(snapshot: StatusSnapshot): void {
+		if (snapshot.connected) {
+			this.connectionRequired = false;
+		}
 		this.activeTasks = Array.isArray(snapshot.active_tasks) ? snapshot.active_tasks : [];
 		this.currentChain = snapshot.running ? snapshot.current_chain : null;
 		if (snapshot.running) {

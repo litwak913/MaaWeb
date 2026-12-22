@@ -7,6 +7,8 @@ import type { MessageKey } from "./zh-cn.js";
 export const enUs = {
 	// ---- WPF shared keys ----
 	"Common.Clear": "Clear",
+	"Common.Delete": "Delete",
+	"Common.Stop": "Stop",
 	"Connection.AdbPath": "ADB path",
 	"Connection.Address": "Connection address",
 	"Connection.Config.LDPlayer": "LD Player",
@@ -34,7 +36,12 @@ export const enUs = {
 	"Settings.Theme.Dark": "Dark",
 	"Settings.Title": "Settings",
 	"TaskQueue.Farming": "Farming",
+	"TaskQueue.AddTask": "Add New Task",
+	"TaskQueue.LinkStart": "Link Start!",
+	"TaskQueue.MoveDown": "Move Down",
+	"TaskQueue.MoveUp": "Move Up",
 	"TaskQueue.PostAction.ExitArknights": "Exit Arknights",
+	"TaskQueue.TaskSettings": "Task Settings",
 	"TaskQueue.Task.StartUp": "Login",
 	"TaskQueue.Task.Fight": "Combat",
 	"TaskQueue.Task.Award": "Collect Rewards",
@@ -201,7 +208,30 @@ export const enUs = {
 	"Web.Tasks.Enabled": "Enabled",
 	"Web.Tasks.Disabled": "Disabled",
 	"Web.Tasks.Unsaved": "Unsaved",
+	"Web.Tasks.Save": "Save",
+	"Web.Tasks.Saving": "Saving…",
+	"Web.Tasks.UnsavedLeave": "You have unsaved changes. Leave anyway?",
 	"Web.Tasks.Toast.LiveUpdated": "Hot-updated {count} item(s)",
+	"Web.Tasks.JsonAdvanced": "JSON advanced",
+	"Web.Tasks.QueueLockedHint":
+		"Queue structure is locked while running; only parameters can be changed.",
+	"Web.Tasks.QueueEmptyHint": "Use \"Add New Task\" below to build your queue.",
+	"Web.Tasks.SelectTask": "Select a task on the left to edit its parameters",
+	"Web.Tasks.ParamsJsonLabel": "Parameters (JSON)",
+	"Web.Tasks.ParamsJsonHint":
+		"Raw JSON placeholder editor; structured parameter forms will land in a later step.",
+	"Web.Tasks.ParamsJsonInvalid": "Invalid JSON",
+	"Web.Tasks.ParamsJsonObject": "Parameters must be a JSON object",
+	"Web.Tasks.StructureLockedTitle": "Queue structure locked",
+	"Web.Tasks.StructureLockedDescription":
+		"Another client changed the queue structure; the server queue has been reloaded. Only task parameters can be edited while running.",
+	"Web.Tasks.ConnectionRequiredTitle": "Emulator not connected",
+	"Web.Tasks.ConnectionRequiredDescription":
+		"Open connection settings and connect before starting tasks.",
+	"Web.Tasks.GoToConnection": "Connection settings",
+	"Web.Tasks.Dismiss": "Dismiss",
+	"Web.Tasks.LogTitle": "Run log",
+	"Web.Tasks.LogPlaceholder": "The log stream will land in a later step.",
 
 	// ---- Debug page ----
 	"Web.Debug.Title": "Event stream",
