@@ -4,6 +4,7 @@ option(MAAWEB_EMBED_FRONT "将 front/dist 嵌入 MaaWebUI（发布构建形态�
 
 add_library(
     MaaWebUI SHARED
+    src/app/daemon_app.cpp
     src/bus/event_bus.cpp
     src/config/config_store.cpp
     src/core/core_native.cpp

@@ -242,7 +242,7 @@ void HttpServer::Impl::configure()
         res.set_content(body.dump(), "application/json");
     });
 
-    // 连接受理（M2）：body 解析与"先选项后连接"编排归 daemon 闭包；
+    // 连接受理（M2）：body 解析与"先选项后连接"编排归 app 组合根闭包；
     // 响应 202 + call_id，结果走 WS async_call 帧（001 REST 草案）
     server.Post("/api/connect", [this](const httplib::Request& req, httplib::Response& res) {
         if (!config.connect) {
@@ -264,7 +264,7 @@ void HttpServer::Impl::configure()
     server.Post("/api/copilot", placeholder);
     server.Post("/api/copilot/upload", placeholder);
 
-    // config 读写（Q10a）：钩子由 daemon 装配注入，未注入 = 保持 501 占位
+    // config 读写（Q10a）：钩子由 app 组合根装配注入，未注入 = 保持 501 占位
     server.Get("/api/config", [this](const httplib::Request& req, httplib::Response& res) {
         if (!config.get_config) {
             placeholder(req, res);

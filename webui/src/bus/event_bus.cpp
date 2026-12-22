@@ -64,14 +64,15 @@ namespace {
 } // namespace
 
 struct EventBus::Impl {
-    explicit Impl(http::HttpServer& http_server, std::shared_ptr<spdlog::logger> log)
-        : http(http_server)
+    Impl(EventSink broadcast_sink, std::shared_ptr<spdlog::logger> log)
+        : broadcast(std::move(broadcast_sink))
         , events_log(std::move(log))
     {
     }
 
-    http::HttpServer& http;
+    EventSink broadcast; // 可空：跳过广播
     std::shared_ptr<spdlog::logger> events_log; // 可空：跳过落盘仅广播
+    std::vector<Listener> listeners; // start() 前注册，drain 线程顺序调用
 
     // publish（归一化）与 publish_raw（待归一化）共用一队列，保序
     using QueueItem = std::variant<Event, RawEvent>;
@@ -79,16 +80,26 @@ struct EventBus::Impl {
     std::thread drain_thread;
     std::atomic<bool> stop_requested { false };
 
-    // 固定扇出（Q7a）：广播 + 结构化落盘
+    // 固定扇出（Q7a）：广播 + 结构化落盘 + 监听者；sink 由组合根注入，
+    // 总线本身不依赖 http 模块。
     void dispatch(const Event& event)
     {
         // 落点 1：WS 广播（帧序列化收敛于 http 层，Q9a）
-        http.broadcast_event(event.type, event.payload);
+        if (broadcast) {
+            broadcast(event.type, event.payload);
+        }
 
         // 落点 2：一行 JSON，与 WS 外帧同构（001：结构化落盘）
         if (events_log) {
             events_log->info("{}",
                 nlohmann::json { { "type", event.type }, { "data", event.payload } }.dump());
+        }
+
+        // 落点 3：运行时监听者（M3 状态机等；非阻塞约定）
+        for (const auto& listener : listeners) {
+            if (listener) {
+                listener(event.type, event.payload);
+            }
         }
     }
 
@@ -175,8 +186,8 @@ struct EventBus::Impl {
     }
 };
 
-EventBus::EventBus(http::HttpServer& http, std::shared_ptr<spdlog::logger> events_log)
-    : impl_(std::make_unique<Impl>(http, std::move(events_log)))
+EventBus::EventBus(EventSink broadcast, std::shared_ptr<spdlog::logger> events_log)
+    : impl_(std::make_unique<Impl>(std::move(broadcast), std::move(events_log)))
 {
 }
 
@@ -195,6 +206,11 @@ void EventBus::publish_raw(AsstMsgId msg, std::string_view details_json)
 {
     // 回调线程侧只做拷贝 + 无锁入队（规则 3：零阻塞、零解析）
     impl_->queue.enqueue(RawEvent { msg, std::string(details_json) });
+}
+
+void EventBus::add_listener(Listener listener)
+{
+    impl_->listeners.push_back(std::move(listener));
 }
 
 void EventBus::start()

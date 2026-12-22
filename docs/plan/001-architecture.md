@@ -1,7 +1,7 @@
 # 001 · 架构
 
 > 架构事实来源。与实现冲突时，先裁决本文，再改其中一侧。
-> 实现进度（M2 完成）：webui daemon、HTTP/WS、事件总线、配置、Native/Stub Adapter 已落地；M3 任务与截图端点仍为 501 占位；M4 前 entry 两种模式均直接运行 daemon，desktop 为占位。
+> 实现进度（M2 完成 / M3 进行中）：webui daemon、HTTP/WS、事件总线、配置、Native/Stub Adapter、`app/` 组合根已落地；M3 任务与截图端点仍为 501 占位；M4 前 entry 两种模式均直接运行 daemon，desktop 为占位。
 
 ## 进程拓扑
 
@@ -40,16 +40,16 @@
 webui/
 ├── include/         # 对外头文件，与 src/ 镜像分层（如 include/main/、include/core/）
 └── src/
-    ├── main/        # entry 之后的进程初始化：日志、参数、装配
+    ├── main/        # entry 之后的进程初始化：日志、信号、等待停机（run_daemon 入口）
     ├── http/        # cpp-httplib 封装：路由注册、静态服务（目录挂载/嵌入资源两形态，D19）、WS 升级、token 校验
-    ├── bus/         # 事件总线：MaaCore 回调 → 订阅者（WS 广播、desktop 通知）
+    ├── bus/         # 事件总线：MaaCore 回调 → 注入的广播 sink / 落盘 / 事件监听者
     ├── core/        # MaaCoreAdapter 接口 + Native(dlopen) / Stub 两实现
     ├── tasks/       # 任务队列模型：类型、参数 schema、编排（对 AsstAppendTask 的封装）
     ├── config/      # config/maaweb.json 读写（防抖落盘、.bak 备份、版本号迁移）
-    └── app/         # 上述组件的装配层（依赖注入点，便于 doctest 装配 Stub）
+    └── app/         # 组合根 / 运行时所有者：持有全部组件、绑定 handler、固定启动/停机顺序
 ```
 
-依赖方向：`http → app → { bus, core, tasks, config }`；`core` 与 `bus` 不感知 `http`。
+依赖方向：`app` 是唯一装配点与运行时所有者，依赖并持有 `{ http, bus, tasks, core, config }`；`http` 不依赖业务模块，只消费注入的 handler 钩子（`ConfigReply`/回调）；`bus` 通过注入的广播 sink 与事件监听者向外扇出，不感知 `http`/`tasks`；`core` 与 `config` 不感知上层；`tasks` 依赖 `core::MaaCoreAdapter` 与 `config`（持久化）。`main` 只做进程初始化并把 `DaemonOptions` 交给 `app::DaemonApp`。
 
 ## MaaCoreAdapter
 
@@ -111,8 +111,9 @@ MaaCore 内部线程
          回调线程仅无锁 enqueue（规则 3），drain 线程 wait_dequeue_timed 阻塞消费
 bus: 归一化为 Event{type, payload}
         │
-        ├─▶ HTTP 层：WS 广播（每连接一个发送队列，慢连接丢弃旧日志事件）
-        └─▶ spdlog 侧：结构化落盘 debug/events.log
+        ├─▶ 注入的广播 sink：由 app 组合根接到 HTTP 层 WS 广播（每连接一个发送队列，慢连接丢弃旧日志事件）
+        ├─▶ spdlog 侧：结构化落盘 debug/events.log
+        └─▶ 注册的事件监听者：M3 任务状态机等运行时消费者（drain 线程顺序回调，须非阻塞）
 
 WS 消息（M1/M2 已落地，前端消费契约；M3 扩展 task_chain/subtask/completed 负载）：
   外层统一帧 { "type": "<type>", "data": <payload> }（帧序列化收敛于 http 层）

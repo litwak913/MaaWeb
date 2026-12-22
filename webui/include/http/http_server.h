@@ -22,13 +22,13 @@ enum class StaticSource {
 };
 
 // 端点钩子的通用响应形态（Q10a 模式，M2 起 status / connect 复用）：
-// http 层不感知任何业务模块，以字符串为界——JSON 解析/序列化与策略归 daemon 侧闭包。
+// http 层不感知任何业务模块，以字符串为界——JSON 解析/序列化与策略归 app 组合根闭包。
 struct ConfigReply {
     int status = 200;
     std::string body; // 已序列化的 JSON 文本
 };
 
-// HTTP/WS 服务装配参数（daemon.cpp 组装；Q8a：M1 不设独立 app 装配层）
+// HTTP/WS 服务装配参数（app 组合根组装；http 不依赖业务模块，只消费注入钩子）
 struct HttpServerConfig {
     // 生效监听地址（Q4 三层优先级已由 daemon 侧解析完毕）
     ListenSpec listen;
@@ -75,7 +75,7 @@ public:
     void stop();
 
     // bus → WS 接缝（Q1/Q9a）：http 层独占 WS 帧序列化（{"type","data"} 外帧）。
-    // M1 装配期无生产者；事件总线条目落地后由 daemon 装配注入。
+    // 由 app 组合根以广播 sink 注入事件总线；未注入时无人调用。
     void broadcast_event(const std::string& type, const nlohmann::json& payload);
 
 private:
