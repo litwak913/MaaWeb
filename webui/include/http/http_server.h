@@ -64,6 +64,8 @@ struct HttpServerConfig {
     std::function<ConfigReply()> get_task_types;
     std::function<ConfigReply()> get_tasks;
     std::function<ConfigReply(const std::string& body)> put_tasks;
+    // M3：运行中单条目改参（PUT /api/tasks/{index}/params；index 由路径解析）
+    std::function<ConfigReply(std::size_t index, const std::string& body)> put_task_params;
 };
 
 // cpp-httplib 封装：REST 路由表、静态挂载、/ws/events 升级、token 校验。

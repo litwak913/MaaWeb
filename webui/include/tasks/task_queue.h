@@ -32,4 +32,8 @@ struct QueueValidation {
 
 QueueValidation validate_task_queue(const nlohmann::json& queue);
 
+// 两份已规范化队列的结构是否一致（长度 + 每条 type/enabled；不比较 params）。
+// 运行中结构锁定：结构变化一律拒绝，仅允许 params 热更新。
+bool same_queue_structure(const nlohmann::json& lhs, const nlohmann::json& rhs);
+
 } // namespace maaweb::webui::tasks

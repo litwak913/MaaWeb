@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <limits>
 #include <cstdio>
 #include <ctime>
 #include <deque>
@@ -283,6 +284,29 @@ void HttpServer::Impl::configure()
         res.status = reply.status;
         res.set_content(reply.body, "application/json");
     });
+    // 运行中单条目改参：路径下标由 http 层解析（业务校验/热更新归 app 闭包）
+    server.Put(R"(/api/tasks/([0-9]+)/params)",
+        [this](const httplib::Request& req, httplib::Response& res) {
+            if (!config.put_task_params) {
+                placeholder(req, res);
+                return;
+            }
+            std::size_t index = 0;
+            try {
+                const unsigned long long value = std::stoull(req.matches[1].str());
+                if (value > std::numeric_limits<std::size_t>::max()) {
+                    set_json_error(res, httplib::StatusCode::BadRequest_400, "invalid_task_index");
+                    return;
+                }
+                index = static_cast<std::size_t>(value);
+            } catch (...) {
+                set_json_error(res, httplib::StatusCode::BadRequest_400, "invalid_task_index");
+                return;
+            }
+            const ConfigReply reply = config.put_task_params(index, req.body);
+            res.status = reply.status;
+            res.set_content(reply.body, "application/json");
+        });
 
     // M3：start / stop 动作端点（未注入保持 501 占位）
     server.Post("/api/start", [this](const httplib::Request& req, httplib::Response& res) {

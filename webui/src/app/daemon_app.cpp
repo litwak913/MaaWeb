@@ -93,6 +93,72 @@ struct DaemonApp::Impl {
 
     ~Impl() { stop(); }
 
+    // 读取当前配置 task_queue 并规范化；损坏时给出 500 错误回复
+    bool normalized_current_queue(nlohmann::json& out, http::ConfigReply& error) const
+    {
+        nlohmann::json queue = nlohmann::json::array();
+        const nlohmann::json doc = config_store->document();
+        if (const auto it = doc.find("task_queue"); it != doc.end() && !it->is_null()) {
+            if (!it->is_array()) {
+                error = error_reply(500, "invalid_task_queue");
+                return false;
+            }
+            queue = *it;
+        }
+        const tasks::QueueValidation validation = tasks::validate_task_queue(queue);
+        if (!validation.ok) {
+            error = invalid_entry_reply(500, validation.index, validation.field, validation.reason);
+            return false;
+        }
+        out = validation.normalized;
+        return true;
+    }
+
+    // 运行中改参下发：对已启用且仍活动（pending/running）的条目调用
+    // core.set_task_params；disabled/已完成条目跳过（仅落盘，live=false）。
+    // 调用方须持有 runtime_mutex 且已确认两份队列结构一致。
+    std::optional<http::ConfigReply> apply_live_param_changes(
+        const nlohmann::json& current_queue, const nlohmann::json& incoming_queue,
+        std::vector<std::size_t>& live_indices)
+    {
+        live_indices.clear();
+        if (!core_adapter || !core_adapter->running()) {
+            return std::nullopt;
+        }
+        for (std::size_t index = 0; index < incoming_queue.size(); ++index) {
+            const nlohmann::json& incoming = incoming_queue.at(index);
+            const nlohmann::json& current = current_queue.at(index);
+            const nlohmann::json params
+                = incoming.contains("params") ? incoming.at("params") : nlohmann::json::object();
+            const nlohmann::json current_params
+                = current.contains("params") ? current.at("params") : nlohmann::json::object();
+            if (params == current_params) {
+                continue;
+            }
+            const auto enabled_it = incoming.find("enabled");
+            const bool enabled = enabled_it == incoming.end() || !enabled_it->is_boolean()
+                || enabled_it->get<bool>();
+            if (!enabled) {
+                continue;
+            }
+            const std::optional<std::int64_t> task_id
+                = task_tracker ? task_tracker->active_task_id(index) : std::nullopt;
+            if (!task_id) {
+                continue; // 已完成/无 core 映射：仅保存配置，下次启动生效
+            }
+            if (!core_adapter->set_task_params(
+                    static_cast<core::TaskId>(*task_id), params)) {
+                return error_reply(409, "task_params_rejected",
+                    nlohmann::json {
+                        { "index", index },
+                        { "type", incoming.value("type", std::string { }) },
+                    });
+            }
+            live_indices.push_back(index);
+        }
+        return std::nullopt;
+    }
+
     bool start()
     {
         // ---- [M1 · 配置装载]（Q2c：exe 同目录默认，--config 覆盖）----
@@ -200,6 +266,7 @@ struct DaemonApp::Impl {
             return config_store->document().dump();
         };
         http_config.put_config = [this](const std::string& body) -> http::ConfigReply {
+            std::lock_guard lock(runtime_mutex);
             // 外层包装（"config" 键）：避免 restart 提示混入文档、经"GET→PUT 回传"
             // 被未知字段透传策略持久化（Q12/Q7 联动裁决）
             const nlohmann::json before = config_store->document();
@@ -209,6 +276,8 @@ struct DaemonApp::Impl {
                 return { 400, nlohmann::json { { "error", "invalid_json" } }.dump() };
             }
             // M3：PUT /api/config 联动校验 task_queue（缺席兼容，存在须为数组）
+            nlohmann::json parsed_task_queue;
+            bool task_queue_present = false;
             if (parsed.is_object()) {
                 if (const auto task_queue = parsed.find("task_queue");
                     task_queue != parsed.end()) {
@@ -221,6 +290,27 @@ struct DaemonApp::Impl {
                         return invalid_entry_reply(400, validation.index, validation.field,
                             validation.reason);
                     }
+                    parsed_task_queue = validation.normalized;
+                    task_queue_present = true;
+                }
+            }
+            // 运行中：task_queue 结构变化一律拒绝（与 WPF 相似）；仅 params 变化走热更新
+            // （缺席 task_queue 等价空队列，结构变化同样拒绝）。
+            std::vector<std::size_t> live_indices;
+            if (parsed.is_object() && core_adapter && core_adapter->running()) {
+                nlohmann::json current_queue;
+                http::ConfigReply queue_error;
+                if (!normalized_current_queue(current_queue, queue_error)) {
+                    return queue_error;
+                }
+                const nlohmann::json incoming_queue
+                    = task_queue_present ? parsed_task_queue : nlohmann::json::array();
+                if (!tasks::same_queue_structure(current_queue, incoming_queue)) {
+                    return error_reply(409, "task_structure_locked");
+                }
+                if (const auto live_error = apply_live_param_changes(
+                        current_queue, incoming_queue, live_indices)) {
+                    return *live_error;
                 }
             }
             const config::ApplyResult applied = config_store->apply(parsed);
@@ -234,6 +324,7 @@ struct DaemonApp::Impl {
             nlohmann::json response = {
                 { "config", parsed },
                 { "restart_required", hint.restart_required },
+                { "live_indices", live_indices },
             };
             if (!hint.warning.empty()) {
                 response["warning"] = hint.warning;
@@ -269,9 +360,6 @@ struct DaemonApp::Impl {
             if (parsed.is_discarded()) {
                 return error_reply(400, "invalid_json");
             }
-            if (core_adapter && core_adapter->running()) {
-                return error_reply(409, "task_running");
-            }
             if (!parsed.is_object()) {
                 return error_reply(400, "invalid_task_queue");
             }
@@ -284,12 +372,92 @@ struct DaemonApp::Impl {
                 return invalid_entry_reply(400, validation.index, validation.field,
                     validation.reason);
             }
+            std::vector<std::size_t> live_indices;
+            if (core_adapter && core_adapter->running()) {
+                nlohmann::json current_queue;
+                http::ConfigReply queue_error;
+                if (!normalized_current_queue(current_queue, queue_error)) {
+                    return queue_error;
+                }
+                if (!tasks::same_queue_structure(current_queue, validation.normalized)) {
+                    return error_reply(409, "task_structure_locked");
+                }
+                if (const auto live_error = apply_live_param_changes(
+                        current_queue, validation.normalized, live_indices)) {
+                    return *live_error;
+                }
+            }
             const config::ApplyResult applied
                 = config_store->apply_task_queue(validation.normalized);
             if (!applied.ok) {
                 return error_reply(500, "config_write_failed");
             }
-            return json_reply(200, nlohmann::json { { "queue", validation.normalized } });
+            return json_reply(200,
+                nlohmann::json {
+                    { "queue", validation.normalized },
+                    { "live_indices", live_indices },
+                });
+        };
+        // 运行中单条目改参（PUT /api/tasks/{index}/params）：整份替换 params；
+        // 活动条目必须 core 受理（false → 409 且不落盘）；disabled/已完成仅落盘
+        // （live=false，下次启动生效）。
+        http_config.put_task_params
+            = [this](std::size_t index, const std::string& body) -> http::ConfigReply {
+            std::lock_guard lock(runtime_mutex);
+            const nlohmann::json parsed
+                = nlohmann::json::parse(body, nullptr, /*allow_exceptions=*/false);
+            if (parsed.is_discarded()) {
+                return error_reply(400, "invalid_json");
+            }
+            if (!parsed.is_object()) {
+                return error_reply(400, "invalid_task_params");
+            }
+            const auto params_it = parsed.find("params");
+            if (params_it == parsed.end() || !params_it->is_object()) {
+                return error_reply(400, "invalid_task_params");
+            }
+            nlohmann::json current_queue;
+            http::ConfigReply queue_error;
+            if (!normalized_current_queue(current_queue, queue_error)) {
+                return queue_error;
+            }
+            if (index >= current_queue.size()) {
+                return error_reply(404, "task_not_found", nlohmann::json { { "index", index } });
+            }
+            nlohmann::json entry = current_queue.at(index);
+            entry["params"] = *params_it;
+            const tasks::EntryValidation validation = tasks::validate_task_entry(entry);
+            if (!validation.ok) {
+                return invalid_entry_reply(400, index, validation.field, validation.reason);
+            }
+            bool live = false;
+            if (core_adapter && core_adapter->running()
+                && validation.normalized.at("enabled").get<bool>()) {
+                const std::optional<std::int64_t> task_id
+                    = task_tracker ? task_tracker->active_task_id(index) : std::nullopt;
+                if (task_id) {
+                    if (!core_adapter->set_task_params(static_cast<core::TaskId>(*task_id),
+                            validation.normalized.at("params"))) {
+                        return error_reply(409, "task_params_rejected",
+                            nlohmann::json {
+                                { "index", index },
+                                { "type", validation.normalized.at("type") },
+                            });
+                    }
+                    live = true;
+                }
+            }
+            current_queue.at(index) = validation.normalized;
+            const config::ApplyResult applied = config_store->apply_task_queue(current_queue);
+            if (!applied.ok) {
+                return error_reply(500, "config_write_failed");
+            }
+            return json_reply(200,
+                nlohmann::json {
+                    { "index", index },
+                    { "entry", validation.normalized },
+                    { "live", live },
+                });
         };
         // M3：运行跟踪与事件归一化（drain 线程更新 tracker；status 只读当前链）
         task_tracker = std::make_unique<tasks::TaskRunTracker>();
@@ -309,6 +477,17 @@ struct DaemonApp::Impl {
             // 队列中时，current_chain 也必须为 null（001 status 契约）。
             const std::optional<std::string> current_chain
                 = running && task_tracker ? task_tracker->current_chain() : std::nullopt;
+            nlohmann::json active_tasks = nlohmann::json::array();
+            if (running && task_tracker) {
+                for (const tasks::ActiveTaskInfo& task : task_tracker->active_tasks()) {
+                    active_tasks.push_back({
+                        { "index", task.index },
+                        { "type", task.type },
+                        { "task_id", task.task_id },
+                        { "status", task.status },
+                    });
+                }
+            }
             const nlohmann::json body = {
                 { "webui_version", kWebUiVersion },
                 { "core_mode", core_mode },
@@ -317,6 +496,7 @@ struct DaemonApp::Impl {
                 { "connected", connected },
                 { "running", running },
                 { "current_chain", current_chain ? nlohmann::json(*current_chain) : nlohmann::json(nullptr) },
+                { "active_tasks", std::move(active_tasks) },
             };
             return { 200, body.dump() };
         };
@@ -406,7 +586,7 @@ struct DaemonApp::Impl {
                     validation.reason);
             }
             const tasks::StartQueueResult result
-                = tasks::start_task_queue(*core_adapter, validation.normalized);
+                = tasks::start_task_queue(*core_adapter, validation.normalized, task_tracker.get());
             switch (result.error) {
             case tasks::StartQueueError::None:
                 return json_reply(202, nlohmann::json { { "started", true } });

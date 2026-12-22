@@ -51,6 +51,43 @@ void TaskRunTracker::observe(bus::Event& event)
     }
 }
 
+void TaskRunTracker::register_active_tasks(std::vector<ActiveTaskInfo> tasks)
+{
+    std::lock_guard lock(mutex_);
+    active_tasks_ = std::move(tasks);
+    for (ActiveTaskInfo& task : active_tasks_) {
+        if (task.status.empty()) {
+            task.status = "pending";
+        }
+    }
+}
+
+void TaskRunTracker::clear_active_tasks()
+{
+    std::lock_guard lock(mutex_);
+    active_tasks_.clear();
+}
+
+std::optional<std::int64_t> TaskRunTracker::active_task_id(std::size_t index) const
+{
+    std::lock_guard lock(mutex_);
+    for (const ActiveTaskInfo& task : active_tasks_) {
+        if (task.index == index) {
+            if (task.status == "pending" || task.status == "running") {
+                return task.task_id;
+            }
+            return std::nullopt;
+        }
+    }
+    return std::nullopt;
+}
+
+std::vector<ActiveTaskInfo> TaskRunTracker::active_tasks() const
+{
+    std::lock_guard lock(mutex_);
+    return active_tasks_;
+}
+
 void TaskRunTracker::reset()
 {
     std::lock_guard lock(mutex_);
@@ -58,6 +95,20 @@ void TaskRunTracker::reset()
     run_started_ms_ = 0;
     chains_.clear();
     current_.reset();
+    active_tasks_.clear();
+}
+
+void TaskRunTracker::update_active_status(std::int64_t task_id, const std::string& status)
+{
+    if (task_id <= 0) {
+        return;
+    }
+    for (ActiveTaskInfo& task : active_tasks_) {
+        if (task.task_id == task_id) {
+            task.status = status;
+            return;
+        }
+    }
 }
 
 std::optional<std::string> TaskRunTracker::current_chain() const
@@ -119,6 +170,7 @@ void TaskRunTracker::observe_task_chain(nlohmann::json& payload)
         chain.duration_ms.reset();
         chain.error_kind.reset();
         current_ = index;
+        update_active_status(task_id, "running");
         return;
     }
 
@@ -144,6 +196,13 @@ void TaskRunTracker::observe_task_chain(nlohmann::json& payload)
         chain.started_ms = now;
         chains_.push_back(std::move(chain));
         index = chains_.size() - 1;
+    }
+
+    const std::int64_t resolved_task_id = int_or_zero(payload, "task_id");
+    if (action == "completed" || action == "error") {
+        update_active_status(resolved_task_id, status_for_action(action));
+    } else if (action == "stopped") {
+        update_active_status(resolved_task_id, "stopped");
     }
 
     if (index) {
@@ -182,6 +241,7 @@ void TaskRunTracker::observe_task_chain(nlohmann::json& payload)
         run_started_ms_ = 0;
         current_.reset();
         chains_.clear();
+        active_tasks_.clear();
     }
 }
 
@@ -213,6 +273,7 @@ void TaskRunTracker::observe_completed(nlohmann::json& payload)
     run_started_ms_ = 0;
     current_.reset();
     chains_.clear();
+    active_tasks_.clear();
 }
 
 } // namespace maaweb::webui::tasks

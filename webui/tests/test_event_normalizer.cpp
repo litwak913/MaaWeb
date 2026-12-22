@@ -307,6 +307,52 @@ TEST_CASE("completed 汇总：duration_ms / chains 状态 / finished_tasks；sto
     CHECK(out.event.payload.at("chains")[0].at("task_chain") == "Award");
 }
 
+TEST_CASE("TaskRunTracker 活动映射：登记、状态迁移、可热更新窗口、结束清理")
+{
+    tasks::TaskRunTracker tracker;
+    tracker.register_active_tasks({
+        { 0, "StartUp", 10, "pending" },
+        { 2, "Fight", 11, "pending" },
+    });
+    CHECK(tracker.active_task_id(0) == 10);
+    CHECK(tracker.active_task_id(1) == std::nullopt);
+    CHECK(tracker.active_task_id(2) == 11);
+    CHECK(tracker.active_tasks().size() == 2);
+
+    bus::Event e { "task_chain",
+        { { "action", "start" }, { "task_id", 10 }, { "task_chain", "StartUp" }, { "ts", 100 } } };
+    tracker.observe(e);
+    CHECK(tracker.active_task_id(0) == 10);
+    CHECK(tracker.active_tasks().at(0).status == "running");
+
+    e = bus::Event { "task_chain",
+        { { "action", "completed" }, { "task_id", 10 }, { "task_chain", "StartUp" }, { "ts", 200 } } };
+    tracker.observe(e);
+    CHECK_FALSE(tracker.active_task_id(0).has_value()); // 已完成：只落盘
+    CHECK(tracker.active_task_id(2) == 11); // 排队中仍可热更新
+    CHECK(tracker.active_tasks().at(0).status == "completed");
+
+    e = bus::Event { "task_chain",
+        { { "action", "start" }, { "task_id", 11 }, { "task_chain", "Fight" }, { "ts", 300 } } };
+    tracker.observe(e);
+    CHECK(tracker.active_task_id(2) == 11);
+    CHECK(tracker.active_tasks().at(1).status == "running");
+
+    // 手动 Stop 清理活动映射与状态
+    e = bus::Event { "task_chain",
+        { { "action", "stopped" }, { "task_id", 11 }, { "task_chain", "Fight" }, { "ts", 400 } } };
+    tracker.observe(e);
+    CHECK(tracker.active_tasks().empty());
+    CHECK_FALSE(tracker.active_task_id(2).has_value());
+
+    // AllTasksCompleted 同样清理
+    tracker.register_active_tasks({ { 0, "Fight", 20, "pending" } });
+    e = bus::Event { "completed",
+        { { "task_chain", "Fight" }, { "task_id", 20 }, { "finished_tasks", nlohmann::json::array({ 20 }) }, { "ts", 500 } } };
+    tracker.observe(e);
+    CHECK(tracker.active_tasks().empty());
+}
+
 TEST_CASE("connection/async_call 补 ts；unmapped 与 invalid 分派")
 {
     Harness h;

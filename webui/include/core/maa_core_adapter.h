@@ -106,6 +106,12 @@ public:
     // AsstAppendTask：非法 type / 参数被拒绝时返回 kInvalidTaskId。
     // type 值域对齐 MaaWpfGui MaaService.AsstTaskType；参数 schema 校验归 M3 tasks 注册表
     virtual TaskId append_task(std::string_view type, const nlohmann::json& params) = 0;
+
+    // AsstSetTaskParams：按 task_id 整份替换任务参数（不是增量 patch；缺失字段由
+    // core 按各任务默认值重置）。排队中与当前运行中任务可更新；已完成/不存在 id
+    // 返回 false。运行中字段是否实际生效由各 core 任务 set_params 决定（部分任务
+    // 运行中直接拒绝，部分字段仅排队期生效），最终以 core 返回值为准。
+    // 顶层 "enable" 是 core 任务启用位，MaaWeb 队列 enabled 不映射到该字段。
     virtual bool set_task_params(TaskId id, const nlohmann::json& params) = 0;
 
     // AsstStart：loaded && connected && !running && 队列非空 才受理

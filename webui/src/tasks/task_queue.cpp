@@ -79,4 +79,31 @@ QueueValidation validate_task_queue(const nlohmann::json& queue)
     return { true, 0, "", "", std::move(normalized) };
 }
 
+bool same_queue_structure(const nlohmann::json& lhs, const nlohmann::json& rhs)
+{
+    if (!lhs.is_array() || !rhs.is_array() || lhs.size() != rhs.size()) {
+        return false;
+    }
+    for (std::size_t index = 0; index < lhs.size(); ++index) {
+        const nlohmann::json& a = lhs.at(index);
+        const nlohmann::json& b = rhs.at(index);
+        if (!a.is_object() || !b.is_object()) {
+            return false;
+        }
+        const auto type_a = a.find("type");
+        const auto type_b = b.find("type");
+        if (type_a == a.end() || type_b == b.end() || *type_a != *type_b) {
+            return false;
+        }
+        const auto enabled_a = a.find("enabled");
+        const auto enabled_b = b.find("enabled");
+        const bool enabled_va = enabled_a == a.end() || !enabled_a->is_boolean() || enabled_a->get<bool>();
+        const bool enabled_vb = enabled_b == b.end() || !enabled_b->is_boolean() || enabled_b->get<bool>();
+        if (enabled_va != enabled_vb) {
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace maaweb::webui::tasks

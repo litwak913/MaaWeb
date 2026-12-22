@@ -3,6 +3,7 @@
 // append/start 失败回滚（clear_tasks），以及 Stub 端到端跑完队列。
 #include "core/core_stub.h"
 #include "tasks/task_executor.h"
+#include "tasks/task_run_tracker.h"
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
@@ -192,9 +193,20 @@ TEST_CASE("start_task_queue 正常：跳过 disabled、保序 append、Stub 跑�
         enabled_entry("Award"),
     });
 
-    const auto result = tasks::start_task_queue(stub, queue);
+    tasks::TaskRunTracker tracker;
+    const auto result = tasks::start_task_queue(stub, queue, &tracker);
     REQUIRE(result.ok());
     CHECK(result.appended == 2);
+    REQUIRE(result.tasks.size() == 2);
+    CHECK(result.tasks[0].index == 0);
+    CHECK(result.tasks[0].type == "StartUp");
+    CHECK(result.tasks[0].task_id > 0);
+    CHECK(result.tasks[1].index == 2); // 原队列下标（跳过 disabled Fight）
+    CHECK(result.tasks[1].type == "Award");
+    CHECK(result.tasks[1].task_id > result.tasks[0].task_id);
+    CHECK(tracker.active_task_id(0) == result.tasks[0].task_id);
+    CHECK_FALSE(tracker.active_task_id(1).has_value()); // disabled 不追加
+    CHECK(tracker.active_task_id(2) == result.tasks[1].task_id);
     CHECK(stub.running()); // start() 返回即真
     CHECK(stub.clear_calls == 1); // 启动前防御性清空一次
 
@@ -229,8 +241,11 @@ TEST_CASE("start_task_queue append 失败：回滚已追加任务并定位原队
         enabled_entry("Award"),
     });
 
-    const auto result = tasks::start_task_queue(stub, queue);
+    tasks::TaskRunTracker tracker;
+    const auto result = tasks::start_task_queue(stub, queue, &tracker);
     CHECK(result.error == tasks::StartQueueError::AppendFailed);
+    CHECK(result.tasks.empty());
+    CHECK(tracker.active_tasks().empty());
     CHECK(result.index == 2); // 原始队列下标（含 disabled 项）
     CHECK(result.type == "Award");
     CHECK(result.appended == 1);
@@ -255,8 +270,11 @@ TEST_CASE("start_task_queue start 失败：回滚全部已追加任务")
         enabled_entry("Award"),
     });
 
-    const auto result = tasks::start_task_queue(stub, queue);
+    tasks::TaskRunTracker tracker;
+    const auto result = tasks::start_task_queue(stub, queue, &tracker);
     CHECK(result.error == tasks::StartQueueError::StartFailed);
+    CHECK(result.tasks.empty());
+    CHECK(tracker.active_tasks().empty());
     CHECK(result.appended == 2);
     CHECK(stub.clear_calls == 2); // 启动前清空 + start 失败回滚
     CHECK_FALSE(stub.running());

@@ -9,16 +9,18 @@ namespace maaweb::webui::tasks {
 
 namespace {
 
-    FieldSpec f_str(std::string_view name, std::string_view def = "", bool required = false)
+    FieldSpec f_str(std::string_view name, std::string_view def = "", bool required = false,
+        bool runtime = false)
     {
         return FieldSpec { name, FieldKind::String, required, std::string(def), { }, std::nullopt,
-            std::nullopt };
+            std::nullopt, runtime };
     }
 
     FieldSpec f_int(std::string_view name, long long def, std::optional<long long> min = std::nullopt,
-        std::optional<long long> max = std::nullopt, bool required = false)
+        std::optional<long long> max = std::nullopt, bool required = false, bool runtime = false)
     {
-        FieldSpec spec { name, FieldKind::Int, required, def, { }, std::nullopt, std::nullopt };
+        FieldSpec spec { name, FieldKind::Int, required, def, { }, std::nullopt, std::nullopt,
+            runtime };
         if (min) {
             spec.min_value = static_cast<double>(*min);
         }
@@ -28,34 +30,36 @@ namespace {
         return spec;
     }
 
-    FieldSpec f_number(std::string_view name, double def, bool required = false)
+    FieldSpec f_number(std::string_view name, double def, bool required = false, bool runtime = false)
     {
-        return FieldSpec { name, FieldKind::Number, required, def, { }, std::nullopt, std::nullopt };
+        return FieldSpec { name, FieldKind::Number, required, def, { }, std::nullopt, std::nullopt,
+            runtime };
     }
 
-    FieldSpec f_bool(std::string_view name, bool def, bool required = false)
+    FieldSpec f_bool(std::string_view name, bool def, bool required = false, bool runtime = false)
     {
-        return FieldSpec { name, FieldKind::Bool, required, def, { }, std::nullopt, std::nullopt };
+        return FieldSpec { name, FieldKind::Bool, required, def, { }, std::nullopt, std::nullopt,
+            runtime };
     }
 
     FieldSpec f_enum(std::string_view name, std::vector<nlohmann::json> values,
-        nlohmann::json def, bool required = false)
+        nlohmann::json def, bool required = false, bool runtime = false)
     {
         return FieldSpec { name, FieldKind::Enum, required, std::move(def), std::move(values),
-            std::nullopt, std::nullopt };
+            std::nullopt, std::nullopt, runtime };
     }
 
-    FieldSpec f_str_array(std::string_view name, bool required = false)
+    FieldSpec f_str_array(std::string_view name, bool required = false, bool runtime = false)
     {
         return FieldSpec { name, FieldKind::StringArray, required, nlohmann::json::array(), { },
-            std::nullopt, std::nullopt };
+            std::nullopt, std::nullopt, runtime };
     }
 
     FieldSpec f_json(std::string_view name, nlohmann::json def = nlohmann::json::object(),
-        bool required = false)
+        bool required = false, bool runtime = false)
     {
         return FieldSpec { name, FieldKind::Json, required, std::move(def), { }, std::nullopt,
-            std::nullopt };
+            std::nullopt, runtime };
     }
 
     std::vector<TaskTypeSpec> build_task_types()
@@ -66,98 +70,108 @@ namespace {
         // 提供结构化字段表，其余 12 型 fields 为空 = 原始 JSON 对象编辑器；
         // 未列出的字段由注册表透传，不做字段级校验）。
         return {
+            // 运行中能力元数据（Fight/Infrast 等）对齐 core InterfaceTask::set_params：
+            // 运行中会被忽略/仅排队期生效的字段保守标 false，由前端据此锁定控件；
+            // 后端仍透传 set_task_params，最终受理与否以 core 返回值为准。
             TaskTypeSpec { "StartUp", "TaskQueue.Task.StartUp",
                 {
-                    f_str("account_name"),
-                    f_str("client_type"),
-                    f_bool("start_game_enabled", false),
-                } },
+                    f_str("account_name", "", false, true),
+                    f_str("client_type", "", false, true),
+                    f_bool("start_game_enabled", false, false, true),
+                },
+                true },
             TaskTypeSpec { "CloseDown", "TaskQueue.PostAction.ExitArknights",
                 {
-                    f_str("client_type"),
-                } },
+                    f_str("client_type", "", false, true),
+                },
+                true },
             TaskTypeSpec { "Fight", "TaskQueue.Task.Fight",
                 {
                     f_str("stage"),
-                    f_int("medicine", 0),
-                    f_int("medicine_expire_days", 0, 0),
-                    f_int("stone", 0),
-                    f_int("times", 2147483647LL),
-                    f_int("series", 1, -1, 10),
-                    f_bool("report_to_penguin", false),
-                    f_str("penguin_id"),
-                    f_bool("report_to_yituliu", false),
-                    f_str("yituliu_id"),
+                    f_int("medicine", 0, std::nullopt, std::nullopt, false, true),
+                    f_int("medicine_expire_days", 0, 0, std::nullopt, false, true),
+                    f_int("stone", 0, std::nullopt, std::nullopt, false, true),
+                    f_int("times", 2147483647LL, std::nullopt, std::nullopt, false, true),
+                    f_int("series", 1, -1, 10, false, true),
+                    f_bool("report_to_penguin", false, false, true),
+                    f_str("penguin_id", "", false, true),
+                    f_bool("report_to_yituliu", false, false, true),
+                    f_str("yituliu_id", "", false, true),
                     f_str("server", "CN"),
                     f_str("client_type"),
-                    f_bool("DrGrandet", false),
-                    f_json("drops"),
-                } },
+                    f_bool("DrGrandet", false, false, true),
+                    f_json("drops", nlohmann::json::object(), false, true),
+                },
+                true },
             TaskTypeSpec { "Award", "TaskQueue.Task.Award",
                 {
-                    f_bool("award", true),
-                    f_bool("mail", false),
-                    f_bool("recruit", false),
-                    f_bool("orundum", false),
-                    f_bool("mining", false),
-                    f_bool("specialaccess", false),
-                    f_bool("signinevent", false),
-                } },
+                    f_bool("award", true, false, true),
+                    f_bool("mail", false, false, true),
+                    f_bool("recruit", false, false, true),
+                    f_bool("orundum", false, false, true),
+                    f_bool("mining", false, false, true),
+                    f_bool("specialaccess", false, false, true),
+                    f_bool("signinevent", false, false, true),
+                },
+                true },
             TaskTypeSpec { "Mall", "TaskQueue.Task.Mall",
                 {
-                    f_bool("shopping", true),
-                    f_bool("visit_friends", true),
-                    f_str_array("buy_first"),
-                    f_str_array("blacklist"),
-                    f_bool("only_buy_discount", false),
-                    f_bool("reserve_max_credit", false),
-                    f_bool("force_shopping_if_credit_full", false),
-                    f_bool("credit_fight", false),
-                    f_int("formation_index", 0),
-                } },
+                    f_bool("shopping", true, false, true),
+                    f_bool("visit_friends", true, false, true),
+                    f_str_array("buy_first", false, true),
+                    f_str_array("blacklist", false, true),
+                    f_bool("only_buy_discount", false, false, true),
+                    f_bool("reserve_max_credit", false, false, true),
+                    f_bool("force_shopping_if_credit_full", false, false, true),
+                    f_bool("credit_fight", false, false, true),
+                    f_int("formation_index", 0, std::nullopt, std::nullopt, false, true),
+                },
+                true },
             TaskTypeSpec { "Infrast", "TaskQueue.Task.Infrast",
                 {
                     f_enum("mode", { 0, 10000, 20000 }, 0),
                     f_str_array("facility", /*required=*/true),
-                    f_str("drones", "_NotUse"),
-                    f_number("threshold", 0.3),
-                    f_bool("continue_training", false),
-                    f_bool("dorm_notstationed_enabled", false),
-                    f_bool("dorm_trust_enabled", false),
-                    f_bool("reception_message_board", true),
-                    f_bool("reception_clue_exchange", true),
-                    f_bool("reception_send_clue", true),
-                    f_bool("replenish", false),
+                    f_str("drones", "_NotUse", false, true),
+                    f_number("threshold", 0.3, false, true),
+                    f_bool("continue_training", false, false, true),
+                    f_bool("dorm_notstationed_enabled", false, false, true),
+                    f_bool("dorm_trust_enabled", false, false, true),
+                    f_bool("reception_message_board", true, false, true),
+                    f_bool("reception_clue_exchange", true, false, true),
+                    f_bool("reception_send_clue", true, false, true),
+                    f_bool("replenish", false, false, true),
                     f_str("filename"),
                     f_int("plan_index", 0),
-                    f_bool("fiammetta_recovery_enabled", false),
-                    f_str_array("fiammetta_targets"),
-                    f_bool("use_pinus_sylvestris", false),
-                    f_bool("use_perception_information", false),
-                    f_bool("use_worldly_plight", false),
-                    f_bool("use_abyssal_hunter", false),
-                } },
+                    f_bool("fiammetta_recovery_enabled", false, false, true),
+                    f_str_array("fiammetta_targets", false, true),
+                    f_bool("use_pinus_sylvestris", false, false, true),
+                    f_bool("use_perception_information", false, false, true),
+                    f_bool("use_worldly_plight", false, false, true),
+                    f_bool("use_abyssal_hunter", false, false, true),
+                },
+                true },
             TaskTypeSpec { "Recruit", "TaskQueue.Task.Recruit",
                 {
-                    f_json("select", nlohmann::json::array(), /*required=*/true),
-                    f_json("confirm", nlohmann::json::array(), /*required=*/true),
-                    f_int("times", 0),
-                    f_bool("expedite", false),
-                    f_int("expedite_times", 0),
-                    f_int("extra_tags_mode", 0),
-                    f_bool("refresh", false),
-                    f_bool("set_time", true),
-                    f_bool("force_refresh", true),
-                    f_bool("skip_robot", false),
-                    f_str_array("first_tags"),
-                    f_int("level3_recruitment_permit_reserve", 0),
-                    f_json("recruitment_time"),
-                    f_bool("report_to_penguin", false),
-                    f_str("penguin_id"),
-                    f_bool("report_to_yituliu", false),
-                    f_str("yituliu_id"),
-                    f_str("server", "CN"),
-                } },
+                    f_json("select", nlohmann::json::array(), /*required=*/true, true),
+                    f_json("confirm", nlohmann::json::array(), /*required=*/true, true),
+                    f_int("times", 0, std::nullopt, std::nullopt, false, true),
+                    f_bool("expedite", false, false, true),
+                    f_int("expedite_times", 0, std::nullopt, std::nullopt, false, true),
+                    f_int("extra_tags_mode", 0, std::nullopt, std::nullopt, false, true),
+                    f_bool("refresh", false, false, true),
+                    f_bool("set_time", true, false, true),
+                    f_bool("force_refresh", true, false, true),
+                    f_bool("skip_robot", false, false, true),
+                    f_str_array("first_tags", false, true),
+                    f_int("level3_recruitment_permit_reserve", 0, std::nullopt, std::nullopt, false, true),
+                    f_json("recruitment_time", nlohmann::json::object(), false, true),
+                    f_bool("report_to_penguin", false, false, true),
+                    f_str("penguin_id", "", false, true),
+                    f_bool("report_to_yituliu", false, false, true),
+                    f_str("yituliu_id", "", false, true),
+                    f_str("server", "CN", false, true),
+                },
+                true },
             TaskTypeSpec { "Roguelike", "TaskQueue.Task.Roguelike",
                 {
                     f_enum("theme",
@@ -333,11 +347,13 @@ nlohmann::json describe_task_types()
             if (field.max_value) {
                 item["max"] = *field.max_value;
             }
+            item["runtime_editable"] = field.runtime_editable;
             fields.push_back(std::move(item));
         }
         types.push_back({
             { "type", spec.type },
             { "label_key", spec.label_key },
+            { "runtime_params_supported", spec.runtime_params_supported },
             { "fields", std::move(fields) },
         });
     }

@@ -13,6 +13,15 @@ export interface WsFrame {
 	data: unknown;
 }
 
+/** 当前轮队列条目 ↔ core TaskId 活动映射（运行中改参定位 + 进度展示） */
+export interface ActiveTaskStatus {
+	/** 配置队列原下标（含 disabled 跳过项） */
+	index: number;
+	type: string;
+	task_id: number;
+	status: "pending" | "running" | "completed" | "error";
+}
+
 /** GET /api/status 响应（001 REST 草案字段全集，未落地能力如实上报 null/false） */
 export interface StatusSnapshot {
 	webui_version: string;
@@ -23,6 +32,8 @@ export interface StatusSnapshot {
 	connected: boolean;
 	running: boolean;
 	current_chain: string | null;
+	/** M3 运行中改参/进度：仅 running 时非空 */
+	active_tasks: ActiveTaskStatus[];
 }
 
 /** POST /api/connect 请求体（001 REST 草案；config 字段前端不暴露、写死 "General"） */

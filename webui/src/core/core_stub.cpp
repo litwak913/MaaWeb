@@ -182,6 +182,7 @@ struct CoreStub::Impl {
     bool has_job = false;
     Job pending_job;
     std::vector<PendingTask> tasks;
+    std::optional<PendingTask> active_task; // 运行中任务（从 tasks 弹出后保留可见，供改参）
     TaskId next_task_id = 1;
     AsyncCallId next_call_id = 1;
 
@@ -280,6 +281,14 @@ struct CoreStub::Impl {
                         { "series", 1 },
                         { "sanity_cost", 6 },
                     }) });
+            std::string stage_code = "1-7";
+            if (task.params.is_object()) {
+                const auto stage_it = task.params.find("stage");
+                if (stage_it != task.params.end() && stage_it->is_string()
+                    && !stage_it->get_ref<const std::string&>().empty()) {
+                    stage_code = stage_it->get<std::string>();
+                }
+            }
             script.push_back({ AsstMsg::SubTaskExtraInfo,
                 extra_info(task, "StageDropsTask", "StageDrops",
                     {
@@ -293,7 +302,7 @@ struct CoreStub::Impl {
                                 { "addQuantity", 1 },
                             } }) },
                         { "drops", nlohmann::json::array() },
-                        { "stage", { { "stageCode", "1-7" } } },
+                        { "stage", { { "stageCode", stage_code } } },
                     }) });
             script.push_back({ AsstMsg::SubTaskCompleted, start_button });
         } else if (task.type == "Award") {
@@ -432,6 +441,7 @@ struct CoreStub::Impl {
                 }
                 task = std::move(tasks.front());
                 tasks.erase(tasks.begin());
+                active_task = task;
             }
 
             emit(AsstMsg::TaskChainStart, {
@@ -470,6 +480,10 @@ struct CoreStub::Impl {
                                                   { "taskid", task.id },
                                                   { "uuid", "STUB-DEVICE" },
                                               });
+            {
+                std::lock_guard lock(mutex);
+                active_task.reset();
+            }
             finished.push_back(task.id);
             last_type = task.type;
             last_id = task.id;
@@ -516,6 +530,7 @@ struct CoreStub::Impl {
             if (user_stopped) {
                 tasks.clear(); // stop 丢弃剩余待跑链（core 同款）
             }
+            active_task.reset();
             running_ = false;
             cancel_requested = false;
         }
@@ -639,14 +654,28 @@ TaskId CoreStub::append_task(std::string_view type, const nlohmann::json& params
     return impl_->next_task_id++;
 }
 
-bool CoreStub::set_task_params(TaskId id, const nlohmann::json&)
+bool CoreStub::set_task_params(TaskId id, const nlohmann::json& params)
 {
     std::lock_guard lock(impl_->mutex);
-    // 待跑任务可改参（回放快照在取链时生效）；已跑过的 id 拒绝
+    if (!impl_->loaded || id <= 0) {
+        return false;
+    }
+    // 与 CoreNative 同款归一化：nlohmann `json{}` 为 null，按空对象 `"{}"` 处理
+    const nlohmann::json normalized
+        = (params.is_null() || params.is_discarded()) ? nlohmann::json::object() : params;
+    if (!normalized.is_object()) {
+        return false;
+    }
+    // 待跑任务或当前运行中任务可改参；完成/停止后的 id 拒绝（core m_tasks_list 弹出语义）
     for (auto& task : impl_->tasks) {
         if (task.id == id) {
-            return true; // 参数内容对回放无行为影响，MVP 不深拷贝更新（M3 tasks 层消费）
+            task.params = normalized;
+            return true;
         }
+    }
+    if (impl_->active_task && impl_->active_task->id == id) {
+        impl_->active_task->params = normalized;
+        return true;
     }
     return false;
 }

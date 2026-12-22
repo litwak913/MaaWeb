@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <mutex>
 #include <optional>
@@ -14,6 +15,15 @@ struct Event;
 
 namespace maaweb::webui::tasks {
 
+// 当前轮队列条目 ↔ core TaskId 的活动映射（运行中改参定位 + /api/status 进度）。
+// status: pending / running / completed / error / stopped。
+struct ActiveTaskInfo {
+    std::size_t index = 0; // 配置队列原下标（含 disabled 跳过项）
+    std::string type;
+    std::int64_t task_id = 0;
+    std::string status = "pending";
+};
+
 // M3 运行跟踪者：在 drain 线程串行消费归一化事件，维护当前链、各链起止时间/
 // 状态/错误与 completed 汇总；current_chain() 线程安全供 /api/status 读取。
 // 后续 Start/Stop 状态机复用本读模型。
@@ -25,6 +35,20 @@ public:
 
     // 当前运行中的任务链名；空闲/chain 间等待返回 nullopt。
     std::optional<std::string> current_chain() const;
+
+    // 登记本轮由 start 成功追加的条目的下标 ↔ TaskId 映射（在 core.start() 前调用；
+    // 事件可能与 start 返回竞争，映射先就位）。重复调用覆盖上一轮映射。
+    void register_active_tasks(std::vector<ActiveTaskInfo> tasks);
+
+    // 清空活动映射（start 失败回滚 / stop / 运行结束）
+    void clear_active_tasks();
+
+    // 运行中可热更新的条目：仅 pending/running 返回 task_id；disabled/已完成/
+    // 无映射返回 nullopt（改参仅落盘，不触达 core）。
+    std::optional<std::int64_t> active_task_id(std::size_t index) const;
+
+    // 当前活动条目快照（/api/status.active_tasks；线程安全）
+    std::vector<ActiveTaskInfo> active_tasks() const;
 
     // 清空全部运行态（停机/重新装配时使用）
     void reset();
@@ -41,6 +65,7 @@ private:
 
     void observe_task_chain(nlohmann::json& payload);
     void observe_completed(nlohmann::json& payload);
+    void update_active_status(std::int64_t task_id, const std::string& status);
     std::optional<std::size_t> find_chain(std::int64_t task_id) const;
 
     mutable std::mutex mutex_;
@@ -48,6 +73,7 @@ private:
     std::int64_t run_started_ms_ = 0;
     std::vector<ChainState> chains_;
     std::optional<std::size_t> current_;
+    std::vector<ActiveTaskInfo> active_tasks_;
 };
 
 } // namespace maaweb::webui::tasks

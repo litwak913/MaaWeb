@@ -131,16 +131,28 @@ TEST_CASE("describe_task_types：结构 / label_key / kind / default / enum / re
     CHECK(theme->at("kind") == "enum");
     CHECK(theme->at("default") == "Phantom");
 
+    const auto* pastage = find_field_in_desc(desc, "Fight", "stage");
+    REQUIRE(pastage != nullptr);
+    CHECK(pastage->at("runtime_editable") == false);
+    const auto* patimes = find_field_in_desc(desc, "Fight", "times");
+    REQUIRE(patimes != nullptr);
+    CHECK(patimes->at("runtime_editable") == true);
+
     bool found_fight_label = false;
     bool found_sss_empty = false;
     for (const auto& item : desc.at("types")) {
         if (item.at("type") == "Fight") {
             CHECK(item.at("label_key") == "TaskQueue.Task.Fight");
+            CHECK(item.at("runtime_params_supported") == true);
             found_fight_label = true;
         }
         if (item.at("type") == "SSSCopilot") {
             CHECK(item.at("fields").empty());
+            CHECK(item.at("runtime_params_supported") == false);
             found_sss_empty = true;
+        }
+        if (item.at("type") == "Roguelike") {
+            CHECK(item.at("runtime_params_supported") == false);
         }
     }
     CHECK(found_fight_label);
@@ -355,6 +367,32 @@ TEST_CASE("apply_task_queue：只替换 task_queue 槽位、保留未知字段�
     CHECK_FALSE(bad.ok);
     CHECK(bad.status == 400);
     CHECK(store.document().at("task_queue") == queue);
+}
+
+TEST_CASE("same_queue_structure：只比较长度/type/enabled，不比较 params")
+{
+    const nlohmann::json a = nlohmann::json::array({
+        { { "type", "StartUp" }, { "enabled", true }, { "params", nlohmann::json::object() } },
+        { { "type", "Fight" }, { "enabled", false }, { "params", { { "times", 1 } } } },
+    });
+    const nlohmann::json b = nlohmann::json::array({
+        { { "type", "StartUp" }, { "enabled", true }, { "params", { { "account_name", "x" } } } },
+        { { "type", "Fight" }, { "enabled", false }, { "params", { { "times", 99 } } } },
+    });
+    CHECK(tasks::same_queue_structure(a, b));
+
+    auto different_handle = b;
+    different_handle[1]["enabled"] = true;
+    CHECK_FALSE(tasks::same_queue_structure(a, different_handle));
+
+    auto different_type = b;
+    different_type[1]["type"] = "Award";
+    CHECK_FALSE(tasks::same_queue_structure(a, different_type));
+
+    auto shorter = b;
+    shorter.erase(1);
+    CHECK_FALSE(tasks::same_queue_structure(a, shorter));
+    CHECK_FALSE(tasks::same_queue_structure(a, nlohmann::json::object()));
 }
 
 // ---- 注册表与 CoreStub 白名单一致性 ----

@@ -1,6 +1,7 @@
 #include "tasks/task_executor.h"
 
 #include "core/maa_core_adapter.h"
+#include "tasks/task_run_tracker.h"
 
 #include <nlohmann/json.hpp>
 
@@ -10,7 +11,7 @@
 namespace maaweb::webui::tasks {
 
 StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
-    const nlohmann::json& normalized_queue)
+    const nlohmann::json& normalized_queue, TaskRunTracker* tracker)
 {
     if (core_adapter.running()) {
         return { StartQueueError::TaskRunning };
@@ -50,18 +51,34 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
         const std::string type = entry->at("type").get<std::string>();
         const nlohmann::json params
             = entry->contains("params") ? entry->at("params") : nlohmann::json::object();
-        if (core_adapter.append_task(type, params) <= core::kInvalidTaskId) {
+        const core::TaskId task_id = core_adapter.append_task(type, params);
+        if (task_id <= core::kInvalidTaskId) {
             core_adapter.clear_tasks();
             result.error = StartQueueError::AppendFailed;
             result.index = index;
             result.type = type;
+            result.tasks.clear();
             return result;
         }
+        result.tasks.push_back(AppendedTask { index, type, task_id });
         ++result.appended;
     }
 
+    if (tracker != nullptr) {
+        std::vector<ActiveTaskInfo> active;
+        active.reserve(result.tasks.size());
+        for (const AppendedTask& task : result.tasks) {
+            active.push_back(ActiveTaskInfo { task.index, task.type, task.task_id, "pending" });
+        }
+        tracker->register_active_tasks(std::move(active));
+    }
+
     if (!core_adapter.start()) {
+        if (tracker != nullptr) {
+            tracker->clear_active_tasks();
+        }
         core_adapter.clear_tasks();
+        result.tasks.clear();
         result.error = StartQueueError::StartFailed;
         return result;
     }

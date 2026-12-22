@@ -243,6 +243,50 @@ TEST_CASE("append_task 白名单：已知类型 id 递增，未知类型 / 未�
     CHECK(stub.append_task("NotATask", nlohmann::json { }) == core::kInvalidTaskId);
 }
 
+TEST_CASE("set_task_params 契约：排队任务整份替换生效、运行中可改、完成后拒绝")
+{
+    Collector collector;
+    core::CoreStub stub(collector.callbacks(), fast_stub());
+    connect_stub(stub, collector);
+    const auto id = stub.append_task("Fight", nlohmann::json { { "stage", "1-7" } });
+    REQUIRE(id > 0);
+    CHECK_FALSE(stub.set_task_params(id, nlohmann::json::array())); // 非对象拒绝
+    REQUIRE(stub.set_task_params(id, nlohmann::json { { "stage", "CE-6" } }));
+    REQUIRE(stub.start());
+    REQUIRE(collector.wait_for_msg(AsstMsg::AllTasksCompleted));
+    CHECK(eventually_true([&] { return !stub.running(); }));
+
+    bool saw_stage = false;
+    for (const auto& entry : collector.entries()) {
+        if (entry.msg == static_cast<AsstMsgId>(AsstMsg::SubTaskExtraInfo)
+            && entry.details.value("what", "") == "StageDrops") {
+            saw_stage = true;
+            CHECK(entry.details["details"]["stage"]["stageCode"] == "CE-6");
+        }
+    }
+    CHECK(saw_stage);
+    CHECK_FALSE(stub.set_task_params(id, nlohmann::json { { "stage", "1-7" } })); // 已完成
+    CHECK_FALSE(stub.set_task_params(9999, nlohmann::json::object())); // 未知 id
+    CHECK_FALSE(stub.set_task_params(0, nlohmann::json::object())); // 非法 id
+}
+
+TEST_CASE("set_task_params 运行中受理，停止后拒绝")
+{
+    Collector collector;
+    core::CoreStub stub(collector.callbacks(),
+        core::StubConfig { std::chrono::milliseconds(100) });
+    connect_stub(stub, collector);
+    const auto id = stub.append_task("Fight", nlohmann::json { });
+    REQUIRE(id > 0);
+    REQUIRE(stub.start());
+    REQUIRE(collector.wait_for_msg(AsstMsg::TaskChainStart));
+    CHECK(stub.set_task_params(id, nlohmann::json { { "times", 0 } })); // 运行中
+    REQUIRE(stub.stop());
+    REQUIRE(collector.wait_for_msg(AsstMsg::TaskChainStopped));
+    CHECK(eventually_true([&] { return !stub.running(); }));
+    CHECK_FALSE(stub.set_task_params(id, nlohmann::json { { "times", 1 } })); // 停止后拒绝
+}
+
 // ---- 启动前置条件 ----
 
 TEST_CASE("start 前置条件：未连接 / 空队列拒绝；连接且非空受理，running 同步为真")
@@ -513,9 +557,15 @@ TEST_CASE("Native 契约（安全子集）：装载/版本/选项值域/任务�
 
     // 任务校验（真 core：type 级白名单——Assistant::append_task 未知 type → 0；
     // 参数级校验在执行期，append 不拒绝，与 Stub 的差异点由 M3 tasks 层收敛）
-    CHECK(native.append_task("StartUp", nlohmann::json { { "client_type", "Official" } }) > 0);
+    const auto native_startup
+        = native.append_task("StartUp", nlohmann::json { { "client_type", "Official" } });
+    CHECK(native_startup > 0);
     CHECK(native.append_task("Fight", nlohmann::json { }) > 0);
     CHECK(native.append_task("NotATask", nlohmann::json { }) == core::kInvalidTaskId);
+    // 真 core 排队中改参：合法参数受理、不存在 id 拒绝（Assistant::set_task_params）
+    CHECK(native.set_task_params(native_startup,
+        nlohmann::json { { "client_type", "Official" } }));
+    CHECK_FALSE(native.set_task_params(999999, nlohmann::json::object()));
     CHECK(native.clear_tasks()); // 空闲态清空待跑队列（M3 Start 失败收尾契约）
 
     // 连接失败异步回传：假 adb 路径受理（id>0）→ 回调流 AsyncCallInfo

@@ -30,6 +30,9 @@ struct FieldSpec {
     std::vector<nlohmann::json> enum_values;
     std::optional<double> min_value;
     std::optional<double> max_value;
+    // 运行中热更新时该字段是否实际生效（保守元数据，事实来源为 core 的 set_params；
+    // 未显式声明的字段默认仅下次启动生效）
+    bool runtime_editable = false;
 };
 
 // 任务类型描述：type 类型名与 AsstAppendTask 的 type 字符串一致；
@@ -38,6 +41,8 @@ struct TaskTypeSpec {
     std::string_view type;
     std::string_view label_key;
     std::vector<FieldSpec> fields;
+    // core 是否接受任务运行中 set_params（任务级限制；字段级见 runtime_editable）
+    bool runtime_params_supported = false;
 };
 
 // 20 个 core 发布类型（不含 ASST_DEBUG 门控的 Debug）；顺序即 /api/tasks/types 声明序。
@@ -58,7 +63,8 @@ struct ParamFailure {
 
 ParamFailure validate_task_params(const TaskTypeSpec& spec, const nlohmann::json& params);
 
-// GET /api/tasks/types 响应体 {"types":[...]}：含 type / label_key / fields[]；
+// GET /api/tasks/types 响应体 {"types":[...]}：含 type / label_key /
+// runtime_params_supported / fields[]；每个字段含 runtime_editable。
 // fields[] 为空表示该类型由前端用原始 JSON 对象编辑器（其余 12 型）。
 nlohmann::json describe_task_types();
 
