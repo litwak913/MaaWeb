@@ -1,0 +1,50 @@
+# 005 · M3 前端分步总览（任务队列编辑 / 日志流 / 开始停止）
+
+> 覆盖 `002-mvp.md` M3 最后一条未勾选项。后端契约冻结（见 `001-architecture.md` API 表与任务队列/状态机错误码目录），本系列只动 `front/`。
+> 步骤文档：006 会话层与最小状态页 → 007 三栏骨架与队列编辑 → 008 参数表单 → 009 日志流 → 010 冒烟收尾与文档同步；各步独立可运行、可提交，按序执行（008 / 009 可互换）。
+> 决策定稿于 2026-12-23 讨论；实现中发现推翻项时，先回本文件改决策记录再动代码（AGENTS 规则）。
+
+## 范围与非范围
+
+范围：`/`（TaskQueue.Farming）单页承载任务队列编辑、开始/停止、运行中热改参、日志流。后端零改动；前端唯一契约级修正 = `ActiveTaskStatus.status` 补 `"stopped"`（`task_run_tracker.h` 实际五值：pending/running/completed/error/stopped）。
+
+非范围（本系列明确不做）：
+
+- 截图预览 / 截图测试按钮——已归属 `004-connection-settings.md` C2，不重复立项
+- Copilot 页（M4）；`Roguelike.squad` 分队下拉（Q12：MVP 文本输入 + placeholder）
+- 关卡清单随资源热更（`Fight.stage` 特化清单硬编码前端，漂移列 003）
+- 模拟器自动探测（P1，见 004 C3）
+
+## 已定决策（Q1–Q13）
+
+| # | 决策 |
+| --- | --- |
+| Q1 | 任务队列 + 日志同屏单页 `/`，不新增路由（`/debug` 保留工程向事件流） |
+| Q2 | 表单 descriptor 驱动 + `(type, field)` 特化渲染器注册表；MVP 特化仅 `Fight.stage` / `Infrast.facility` / `Recruit.select·confirm` |
+| Q3 | 显式保存（dirty 标记 + 保存按钮），不做自动保存 |
+| Q4 | WS `task_chain`/`completed` 帧驱动链级进度与 `running` 翻转；running 期间 3s 轮询 `GET /api/status` 补 `active_tasks`，`running` 翻 false 即停轮询 |
+| Q5 | 日志长列表用已装 `@tanstack/svelte-virtual` 虚拟滚动 |
+| Q6 | 截图预览不纳入（归 004 C2） |
+| Q7 | 未知 subtask kind 直显 `what`/`why` 原文（core 输出即人读，WPF 同款），不藏进 Debug |
+| Q8 | 添加任务 20 型平铺；`fields: []` 的 12 型带「JSON 高级」标识 |
+| Q9 | dirty 时 Start 自动先 `PUT /api/tasks` 再 `POST /api/start`；保存失败 toast 并中止 Start |
+| Q10 | 空闲与运行中统一走 `PUT /api/tasks`（params-only 变化热更，读响应 `live_indices` 出反馈）；`PUT /api/tasks/{index}/params` 留给 API 消费者（M4 托盘等） |
+| Q11 | 日志统一渲染兜底；仅 `stage_drops` / `recruit_result` 特化小渲染器 |
+| Q12 | `squad` 走文本输入，分队下拉列 backlog |
+| Q13 | 桌面三栏对齐 WPF `TaskQueueView.xaml:45-50`（左队列 + Start/Stop ｜ 中选中任务表单 ｜ 右日志），移动端上下堆叠 |
+
+## 页面形态
+
+三栏（WPF 同构）：左栏固定宽队列列表（选中态 master、排序、enabled、增删、LinkStart/Stop 主按钮）；中栏当前选中任务的参数表单（master-detail，20 型表单不内联全展开，切换渲染对齐 WPF `TransitioningContentControl` 语义）；右栏日志流（独立滚动 + 虚拟列表）。移动端：队列 → 选中条目内联展开表单 → 日志，自上而下堆叠。
+
+## 新增文件面
+
+- `front/src/lib/api/tasks.svelte.ts` —— 队列会话单例（descriptors / queue / dirty / save / start / stop / 运行态）
+- `front/src/lib/api/run-log.svelte.ts` —— 日志 store（App boot 启动，环形缓冲，重连即清）
+- `front/src/lib/components/tasks/` —— queue-list / queue-item / param-form / log-view / log-card / run-summary
+- `front/src/routes/index.svelte` 重写；`lib/api/types.ts` 扩展
+- i18n 双 locale 增键约 60–80（页面文案 + 字段标签 + ~30 日志 kind 文案）
+
+## 总验收（= 002 M3 口径）
+
+连接后编排 `StartUp → Fight(剿灭/指定关卡) → Award → Mall → Infrast → Recruit`，Start 全程日志实时滚动，Stop 立即生效，重复 Start 被状态机拒绝，进程反复启停无状态残留。Stub（`--skip-core`）与 native（`--core-dir ~/maarepl`，MaaFw/MaaLinuxControlUnit 连接路径）双冒烟通过。

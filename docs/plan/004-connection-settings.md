@@ -1,0 +1,91 @@
+# 004 · 连接设置页对齐计划（对标 MaaWpfGui）
+
+> 基准：`MaaWpfGui/Views/UserControl/Settings/ConnectSettingsUserControl.xaml` + `ConnectSettingsUserControlModel.cs`。
+> 现状：`front/src/routes/settings/connection.svelte` + `front/src/lib/api/connect.svelte.ts` + `webui/src/main/daemon.cpp` 的 `POST /api/connect`。
+> 原则：只移植与 MaaWeb「跨平台 + Web + 远程访问」架构契合的部分；不追求全功能对齐（D1）。改动涉及配置 schema / 决策的条目先同步 001。
+
+## 现状差异速览
+
+MaaWeb 目前是「显式连接的最小表单」：adb 路径 / 地址 / 客户端类型 / 触控模式 / extras JSON → 连接 → 结果与过程日志。相对 WPF 连接页主要缺：
+
+- 连接配置 `ConnectConfig` 选择（后端已接受 `config` 字段，前端写死 `General`）
+- 地址历史与地址规范化、自动探测
+- 高级选项（重连策略、adb 重启、adb lite、退出杀 adb、强制替换 adb）
+- 结构化模拟器 extras（现为裸 JSON 文本域）
+- 截图测试 / 耗时 / 预览、窗口恢复与最小化、PC 附加窗口模式
+- 触控模式动态列表、确认弹窗、tooltip 视频、表单运行中锁定
+- 文件选择按钮（浏览器无法直接选本机文件）
+
+## 优先级总表
+
+| 优先级 | 功能 | 主要改动面 | 说明 |
+| --- | --- | --- | --- |
+| C1 | `ConnectConfig` 下拉（16 种） | 前端 + 配置 schema | 后端 `config` 已透传，成本最低、缺口最大 |
+| C1 | 地址规范化 + 地址历史 | 前端 + 配置 schema | 纯字符串处理与配置持久化 |
+| C1 | 高级选项 UI 与持久化 | 前端为主；两个实例选项需后端 | 重连策略先存配置，行为后续里程碑实现 |
+| C1 | 触控模式修正与确认 | 前端 | 动态列表、Adb/LDPlayer 确认、说明文案 |
+| C1 | 运行中锁定表单 | 前端 | 读 `status.running`，对齐 `Run.Idle` |
+| C1 | adb 路径校验 | 后端轻量校验 + 前端提示 | 存在且可执行 |
+| C2 | 截图测试（TestLink） | 后端 `/api/screenshot` + 前端 | 后端已落地（M3）：强制刷新返回 `image/png` 二进制；前端待做 |
+| C2 | `AdbLiteEnabled` / `KillAdbOnExit` 下发 | 后端 `InstanceOptionKey` | core 键值 4 / 5，connect 前设置 |
+| C2 | 结构化 extras 表单 | 前端序列化到现有 extras JSON | 先 ModAVD（Linux 相关），再 MuMu12 / LDPlayer |
+| C2 | extras 未生效提示、PC 模式警告文案 | 前端 | 配合表单 |
+| C3 | 基础自动探测 | 后端探测层 + 前端候选 | 先 `adb devices` + 常见地址候选，手动确认 |
+| C3 | PC / Win32 附加窗口配置 | 前端分支 + extras 通道 | 仅 Windows；窗口操作另列 |
+| C3 | 重连状态机 | 后端连接管理 | RetryOnDisconnected / AllowAdbRestart / HardRestart 行为 |
+| C4 | MuMuArm 检测、BlueStacks 配置、强制替换 adb、窗口恢复/最小化、触控演示视频 | 平台相关 | 按需，不承诺排期 |
+
+## C1 · 表单与配置对齐（纯前端 + 小改）
+
+- [ ] **配置 schema 扩展**（同步 `docs/plan/001-architecture.md` 配置节）：
+  `connection` 增 `config`（默认 `"General"`）、`address_history`（字符串数组，上限对齐 WPF `MaxHistoryCount`）、`retry_on_disconnected`、`allow_adb_restart`、`allow_adb_hard_restart`、`adb_lite`、`kill_adb_on_exit`。字段均缺席可容忍，保持现有未知字段透传语义。
+- [ ] **`ConnectConfig` 下拉**：16 项取值对齐 `ConnectConfig` 枚举与 WPF 顺序（General / BlueStacks / MuMuEmulator12 / MuMuArm / LDPlayer / Androws / AVD / ModAVD / Nox / XYAZ / PC / WSA / Compatible / SecondResolution / GeneralWithoutScreencapErr / ARPS）；提交时带 `config`，`loadForm` 预填，成功后随连接持久化。
+- [ ] **地址规范化**：去空格、全角冒号/分号、半角分号统一为 `:`、trim（对齐 WPF `ConnectAddress` setter）。历史记录去重并移到最前、超限淘汰；UI 提供历史下拉/列表与逐条删除。
+- [ ] **高级选项区**：折叠面板内放 `RetryOnDisconnected`、`AllowAdbRestart`、`AllowAdbHardRestart`、`KillAdbOnExit`、`AdbLiteEnabled` 复选框（带说明）。`RetryOnDisconnected` 默认 true、`AllowAdbRestart` 默认 true、`AllowAdbHardRestart` 默认 true、后两项默认 false。
+- [ ] **触控模式**：`MumuExtras` 仅在 MuMu extras 启用时进入下拉（从 `extras` JSON 中解析开关/路径判定）；切到 `Adb` 弹确认；LDPlayer + `MaaTouch` 弹确认；补齐各模式说明。
+- [ ] **运行中锁定**：`status.running` 时禁用表单与提交按钮（后端 409 仍保留为兜底）。
+- [ ] **adb 路径校验**：提交前由后端校验路径存在且可执行（新增错误码如 `invalid_adb_path`，或独立 `POST /api/connect/validate`）；前端显示字段级错误。
+
+**验收**：配置里保存/重载后所有新字段与下拉回填正确；地址输入 `127.0.0.1：5555；` 归一化为 `127.0.0.1:5555` 并进入历史；切触控模式触发确认；运行中控件不可编辑；非法 adb 路径给出明确错误。
+
+## C2 · 后端能力补齐
+
+- [ ] **截图测试**：后端 `GET /api/screenshot` 已落地（M3：强制刷新后同步返回 `image/png` 二进制，错误 JSON code 化）；前端加「截图测试」按钮、耗时、结果文本、图片预览（Stub 用内嵌 1x1 PNG 跑通），并补 `screenshot_failed` 的 `Web.Error.*` 文案。
+- [ ] **实例选项扩展**：`InstanceOptionKey` 增 `AdbLiteEnabled = 4`、`KillAdbOnExit = 5`（数值事实来源 `AsstTypes.h`），`/api/connect` 在 `async_connect` 前按配置设置 `"0"/"1"`；Stub 同步实现。注意这些是实例选项，可在连接时下发，不要求每次改配置立即调用 core。
+- [ ] **结构化 extras 表单**：按所选配置/触控模式展示字段并序列化为现有 `extras` JSON 对象（连接前透传 `AsstSetConnectionExtras`）：
+  - ModAVD：`root_path`
+  - MuMu12：`enable`、`enable_touch`、`emulator_path`、`enable_bridge_connection`、`instance_index`
+  - LDPlayer：`enable`、`emulator_path`、`manual_set_index`、`instance_index`
+  - 保留「原始 JSON」逃生口，表单与 JSON 双向同步或二选一模式（实现时定）。
+- [ ] **提示文案**：extras 已配置但当前截图/触控方式未启用时给出提醒（对齐 WPF `ExtrasNotEnabledMessage`）；PC 模式警告文案。
+
+**验收**：Stub 下点击截图测试显示预览与耗时；真实 core 可返回截图；配置 `adb_lite`/`kill_adb_on_exit` 后连接成功且 core 行为可观测；ModAVD 表单生成的 extras 能被 core 接受。
+
+## C3 · 探测、PC 模式与重连
+
+- [ ] **基础自动探测**：后端探测层（`adb devices` + 常见模拟器默认地址 + 可选的进程/配置文件探测，参考 `MaaWpfGui/Helper/EmulatorHelper.cs`），前端展示候选地址供点选；不做 `AlwaysAutoDetectConnection` 强制自动连接。
+- [ ] **PC / Win32 附加窗口配置**：`config == "PC"` 时隐藏 adb/地址区，展示截图/鼠标/键盘方式与运行时静音（序列化进 extras / 连接参数）；仅 Windows 生效，其他平台给出不可用提示。对应 003 的「Win32 窗口连接」条目。
+- [ ] **重连状态机**：在 daemon 侧实现 `RetryOnDisconnected` 与 adb 重启策略（`AllowAdbRestart` / `AllowAdbHardRestart`），连接状态与事件经现有 WS 暴露；需先补 001 的连接生命周期说明。
+- [ ] **窗口恢复 / 最小化**：依赖 PC 模式与 core Win32 能力，仅 Windows。
+
+**验收**：无设备时探测候选列表可用；PC 配置在 Windows 可连接附加窗口（Linux 提示不可用）；断连后按配置自动重试且状态可见。
+
+## C4 · 按需 / 平台相关
+
+- MuMuArm 检测并测试
+- BlueStacks 配置关键字/路径
+- 强制替换 adb（MaaWeb 不随附 adb，跨平台价值低）
+- 触控模式演示视频（静态资源）
+- 文件选择器：浏览器无法直接选本机文件；如需对齐，走 desktop 壳桥接或服务端目录浏览（后者需单独评估远程访问安全面），暂以文本输入 + 校验替代
+
+## 决策与约束（需同步 001）
+
+1. **不移植即时保存模型**：保持「提交连接 → 成功后持久化」；避免多客户端并发写配置冲突。高级选项等表单字段随连接成功一起保存。
+2. **不移植强制自动探测 / 自动连接**：连接仍由用户显式触发；任务启动自动连接若要做，单开决策。
+3. **`config` 字段解禁**：前端允许选择并持久化，`General` 不再是唯一值。
+4. **extras 仍是唯一透传通道**：结构化表单只是前端到 `extras` JSON 的转换，不新增后端字段。
+5. **平台能力显式降级**：PC/Win32、MuMuArm 等仅在支持的平台展示或启用。
+
+## 与 003 的关系
+
+本计划覆盖 003 中「`AsstSetConnectionExtras`：MuMu / 雷电 / ModAvd 专有参数」「连接管理增强：模拟器探测」「Win32 窗口连接」三项；落地后从 003 对应条目移除或改为引用本文件。
