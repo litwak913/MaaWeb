@@ -1,0 +1,133 @@
+// 简体中文：基准语言（键集合以此为准）。
+// 非 `Web.` 前缀的键取自 MaaWpfGui/Res/Localizations/zh-cn.xaml（AGPL-3.0），
+// 按需用 scripts/extract-wpf-i18n.mjs 抽取，保持键名与原文一致；
+// `Web.` 前缀为 MaaWeb 自有文案。详见同目录 README.md。
+
+export const zhCn = {
+	// ---- WPF 复用键 ----
+	"Common.Clear": "清空",
+	"Connection.AdbPath": "ADB 路径",
+	"Connection.Address": "连接地址",
+	"Connection.Config.LDPlayer": "雷电模拟器",
+	"Connection.Config.MuMu": "MuMu 模拟器",
+	"Connection.ConnectFailed": "连接失败",
+	"Connection.Connecting": "正在连接模拟器……",
+	"Connection.TouchMode": "触控模式",
+	"Connection.TouchMode.AdbInput": "ADB Input（不推荐使用）",
+	"Connection.TouchMode.MaaTouch": "MaaTouch（实验功能）",
+	"Connection.TouchMode.MiniTouch": "Minitouch（默认）",
+	"Connection.TouchMode.ModAvdExtras": "ModAVD 触控（实验功能）",
+	"Connection.TouchMode.MumuExtras": "MuMu 触控增强（实验功能）",
+	"Copilot.Title": "自动战斗",
+	"Settings.Advanced.Title": "高级设置",
+	"Settings.Connection.Title": "连接设置",
+	"Settings.Game.ClientType": "客户端类型",
+	"Settings.Game.ClientType.Bilibili": "Bilibili服",
+	"Settings.Game.ClientType.Official": "官服",
+	"Settings.Game.ClientType.Txwy": "繁中服 (txwy)",
+	"Settings.Game.ClientType.YoStarEN": "国际服 (YostarEN)",
+	"Settings.Game.ClientType.YoStarJP": "日服 (YostarJP)",
+	"Settings.Game.ClientType.YoStarKR": "韩服 (YostarKR)",
+	"Settings.Language.Title": "语言",
+	"Settings.Theme": "界面主题",
+	"Settings.Theme.Dark": "暗色",
+	"Settings.Title": "设置",
+	"TaskQueue.Farming": "一键长草",
+	"Toolbox.Title": "小工具",
+
+	// ---- 导航 / 应用壳 ----
+	"Web.Nav.Debug": "Debug",
+	"Web.Nav.Open": "打开导航",
+	"Web.Nav.SwitchPage": "切换页面",
+
+	// ---- 连接状态点 ----
+	"Web.Connection.Status.Online": "已连接",
+	"Web.Connection.Status.Reconnecting": "重连中",
+	"Web.Connection.Status.Offline": "离线",
+	"Web.Connection.Status.Unauthorized": "未授权",
+	"Web.Connection.Status.Aria": "连接状态：{status}",
+
+	// ---- 访问令牌门页 ----
+	"Web.Auth.Title": "MaaWeb 需要访问令牌",
+	"Web.Auth.Description":
+		"远程访问须提供令牌，见 daemon 端 maaweb.json 的 listen.token 或启动参数",
+	"Web.Auth.TokenPlaceholder": "访问令牌",
+	"Web.Auth.Submit": "连接",
+	"Web.Auth.Verifying": "验证中…",
+	"Web.Auth.Error.InvalidToken": "令牌无效，请检查后重试",
+	"Web.Auth.Error.Unreachable": "无法连接服务，请确认 daemon 是否在运行",
+
+	// ---- 设置：外观 ----
+	"Web.Settings.Appearance.Description": "主题与语言偏好保存在本浏览器。",
+	"Web.Settings.Language.Description": "界面语言，立即生效；保存在本浏览器。",
+	"Web.Settings.Theme.DarkModeDescription": "关闭时跟随浅色主题；切换立即生效。",
+
+	// ---- 设置：高级 ----
+	"Web.Settings.Advanced.Description": "尚未落地的配置能力。",
+	"Web.Settings.Advanced.Body":
+		"配置文件读写（监听地址、token 等整份 maaweb.json 编辑）将于 M3 落地。当前可通过 GET/PUT /api/config 直接操作。",
+
+	// ---- 连接页 ----
+	"Web.Connection.Description":
+		"配置 adb 与模拟器连接参数；重复连接为重连语义（任务运行中会被拒绝）。",
+	"Web.Connection.AdbPathPlaceholder": "adb 可执行文件路径，如 /usr/bin/adb",
+	"Web.Connection.AddressPlaceholder": "如 127.0.0.1:5555",
+	"Web.Connection.Preset.GenericAdb": "Waydroid / 通用 adb",
+	"Web.Connection.SelectClientType": "选择客户端",
+	"Web.Connection.SelectTouchMode": "选择触控模式",
+	"Web.Connection.TouchMode.Description":
+		"点击/滑动的注入方式。Linux MaaFramework 控制器选 MaaFw，并在下方高级选项配置 extras。",
+	"Web.Connection.TouchMode.MaaFw": "MaaFw（MaaFramework）",
+	"Web.Connection.Connected": "已连接",
+	"Web.Connection.NotConnected": "未连接",
+	"Web.Connection.Connect": "连接",
+	"Web.Connection.Reconnect": "重新连接",
+	"Web.Connection.AdvancedExtras": "高级：extras（连接附加配置）",
+	"Web.Connection.ExtrasLabel": "extras JSON 对象",
+	"Web.Connection.ExtrasDescription":
+		"连接前透传 AsstSetConnectionExtras（name = 触控模式取值）。MaaFw 必须含 control_unit（MaaLinuxControlUnit / MaaAndroidNativeControlUnit），可配 target_is_pc、screen_resolution 等。",
+	"Web.Connection.WaitingEvents": "等待连接事件…",
+	"Web.Connection.StubBanner.Title": "演示模式（Stub）",
+	"Web.Connection.StubBanner.Description":
+		"当前 daemon 以 Stub 假体运行，连接与任务均为回放模拟。以 --core-dir 启动参数指向真实 MaaCore 目录（或设 MAA_CORE_DIR）可切换为 native。",
+	"Web.Connection.StubBanner.Dismiss": "关闭演示模式提示",
+	"Web.Connection.Success": "连接成功",
+	"Web.Connection.FailedWithReason": "连接失败：{why}",
+	"Web.Connection.FailedUnknown": "连接失败（原因未知，可在 Debug 页看事件流）",
+	"Web.Connection.Timeout":
+		"60 秒内未收到连接结果（事件可能在中断期间丢失），已替你刷新状态——可直接重试（重复连接为重连语义）",
+	"Web.Connection.PersistWarning":
+		"连接参数已提交，但写入配置失败（{reason}）——重启后表单需重填",
+	"Web.Connection.ExtrasMustBeObject": "extras 必须是 JSON 对象（{…}）",
+	"Web.Connection.ExtrasInvalidJson": "extras 不是合法 JSON：{message}",
+	"Web.Connection.ParseFailed": "解析失败",
+	"Web.Connection.Error.MissingField": "必填字段缺失（adb 路径 / 地址 / 客户端类型）",
+	"Web.Connection.Error.InvalidJson": "请求体非法（不应发生，请刷新页面重试）",
+	"Web.Connection.Error.InvalidTouchMode": "触控模式被 core 拒绝，请换一个",
+	"Web.Connection.Error.InvalidExtras":
+		"extras 对象校验失败（MaaFw 需要 control_unit 字段）",
+	"Web.Connection.Error.TaskRunning": "任务运行中，停止后再连接",
+	"Web.Connection.Error.SubmitFailed": "连接提交失败（core 内部拒绝，详见 daemon 日志）",
+	"Web.Connection.Error.CoreNotReady":
+		"core 未就绪（装载中或装配失败，请稍候或查启动日志）",
+	"Web.Connection.Error.Rejected": "连接请求被拒绝：{reason}",
+	"Web.Connection.Error.Network": "网络错误（daemon 不可达），请检查服务状态",
+
+	// ---- Debug 页 ----
+	"Web.Debug.Title": "事件流",
+	"Web.Debug.CoreNotLoaded": "未装载",
+	"Web.Debug.RefreshSnapshot": "拉取快照",
+	"Web.Debug.Waiting":
+		"等待事件…（心跳 1s 一发，默认折叠，点击上方 chip 展开）",
+
+	// ---- 占位页 ----
+	"Web.Farming.Placeholder": "任务队列编排与开始/停止将于 M3 落地。",
+	"Web.Copilot.Placeholder": "作业粘贴/导入与执行将于 M4 落地。",
+	"Web.Tools.Placeholder":
+		"工具箱（对齐 WPF Toolbox）列于 backlog，将随后续里程碑落地。",
+
+	// ---- 通用 ----
+	"Web.Common.NetworkError": "网络错误",
+} as const;
+
+export type MessageKey = keyof typeof zhCn;

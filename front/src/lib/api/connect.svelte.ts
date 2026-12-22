@@ -1,6 +1,7 @@
 import { apiFetch, ApiError } from "./client.js";
 import { ws } from "./ws.svelte.js";
 import { refreshStatus } from "./status.svelte.js";
+import { t, tm, type Message, type MessageKey } from "$lib/i18n/index.svelte.js";
 import type {
 	AsyncCallPayload,
 	ConfigDocument,
@@ -15,7 +16,7 @@ export type ConnectPhase = "idle" | "pending" | "success" | "failed" | "unknown"
 /** 过程日志行：connection 帧逐条（UuidGot/Connected/ConnectFailed…），失败原因在 why */
 export interface ConnectLogLine {
 	id: number;
-	at: string;
+	at: Date;
 	what: string;
 	why: string;
 }
@@ -35,15 +36,15 @@ const SOFT_TIMEOUT_MS = 60_000;
 /** 过程日志上限：单次连接远用不到，防真 core 事件洪峰 */
 const LOG_LIMIT = 50;
 
-/** 错误码 → 文案（服务端扁平错误体的 code 串；409 单独映射） */
-const ERROR_TEXT: Record<string, string> = {
-	missing_field: "必填字段缺失（adb 路径 / 地址 / 客户端类型）",
-	invalid_json: "请求体非法（不应发生，请刷新页面重试）",
-	invalid_touch_mode: "触控模式被 core 拒绝，请换一个",
-	invalid_extras: "extras 对象校验失败（MaaFw 需要 control_unit 字段）",
-	task_running: "任务运行中，停止后再连接",
-	connect_submit_failed: "连接提交失败（core 内部拒绝，详见 daemon 日志）",
-	core_not_ready: "core 未就绪（装载中或装配失败，请稍候或查启动日志）",
+/** 错误码 → 文案键（服务端扁平错误体的 code 串；409 单独映射） */
+const ERROR_KEYS: Record<string, MessageKey> = {
+	missing_field: "Web.Connection.Error.MissingField",
+	invalid_json: "Web.Connection.Error.InvalidJson",
+	invalid_touch_mode: "Web.Connection.Error.InvalidTouchMode",
+	invalid_extras: "Web.Connection.Error.InvalidExtras",
+	task_running: "Web.Connection.Error.TaskRunning",
+	connect_submit_failed: "Web.Connection.Error.SubmitFailed",
+	core_not_ready: "Web.Connection.Error.CoreNotReady",
 };
 
 /**
@@ -61,11 +62,16 @@ class ConnectSession {
 	});
 	/** GET /api/config 预填完成（只拉一次，不回填用户后续编辑） */
 	formLoaded = $state(false);
-	/** 结果卡文案（success/failed/unknown 时非空） */
-	resultText = $state("");
+	/** 结果卡消息（存 key+params，运行时切语言随之刷新） */
+	result = $state<Message | null>(null);
 	/** 持久化 best-effort 失败提示（连接已成功，仅写盘失败） */
-	persistWarning = $state("");
+	persistWarning = $state<Message | null>(null);
 	log = $state<ConnectLogLine[]>([]);
+
+	/** 结果卡渲染文本（响应 locale 切换） */
+	get resultText(): string {
+		return tm(this.result);
+	}
 
 	#callId: number | null = null;
 	#lastWhy = "";
@@ -87,7 +93,7 @@ class ConnectSession {
 			}
 			this.log.push({
 				id: this.#nextLogId++,
-				at: new Date().toLocaleTimeString("zh-CN", { hour12: false }),
+				at: new Date(),
 				what: payload.what,
 				why: typeof payload.why === "string" ? payload.why : "",
 			});
@@ -147,7 +153,7 @@ class ConnectSession {
 	}
 
 	/** extras 文本域解析：空串 = 不携带；非空须为合法 JSON 对象 */
-	parseExtras(): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
+	parseExtras(): { ok: true; value: Record<string, unknown> } | { ok: false; error: Message } {
 		const raw = this.form.extras.trim();
 		if (!raw) {
 			return { ok: true, value: {} };
@@ -155,11 +161,19 @@ class ConnectSession {
 		try {
 			const parsed: unknown = JSON.parse(raw);
 			if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-				return { ok: false, error: "extras 必须是 JSON 对象（{…}）" };
+				return { ok: false, error: { key: "Web.Connection.ExtrasMustBeObject" } };
 			}
 			return { ok: true, value: parsed as Record<string, unknown> };
 		} catch (e) {
-			return { ok: false, error: `extras 不是合法 JSON：${e instanceof Error ? e.message : "解析失败"}` };
+			return {
+				ok: false,
+				error: {
+					key: "Web.Connection.ExtrasInvalidJson",
+					params: {
+						message: e instanceof Error ? e.message : t("Web.Connection.ParseFailed"),
+					},
+				},
+			};
 		}
 	}
 
@@ -169,7 +183,7 @@ class ConnectSession {
 			return;
 		}
 		if (!this.form.adb_path.trim() || !this.form.address.trim() || !this.form.client_type) {
-			this.#failNow("必填字段缺失（adb 路径 / 地址 / 客户端类型）");
+			this.#failNow({ key: "Web.Connection.Error.MissingField" });
 			return;
 		}
 		const extras = this.parseExtras();
@@ -187,9 +201,9 @@ class ConnectSession {
 		// 新会话：清上次日志与结果
 		this.log.splice(0, this.log.length);
 		this.#lastWhy = "";
-		this.persistWarning = "";
+		this.persistWarning = null;
 		this.phase = "pending";
-		this.resultText = "连接中…";
+		this.result = { key: "Connection.Connecting" };
 		try {
 			const accepted = await apiFetch<ConnectAccepted>("/api/connect", {
 				method: "POST",
@@ -201,15 +215,19 @@ class ConnectSession {
 				this.#timer = null;
 				this.#callId = null;
 				this.phase = "unknown";
-				this.resultText =
-					"60 秒内未收到连接结果（事件可能在中断期间丢失），已替你刷新状态——可直接重试（重复连接为重连语义）";
+				this.result = { key: "Web.Connection.Timeout" };
 				void refreshStatus();
 			}, SOFT_TIMEOUT_MS);
 		} catch (e) {
 			if (e instanceof ApiError) {
-				this.#failNow(ERROR_TEXT[e.message] ?? `连接请求被拒绝：${e.message}`);
+				const codeKey = ERROR_KEYS[e.message];
+				this.#failNow(
+					codeKey
+						? { key: codeKey }
+						: { key: "Web.Connection.Error.Rejected", params: { reason: e.message } },
+				);
 			} else {
-				this.#failNow("网络错误（daemon 不可达），请检查服务状态");
+				this.#failNow({ key: "Web.Connection.Error.Network" });
 			}
 		}
 	}
@@ -223,13 +241,13 @@ class ConnectSession {
 		this.#callId = null;
 		if (ok) {
 			this.phase = "success";
-			this.resultText = "连接成功";
+			this.result = { key: "Web.Connection.Success" };
 			void this.#persist();
 		} else {
 			this.phase = "failed";
-			this.resultText = this.#lastWhy
-				? `连接失败：${this.#lastWhy}`
-				: "连接失败（原因未知，可在 Debug 页看事件流）";
+			this.result = this.#lastWhy
+				? { key: "Web.Connection.FailedWithReason", params: { why: this.#lastWhy } }
+				: { key: "Web.Connection.FailedUnknown" };
 		}
 		void refreshStatus();
 	}
@@ -260,16 +278,19 @@ class ConnectSession {
 				body: JSON.stringify(doc),
 			});
 		} catch (e) {
-			this.persistWarning = `连接参数已提交，但写入配置失败（${
-				e instanceof ApiError ? e.message : "网络错误"
-			}）——重启后表单需重填`;
+			this.persistWarning = {
+				key: "Web.Connection.PersistWarning",
+				params: {
+					reason: e instanceof ApiError ? e.message : t("Web.Common.NetworkError"),
+				},
+			};
 		}
 	}
 
 	/** 未发出请求就失败（本地校验/网络错误）：留在 failed 相位但不进 pending */
-	#failNow(text: string): void {
+	#failNow(error: Message): void {
 		this.phase = "failed";
-		this.resultText = text;
+		this.result = error;
 	}
 }
 

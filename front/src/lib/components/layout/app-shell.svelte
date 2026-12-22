@@ -8,6 +8,7 @@
 	import ConnectionDot from "$lib/components/connection-dot.svelte";
 	import { cn } from "$lib/utils.js";
 	import { navItems } from "$lib/nav.js";
+	import { t } from "$lib/i18n/index.svelte.js";
 
 	let drawerOpen = $state(false);
 
@@ -22,9 +23,10 @@
 		);
 		return matched?.path ?? "/";
 	});
-	const activeLabel = $derived(
-		navItems.find((item) => item.path === activePath)?.label ?? "MaaWeb"
-	);
+	const activeLabel = $derived.by(() => {
+		const matched = navItems.find((item) => item.path === activePath);
+		return matched ? t(matched.labelKey) : "MaaWeb";
+	});
 </script>
 
 <div class="flex min-h-svh flex-col">
@@ -41,7 +43,7 @@
 				{#each navItems as item (item.path)}
 					<Tabs.Trigger value={item.path}>
 						<item.icon />
-						{item.label}
+						{t(item.labelKey)}
 					</Tabs.Trigger>
 				{/each}
 			</Tabs.List>
@@ -54,7 +56,7 @@
 		<Button
 			variant="ghost"
 			size="icon"
-			aria-label="打开导航"
+			aria-label={t("Web.Nav.Open")}
 			onclick={() => (drawerOpen = true)}
 		>
 			<MenuIcon />
@@ -67,7 +69,7 @@
 		<Drawer.Content>
 			<Drawer.Header>
 				<Drawer.Title>MaaWeb</Drawer.Title>
-				<Drawer.Description class="sr-only">切换页面</Drawer.Description>
+				<Drawer.Description class="sr-only">{t("Web.Nav.SwitchPage")}</Drawer.Description>
 			</Drawer.Header>
 			<nav class="flex flex-col gap-1 px-2 pb-4">
 				{#each navItems as item (item.path)}
@@ -83,7 +85,7 @@
 						}}
 					>
 						<item.icon data-icon="inline-start" />
-						{item.label}
+						{t(item.labelKey)}
 					</Button>
 				{/each}
 			</nav>

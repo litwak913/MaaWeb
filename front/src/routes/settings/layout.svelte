@@ -5,15 +5,20 @@
 	import PlugIcon from "@lucide/svelte/icons/plug";
 	import PaletteIcon from "@lucide/svelte/icons/palette";
 	import WrenchIcon from "@lucide/svelte/icons/wrench";
+	import { t, type MessageKey } from "$lib/i18n/index.svelte.js";
 
 	let { children }: { children: Snippet } = $props();
 
 	// 设置页侧栏导航（Q11 裁决：子路由，URL 可直达；M3 配置读写进"高级"）
 	const sections = [
-		{ path: "/settings/connection", label: "连接", icon: PlugIcon },
-		{ path: "/settings/appearance", label: "外观", icon: PaletteIcon },
-		{ path: "/settings/advanced", label: "高级", icon: WrenchIcon },
-	] as const;
+		{ path: "/settings/connection", labelKey: "Settings.Connection.Title", icon: PlugIcon },
+		{ path: "/settings/appearance", labelKey: "Settings.Theme", icon: PaletteIcon },
+		{ path: "/settings/advanced", labelKey: "Settings.Advanced.Title", icon: WrenchIcon },
+	] as const satisfies readonly {
+		path: string;
+		labelKey: MessageKey;
+		icon: typeof PlugIcon;
+	}[];
 
 	const active = $derived(
 		sections.some((item) => item.path === route.pathname)
@@ -38,7 +43,7 @@
 				)}
 			>
 				<item.icon class="size-4" />
-				{item.label}
+				{t(item.labelKey)}
 			</button>
 		{/each}
 	</nav>

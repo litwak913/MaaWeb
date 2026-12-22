@@ -3,13 +3,15 @@
 	import KeyRoundIcon from "@lucide/svelte/icons/key-round";
 	import { setToken } from "$lib/api/token.js";
 	import { probeAuth } from "$lib/api/client.js";
+	import { t, tm, type Message } from "$lib/i18n/index.svelte.js";
 
 	// 门页自持探针闭环（Q10）：提交 → 存储 → 重探 → ok 才放行；
 	// App 收到 resolved 后启动/恢复 WS
 	let { onresolved }: { onresolved: () => void } = $props();
 
 	let value = $state("");
-	let error = $state("");
+	// 存消息键而非已渲染文本：运行时切换语言时错误提示同步刷新
+	let error = $state<Message | null>(null);
 	let busy = $state(false);
 	let inputEl: HTMLInputElement | null = $state(null);
 
@@ -25,7 +27,7 @@
 			return;
 		}
 		busy = true;
-		error = "";
+		error = null;
 		setToken(token);
 		const result = await probeAuth();
 		if (result === "ok") {
@@ -34,9 +36,9 @@
 		}
 		if (result === "unauthorized") {
 			setToken("");
-			error = "令牌无效，请检查后重试";
+			error = { key: "Web.Auth.Error.InvalidToken" };
 		} else {
-			error = "无法连接服务，请确认 daemon 是否在运行";
+			error = { key: "Web.Auth.Error.Unreachable" };
 		}
 		busy = false;
 	}
@@ -46,27 +48,24 @@
 	<form onsubmit={submit} class="w-full max-w-sm space-y-4">
 		<div class="flex flex-col items-center gap-2 text-center">
 			<KeyRoundIcon class="text-muted-foreground size-10" />
-			<h1 class="text-xl font-semibold">MaaWeb 需要访问令牌</h1>
-			<p class="text-muted-foreground text-sm">
-				远程访问须提供令牌，见 daemon 端 <code>maaweb.json</code> 的
-				<code>listen.token</code> 或启动参数
-			</p>
+			<h1 class="text-xl font-semibold">{t("Web.Auth.Title")}</h1>
+			<p class="text-muted-foreground text-sm">{t("Web.Auth.Description")}</p>
 		</div>
 		<input
 			type="password"
 			autocomplete="off"
 			bind:this={inputEl}
-			placeholder="访问令牌"
-			aria-label="访问令牌"
+			placeholder={t("Web.Auth.TokenPlaceholder")}
+			aria-label={t("Web.Auth.TokenPlaceholder")}
 			bind:value
 			class="border-input bg-background shadow-xs flex h-9 w-full rounded-md border px-3 py-1 text-sm
 				placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:outline-none"
 		/>
 		{#if error}
-			<p class="text-destructive text-center text-sm">{error}</p>
+			<p class="text-destructive text-center text-sm">{tm(error)}</p>
 		{/if}
 		<Button type="submit" class="w-full" disabled={busy}>
-			{busy ? "验证中…" : "连接"}
+			{busy ? t("Web.Auth.Verifying") : t("Web.Auth.Submit")}
 		</Button>
 	</form>
 </div>

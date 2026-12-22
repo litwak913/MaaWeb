@@ -66,6 +66,7 @@ MaaWeb 以 **C++ + Web** 两种语言收敛全部前端职责：
 | D18 | 前端 UI 基建 | Tailwind CSS 4 + shadcn-svelte（nova 风格、bits-ui 底座、lucide 图标）+ sv-router 文件路由；不引入 SvelteKit | 组件源码按需拷入仓库、无运行时库锁定；保持纯 Vite SPA，与 D4 无 SSR 一致 |
 | D19 | 前端资源发布形态（2026-12-22 嵌入轮） | 发布构建 `MAAWEB_EMBED_FRONT=ON` 经 CMakeRC（vcpkg `cmakerc`，OBJECT 库 PRIVATE 链入）把 `front/dist` 编入 `libMaaWebUI`；运行时来源解析序 `MAAWEB_FRONT_DIR`（env 逃生口，指向不存在即拒启）> 嵌入 > 目录搜索链（仅未嵌入构建可达）；缓存头 `assets/*` immutable、其余 no-cache；SPA fallback 语义与 Q4a 对齐 | 单二进制分发无需旁置静态目录；httplib mount 只认文件系统 → 嵌入模式以 catch-all 处理器直读内存 FS；默认 OFF，开发流目录搜索链不变 |
 | D20 | M2 Core 集成落地（2026-12-22 Native 轮） | Native 永不 `dlclose`（析构只 `AsstStop` + `AsstDestroy`）；`--core-dir` 显式独占候选链、探测/装载失败拒启，自动探测命中后失败警告降级 Stub；`AsstSetConnectionExtras` 经 `POST /api/connect` 的 `extras` 对象透传（name = `touch_mode`，适配器层校验对象），为连接附加配置唯一通道；Native 契约测试由 `MAAWEB_TEST_CORE_DIR` 门控安全子集 | M2 Native 轮裁决 D-a~D-d：core 全局静态状态 teardown 不可控（GUI 先例均永不卸载）；显式意图不静默回落；C API 对非对象行为未定义；防漂移用 Stub 全量 + Native 门控子集 + 手动冒烟 |
+| D21 | 前端 i18n（2026-12-22） | 手写 `front/src/lib/i18n/`（模块级 `$state` locale + 类型化扁平键字典，不引运行时库）；文案按需从 MaaWpfGui `Res/Localizations` 抽取，概念一致时复用 WPF 键名与译文（AGPL-3.0 归属随键保留），Web 专属用 `Web.*`；首发 `zh-cn`（基准）+ `en-us`，`en-us` 缺键回退 `zh-cn`；语言偏好存 `localStorage["maaweb.locale"]`（按浏览器/设备各自保存），初始按浏览器语言探测；daemon 错误体 code 化并入 M3 | 纯 Vite SPA + Svelte 5 无需重型 i18n 库；M3 大面积 UI 前先立键规范与 WPF 对齐，避免返工；不整包导入 2700+ 键（多数属于非目标功能且带桌面假设）；localStorage 与主题偏好一致且冷开不闪 |
 
 ## 修改规程
 

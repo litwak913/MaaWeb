@@ -6,6 +6,7 @@
 	import { getStatus, refreshStatus } from "$lib/api/status.svelte.js";
 	import type { StatusSnapshot } from "$lib/api/types.js";
 	import type { WsEventType } from "$lib/api/types.js";
+	import { formatClock, t } from "$lib/i18n/index.svelte.js";
 
 	// 环形缓冲（Q8）：上限 200 丢最旧，1s 心跳下足够；虚拟滚动留 M3 日志页
 	const BUFFER_LIMIT = 200;
@@ -14,7 +15,7 @@
 		id: number;
 		type: WsEventType;
 		data: unknown;
-		at: string;
+		at: Date;
 	}
 
 	const typeList: WsEventType[] = [
@@ -61,7 +62,7 @@
 				id: nextId++,
 				type: frame.type,
 				data: frame.data,
-				at: new Date().toLocaleTimeString("zh-CN", { hour12: false }),
+				at: new Date(),
 			});
 			if (buffer.length > BUFFER_LIMIT) {
 				buffer.splice(0, buffer.length - BUFFER_LIMIT);
@@ -105,15 +106,17 @@
 
 <div class="space-y-3 p-4">
 	<div class="flex flex-wrap items-center gap-2">
-		<h1 class="mr-auto text-lg font-semibold">事件流</h1>
+		<h1 class="mr-auto text-lg font-semibold">{t("Web.Debug.Title")}</h1>
 		<span class="text-muted-foreground font-mono text-xs">
 			{ws.connection} · webui v{snapshot?.webui_version ?? "—"} · core:
-			{snapshot?.core_loaded ? (snapshot.core_version ?? "?") : "未装载"}
+			{snapshot?.core_loaded
+				? (snapshot.core_version ?? "?")
+				: t("Web.Debug.CoreNotLoaded")}
 		</span>
 		<Button variant="outline" size="sm" onclick={() => void refreshStatus()}>
-			拉取快照
+			{t("Web.Debug.RefreshSnapshot")}
 		</Button>
-		<Button variant="ghost" size="sm" onclick={clearBuffer}>清空</Button>
+		<Button variant="ghost" size="sm" onclick={clearBuffer}>{t("Common.Clear")}</Button>
 	</div>
 
 	<div class="flex flex-wrap gap-1.5">
@@ -140,13 +143,15 @@
 	>
 		{#each visible as event (event.id)}
 			<div class="flex items-start gap-2 border-b px-3 py-1.5 last:border-b-0">
-				<span class="text-muted-foreground shrink-0 tabular-nums">{event.at}</span>
+				<span class="text-muted-foreground shrink-0 tabular-nums">
+					{formatClock(event.at)}
+				</span>
 				<span class={cn("shrink-0 rounded px-1.5", TYPE_STYLES[event.type])}>{event.type}</span>
 				<span class="text-muted-foreground min-w-0 break-all">{JSON.stringify(event.data)}</span>
 			</div>
 		{:else}
 			<p class="text-muted-foreground p-3 font-sans text-sm">
-				等待事件…（心跳 1s 一发，默认折叠，点击上方 chip 展开）
+				{t("Web.Debug.Waiting")}
 			</p>
 		{/each}
 	</div>

@@ -2,28 +2,36 @@
 	import { navigate } from "sv-router/generated";
 	import { ws } from "$lib/api/ws.svelte.js";
 	import { cn } from "$lib/utils.js";
+	import { t } from "$lib/i18n/index.svelte.js";
 
 	// 顶栏连接状态点（Q6）：绿=在线、黄=重连中、灰=离线/未授权；点击跳 Debug 页
 	const meta = $derived.by(() => {
 		switch (ws.connection) {
 			case "online":
-				return { cls: "bg-emerald-500", label: "已连接" };
+				return { cls: "bg-emerald-500", labelKey: "Web.Connection.Status.Online" as const };
 			case "connecting":
 			case "reconnecting":
-				return { cls: "animate-pulse bg-amber-500", label: "重连中" };
+				return {
+					cls: "animate-pulse bg-amber-500",
+					labelKey: "Web.Connection.Status.Reconnecting" as const,
+				};
 			case "offline":
-				return { cls: "bg-muted-foreground/40", label: "离线" };
+				return { cls: "bg-muted-foreground/40", labelKey: "Web.Connection.Status.Offline" as const };
 			case "unauthorized":
-				return { cls: "bg-muted-foreground/40", label: "未授权" };
+				return {
+					cls: "bg-muted-foreground/40",
+					labelKey: "Web.Connection.Status.Unauthorized" as const,
+				};
 		}
 	});
+	const label = $derived(t(meta.labelKey));
 </script>
 
 <button
 	type="button"
 	onclick={() => navigate("/debug")}
-	title={meta.label}
-	aria-label={`连接状态：${meta.label}`}
+	title={label}
+	aria-label={t("Web.Connection.Status.Aria", { status: label })}
 	class="mx-2 flex size-6 shrink-0 items-center justify-center rounded-md outline-none
 		focus-visible:ring-ring/50 focus-visible:ring-2"
 >

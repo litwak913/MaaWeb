@@ -203,11 +203,13 @@ front/
     └── lib/
         ├── api/              # daemon 客户端单例：client.ts、token.ts、ws.svelte.ts（WS 重连）、status.svelte.ts（快照）、connect.svelte.ts（连接会话）、types.ts
         ├── components/       # layout/（应用壳导航）、auth-gate、connection-dot、ui/（shadcn-svelte 组件按需引入）
+        ├── i18n/             # 手写 i18n：index.svelte.ts（t/tm/locale/时间格式）+ locales/{zh-cn,en-us}.ts + README（D21）
         ├── nav.ts            # 应用级导航单一数据源（桌面 Tabs 与移动 Drawer 共用）
         └── utils.ts          # cn() 等 shadcn 工具
 ```
 
 - **UI 栈（D18）**：Tailwind CSS 4（`@tailwindcss/vite`，CSS-first 配置）+ shadcn-svelte。组件源码按需拷入 `$lib/components/ui`，不依赖运行时组件库；bits-ui 为无头底座，`shadcn-svelte` / `tailwind-variants` / `tw-animate-css` / `mode-watcher` 随附。
+- **i18n（D21）**：手写 `lib/i18n/`（模块级 `$state` locale + 类型化扁平字典），模板直接 `t(key, params)`；运行时状态存 `Message`（`{ key, params }`）而非已渲染文本，语言切换即时生效。键规范：与 MaaWpfGui 概念一致时复用其键名与译文（`scripts/extract-wpf-i18n.mjs` 按需抽取，AGPL-3.0 归属随键保留），Web 专属文案用 `Web.*`；`zh-cn` 为基准、`en-us` 由类型约束键齐全；`pnpm i18n:check` 校验键集合与 `{key=}` 嵌套引用（并入 `pnpm check`）；偏好存 `localStorage["maaweb.locale"]`，同步 `<html lang>`。daemon 错误体 code 化归 M3。
 - **路由**：sv-router 文件路由（`sv-router/generated`），保持纯 Vite SPA，不引入 SvelteKit，与 D4 一致；设置页为子路由布局（`/settings` 重定向到连接分区）。
 - **连接页（M2 已落地）**：`settings/connection.svelte` 表单 + 连接会话单例 `lib/api/connect.svelte.ts`——提交走 `POST /api/connect`，结果按 `call_id` 关联 WS `async_call` 帧定音，`connection` 帧作过程日志，成功后 `GET → merge → PUT` best-effort 持久化 `connection`（含可选 `extras` 对象）；Stub 模式显示演示横幅；外观页含亮/暗切换，高级页与更丰富的连接配置对齐见 `004-connection-settings.md`。
 - **开发流**：`pnpm dev` 由 Vite 将 `/api`、`/ws` 代理至 webui daemon，目标地址可用环境变量 `MAAWEB_DEV_SERVER` 覆盖（默认 `http://127.0.0.1:9527`）；`pnpm build` 产物 `front/dist` 交 webui 静态挂载。
