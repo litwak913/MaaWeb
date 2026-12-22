@@ -50,4 +50,12 @@ std::string_view mime_type_for(std::string_view path)
     return "application/octet-stream";
 }
 
+bool has_extension(std::string_view path)
+{
+    // 扩展名只认最后一段（防 "foo.bar/baz" 误判）
+    const auto slash = path.rfind('/');
+    const auto dot = path.rfind('.');
+    return dot != std::string_view::npos && (slash == std::string_view::npos || dot > slash);
+}
+
 } // namespace maaweb::webui::http

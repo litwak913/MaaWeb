@@ -1,6 +1,7 @@
 #include "http/http_server.h"
 
 #include "http/embedded_front.h"
+#include "http/mime_types.h"
 #include "main/version.h"
 
 #include <httplib.h>
@@ -67,6 +68,29 @@ namespace {
         return nlohmann::json { { "type", type }, { "data", payload } }.dump();
     }
 
+    // 读入整个文件；失败或空文件返回 false（out 清空）
+    bool read_file(const std::filesystem::path& path, std::string& out)
+    {
+        out.clear();
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(path, ec);
+        if (ec || size == 0) {
+            return false;
+        }
+        std::FILE* file = std::fopen(path.string().c_str(), "rb");
+        if (!file) {
+            return false;
+        }
+        out.resize(size);
+        const auto read = std::fread(out.data(), 1, size, file);
+        std::fclose(file);
+        if (read != size) {
+            out.clear();
+            return false;
+        }
+        return true;
+    }
+
 } // namespace
 
 struct HttpServer::Impl {
@@ -97,8 +121,9 @@ struct HttpServer::Impl {
 
     // 第一个命中的静态目录；空 = 全部未命中，仅 API 降级（Q3b）
     std::filesystem::path static_root;
-    // SPA fallback 素材缓存（Q4a/Q22a）；空 = fallback 关闭
-    std::string index_html;
+    // SPA fallback 素材（Q4a/Q22a）：空 = fallback 关闭；每次请求重读，
+    // 避免 MAAWEB_FRONT_DIR 运行期替换前端后与根路径现读 index.html 版本错位
+    std::filesystem::path index_path;
 
     std::mutex sessions_mutex;
     std::vector<std::shared_ptr<WsSession>> sessions;
@@ -140,19 +165,12 @@ void HttpServer::Impl::configure()
 
             // SPA fallback 素材（Q4a）：dist 缺 index.html 属于残缺构建，只禁 fallback 不禁挂载
             std::error_code ec;
-            const auto index_path = static_root / "index.html";
-            if (const auto size = std::filesystem::file_size(index_path, ec); !ec && size > 0) {
-                std::FILE* file = std::fopen(index_path.string().c_str(), "rb");
-                if (file) {
-                    index_html.resize(size);
-                    const auto read = std::fread(index_html.data(), 1, size, file);
-                    std::fclose(file);
-                    if (read != size) {
-                        index_html.clear();
-                    }
-                }
+            const auto candidate = static_root / "index.html";
+            const auto size = std::filesystem::file_size(candidate, ec);
+            if (!ec && size > 0) {
+                index_path = candidate;
             }
-            if (index_html.empty()) {
+            if (index_path.empty()) {
                 spdlog::warn("静态目录缺 index.html，SPA fallback 关闭（前端构建残缺？）");
             }
         }
@@ -178,12 +196,18 @@ void HttpServer::Impl::configure()
             }
             // SPA fallback（Q4a/Q22a）：仅限静态族 GET 的 404；API/WS 404 已在上一分支
             // 归为 JSON。401 原样穿透——鉴权只覆盖 /api 与 /ws（见 auth_filter），
-            // 401 只会出现在这两个前缀，不能被 fallback 吞掉
+            // 401 只会出现在这两个前缀，不能被 fallback 吞掉。
+            // 带扩展名的未命中资源（.js/.css 等）不 fallback，返回原 404——
+            // 否则缺失 JS 会以 text/html 200 返回，触发浏览器模块 MIME 拒绝
             if (req.method == "GET" && res.status == httplib::StatusCode::NotFound_404
-                && !index_html.empty() && req.path.rfind("/ws", 0) != 0) {
-                res.status = httplib::StatusCode::OK_200;
-                res.set_content(index_html, "text/html; charset=utf-8");
-                return httplib::Server::HandlerResponse::Handled;
+                && !index_path.empty() && req.path.rfind("/ws", 0) != 0
+                && !has_extension(req.path)) {
+                std::string html;
+                if (read_file(index_path, html)) {
+                    res.status = httplib::StatusCode::OK_200;
+                    res.set_content(html, "text/html; charset=utf-8");
+                    return httplib::Server::HandlerResponse::Handled;
+                }
             }
             return httplib::Server::HandlerResponse::Unhandled;
         });

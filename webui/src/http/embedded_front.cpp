@@ -33,14 +33,6 @@ std::size_t count_files(const cmrc::embedded_filesystem& fs, const std::string& 
     return count;
 }
 
-// SPA fallback 判定（Q4a 同语义）：扩展名只认最后一段
-bool has_extension(std::string_view path)
-{
-    const auto slash = path.rfind('/');
-    const auto dot = path.rfind('.');
-    return dot != std::string_view::npos && (slash == std::string_view::npos || dot > slash);
-}
-
 } // namespace
 
 namespace maaweb::webui::http {
