@@ -1,7 +1,7 @@
 # 001 · 架构
 
 > 架构事实来源。与实现冲突时，先裁决本文，再改其中一侧。
-> 实现进度（M2 完成 / M3 进行中）：webui daemon、HTTP/WS、事件总线、配置、Native/Stub Adapter、`app/` 组合根已落地；M3 tasks 注册表、任务队列读写、类型元数据端点、事件归一化（含运行跟踪与 WS 背压分类）、`POST /api/start` / `POST /api/stop` 与 `GET /api/status` 状态机、daemon 错误体 code 化已落地；截图端点仍为 501 占位；M4 前 entry 两种模式均直接运行 daemon，desktop 为占位。
+> 实现进度（M2 完成 / M3 进行中）：webui daemon、HTTP/WS、事件总线、配置、Native/Stub Adapter、`app/` 组合根已落地；M3 tasks 注册表、任务队列读写、类型元数据端点、事件归一化（含运行跟踪与 WS 背压分类）、`POST /api/start` / `POST /api/stop` 与 `GET /api/status` 状态机、daemon 错误体 code 化、`GET /api/screenshot` 已落地；M4 前 entry 两种模式均直接运行 daemon，desktop 为占位。
 
 ## 进程拓扑
 
@@ -91,7 +91,7 @@ public:
     virtual bool start() = 0;                         // AsstStart
     virtual bool stop() = 0;                          // AsstStop（非运行中返回 false）
     virtual bool clear_tasks() = 0;                   // M3：空闲态清待跑队列（运行中拒绝）；Start 失败回滚
-    virtual std::optional<Image> screencap() = 0;     // AsstGetImage（PNG 字节流）
+    virtual std::optional<Image> screencap(bool force_refresh = true) = 0; // 默认 AsstAsyncScreencap(block=1) → AsstGetImage；false 只读缓存帧
 };
 ```
 
@@ -153,7 +153,7 @@ WS 消息（M1/M2 已落地，前端消费契约；M3 扩展 task_chain/subtask/
 | `GET /api/tasks/types` | M3 已实现 | `{ types: [{ type, label_key, runtime_params_supported, fields: [{ name, kind, default, required?, values?, min?, max?, runtime_editable }] }] }`；登记 20 个 core 发布类型（含 `VideoRecognition`，不含 `Debug`）；`kind` = `string \| int \| number \| bool \| enum \| string_array \| json`；MVP 8 型带字段表，其余 `fields: []` 表示原始 JSON 对象编辑器；`runtime_params_supported` / `runtime_editable` 为保守的运行中热更新能力元数据（未标注字段默认仅下次启动生效，最终以 core `set_params` 返回值为准） |
 | `POST /api/start` | M3 已实现 | 生命周期锁内校验 core 就绪 / 未运行 / 已连接 → 读配置 `task_queue` 并按注册表再校验 → 跳过 `enabled=false`、至少一个启用条目 → `clear_tasks` 清空闲残留 → 按序 `append_task` → `start`；任一 append/start 失败即 `clear_tasks` 回滚整轮。成功 `202 {"started":true}`（`running` 同步为真，执行异步）；错误：`409 task_running` / `409 not_connected` / `409 no_enabled_tasks` / `502 task_append_failed`（`params:{index,type}`，index 为原队列下标）/ `502 start_failed` / `500 invalid_task_queue`·`invalid_task_entry` / `503 core_not_ready` |
 | `POST /api/stop` | M3 已实现 | 生命周期锁内调 `AsstStop`（立即受理、不阻塞等 core 收尾）；成功 `202 {"stopping":true}`；`409 not_running`（空闲/自然完成竞态）、`502 stop_failed`（异常拒绝）、`503 core_not_ready`。异步收敛：WS `task_chain(stopped)`（不发 `completed`）→ Tracker 清空 → `status.running=false`、`connected` 保持、`current_chain=null` |
-| `GET /api/screenshot` | 占位 501（M3 后续） | 截图 base64（MVP 手动触发，不做流） |
+| `GET /api/screenshot` | M3 已实现 | 同步触发一次新鲜截图（`AsstAsyncScreencap(block=1)` → `AsstGetImage`），成功 `200` 直接返回 PNG 二进制（`Content-Type: image/png`、`Cache-Control: no-store`）；错误统一 JSON：`503 core_not_ready` / `409 not_connected` / `502 screenshot_failed`；任务运行中允许调用。已知限制：core 侧截图失败可能回落为旧帧/黑帧并返回 `200 image/png`（与 MaaWpfGui 一致）。慢截图不持 `runtime_mutex`/adapter 锁，不阻塞 status/stop |
 | `GET /api/config` / `PUT /api/config` | M1 已实现；M3 增 `task_queue` 联动校验、运行中改参与 config 错误码 | 配置读写（含 listen 地址、token）；PUT 整份替换，响应含 `restart_required`、CLI 覆盖 `warning` 与 `live_indices`；若文档含 `task_queue` 则按任务注册表逐条校验（缺席兼容）。运行中 `task_queue` 结构变化（含缺席等价空队列）→ `409 task_structure_locked`；仅 params 变化按 `/api/tasks` 同款热更新（活动条目 `AsstSetTaskParams`，disabled/已完成仅保存；core 拒绝 `409 task_params_rejected` 且不落盘）。错误：`400 invalid_json` / `400 config_not_object` / `400 config_version_invalid {supported}` / `400 config_version_unsupported {version,supported}` / `400 config_listen_missing` / `400 config_listen_invalid` / `400 config_token_invalid` / `400 invalid_task_queue` / `400 invalid_task_entry {index,field,reason}` / `409 task_structure_locked` / `409 task_params_rejected {index,type}` / `500 config_write_failed` |
 | `POST /api/copilot` | 占位 501（M4） | `{ filename }` 指向上传后的作业文件；`POST /api/copilot/upload` 接收粘贴/导入的作业 JSON，校验后落盘 |
 | `WS /ws/events` | M1/M2 已实现；M3 扩展事件负载与背压分类 | 上节事件流（`task_chain`/`subtask`/`completed` 语义负载；`subtask`/`heartbeat` 可丢、状态类可靠） |
@@ -164,7 +164,7 @@ WS 消息（M1/M2 已落地，前端消费契约；M3 扩展 task_chain/subtask/
 - 通用 / HTTP：`invalid_json` / `unauthorized` / `not_found` / `not_implemented` / `invalid_task_index` / `internal` / `core_not_ready`
 - 连接：`missing_field` / `invalid_touch_mode` / `invalid_extras` / `connect_submit_failed`；`task_running` 共用 409
 - 配置：`config_not_object` / `config_version_invalid {supported}` / `config_version_unsupported {version,supported}` / `config_listen_missing` / `config_listen_invalid` / `config_token_invalid` / `config_write_failed` / `invalid_task_queue` / `invalid_task_entry {index,field,reason}`
-- 任务队列 / 状态机：`not_connected` / `task_running` / `not_running` / `no_enabled_tasks` / `task_append_failed {index,type}` / `start_failed` / `stop_failed` / `invalid_task_params` / `task_not_found {index}` / `task_structure_locked` / `task_params_rejected {index,type}`
+- 任务队列 / 状态机：`not_connected` / `task_running` / `not_running` / `no_enabled_tasks` / `task_append_failed {index,type}` / `start_failed` / `stop_failed` / `invalid_task_params` / `task_not_found {index}` / `task_structure_locked` / `task_params_rejected {index,type}` / `screenshot_failed`
 
 `PUT /api/config` 若含 `task_queue` 字段先走同一注册表校验（条目错误同款 envelope，缺席兼容）。`ConfigStore::ApplyResult` 返回 `code`/`params`（人读 `error` 仅供日志），`load_and_init()` 的启动拒启 detail 不变。前端 `lib/api/error-message.ts` 统一 `code → Message` 映射：连接专属码沿用 `Web.Connection.Error.*`，共享/配置/任务/HTTP 错误用 `Web.Error.*`，`invalid_task_entry.reason` 走 `Web.Error.TaskReason.*`，未知码/非 JSON/网络异常有兜底文案。
 

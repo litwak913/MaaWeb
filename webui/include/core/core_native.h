@@ -54,7 +54,7 @@ public:
     bool start() override;
     bool stop() override;
     bool clear_tasks() override;
-    std::optional<std::vector<std::uint8_t>> screencap() override;
+    std::optional<std::vector<std::uint8_t>> screencap(bool force_refresh = true) override;
 
 private:
     struct Impl;

@@ -17,9 +17,9 @@ struct StubConfig {
 // MaaCoreAdapter 的全功能假体（D9）：无 core 环境下的连接 / 任务回放，
 // 驱动前端开发与 doctest 契约测试。
 //
-// 线程模型（对齐真 core 语义）：单回调线程执行全部事件回放，
-// 公共方法可从任意线程并发调用（mutex 保护）；回调投递发生在回放线程
-// ——规则 3 的线程边界条件在 Stub 下同样成立。
+// 线程模型（对齐真 core 语义）：连接/任务事件回放发生在单回调线程，
+// 公共方法可从任意线程并发调用（mutex 保护）；screencap(force_refresh=true)
+// 的 AsyncCallInfo 在调用线程锁外投递（仍走规则 3 的无锁投递路径）。
 // 回放序列的事实来源：Assistant.cpp / AdbController.cpp / AbstractTask.cpp
 // （见 M2 计划：AsyncCallInfo / ConnectionInfo / TaskChain* / SubTask* 结构）。
 class CoreStub : public MaaCoreAdapter {
@@ -43,7 +43,7 @@ public:
     bool start() override;
     bool stop() override;
     bool clear_tasks() override;
-    std::optional<std::vector<std::uint8_t>> screencap() override;
+    std::optional<std::vector<std::uint8_t>> screencap(bool force_refresh = true) override;
 
 private:
     struct Impl;

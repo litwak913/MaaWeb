@@ -626,6 +626,33 @@ struct DaemonApp::Impl {
             return json_reply(202, nlohmann::json { { "stopping", true } });
         };
 
+        // M3：截图（001 接口表）：强制刷新后返回二进制 PNG（成功 image/png，
+        // 错误统一 JSON 错误体）。慢截图不持 runtime_mutex——仅在锁内快照
+        // adapter 指针，避免拖住 status/start/stop；adapter 生命周期由停机序保证
+        // （HTTP 停止并 join handler 后才析构）。
+        http_config.get_screenshot = [this]() -> http::ConfigReply {
+            core::MaaCoreAdapter* adapter = nullptr;
+            {
+                std::lock_guard lock(runtime_mutex);
+                if (!core_adapter) {
+                    return error_reply(503, "core_not_ready");
+                }
+                adapter = core_adapter.get();
+            }
+            if (!adapter->connected()) {
+                return error_reply(409, "not_connected");
+            }
+            const auto image = adapter->screencap(/*force_refresh=*/true);
+            if (!image || image->empty()) {
+                spdlog::warn("截图失败：core 未返回有效图像");
+                return error_reply(502, "screenshot_failed");
+            }
+            return { 200,
+                std::string(
+                    reinterpret_cast<const char*>(image->data()), image->size()),
+                "image/png" };
+        };
+
         http_server = std::make_unique<http::HttpServer>(std::move(http_config));
         if (!http_server->start()) {
             return fail();

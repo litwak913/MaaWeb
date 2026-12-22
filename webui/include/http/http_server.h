@@ -25,7 +25,8 @@ enum class StaticSource {
 // http 层不感知任何业务模块，以字符串为界——JSON 解析/序列化与策略归 app 组合根闭包。
 struct ConfigReply {
     int status = 200;
-    std::string body; // 已序列化的 JSON 文本
+    std::string body; // 默认已序列化的 JSON 文本；截图成功时为 PNG 二进制
+    std::string content_type = "application/json";
 };
 
 // HTTP/WS 服务装配参数（app 组合根组装；http 不依赖业务模块，只消费注入钩子）
@@ -66,6 +67,9 @@ struct HttpServerConfig {
     std::function<ConfigReply(const std::string& body)> put_tasks;
     // M3：运行中单条目改参（PUT /api/tasks/{index}/params；index 由路径解析）
     std::function<ConfigReply(std::size_t index, const std::string& body)> put_task_params;
+
+    // M3：GET /api/screenshot（成功 image/png 二进制，错误 JSON；未注入保持 501）
+    std::function<ConfigReply()> get_screenshot;
 };
 
 // cpp-httplib 封装：REST 路由表、静态挂载、/ws/events 升级、token 校验。

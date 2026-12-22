@@ -125,8 +125,11 @@ public:
     // core 侧 AsstStop 在空闲态也清 m_tasks_list，故 Clear 走 AsstStop 但绕过 stop 守卫。
     virtual bool clear_tasks() = 0;
 
-    // AsstGetImage：PNG 字节流；未连接/无截图 → nullopt
-    virtual std::optional<std::vector<std::uint8_t>> screencap() = 0;
+    // 截图：PNG 字节流；未连接/无有效图像 → nullopt。
+    // force_refresh=true（默认）：先 AsstAsyncScreencap(block=1) 强制刷新再
+    // AsstGetImage；false：直接读 AsstGetImage 缓存帧（不触发新截图）。
+    // 注意 core 侧截图失败可能回落为旧帧/黑帧而非 nullopt（与 MaaWpfGui 一致）。
+    virtual std::optional<std::vector<std::uint8_t>> screencap(bool force_refresh = true) = 0;
 };
 
 } // namespace maaweb::webui::core

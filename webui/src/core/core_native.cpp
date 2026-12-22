@@ -75,6 +75,7 @@ namespace {
     using FnSetInstanceOption = decltype(&AsstSetInstanceOption);
     using FnSetConnectionExtras = decltype(&AsstSetConnectionExtras);
     using FnAsyncConnect = decltype(&AsstAsyncConnect);
+    using FnAsyncScreencap = decltype(&AsstAsyncScreencap);
     using FnAppendTask = decltype(&AsstAppendTask);
     using FnSetTaskParams = decltype(&AsstSetTaskParams);
     using FnStart = decltype(&AsstStart);
@@ -103,6 +104,7 @@ struct CoreNative::Impl {
         FnSetInstanceOption set_instance_option = nullptr;
         FnSetConnectionExtras set_connection_extras = nullptr;
         FnAsyncConnect async_connect = nullptr;
+        FnAsyncScreencap async_screencap = nullptr;
         FnAppendTask append_task = nullptr;
         FnSetTaskParams set_task_params = nullptr;
         FnStart start = nullptr;
@@ -207,6 +209,7 @@ CoreLoadResult CoreNative::load(const CorePaths& paths)
             { "AsstSetInstanceOption", reinterpret_cast<void**>(&impl_->api.set_instance_option) },
             { "AsstSetConnectionExtras", reinterpret_cast<void**>(&impl_->api.set_connection_extras) },
             { "AsstAsyncConnect", reinterpret_cast<void**>(&impl_->api.async_connect) },
+            { "AsstAsyncScreencap", reinterpret_cast<void**>(&impl_->api.async_screencap) },
             { "AsstAppendTask", reinterpret_cast<void**>(&impl_->api.append_task) },
             { "AsstSetTaskParams", reinterpret_cast<void**>(&impl_->api.set_task_params) },
             { "AsstStart", reinterpret_cast<void**>(&impl_->api.start) },
@@ -395,17 +398,38 @@ bool CoreNative::clear_tasks()
     return impl_->api.stop(impl_->handle);
 }
 
-std::optional<std::vector<std::uint8_t>> CoreNative::screencap()
+std::optional<std::vector<std::uint8_t>> CoreNative::screencap(bool force_refresh)
 {
-    std::lock_guard lock(impl_->mutex);
-    if (!impl_->loaded || impl_->handle == nullptr) {
+    AsstHandle handle = nullptr;
+    Impl::Api api;
+    {
+        std::lock_guard lock(impl_->mutex);
+        if (!impl_->loaded || impl_->handle == nullptr) {
+            return std::nullopt;
+        }
+        // 快照函数表与 handle 后释放锁：强制刷新经 core 异步调用线程执行，
+        // 可能耗时数百毫秒到数秒；不持 adapter 锁避免拖住 status/stop。
+        // handle 生命周期由停机序保证（HTTP 停止并 join handler 后才析构 adapter）。
+        handle = impl_->handle;
+        api = impl_->api;
+    }
+
+    if (!api.connected(handle)) {
         return std::nullopt;
     }
+    if (force_refresh) {
+        // block=1：等待 core 异步调用线程完成本次截图（成功与否经 AsyncCallInfo 回调）。
+        // 与 MaaWpfGui 连接测试同款顺序：先强制刷新，再取 PNG。
+        const AsyncCallId call_id = api.async_screencap(handle, /*block=*/1);
+        if (call_id <= kInvalidAsyncCallId) {
+            return std::nullopt;
+        }
+    }
+
     // 协议：预租大缓冲单次取 PNG；NullSize = 无图（未连接/无缓存帧）
     std::vector<std::uint8_t> buffer(kScreencapBufferBytes);
-    const AsstSize size
-        = impl_->api.get_image(impl_->handle, buffer.data(), buffer.size());
-    if (size == impl_->api.get_null_size() || size == 0 || size > buffer.size()) {
+    const AsstSize size = api.get_image(handle, buffer.data(), buffer.size());
+    if (size == api.get_null_size() || size == 0 || size > buffer.size()) {
         return std::nullopt;
     }
     buffer.resize(static_cast<std::size_t>(size));

@@ -333,9 +333,20 @@ void HttpServer::Impl::configure()
         res.set_content(reply.body, "application/json");
     });
 
-    // 占位端点：M3 其余能力落地前统一 501（tasks/start/stop 已落地，见上）
+    // M3：截图（同步返回二进制 PNG；错误仍为统一 JSON 错误体）
+    server.Get("/api/screenshot", [this](const httplib::Request& req, httplib::Response& res) {
+        if (!config.get_screenshot) {
+            placeholder(req, res);
+            return;
+        }
+        const ConfigReply reply = config.get_screenshot();
+        res.status = reply.status;
+        res.set_header("Cache-Control", "no-store");
+        res.set_content(reply.body, reply.content_type);
+    });
+
+    // 占位端点：M3 其余能力落地前统一 501（tasks/start/stop/screenshot 已落地，见上）
     server.Post("/api/disconnect", placeholder);
-    server.Get("/api/screenshot", placeholder);
     server.Post("/api/copilot", placeholder);
     server.Post("/api/copilot/upload", placeholder);
 

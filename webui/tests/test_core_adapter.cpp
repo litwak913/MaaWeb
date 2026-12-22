@@ -317,7 +317,7 @@ TEST_CASE("全流程契约：连接 → append → start → 逐链事件序列 
     const auto award = stub.append_task("Award", nlohmann::json { });
     REQUIRE(fight == 1);
     REQUIRE(award == 2);
-    CHECK(stub.screencap().has_value()); // 连接后可截图
+    CHECK(stub.screencap(false).has_value()); // 连接后可截图（缓存帧，不产生事件）
 
     REQUIRE(stub.start());
     CHECK(stub.running());
@@ -368,7 +368,7 @@ TEST_CASE("全流程契约：连接 → append → start → 逐链事件序列 
     // 终态：running 复位、连接保持
     CHECK(eventually_true([&] { return !stub.running(); }));
     CHECK(stub.connected());
-    CHECK(stub.screencap().has_value());
+    CHECK(stub.screencap(false).has_value());
 }
 
 // ---- stop 中断 ----
@@ -439,13 +439,27 @@ TEST_CASE("clear_tasks 契约：空闲清空待跑队列，运行中拒绝，不
 
 // ---- screencap ----
 
-TEST_CASE("screencap 契约：未连接 nullopt；连接后返回带 PNG magic 的字节流")
+TEST_CASE("screencap 契约：未连接 nullopt；refresh 语义与 AsyncCallInfo 对齐")
 {
     Collector collector;
     core::CoreStub stub(collector.callbacks(), fast_stub());
     REQUIRE(stub.load(core::CorePaths { }).ok);
     CHECK_FALSE(stub.screencap().has_value());
+    CHECK_FALSE(stub.screencap(false).has_value());
     connect_stub(stub, collector);
+    const std::size_t after_connect = collector.entries().size();
+
+    // force_refresh=false：仅读缓存帧，不触发异步调用事件
+    const auto cached = stub.screencap(false);
+    REQUIRE(cached.has_value());
+    REQUIRE(cached->size() >= 8);
+    CHECK((*cached)[0] == 0x89);
+    CHECK((*cached)[1] == 'P');
+    CHECK((*cached)[2] == 'N');
+    CHECK((*cached)[3] == 'G');
+    CHECK(collector.entries().size() == after_connect);
+
+    // 默认 force_refresh=true：返回 PNG 且产生 Screencap AsyncCallInfo
     const auto image = stub.screencap();
     REQUIRE(image.has_value());
     REQUIRE(image->size() >= 8);
@@ -453,6 +467,14 @@ TEST_CASE("screencap 契约：未连接 nullopt；连接后返回带 PNG magic �
     CHECK((*image)[1] == 'P');
     CHECK((*image)[2] == 'N');
     CHECK((*image)[3] == 'G');
+    REQUIRE(collector.wait_for(after_connect + 1));
+    const auto entries = collector.entries();
+    REQUIRE(entries.size() == after_connect + 1);
+    const auto& event = entries.back();
+    CHECK(event.msg == static_cast<AsstMsgId>(AsstMsg::AsyncCallInfo));
+    CHECK(event.details["what"] == "Screencap");
+    CHECK(event.details["details"]["ret"] == true);
+    CHECK(event.details["async_call_id"].get<core::AsyncCallId>() > 0);
 }
 
 // ---- core 目录探测（002 条目③前半，Native 轮复用）----

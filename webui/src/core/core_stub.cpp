@@ -714,11 +714,27 @@ bool CoreStub::clear_tasks()
     return true;
 }
 
-std::optional<std::vector<std::uint8_t>> CoreStub::screencap()
+std::optional<std::vector<std::uint8_t>> CoreStub::screencap(bool force_refresh)
 {
-    std::lock_guard lock(impl_->mutex);
-    if (!impl_->connected_) {
-        return std::nullopt; // 对齐 core：无连接即无截图
+    AsyncCallId call_id = kInvalidAsyncCallId;
+    {
+        std::lock_guard lock(impl_->mutex);
+        if (!impl_->loaded || !impl_->connected_) {
+            return std::nullopt; // 对齐 core：无连接即无截图
+        }
+        if (force_refresh) {
+            call_id = impl_->next_call_id++;
+        }
+    }
+    if (call_id > kInvalidAsyncCallId) {
+        // 与 Native 的 AsstAsyncScreencap 对齐：强制刷新产生一次 AsyncCallInfo
+        // （锁外投递，规则 3 的无锁投递路径；Stub 为同步回调）。
+        impl_->emit(AsstMsg::AsyncCallInfo, {
+                                                { "uuid", "STUB-DEVICE" },
+                                                { "what", "Screencap" },
+                                                { "async_call_id", call_id },
+                                                { "details", { { "ret", true }, { "cost", 0 } } },
+                                            });
     }
     return std::vector<std::uint8_t>(std::begin(kStubPng), std::end(kStubPng));
 }
