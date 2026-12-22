@@ -100,6 +100,25 @@ export interface StopAccepted {
 
 export type TaskChainAction = "start" | "completed" | "error" | "stopped" | "extra";
 
+/** WS subtask 帧 source 诊断字段（来源 core 回调，用于未知事件追溯） */
+export interface SubtaskSource {
+	msg: string;
+	subtask?: string;
+	what?: string;
+}
+
+/** WS subtask 帧负载（009 日志流）：七键 + 未知/未精选 kind 附 details */
+export interface SubtaskPayload {
+	ts: number;
+	task_chain: string;
+	task_id: number;
+	kind: string;
+	level: "info" | "success" | "warning" | "error";
+	params: Record<string, unknown>;
+	source: SubtaskSource;
+	details?: Record<string, unknown>;
+}
+
 /** WS task_chain 帧负载（action 稳定；完成/错误/停止带 duration_ms，extra 展平 what/why/params） */
 export interface TaskChainPayload {
 	action: TaskChainAction;

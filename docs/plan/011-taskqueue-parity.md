@@ -16,25 +16,25 @@
 
 | 优先级 | 主题 | 主要改动面 | 说明 |
 | --- | --- | --- | --- |
-| **P0** | M3 验收阻塞项：日志流、条目运行状态/汇总、010 收尾 | 前端为主（WS 消费）+ 冒烟 | 009/010 尚未完成；右栏日志仍是占位，`active_tasks`/`chains`/`summary` 已采集但无消费 |
+| **P0** | M3 验收阻塞项：日志流、条目运行状态/汇总、010 收尾 | 前端为主（WS 消费）+ 冒烟 | 009 日志流已落地；`active_tasks`/`chains`/`summary` 的运行态/队列消费与 010 收尾仍待做 |
 | **P1** | 队列核心交互：重命名 / 复制 / 单次运行 / 从此处运行 / 全选反选 / 拖拽 / StartUp 唯一性 | 前端 + 配置 schema / 后端运行 API | 高频编排操作；「重命名」需 `TaskEntry.name`，「单次/从此处运行」需部分队列运行 API |
 | **P2** | 参数表单完整度：Recruit / Infrast / Fight 下拉与联动、通用表单机制、资源接口、descriptor 补全 | 前端 + `task_registry` / 资源数据接口 / 配置 schema | 把裸数字/自由文本/JSON 文本框替换为 WPF 同款选项与联动 |
 | **P3** | 大块跨端能力：PostAction、定时任务、Roguelike 完整表单、OperProgress / SwitchTheme / UserDataUpdate / DepotMaintain、页面辅助（Wait&Stop、时长限制、今日关卡、日报、引导、Overlay 等） | 后端配置/执行器 + 前端 + 资源接口 | 依赖 schema 扩展与新接口，按需拆分立项；部分已在 003/004 |
 
 ---
 
-## P0 · M3 验收阻塞项（先把 009/010 收口）
+## P0 · M3 验收阻塞项（009 已落地；剩状态可视化与 010 收尾）
 
-### P0.1 日志流（对应 009，未落地）
+### P0.1 日志流（对应 009，已落地）
 
-当前 `front/src/lib/components/tasks/log-view.svelte` 仅占位；`run-log.svelte.ts` 不存在，`App.svelte` 未启动日志 store。
+`run-log.svelte.ts` + `log-view.svelte` + `log-card.svelte` + `run-summary.svelte` 已落地，`App.svelte` 与 `debugEvents` 同点位启动日志 store；已通过 Stub 六链 headless 浏览器冒烟（日志渲染、自动跟随/上滚暂停/回底恢复、虚拟列表裁剪），native 真机冒烟归 P0.3。
 
-- [ ] `run-log.svelte.ts`：订阅 WS `subtask` / `task_chain` / `completed`，生成渲染条目；环形缓冲 1000；WS 真 online 转移清空重记；App boot 启动（与 `debug-events.svelte.ts` 同点位）。
-- [ ] `log-view.svelte`：虚拟列表（`@tanstack/svelte-virtual`）；near-bottom 自动跟随 + 用户上滑暂停跟随、回底恢复；level 四色。
-- [ ] 日志渲染：时间戳 + kind 文案（`Web.Log.Kind.*` 双语约 30 键）+ params 扁平摘要；`core_event`/未知 kind 回退 `what`/`why`（Q7）。
-- [ ] 两处特化（Q11）：`stage_drops` 掉落统计卡、`recruit_result` 干员结果卡（`level>=5` 高亮）。
-- [ ] 链分节（start / completed / error / stopped + `duration_ms` / `error_kind` / extra 的 `what`、`why`）与 `completed` 汇总卡（`finished_tasks` / `duration_ms` / `chains[]`）。
-- [ ] WPF 对照补充（可随 009 一起做）：文本/卡片样式切换、下载日志区（如后端提供）。
+- [x] `run-log.svelte.ts`：订阅 WS `subtask` / `task_chain` / `completed`，生成渲染条目；环形缓冲 1000；WS 真 online 转移清空重记；App boot 启动（与 `debug-events.svelte.ts` 同点位）。
+- [x] `log-view.svelte`：虚拟列表（`@tanstack/svelte-virtual`）；near-bottom 自动跟随 + 用户上滑暂停跟随、回底恢复；level 四色。
+- [x] 日志渲染：时间戳 + kind 文案（`Web.Log.Kind.*` 双语约 30 键）+ params 扁平摘要；`core_event`/未知 kind 回退 `what`/`why`（Q7）。
+- [x] 两处特化（Q11）：`stage_drops` 掉落统计卡、`recruit_result` 干员结果卡（`level>=5` 高亮）。
+- [x] 链分节（start / completed / error / stopped + `duration_ms` / `error_kind` / extra 的 `what`、`why`）与 `completed` 汇总卡（`finished_tasks` / `duration_ms` / `chains[]`）。
+- [ ] WPF 对照补充（未纳入 009，留作后续）：文本/卡片样式切换、下载日志区（如后端提供）。
 
 **验收**：Stub 六链回放日志实时滚动无卡顿；native 真跑 `StartUp → Fight` 能看到掉落卡与链分节；断线重连日志清空重记、会话进度态不跳变。
 

@@ -6,6 +6,7 @@
 	import { probeAuth } from '$lib/api/client.js';
 	import { ws } from '$lib/api/ws.svelte.js';
 	import { debugEvents } from '$lib/api/debug-events.svelte.js';
+	import { runLog } from '$lib/api/run-log.svelte.js';
 	import { tasksSession } from '$lib/api/tasks.svelte.js';
 	import { Toaster } from '$lib/components/ui/sonner/index.js';
 	import { ModeWatcher } from "mode-watcher";
@@ -15,6 +16,8 @@
 	captureTokenFromUrl();
 	// Debug 事件缓冲从应用启动即开始收集，不随 Debug 页挂载/卸载
 	debugEvents.start();
+	// 运行日志流同样应用级常驻，切页面不丢历史
+	runLog.start();
 	// 队列会话：监听 WS 重连自拉 status/队列，页面切换不丢运行态
 	tasksSession.init();
 

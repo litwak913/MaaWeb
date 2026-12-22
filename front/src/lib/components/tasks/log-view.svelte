@@ -1,18 +1,121 @@
 <script lang="ts">
+	import { get } from "svelte/store";
+	import { createVirtualizer } from "@tanstack/svelte-virtual";
 	import * as Card from "$lib/components/ui/card/index.js";
 	import * as Empty from "$lib/components/ui/empty/index.js";
+	import { runLog } from "$lib/api/run-log.svelte.js";
 	import { t } from "$lib/i18n/index.svelte.js";
+	import LogCard from "./log-card.svelte";
+	import RunSummary from "./run-summary.svelte";
+
+	let scrollEl: HTMLDivElement | null = $state(null);
+	let follow = $state(true);
+
+	const virtualizer = createVirtualizer<HTMLDivElement, HTMLDivElement>({
+		getScrollElement: () => scrollEl,
+		count: 0,
+		estimateSize: () => 44,
+		overscan: 8,
+		getItemKey: (index) => runLog.entries[index]?.id ?? index,
+	});
+
+	// 条目数量或队尾 id 变化都同步给虚拟列表（环形缓冲满 1000 后长度不变但内容位移）
+	$effect(() => {
+		const entries = runLog.entries;
+		const count = entries.length;
+		if (count > 0) {
+			void entries[count - 1]?.id;
+		}
+		const instance = get(virtualizer);
+		instance.setOptions({
+			count,
+			getItemKey: (index) => entries[index]?.id ?? index,
+		});
+	});
+
+	// near-bottom 跟随：依赖列表长度（含环形缓冲位移的队尾 id），距底 <48px 才滚底
+	$effect(() => {
+		const entries = runLog.entries;
+		const count = entries.length;
+		if (count === 0) {
+			if (!follow) {
+				follow = true;
+			}
+			return;
+		}
+		void entries[count - 1]?.id;
+		const el = scrollEl;
+		if (!follow || !el) {
+			return;
+		}
+		const shouldFollow = follow;
+		queueMicrotask(() => {
+			if (shouldFollow && scrollEl) {
+				scrollEl.scrollTo({ top: scrollEl.scrollHeight });
+			}
+		});
+	});
+
+	function handleScroll(): void {
+		const el = scrollEl;
+		if (!el) {
+			return;
+		}
+		follow = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+	}
+
+	function measureRow(node: HTMLDivElement, index: number) {
+		node.setAttribute("data-index", String(index));
+		const instance = get(virtualizer);
+		instance.measureElement(node);
+		return {
+			update(nextIndex: number) {
+				node.setAttribute("data-index", String(nextIndex));
+				instance.measureElement(node);
+			},
+			destroy() {
+				instance.measureElement(null);
+			},
+		};
+	}
 </script>
 
 <Card.Root class="flex h-full min-h-0 flex-col">
 	<Card.Header>
 		<Card.Title>{t("Web.Tasks.LogTitle")}</Card.Title>
 	</Card.Header>
-	<Card.Content class="min-h-0 flex-1 overflow-y-auto">
-		<Empty.Root>
-			<Empty.Header>
-				<Empty.Description>{t("Web.Tasks.LogPlaceholder")}</Empty.Description>
-			</Empty.Header>
-		</Empty.Root>
+	<Card.Content class="min-h-0 flex-1 overflow-hidden p-0">
+		{#if runLog.entries.length === 0}
+			<Empty.Root class="h-full">
+				<Empty.Header>
+					<Empty.Description>{t("Web.Tasks.LogPlaceholder")}</Empty.Description>
+				</Empty.Header>
+			</Empty.Root>
+		{:else}
+			<div
+				bind:this={scrollEl}
+				onscroll={handleScroll}
+				class="h-full min-h-0 overflow-y-auto px-2 py-1"
+			>
+				<div class="relative w-full" style={`height: ${$virtualizer.getTotalSize()}px`}>
+					{#each $virtualizer.getVirtualItems() as row (row.key)}
+						{@const entry = runLog.entries[row.index]}
+						<div
+							class="absolute top-0 left-0 w-full"
+							style={`transform: translateY(${row.start}px)`}
+							use:measureRow={row.index}
+						>
+							{#if entry}
+								{#if entry.kind === "completed"}
+									<RunSummary {entry} />
+								{:else}
+									<LogCard {entry} />
+								{/if}
+							{/if}
+						</div>
+					{/each}
+				</div>
+			</div>
+		{/if}
 	</Card.Content>
 </Card.Root>

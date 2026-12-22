@@ -1,0 +1,306 @@
+import { untrack } from "svelte";
+import { ws } from "./ws.svelte.js";
+import type { Message, MessageKey } from "$lib/i18n/index.svelte.js";
+import type {
+	CompletedChainSummary,
+	CompletedPayload,
+	SubtaskPayload,
+	TaskChainAction,
+	TaskChainPayload,
+} from "./types.js";
+
+/** 环形缓冲上限（009）：Stub 六链/长跑下受控，虚拟列表只渲染视口附近条目 */
+const BUFFER_LIMIT = 1000;
+
+export type LogLevel = "info" | "success" | "warning" | "error";
+
+/**
+ * 后端 EventNormalizer 精选的 subtask kind → 文案键。
+ * 未知 kind / core_event 不走此表，由日志卡片直显 what/why 原文（Q7）。
+ */
+export const SUBTASK_KIND_KEYS = {
+	stage_drops: "Web.Log.Kind.stage_drops",
+	sanity_before_stage: "Web.Log.Kind.sanity_before_stage",
+	fight_times: "Web.Log.Kind.fight_times",
+	stage_queue_mission_completed: "Web.Log.Kind.stage_queue_mission_completed",
+	annihilation_entry_not_found: "Web.Log.Kind.annihilation_entry_not_found",
+	stage_queue_unable_to_agent: "Web.Log.Kind.stage_queue_unable_to_agent",
+	enter_facility: "Web.Log.Kind.enter_facility",
+	product_incorrect: "Web.Log.Kind.product_incorrect",
+	product_unknown: "Web.Log.Kind.product_unknown",
+	product_changed: "Web.Log.Kind.product_changed",
+	product_change_fail: "Web.Log.Kind.product_change_fail",
+	infrast_recycle_product: "Web.Log.Kind.infrast_recycle_product",
+	infrast_confirm_button: "Web.Log.Kind.infrast_confirm_button",
+	infrast_training_idle: "Web.Log.Kind.infrast_training_idle",
+	infrast_training_completed: "Web.Log.Kind.infrast_training_completed",
+	infrast_training_time_left: "Web.Log.Kind.infrast_training_time_left",
+	not_enough_staff: "Web.Log.Kind.not_enough_staff",
+	infrast_rooms_not_configured: "Web.Log.Kind.infrast_rooms_not_configured",
+	recruit_tags_detected: "Web.Log.Kind.recruit_tags_detected",
+	recruit_special_tag: "Web.Log.Kind.recruit_special_tag",
+	recruit_preserved_tag: "Web.Log.Kind.recruit_preserved_tag",
+	recruit_robot_tag: "Web.Log.Kind.recruit_robot_tag",
+	recruit_result: "Web.Log.Kind.recruit_result",
+	recruit_support_operator: "Web.Log.Kind.recruit_support_operator",
+	recruit_tags_selected: "Web.Log.Kind.recruit_tags_selected",
+	recruit_tags_refreshed: "Web.Log.Kind.recruit_tags_refreshed",
+	recruit_no_permit: "Web.Log.Kind.recruit_no_permit",
+	recruit_permit_reserved: "Web.Log.Kind.recruit_permit_reserved",
+	recruit_permit_count_failed: "Web.Log.Kind.recruit_permit_count_failed",
+	credit_full_only_buy_discount: "Web.Log.Kind.credit_full_only_buy_discount",
+	start_game_failed: "Web.Log.Kind.start_game_failed",
+	stop_game_failed: "Web.Log.Kind.stop_game_failed",
+	recruit_error: "Web.Log.Kind.recruit_error",
+	drops_recognition_error: "Web.Log.Kind.drops_recognition_error",
+	unknown_task: "Web.Log.Kind.unknown_task",
+	check_stage_invalid: "Web.Log.Kind.check_stage_invalid",
+	penguin_upload_skipped: "Web.Log.Kind.penguin_upload_skipped",
+	subtask_error: "Web.Log.Kind.subtask_error",
+	game_drop: "Web.Log.Kind.game_drop",
+	mission_started: "Web.Log.Kind.mission_started",
+	stone_used: "Web.Log.Kind.stone_used",
+	acting_command_error: "Web.Log.Kind.acting_command_error",
+	mission_failed_stop: "Web.Log.Kind.mission_failed_stop",
+	battle_started: "Web.Log.Kind.battle_started",
+	recruit_refresh_confirmed: "Web.Log.Kind.recruit_refresh_confirmed",
+	recruit_confirmed: "Web.Log.Kind.recruit_confirmed",
+	dorm_double_confirmed: "Web.Log.Kind.dorm_double_confirmed",
+	credit_fight_completed: "Web.Log.Kind.credit_fight_completed",
+	visit_completed: "Web.Log.Kind.visit_completed",
+	clue_exchange_unlocked: "Web.Log.Kind.clue_exchange_unlocked",
+} as const satisfies Record<string, MessageKey>;
+
+const SUBTASK_KIND_KEY_MAP: Record<string, MessageKey> = SUBTASK_KIND_KEYS;
+
+/** 未知 kind 返回 null，由渲染层走 what/why 原文兜底 */
+export function subtaskKindKey(kind: string): MessageKey | null {
+	return SUBTASK_KIND_KEY_MAP[kind] ?? null;
+}
+
+const CHAIN_ACTION_KEYS: Record<TaskChainAction, MessageKey> = {
+	start: "Web.Log.Kind.task_chain_start",
+	completed: "Web.Log.Kind.task_chain_completed",
+	error: "Web.Log.Kind.task_chain_error",
+	stopped: "Web.Log.Kind.task_chain_stopped",
+	extra: "Web.Log.Kind.task_chain_extra",
+};
+
+const CHAIN_ACTION_LEVELS: Record<TaskChainAction, LogLevel> = {
+	start: "info",
+	completed: "success",
+	error: "error",
+	stopped: "warning",
+	extra: "info",
+};
+
+/** 日志渲染条目（Message 存待翻译消息，运行时切语言随动） */
+export interface LogEntry {
+	id: number;
+	at: Date;
+	level: LogLevel;
+	kind: string;
+	message: Message;
+	params: Record<string, unknown>;
+	details?: Record<string, unknown>;
+	task_chain?: string;
+	task_id?: number;
+	action?: TaskChainAction;
+	duration_ms?: number;
+	error_kind?: string;
+	what?: string;
+	why?: string;
+	finished_tasks?: number[];
+	chains?: CompletedChainSummary[];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function asString(value: unknown): string {
+	return typeof value === "string" ? value : "";
+}
+
+function asNumber(value: unknown): number | undefined {
+	return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function asLevel(value: unknown): LogLevel {
+	return value === "success" || value === "warning" || value === "error" ? value : "info";
+}
+
+function toDate(ts: number | undefined): Date {
+	return ts !== undefined && ts > 0 ? new Date(ts) : new Date();
+}
+
+function sanitizeChains(value: unknown): CompletedChainSummary[] {
+	if (!Array.isArray(value)) {
+		return [];
+	}
+	return value.map((item) => {
+		const record = isRecord(item) ? item : {};
+		const errorKind = asString(record.error_kind);
+		return {
+			task_id: asNumber(record.task_id) ?? 0,
+			task_chain: asString(record.task_chain),
+			status: asString(record.status) || "completed",
+			duration_ms: asNumber(record.duration_ms) ?? 0,
+			error_kind: errorKind || null,
+		};
+	});
+}
+
+/**
+ * 运行日志 store（009）：App 启动即收集，页面切换不丢历史。
+ * 订阅 subtask / task_chain / completed；WS 真正从非 online 进入 online（重连）
+ * 时清空重记——重连无快照重放，subtask 可丢，缺口属预期不试图补齐。
+ */
+class RunLogStore {
+	entries = $state<LogEntry[]>([]);
+
+	#nextId = 0;
+	#started = false;
+	#wasOnline = ws.connection === "online";
+
+	start(): void {
+		if (this.#started) {
+			return;
+		}
+		this.#started = true;
+		ws.on("subtask", (data) => this.#onSubtask(data));
+		ws.on("task_chain", (data) => this.#onTaskChain(data));
+		ws.on("completed", (data) => this.#onCompleted(data));
+
+		$effect.root(() => {
+			$effect(() => {
+				const online = ws.connection === "online";
+				const entered = online && !this.#wasOnline;
+				this.#wasOnline = online;
+				if (entered) {
+					// 清理不能追踪 entries，否则每来一条日志都会重跑并清空
+					untrack(() => this.#reset());
+				}
+			});
+		});
+	}
+
+	clear(): void {
+		this.entries.splice(0, this.entries.length);
+	}
+
+	#push(entry: Omit<LogEntry, "id">): void {
+		this.entries.push({ id: this.#nextId++, ...entry });
+		const overflow = this.entries.length - BUFFER_LIMIT;
+		if (overflow > 0) {
+			this.entries.splice(0, overflow);
+		}
+	}
+
+	#onSubtask(data: unknown): void {
+		if (!isRecord(data)) {
+			return;
+		}
+		const payload = data as Partial<SubtaskPayload>;
+		const kind = asString(payload.kind) || "core_event";
+		const params = isRecord(payload.params) ? payload.params : {};
+		const details = isRecord(payload.details) ? payload.details : undefined;
+		const what = asString(params.what) || undefined;
+		const why = asString(params.why) || undefined;
+		const key = subtaskKindKey(kind);
+		// core_event / 未知 kind：直显 what（+why）原文（Q7）
+		const raw = key === null || kind === "core_event";
+		const message: Message = raw
+			? {
+					key: "Web.Log.Kind.core_event",
+					params: { what: what ?? kind, ...(why ? { why } : {}) },
+				}
+			: { key };
+
+		const taskChain = asString(payload.task_chain) || undefined;
+		const taskId = asNumber(payload.task_id);
+		this.#push({
+			at: toDate(asNumber(payload.ts)),
+			level: asLevel(payload.level),
+			kind,
+			message,
+			params,
+			...(details ? { details } : {}),
+			...(taskChain ? { task_chain: taskChain } : {}),
+			...(taskId !== undefined ? { task_id: taskId } : {}),
+			...(what ? { what } : {}),
+			...(why ? { why } : {}),
+		});
+	}
+
+	#onTaskChain(data: unknown): void {
+		if (!isRecord(data)) {
+			return;
+		}
+		const payload = data as Partial<TaskChainPayload>;
+		const action = payload.action;
+		if (
+			action !== "start" &&
+			action !== "completed" &&
+			action !== "error" &&
+			action !== "stopped" &&
+			action !== "extra"
+		) {
+			return;
+		}
+		const taskChain = asString(payload.task_chain) || undefined;
+		const taskId = asNumber(payload.task_id);
+		const durationMs = asNumber(payload.duration_ms);
+		const errorKind = asString(payload.error_kind) || undefined;
+		const what = action === "extra" ? asString(payload.what) || undefined : undefined;
+		const why = action === "extra" ? asString(payload.why) || undefined : undefined;
+		const params = action === "extra" && isRecord(payload.params) ? payload.params : {};
+		this.#push({
+			at: toDate(asNumber(payload.ts)),
+			level: CHAIN_ACTION_LEVELS[action],
+			kind: `task_chain_${action}`,
+			message: { key: CHAIN_ACTION_KEYS[action] },
+			params,
+			action,
+			...(taskChain ? { task_chain: taskChain } : {}),
+			...(taskId !== undefined ? { task_id: taskId } : {}),
+			...(durationMs !== undefined ? { duration_ms: durationMs } : {}),
+			...(errorKind ? { error_kind: errorKind } : {}),
+			...(what ? { what } : {}),
+			...(why ? { why } : {}),
+		});
+	}
+
+	#onCompleted(data: unknown): void {
+		if (!isRecord(data)) {
+			return;
+		}
+		const payload = data as Partial<CompletedPayload>;
+		const chains = sanitizeChains(payload.chains);
+		const finishedTasks = Array.isArray(payload.finished_tasks)
+			? payload.finished_tasks.filter((value): value is number => typeof value === "number")
+			: [];
+		const taskChain = asString(payload.task_chain) || undefined;
+		const taskId = asNumber(payload.task_id);
+		const durationMs = asNumber(payload.duration_ms);
+		const hasErrors = chains.some((chain) => chain.status === "error");
+		this.#push({
+			at: toDate(asNumber(payload.ts)),
+			level: hasErrors ? "warning" : "success",
+			kind: "completed",
+			message: { key: "Web.Log.Kind.completed" },
+			params: {},
+			...(taskChain ? { task_chain: taskChain } : {}),
+			...(taskId !== undefined ? { task_id: taskId } : {}),
+			...(durationMs !== undefined ? { duration_ms: durationMs } : {}),
+			finished_tasks: finishedTasks,
+			chains,
+		});
+	}
+
+	#reset(): void {
+		this.entries.splice(0, this.entries.length);
+	}
+}
+
+export const runLog = new RunLogStore();
