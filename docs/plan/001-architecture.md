@@ -1,7 +1,7 @@
 # 001 · 架构
 
 > 架构事实来源。与实现冲突时，先裁决本文，再改其中一侧。
-> 实现进度（M2 完成 / M3 进行中）：webui daemon、HTTP/WS、事件总线、配置、Native/Stub Adapter、`app/` 组合根已落地；M3 tasks 注册表、任务队列读写、类型元数据端点、事件归一化（含运行跟踪与 WS 背压分类）、`POST /api/start` / `POST /api/stop` 与 `GET /api/status` 状态机已落地；截图端点仍为 501 占位；M4 前 entry 两种模式均直接运行 daemon，desktop 为占位。
+> 实现进度（M2 完成 / M3 进行中）：webui daemon、HTTP/WS、事件总线、配置、Native/Stub Adapter、`app/` 组合根已落地；M3 tasks 注册表、任务队列读写、类型元数据端点、事件归一化（含运行跟踪与 WS 背压分类）、`POST /api/start` / `POST /api/stop` 与 `GET /api/status` 状态机、daemon 错误体 code 化已落地；截图端点仍为 501 占位；M4 前 entry 两种模式均直接运行 daemon，desktop 为占位。
 
 ## 进程拓扑
 
@@ -154,11 +154,19 @@ WS 消息（M1/M2 已落地，前端消费契约；M3 扩展 task_chain/subtask/
 | `POST /api/start` | M3 已实现 | 生命周期锁内校验 core 就绪 / 未运行 / 已连接 → 读配置 `task_queue` 并按注册表再校验 → 跳过 `enabled=false`、至少一个启用条目 → `clear_tasks` 清空闲残留 → 按序 `append_task` → `start`；任一 append/start 失败即 `clear_tasks` 回滚整轮。成功 `202 {"started":true}`（`running` 同步为真，执行异步）；错误：`409 task_running` / `409 not_connected` / `409 no_enabled_tasks` / `502 task_append_failed`（`params:{index,type}`，index 为原队列下标）/ `502 start_failed` / `500 invalid_task_queue`·`invalid_task_entry` / `503 core_not_ready` |
 | `POST /api/stop` | M3 已实现 | 生命周期锁内调 `AsstStop`（立即受理、不阻塞等 core 收尾）；成功 `202 {"stopping":true}`；`409 not_running`（空闲/自然完成竞态）、`502 stop_failed`（异常拒绝）、`503 core_not_ready`。异步收敛：WS `task_chain(stopped)`（不发 `completed`）→ Tracker 清空 → `status.running=false`、`connected` 保持、`current_chain=null` |
 | `GET /api/screenshot` | 占位 501（M3 后续） | 截图 base64（MVP 手动触发，不做流） |
-| `GET /api/config` / `PUT /api/config` | M1 已实现；M3 增 `task_queue` 联动校验与运行中改参 | 配置读写（含 listen 地址、token）；PUT 整份替换，响应含 `restart_required`、CLI 覆盖 `warning` 与 `live_indices`；若文档含 `task_queue` 则按任务注册表逐条校验（缺席兼容）。运行中 `task_queue` 结构变化（含缺席等价空队列）→ `409 task_structure_locked`；仅 params 变化按 `/api/tasks` 同款热更新（活动条目 `AsstSetTaskParams`，disabled/已完成仅保存；core 拒绝 `409 task_params_rejected` 且不落盘） |
+| `GET /api/config` / `PUT /api/config` | M1 已实现；M3 增 `task_queue` 联动校验、运行中改参与 config 错误码 | 配置读写（含 listen 地址、token）；PUT 整份替换，响应含 `restart_required`、CLI 覆盖 `warning` 与 `live_indices`；若文档含 `task_queue` 则按任务注册表逐条校验（缺席兼容）。运行中 `task_queue` 结构变化（含缺席等价空队列）→ `409 task_structure_locked`；仅 params 变化按 `/api/tasks` 同款热更新（活动条目 `AsstSetTaskParams`，disabled/已完成仅保存；core 拒绝 `409 task_params_rejected` 且不落盘）。错误：`400 invalid_json` / `400 config_not_object` / `400 config_version_invalid {supported}` / `400 config_version_unsupported {version,supported}` / `400 config_listen_missing` / `400 config_listen_invalid` / `400 config_token_invalid` / `400 invalid_task_queue` / `400 invalid_task_entry {index,field,reason}` / `409 task_structure_locked` / `409 task_params_rejected {index,type}` / `500 config_write_failed` |
 | `POST /api/copilot` | 占位 501（M4） | `{ filename }` 指向上传后的作业文件；`POST /api/copilot/upload` 接收粘贴/导入的作业 JSON，校验后落盘 |
 | `WS /ws/events` | M1/M2 已实现；M3 扩展事件负载与背压分类 | 上节事件流（`task_chain`/`subtask`/`completed` 语义负载；`subtask`/`heartbeat` 可丢、状态类可靠） |
 
-鉴权（M1 httplib 装配已实现；M1 前端收尾轮修订）：`set_pre_routing_handler` 单点校验，覆盖 REST（`/api`）与 WS 升级（`/ws`），**静态 SPA 壳放开**——前端产物开源无机密，数据全在 API/WS 鉴权后，远程无凭据冷开由前端门页引导输入 token，而非裸 401；loopback 免验按**请求来源**（`remote_addr` 为回环）而非监听地址；非 loopback 校验 `Authorization: Bearer <token>` **或** `?token=` 查询参数（两者等价——浏览器导航带不了 Authorization 头，desktop 壳与远程页面靠后者）。错误响应统一 JSON 体：M3 起需参数的错误为 `{"error":"<stable_code>","params":{...}}`（无参数时省略 `params`；旧端点仅 `{"error":"..."}` 保持兼容，如 `invalid_json` / `invalid_task_queue` / `invalid_task_entry` + `{index,field,reason}` / `task_running` / `config_write_failed` / `not_connected` / `not_running` / `no_enabled_tasks` / `task_append_failed` / `start_failed` / `stop_failed`）；尚未落地端点统一 501 占位。`PUT /api/config` 若含 `task_queue` 字段先走同一注册表校验（条目错误同款 envelope，缺席兼容）。M3 运行中改参新增错误码：`invalid_task_params` / `task_not_found`（+`{index}`）/ `task_structure_locked` / `task_params_rejected`（+`{index,type}`）。token 融入三层优先级（CLI `--token` 最高）并首次启动生成写入配置；非回环监听且 token 为空时拒绝启动。
+鉴权（M1 httplib 装配已实现；M1 前端收尾轮修订）：`set_pre_routing_handler` 单点校验，覆盖 REST（`/api`）与 WS 升级（`/ws`），**静态 SPA 壳放开**——前端产物开源无机密，数据全在 API/WS 鉴权后，远程无凭据冷开由前端门页引导输入 token，而非裸 401；loopback 免验按**请求来源**（`remote_addr` 为回环）而非监听地址；非 loopback 校验 `Authorization: Bearer <token>` **或** `?token=` 查询参数（两者等价——浏览器导航带不了 Authorization 头，desktop 壳与远程页面靠后者）。token 融入三层优先级（CLI `--token` 最高）并首次启动生成写入配置；非回环监听且 token 为空时拒绝启动。
+
+错误体（M3 code 化，全套 REST 端点统一）：`{"error":"<stable_code>","params":{...}}`（无参数时省略 `params`；`params` 只承载下标/类型/版本等动态数据，不承载已渲染文案或 OS 错误详情；人读详情只写 daemon 日志）。尚未落地端点统一 501 占位 `not_implemented`。错误码目录：
+- 通用 / HTTP：`invalid_json` / `unauthorized` / `not_found` / `not_implemented` / `invalid_task_index` / `internal` / `core_not_ready`
+- 连接：`missing_field` / `invalid_touch_mode` / `invalid_extras` / `connect_submit_failed`；`task_running` 共用 409
+- 配置：`config_not_object` / `config_version_invalid {supported}` / `config_version_unsupported {version,supported}` / `config_listen_missing` / `config_listen_invalid` / `config_token_invalid` / `config_write_failed` / `invalid_task_queue` / `invalid_task_entry {index,field,reason}`
+- 任务队列 / 状态机：`not_connected` / `task_running` / `not_running` / `no_enabled_tasks` / `task_append_failed {index,type}` / `start_failed` / `stop_failed` / `invalid_task_params` / `task_not_found {index}` / `task_structure_locked` / `task_params_rejected {index,type}`
+
+`PUT /api/config` 若含 `task_queue` 字段先走同一注册表校验（条目错误同款 envelope，缺席兼容）。`ConfigStore::ApplyResult` 返回 `code`/`params`（人读 `error` 仅供日志），`load_and_init()` 的启动拒启 detail 不变。前端 `lib/api/error-message.ts` 统一 `code → Message` 映射：连接专属码沿用 `Web.Connection.Error.*`，共享/配置/任务/HTTP 错误用 `Web.Error.*`，`invalid_task_entry.reason` 走 `Web.Error.TaskReason.*`，未知码/非 JSON/网络异常有兜底文案。
 
 ## 配置 schema（M1 落地，M2 增 `connection.extras`）
 
@@ -214,7 +222,7 @@ front/
     ├── app.css               # Tailwind 4 + shadcn 主题变量（oklch，亮/暗双主题）+ Noto Sans 变量字体
     ├── routes/               # sv-router 文件路由（index、copilot、tools、debug、settings/{connection,appearance,advanced}；路由表由 Vite 插件构建期生成）
     └── lib/
-        ├── api/              # daemon 客户端单例：client.ts、token.ts、ws.svelte.ts（WS 重连）、status.svelte.ts（快照）、connect.svelte.ts（连接会话）、types.ts
+        ├── api/              # daemon 客户端单例：client.ts、error-message.ts（code→i18n）、token.ts、ws.svelte.ts（WS 重连）、status.svelte.ts（快照）、connect.svelte.ts（连接会话）、types.ts
         ├── components/       # layout/（应用壳导航）、auth-gate、connection-dot、ui/（shadcn-svelte 组件按需引入）
         ├── i18n/             # 手写 i18n：index.svelte.ts（t/tm/locale/时间格式）+ locales/{zh-cn,en-us}.ts + README（D21）
         ├── nav.ts            # 应用级导航单一数据源（桌面 Tabs 与移动 Drawer 共用）
@@ -222,7 +230,7 @@ front/
 ```
 
 - **UI 栈（D18）**：Tailwind CSS 4（`@tailwindcss/vite`，CSS-first 配置）+ shadcn-svelte。组件源码按需拷入 `$lib/components/ui`，不依赖运行时组件库；bits-ui 为无头底座，`shadcn-svelte` / `tailwind-variants` / `tw-animate-css` / `mode-watcher` 随附。
-- **i18n（D21）**：手写 `lib/i18n/`（模块级 `$state` locale + 类型化扁平字典），模板直接 `t(key, params)`；运行时状态存 `Message`（`{ key, params }`）而非已渲染文本，语言切换即时生效。键规范：与 MaaWpfGui 概念一致时复用其键名与译文（`scripts/extract-wpf-i18n.mjs` 按需抽取，AGPL-3.0 归属随键保留），Web 专属文案用 `Web.*`；`zh-cn` 为基准、`en-us` 由类型约束键齐全；`pnpm i18n:check` 校验键集合与 `{key=}` 嵌套引用（并入 `pnpm check`）；偏好存 `localStorage["maaweb.locale"]`，同步 `<html lang>`。daemon 错误体 code 化归 M3。
+- **i18n（D21）**：手写 `lib/i18n/`（模块级 `$state` locale + 类型化扁平字典），模板直接 `t(key, params)`；运行时状态存 `Message`（`{ key, params }`）而非已渲染文本，语言切换即时生效。键规范：与 MaaWpfGui 概念一致时复用其键名与译文（`scripts/extract-wpf-i18n.mjs` 按需抽取，AGPL-3.0 归属随键保留），Web 专属文案用 `Web.*`；daemon API 错误码文案归 `Web.Error.*`（连接专属沿用 `Web.Connection.Error.*`，任务校验 reason 用 `Web.Error.TaskReason.*`）；`zh-cn` 为基准、`en-us` 由类型约束键齐全；`pnpm i18n:check` 校验键集合与 `{key=}` 嵌套引用（并入 `pnpm check`）；偏好存 `localStorage["maaweb.locale"]`，同步 `<html lang>`。daemon 错误体 code 化已于 M3 落地。
 - **路由**：sv-router 文件路由（`sv-router/generated`），保持纯 Vite SPA，不引入 SvelteKit，与 D4 一致；设置页为子路由布局（`/settings` 重定向到连接分区）。
 - **连接页（M2 已落地）**：`settings/connection.svelte` 表单 + 连接会话单例 `lib/api/connect.svelte.ts`——提交走 `POST /api/connect`，结果按 `call_id` 关联 WS `async_call` 帧定音，`connection` 帧作过程日志，成功后 `GET → merge → PUT` best-effort 持久化 `connection`（含可选 `extras` 对象）；Stub 模式显示演示横幅；外观页含亮/暗切换，高级页与更丰富的连接配置对齐见 `004-connection-settings.md`。
 - **开发流**：`pnpm dev` 由 Vite 将 `/api`、`/ws` 代理至 webui daemon，目标地址可用环境变量 `MAAWEB_DEV_SERVER` 覆盖（默认 `http://127.0.0.1:9527`）；`pnpm build` 产物 `front/dist` 交 webui 静态挂载。

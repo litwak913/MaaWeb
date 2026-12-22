@@ -31,11 +31,16 @@ namespace {
     constexpr time_t kWsDrainIntervalSec = 0;
     constexpr time_t kWsDrainIntervalUsec = 100 * 1000;
 
-    // 统一 JSON 错误体（Q12a）：扁平 {"error":"..."}，前端一行判断
-    void set_json_error(httplib::Response& res, int status, std::string_view error)
+    // 统一 JSON 错误体（Q12a / M3）：{"error":"<code>"}，带参数时加 params 对象
+    void set_json_error(httplib::Response& res, int status, std::string_view error,
+        const nlohmann::json& params = nlohmann::json::object())
     {
+        nlohmann::json body { { "error", error } };
+        if (params.is_object() && !params.empty()) {
+            body["params"] = params;
+        }
         res.status = status;
-        res.set_content(nlohmann::json { { "error", error } }.dump(), "application/json");
+        res.set_content(body.dump(), "application/json");
     }
 
     // 501 占位（Q2b）：001 路由表中 M2/M3 端点契约提前冻结

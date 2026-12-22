@@ -14,6 +14,7 @@
 #include <iterator>
 #include <random>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -221,26 +222,45 @@ TEST_CASE("PUT 校验拒绝：400 且内存不变（Q4a/Q13b）")
     REQUIRE(store.load_and_init().ok);
     const auto before = store.document();
 
-    const std::vector<nlohmann::json> bad_bodies = {
-        nlohmann::json::array({ 1, 2 }), // 非 object
-        nlohmann::json { { "listen", nlohmann::json { { "host", "h" }, { "port", 9527 } } } }, // 缺 version
-        nlohmann::json { { "version", 2 },
-            { "listen", nlohmann::json { { "host", "h" }, { "port", 9527 } } } }, // version 不识别
-        nlohmann::json { { "version", 1 } }, // 缺 listen
-        nlohmann::json { { "version", 1 },
-            { "listen", { { "host", "" }, { "port", 9527 } } } }, // host 空
-        nlohmann::json { { "version", 1 },
-            { "listen", { { "host", "h" }, { "port", 0 } } } }, // port 越界
-        nlohmann::json { { "version", 1 },
-            { "listen", { { "host", "h" }, { "port", 70000 } } } },
-        nlohmann::json { { "version", 1 },
-            { "listen", { { "host", "h" }, { "port", 9527 }, { "token", 5 } } } }, // token 非串
+    struct BadCase {
+        nlohmann::json body;
+        const char* code;
     };
-    for (const auto& body : bad_bodies) {
-        const auto result = store.apply(body);
+    const std::vector<BadCase> bad_cases = {
+        { nlohmann::json::array({ 1, 2 }), "config_not_object" }, // 非 object
+        { nlohmann::json { { "listen", nlohmann::json { { "host", "h" }, { "port", 9527 } } } },
+            "config_version_invalid" }, // 缺 version
+        { nlohmann::json { { "version", 2 },
+              { "listen", nlohmann::json { { "host", "h" }, { "port", 9527 } } } },
+            "config_version_unsupported" }, // version 不识别
+        { nlohmann::json { { "version", 1 } }, "config_listen_missing" }, // 缺 listen
+        { nlohmann::json { { "version", 1 },
+              { "listen", { { "host", "" }, { "port", 9527 } } } },
+            "config_listen_invalid" }, // host 空
+        { nlohmann::json { { "version", 1 },
+              { "listen", { { "host", "h" }, { "port", 0 } } } },
+            "config_listen_invalid" }, // port 越界
+        { nlohmann::json { { "version", 1 },
+              { "listen", { { "host", "h" }, { "port", 70000 } } } },
+            "config_listen_invalid" },
+        { nlohmann::json { { "version", 1 },
+              { "listen", { { "host", "h" }, { "port", 9527 }, { "token", 5 } } } },
+            "config_token_invalid" }, // token 非串
+    };
+    for (const auto& bad : bad_cases) {
+        const auto result = store.apply(bad.body);
         CHECK_FALSE(result.ok);
         CHECK(result.status == 400);
+        CHECK(result.code == bad.code);
+        CHECK(result.params.is_object());
         CHECK_FALSE(result.error.empty());
+        if (std::string_view(bad.code) == "config_version_invalid") {
+            CHECK(result.params.at("supported") == cfg::kSchemaVersion);
+        }
+        if (std::string_view(bad.code) == "config_version_unsupported") {
+            CHECK(result.params.at("version") == 2);
+            CHECK(result.params.at("supported") == cfg::kSchemaVersion);
+        }
     }
     CHECK(store.document() == before); // 校验失败不落内存
 }
@@ -278,6 +298,9 @@ TEST_CASE("写盘失败：启动不拒启、PUT 500 且内存不变（Q13a/Q13b�
     const auto applied = store.apply(before);
     CHECK_FALSE(applied.ok);
     CHECK(applied.status == 500);
+    CHECK(applied.code == "config_write_failed");
+    CHECK(applied.params.empty());
+    CHECK_FALSE(applied.error.empty());
     CHECK(store.document() == before); // Q13b：内存不接受未落盘的修改
 }
 

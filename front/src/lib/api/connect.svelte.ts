@@ -1,7 +1,8 @@
-import { apiFetch, ApiError } from "./client.js";
+import { apiFetch } from "./client.js";
+import { apiErrorText, apiErrorToMessage } from "./error-message.js";
 import { ws } from "./ws.svelte.js";
 import { refreshStatus } from "./status.svelte.js";
-import { t, tm, type Message, type MessageKey } from "$lib/i18n/index.svelte.js";
+import { t, tm, type Message } from "$lib/i18n/index.svelte.js";
 import type {
 	AsyncCallPayload,
 	ConfigDocument,
@@ -35,17 +36,6 @@ const SOFT_TIMEOUT_MS = 60_000;
 
 /** 过程日志上限：单次连接远用不到，防真 core 事件洪峰 */
 const LOG_LIMIT = 50;
-
-/** 错误码 → 文案键（服务端扁平错误体的 code 串；409 单独映射） */
-const ERROR_KEYS: Record<string, MessageKey> = {
-	missing_field: "Web.Connection.Error.MissingField",
-	invalid_json: "Web.Connection.Error.InvalidJson",
-	invalid_touch_mode: "Web.Connection.Error.InvalidTouchMode",
-	invalid_extras: "Web.Connection.Error.InvalidExtras",
-	task_running: "Web.Connection.Error.TaskRunning",
-	connect_submit_failed: "Web.Connection.Error.SubmitFailed",
-	core_not_ready: "Web.Connection.Error.CoreNotReady",
-};
 
 /**
  * 连接会话单例（M2 连接页）：表单值、提交状态机、过程日志、持久化。
@@ -219,16 +209,7 @@ class ConnectSession {
 				void refreshStatus();
 			}, SOFT_TIMEOUT_MS);
 		} catch (e) {
-			if (e instanceof ApiError) {
-				const codeKey = ERROR_KEYS[e.message];
-				this.#failNow(
-					codeKey
-						? { key: codeKey }
-						: { key: "Web.Connection.Error.Rejected", params: { reason: e.message } },
-				);
-			} else {
-				this.#failNow({ key: "Web.Connection.Error.Network" });
-			}
+			this.#failNow(apiErrorToMessage(e));
 		}
 	}
 
@@ -280,9 +261,7 @@ class ConnectSession {
 		} catch (e) {
 			this.persistWarning = {
 				key: "Web.Connection.PersistWarning",
-				params: {
-					reason: e instanceof ApiError ? e.message : t("Web.Common.NetworkError"),
-				},
+				params: { reason: apiErrorText(e) },
 			};
 		}
 	}

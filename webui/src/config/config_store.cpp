@@ -7,7 +7,9 @@
 #include <iterator>
 #include <mutex>
 #include <random>
+#include <string_view>
 #include <system_error>
+#include <utility>
 
 namespace maaweb::webui::config {
 
@@ -64,21 +66,43 @@ namespace {
     }
 
     // version 校验（001 迁移策略）：不识别即拒启。校验失败信息自足（含实际值与支持值），
-    // 启动拒启与 PUT 400 共用。
-    bool check_version(const nlohmann::json& doc, std::string& error)
+    // 启动拒启与 PUT 400 共用；unsupported 区分"缺字段/非整数"与"整数但不支持"。
+    struct VersionCheck {
+        bool ok = true;
+        bool unsupported = false;
+        long long actual = 0;
+        std::string detail;
+    };
+
+    VersionCheck check_version(const nlohmann::json& doc)
     {
+        VersionCheck result;
         const auto version = doc.find("version");
         if (version == doc.end() || !version->is_number_integer()) {
-            error = "version 字段缺失或非整数（应为 " + std::to_string(kSchemaVersion) + "）";
-            return false;
+            result.ok = false;
+            result.detail = "version 字段缺失或非整数（应为 " + std::to_string(kSchemaVersion) + "）";
+            return result;
         }
         const long long value = version->get<long long>();
         if (value != kSchemaVersion) {
-            error = "不支持的配置版本 " + std::to_string(value)
+            result.ok = false;
+            result.unsupported = true;
+            result.actual = value;
+            result.detail = "不支持的配置版本 " + std::to_string(value)
                 + "（当前支持: " + std::to_string(kSchemaVersion) + "）";
-            return false;
         }
-        return true;
+        return result;
+    }
+
+    ApplyResult make_apply_error(int status, std::string code, nlohmann::json params,
+        std::string detail)
+    {
+        ApplyResult result;
+        result.status = status;
+        result.code = std::move(code);
+        result.params = std::move(params);
+        result.error = std::move(detail);
+        return result;
     }
 
 } // namespace
@@ -285,9 +309,9 @@ InitResult ConfigStore::load_and_init()
     bool disk_doc_ok = false;
     if (parsed) {
         // version 不识别 → 拒启；不尝试 .bak——静默丢弃用户的新版本配置比拒绝更危险
-        std::string version_error;
-        if (!check_version(*parsed, version_error)) {
-            result.error = version_error + "（" + impl_->file.string() + "）";
+        const VersionCheck version_check = check_version(*parsed);
+        if (!version_check.ok) {
+            result.error = version_check.detail + "（" + impl_->file.string() + "）";
             return result;
         }
         impl_->doc = std::move(*parsed);
@@ -301,10 +325,13 @@ InitResult ConfigStore::load_and_init()
         }
         std::string bak_error;
         auto bak_doc = impl_->read_document(bak, bak_error);
-        std::string version_error;
-        if (!bak_doc || !check_version(*bak_doc, version_error)) {
+        VersionCheck bak_version;
+        if (bak_doc) {
+            bak_version = check_version(*bak_doc);
+        }
+        if (!bak_doc || !bak_version.ok) {
             result.error = "配置文件损坏: " + error + "；备份不可用: "
-                + (bak_doc ? version_error : bak_error);
+                + (bak_doc ? bak_version.detail : bak_error);
             return result;
         }
         impl_->doc = std::move(*bak_doc);
@@ -345,36 +372,44 @@ ApplyResult ConfigStore::apply(const nlohmann::json& body)
     ApplyResult result;
 
     // ---- 校验（Q4a 严格 schema；未知字段放行透传，Q7）----
+    // M3 错误体 code 化：每个分支稳定 code + 必要参数；error 仅作日志详情。
     if (!body.is_object()) {
-        result.error = "配置必须为 JSON object";
-        return result;
+        return make_apply_error(400, "config_not_object", nlohmann::json::object(),
+            "配置必须为 JSON object");
     }
-    std::string version_error;
-    if (!check_version(body, version_error)) {
-        result.error = version_error;
-        return result;
+    const VersionCheck version_check = check_version(body);
+    if (!version_check.ok) {
+        if (version_check.unsupported) {
+            return make_apply_error(400, "config_version_unsupported",
+                nlohmann::json {
+                    { "version", version_check.actual },
+                    { "supported", kSchemaVersion },
+                },
+                version_check.detail);
+        }
+        return make_apply_error(400, "config_version_invalid",
+            nlohmann::json { { "supported", kSchemaVersion } }, version_check.detail);
     }
     const auto listen = body.find("listen");
     if (listen == body.end() || !listen->is_object()) {
-        result.error = "缺少 listen object（host/port/token）";
-        return result;
+        return make_apply_error(400, "config_listen_missing", nlohmann::json::object(),
+            "缺少 listen object（host/port/token）");
     }
     if (!parse_listen(*listen)) {
-        result.error = "listen 字段无效（host 需非空字符串，port 需 1-65535 整数）";
-        return result;
+        return make_apply_error(400, "config_listen_invalid", nlohmann::json::object(),
+            "listen 字段无效（host 需非空字符串，port 需 1-65535 整数）");
     }
     const auto token = listen->find("token");
     if (token != listen->end() && !token->is_string()) {
-        result.error = "listen.token 必须为字符串";
-        return result;
+        return make_apply_error(400, "config_token_invalid", nlohmann::json::object(),
+            "listen.token 必须为字符串");
     }
 
     // ---- 落盘：.bak 滚动（Q6）→ tmp+rename 原子写；失败则内存不变（Q13b）----
     std::string write_error;
     if (!impl_->write_file(body, /*make_bak=*/true, write_error)) {
-        result.status = 500;
-        result.error = "配置写盘失败: " + write_error;
-        return result;
+        return make_apply_error(500, "config_write_failed", nlohmann::json::object(),
+            "配置写盘失败: " + write_error);
     }
 
     impl_->doc = body; // 成功才更新内存：GET 与磁盘严格一致
@@ -389,8 +424,8 @@ ApplyResult ConfigStore::apply_task_queue(const nlohmann::json& queue)
     ApplyResult result;
 
     if (!queue.is_array()) {
-        result.error = "task_queue 必须为 JSON 数组";
-        return result;
+        return make_apply_error(400, "invalid_task_queue", nlohmann::json::object(),
+            "task_queue 必须为 JSON 数组");
     }
 
     nlohmann::json next = impl_->doc.is_object() ? impl_->doc : nlohmann::json::object();
@@ -398,9 +433,8 @@ ApplyResult ConfigStore::apply_task_queue(const nlohmann::json& queue)
 
     std::string write_error;
     if (!impl_->write_file(next, /*make_bak=*/true, write_error)) {
-        result.status = 500;
-        result.error = "配置写盘失败: " + write_error;
-        return result;
+        return make_apply_error(500, "config_write_failed", nlohmann::json::object(),
+            "配置写盘失败: " + write_error);
     }
 
     impl_->doc = std::move(next);

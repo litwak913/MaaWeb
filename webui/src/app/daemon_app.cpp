@@ -273,7 +273,7 @@ struct DaemonApp::Impl {
             const nlohmann::json parsed
                 = nlohmann::json::parse(body, nullptr, /*allow_exceptions=*/false);
             if (parsed.is_discarded()) {
-                return { 400, nlohmann::json { { "error", "invalid_json" } }.dump() };
+                return error_reply(400, "invalid_json");
             }
             // M3：PUT /api/config 联动校验 task_queue（缺席兼容，存在须为数组）
             nlohmann::json parsed_task_queue;
@@ -315,7 +315,9 @@ struct DaemonApp::Impl {
             }
             const config::ApplyResult applied = config_store->apply(parsed);
             if (!applied.ok) {
-                return { applied.status, nlohmann::json { { "error", applied.error } }.dump() };
+                // M3 错误体 code 化：人读详情只进日志，wire 返回稳定 code + params
+                spdlog::warn("配置写入失败: {}", applied.error);
+                return error_reply(applied.status, applied.code, applied.params);
             }
             // Q15 两档语义：有效值变化 → restart_required；CLI 覆盖 → 不生效提示。
             // after = 落盘文档（apply 成功时即传入 body 本身）
@@ -390,7 +392,8 @@ struct DaemonApp::Impl {
             const config::ApplyResult applied
                 = config_store->apply_task_queue(validation.normalized);
             if (!applied.ok) {
-                return error_reply(500, "config_write_failed");
+                spdlog::warn("任务队列写入失败: {}", applied.error);
+                return error_reply(applied.status, applied.code, applied.params);
             }
             return json_reply(200,
                 nlohmann::json {
@@ -450,7 +453,8 @@ struct DaemonApp::Impl {
             current_queue.at(index) = validation.normalized;
             const config::ApplyResult applied = config_store->apply_task_queue(current_queue);
             if (!applied.ok) {
-                return error_reply(500, "config_write_failed");
+                spdlog::warn("任务参数写入失败: {}", applied.error);
+                return error_reply(applied.status, applied.code, applied.params);
             }
             return json_reply(200,
                 nlohmann::json {
@@ -504,16 +508,13 @@ struct DaemonApp::Impl {
         // 202 + call_id；结果经 WS async_call 帧（async_call_id 关联）回传
         http_config.connect = [this](const std::string& body) -> http::ConfigReply {
             std::lock_guard lock(runtime_mutex);
-            const auto error = [](int status, std::string_view code) {
-                return http::ConfigReply { status, nlohmann::json { { "error", code } }.dump() };
-            };
             if (!core_adapter) {
-                return error(503, "core_not_ready");
+                return error_reply(503, "core_not_ready");
             }
             const nlohmann::json parsed
                 = nlohmann::json::parse(body, nullptr, /*allow_exceptions=*/false);
             if (parsed.is_discarded()) {
-                return error(400, "invalid_json");
+                return error_reply(400, "invalid_json");
             }
             // 必填字段：非空字符串（client_type 为游戏客户端类型，表单必选）
             const auto string_field = [&](const char* key) -> std::optional<std::string> {
@@ -527,7 +528,7 @@ struct DaemonApp::Impl {
             const auto address = string_field("address");
             const auto client_type = string_field("client_type");
             if (!adb_path || !address || !client_type) {
-                return error(400, "missing_field");
+                return error_reply(400, "missing_field");
             }
             // 可选字段缺省（Q13/Q14：config 默认 General、touch_mode 默认 adb——均透传 core）
             std::string touch_mode = "adb";
@@ -541,10 +542,10 @@ struct DaemonApp::Impl {
             // running 中拒绝重连（重复 Start 由状态机拒绝——002 M3 验收同款语义）；
             // 已连接（idle）允许重复 connect = 重连语义
             if (core_adapter->running()) {
-                return error(409, "task_running");
+                return error_reply(409, "task_running");
             }
             if (!core_adapter->set_instance_option(core::InstanceOptionKey::TouchMode, touch_mode)) {
-                return error(400, "invalid_touch_mode");
+                return error_reply(400, "invalid_touch_mode");
             }
             core_adapter->set_instance_option(core::InstanceOptionKey::ClientType, *client_type);
             // 可选 extras（M2 Native 轮 D-c）：touch mode 对应 control-unit 的附加
@@ -554,13 +555,13 @@ struct DaemonApp::Impl {
             if (const auto it = parsed.find("extras"); it != parsed.end()) {
                 if (!it->is_object()
                     || !core_adapter->set_connection_extras(touch_mode, *it)) {
-                    return error(400, "invalid_extras");
+                    return error_reply(400, "invalid_extras");
                 }
             }
             const core::AsyncCallId call_id = core_adapter->async_connect(
                 core::ConnectParams { *adb_path, *address, connect_config });
             if (call_id <= core::kInvalidAsyncCallId) {
-                return error(502, "connect_submit_failed");
+                return error_reply(502, "connect_submit_failed");
             }
             return { 202, nlohmann::json { { "call_id", call_id } }.dump() };
         };

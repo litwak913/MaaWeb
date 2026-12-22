@@ -1,14 +1,18 @@
 import { getToken } from "./token.js";
 import type { ApiErrorBody } from "./types.js";
 
-/** REST 调用失败：message 归一自服务端扁平错误体，status 供分支判断 */
+/** REST 调用失败：code/params 归一自服务端错误体，status 供分支判断 */
 export class ApiError extends Error {
 	readonly status: number;
+	readonly code: string;
+	readonly params?: Record<string, unknown>;
 
-	constructor(message: string, status: number) {
-		super(message);
+	constructor(status: number, code: string, params?: Record<string, unknown>) {
+		super(code);
 		this.name = "ApiError";
 		this.status = status;
+		this.code = code;
+		this.params = params;
 	}
 }
 
@@ -25,16 +29,20 @@ function authHeaders(): Record<string, string> {
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 	const res = await fetch(path, { ...init, headers: { ...authHeaders(), ...init?.headers } });
 	if (!res.ok) {
-		let message = `HTTP ${res.status}`;
+		let code = "http_error";
+		let params: Record<string, unknown> | undefined;
 		try {
 			const body = (await res.json()) as Partial<ApiErrorBody>;
-			if (typeof body.error === "string") {
-				message = body.error;
+			if (typeof body.error === "string" && body.error.length > 0) {
+				code = body.error;
+			}
+			if (body.params && typeof body.params === "object" && !Array.isArray(body.params)) {
+				params = body.params;
 			}
 		} catch {
-			// 非 JSON 错误体（如反向代理 502 页），保留状态码文案
+			// 非 JSON 错误体（如反向代理 502 页），走状态码兜底文案
 		}
-		throw new ApiError(message, res.status);
+		throw new ApiError(res.status, code, params);
 	}
 	return (await res.json()) as T;
 }

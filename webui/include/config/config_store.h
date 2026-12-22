@@ -7,7 +7,7 @@
 #include <optional>
 #include <string>
 
-#include <nlohmann/json_fwd.hpp>
+#include <nlohmann/json.hpp>
 
 namespace maaweb::webui::config {
 
@@ -42,10 +42,13 @@ struct InitResult {
 };
 
 // ---- PUT /api/config 结果（Q4a 整份替换；成功后文档即传入 body 本身）----
+// M3 错误体 code 化：code/params 是 wire 契约，error 仅供日志与测试人读详情。
 struct ApplyResult {
     bool ok = false;
     int status = 400; // 失败时的 HTTP 状态：400 校验 / 500 写盘（Q13b）
-    std::string error;
+    std::string code; // 稳定机器码（config_* / invalid_task_queue / config_write_failed）
+    nlohmann::json params = nlohmann::json::object(); // 空对象 = 响应省略 params
+    std::string error; // 人读详情（写入日志，不直接返回给客户端）
 };
 
 // config/maaweb.json 读写（001 配置 schema）。持有完整 JSON 文档——未知字段

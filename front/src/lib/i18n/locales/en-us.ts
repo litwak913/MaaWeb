@@ -112,21 +112,59 @@ export const enUs = {
 	"Web.Connection.ParseFailed": "parse failed",
 	"Web.Connection.Error.MissingField":
 		"Missing required fields (adb path / address / client type)",
-	"Web.Connection.Error.InvalidJson":
-		"Invalid request body (should not happen; refresh the page and try again)",
 	"Web.Connection.Error.InvalidTouchMode":
 		"Touch mode was rejected by core; choose another one",
 	"Web.Connection.Error.InvalidExtras":
 		"extras object validation failed (MaaFw requires the control_unit field)",
-	"Web.Connection.Error.TaskRunning":
-		"Tasks are running; stop them before connecting",
 	"Web.Connection.Error.SubmitFailed":
 		"Connection submit failed (rejected internally by core; see daemon logs)",
-	"Web.Connection.Error.CoreNotReady":
+
+	// ---- daemon API errors (M3 error body codes) ----
+	"Web.Error.InvalidJson": "Request body is not valid JSON",
+	"Web.Error.InvalidTaskIndex": "Invalid task index",
+	"Web.Error.NotFound": "API endpoint not found",
+	"Web.Error.Unauthorized": "Unauthorized (access token is invalid or missing)",
+	"Web.Error.NotImplemented": "This feature is not implemented yet",
+	"Web.Error.Internal": "Internal server error",
+	"Web.Error.CoreNotReady":
 		"core is not ready (loading or failed to initialize; wait or check startup logs)",
-	"Web.Connection.Error.Rejected": "Connection request rejected: {reason}",
-	"Web.Connection.Error.Network":
-		"Network error (daemon unreachable); check the service status",
+	"Web.Error.TaskRunning": "A task is already running",
+	"Web.Error.NotConnected": "Not connected to an emulator",
+	"Web.Error.NotRunning": "No task is currently running",
+	"Web.Error.NoEnabledTasks": "No enabled tasks in the queue",
+	"Web.Error.TaskAppendFailed": "Failed to add task (#{index} {type})",
+	"Web.Error.StartFailed": "Failed to start tasks",
+	"Web.Error.StopFailed": "Failed to stop tasks",
+	"Web.Error.TaskStructureLocked":
+		"Cannot change the queue structure while tasks are running (only parameters can be edited)",
+	"Web.Error.InvalidTaskParams": "Invalid task parameters",
+	"Web.Error.TaskNotFound": "Task entry not found (#{index})",
+	"Web.Error.TaskParamsRejected":
+		"Task parameters were rejected by core (#{index} {type})",
+	"Web.Error.InvalidTaskQueue": "Invalid task queue",
+	"Web.Error.InvalidTaskEntry": "Invalid task entry #{index} (field {field}: {reason})",
+	"Web.Error.ConfigNotObject": "Config must be a JSON object",
+	"Web.Error.ConfigVersionInvalid":
+		"Config version is missing or not an integer (supported: {supported})",
+	"Web.Error.ConfigVersionUnsupported":
+		"Unsupported config version {version} (supported: {supported})",
+	"Web.Error.ConfigListenMissing": "Config is missing the listen object (host/port/token)",
+	"Web.Error.ConfigListenInvalid":
+		"Invalid listen field (host must be a non-empty string, port must be an integer 1-65535)",
+	"Web.Error.ConfigTokenInvalid": "listen.token must be a string",
+	"Web.Error.ConfigWriteFailed":
+		"Failed to write config; check write permissions and disk space",
+	"Web.Error.HttpStatus": "Request failed (HTTP {status})",
+	"Web.Error.Network": "Network error (daemon unreachable); check the service status",
+	"Web.Error.Unknown": "Unknown error ({code}, HTTP {status})",
+	"Web.Error.TaskReason.Unknown": "unknown reason",
+	"Web.Error.TaskReason.UnknownType": "unknown task type",
+	"Web.Error.TaskReason.InvalidType": "invalid field type",
+	"Web.Error.TaskReason.InvalidEnabled": "enabled must be a boolean",
+	"Web.Error.TaskReason.InvalidParamsType": "params must be an object",
+	"Web.Error.TaskReason.MissingField": "missing required field",
+	"Web.Error.TaskReason.InvalidField": "invalid field or value out of allowed set",
+	"Web.Error.TaskReason.InvalidRange": "value out of allowed range",
 
 	// ---- Debug page ----
 	"Web.Debug.Title": "Event stream",

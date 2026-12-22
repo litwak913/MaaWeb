@@ -10,6 +10,7 @@
 
 1. 概念在 MaaWpfGui 已存在且语义一致 → **复用 WPF 键名与译文**（如 `Connection.AdbPath`、`Settings.Game.ClientType.Official`、`TaskQueue.Farming`），不要改写措辞。上游 xaml 位于 `MaaAssistantArknights/src/MaaWpfGui/Res/Localizations/{zh-cn,en-us}.xaml`，AGPL-3.0，搬运时保留键名即保留出处。
 2. MaaWeb 自有文案（Web 专属页面、Stub banner、门页、占位页等）→ `Web.` 前缀，键名自拟。
+   - daemon API 错误码文案统一在 `Web.Error.*`（连接专属码沿用 `Web.Connection.Error.*`，任务条目校验 reason 在 `Web.Error.TaskReason.*`）；映射集中在 `lib/api/error-message.ts`，新增错误码时同步映射与两套 locale。
 3. 协议字段、事件类型名、日志原文、用户数据不入字典；运行时生成的提示不要存已渲染字符串，存 `Message`（`{ key, params }`），渲染时 `tm()`。
 4. 支持 `{name}` / `{0}` 占位符；也兼容 WPF 的嵌套引用 `{key=Other.Key}`。
 

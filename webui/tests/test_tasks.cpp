@@ -366,7 +366,30 @@ TEST_CASE("apply_task_queue：只替换 task_queue 槽位、保留未知字段�
     const auto bad = store.apply_task_queue(nlohmann::json::object());
     CHECK_FALSE(bad.ok);
     CHECK(bad.status == 400);
+    CHECK(bad.code == "invalid_task_queue");
+    CHECK_FALSE(bad.error.empty());
     CHECK(store.document().at("task_queue") == queue);
+}
+
+TEST_CASE("apply_task_queue 写盘失败：500 config_write_failed 且内存不变")
+{
+    TempDir tmp;
+    const auto blocker = tmp.path / "blocker";
+    {
+        std::ofstream out { blocker, std::ios::binary };
+        out << "x";
+    }
+    const auto file = tmp.path / "blocker" / "maaweb.json";
+    cfg::ConfigStore store { file };
+    REQUIRE(store.load_and_init().ok); // 写失败不拒启，token 留内存
+    const auto before = store.document();
+
+    const auto result = store.apply_task_queue(nlohmann::json::array());
+    CHECK_FALSE(result.ok);
+    CHECK(result.status == 500);
+    CHECK(result.code == "config_write_failed");
+    CHECK(result.params.empty());
+    CHECK(store.document() == before);
 }
 
 TEST_CASE("same_queue_structure：只比较长度/type/enabled，不比较 params")
