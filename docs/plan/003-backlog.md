@@ -13,6 +13,8 @@
 ### 功能补齐
 
 - **一键长草页对齐 WpfGui**：缺口盘点与优先级（P0 日志/状态 → P1 队列交互 → P2 表单完整度 → P3 后处理/定时/剩余任务类型）见 `011-taskqueue-parity.md`；本文件中与长草页重叠的条目（定时任务、工具箱资源接口等）以 011 的拆分与优先级为准，不重复立项。
+- **Roguelike 分队下拉**：`squad` 取值随 `theme` 联动（MVP Q12 为文本输入 + placeholder，后续随 011 P3.3 完整表单升级）。
+- **Fight 关卡清单随资源热更**：移除前端硬编码 `STAGE_GROUPS`，接入完整关卡清单与开放/过期状态（见 `011-taskqueue-parity.md` P2.3 / P2.0）。
 - **WPF 配置只读导入器**：`gui.json` / `gui.new.json` → `maaweb.json`，一次性导入（照抄 MAAUnified `GuiJsonConfigImporter` 模式；存在 maaweb.json 时不读旧文件）。
 - **定时任务**：计划时间执行队列（参考 `MaaWpfGui` TimerSettings + PostAction）。
 - **工具箱**：公招识别（RecruitStartCalc）、仓库/干员识别快照页。
@@ -23,10 +25,10 @@
 
 ### 工程质量
 
-- 连接设置页对齐（`004-connection-settings.md` C1–C4）：ConnectConfig 下拉、地址历史与规范化、高级选项、触控模式确认、运行中锁定、结构化 extras 表单等。
+- 连接设置页对齐（`004-connection-settings.md` C1–C4）：ConnectConfig 下拉、地址历史与规范化、高级选项、触控模式确认、运行中锁定、结构化 extras 表单等；C2 的截图测试/预览归属连接页，不在本文件另立条目。
 - 连接管理增强：模拟器探测（进程枚举参考 `MaaWpfGui/Helper/EmulatorHelper.cs`；计划见 004 C3）。
 - `AsstSetConnectionExtras`：底层透传通道已随 M2 落地（`POST /api/connect` 的 `extras` 对象，适配器校验）；剩余的 MuMu / 雷电 / ModAvd 结构化参数表单与预设见 004 C2/C3。
-- 日志回放：WS 断线重连时按事件 id 补发（现为快照覆盖）。
+- 日志回放：WS 断线重连时按事件 id 补发（现为快照覆盖 + M3 日志流重连清空重记；本条目保持单列，见 009/010 说明）。
 - **仓库整体许可证决策**：vendor 的 MAA 头文件为 AGPL-3.0 文本（`webui/include/core/asst/`），发布形态（含嵌入前端产物）前需定 MaaWeb 自身许可证并补 LICENSE 文件（M2 轮 Q11a：归属标注先行，决策单开）。
 
 ## P2

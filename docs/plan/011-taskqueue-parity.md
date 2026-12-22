@@ -52,9 +52,9 @@
 
 ### P0.3 M3 收尾与文档同步（对应 010）
 
-- [ ] `pnpm check`（svelte-check + tsc + i18n:check）与 `pnpm build` 绿；`cmake --preset vcpkg` / `vcpkg-embed` 构建与 ctest 绿。
-- [ ] Stub 全流程与 native（`--core-dir ~/maarepl`）全流程冒烟：连接 → 编排六链 → Start 日志滚动 → 运行中热改参 → Stop 立即生效 → 重复 Start 409 → 再 Start 无残留。
-- [ ] 同步 001（front 模块结构/运行态同步）、002（勾选 M3）、003（新增缺口条目对齐或引用本文）。
+- [x] `pnpm check`（svelte-check + tsc + i18n:check）与 `pnpm build` 绿（2026-12-23：0 error，i18n 399 键×2）；`cmake --preset vcpkg` / `vcpkg-embed` 双构建 ctest 绿。
+- [ ] Stub 全流程与 native（`--core-dir ~/maarepl`）全流程冒烟：Stub 已验证连接 → 六链 → 日志滚动 → 运行中热改参 `live_indices` → Stop → 重复 Start 409 → 再 Start 无残留（API/WS + 无头 Chromium）；native 已验证连接/截图、`StartUp`（`start_game_enabled=false`）、`Award`、`Fight 1-7` 一次，余下 `Mall` / `Infrast` / `Recruit` 与 Stop/反复启停待验（见 010）。
+- [x] 同步 001（front 模块结构/运行态同步/`stopped` 枚举）、002（勾选 M3 前端）、003（Roguelike 分队下拉、`Fight.stage` 随资源热更、日志回放/截图归属对齐）。
 
 ---
 
