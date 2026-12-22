@@ -38,18 +38,19 @@
 
 ```
 webui/
-├── include/         # 对外头文件，与 src/ 镜像分层（如 include/main/、include/core/）
+├── include/         # 所有头文件，与 src/ 镜像分层（如 include/main/、include/core/、include/http/）
 └── src/
     ├── main/        # entry 之后的进程初始化：日志、信号、等待停机（run_daemon 入口）
-    ├── http/        # cpp-httplib 封装：路由注册、静态服务（目录挂载/嵌入资源两形态，D19）、WS 升级、token 校验
+    ├── http/        # cpp-httplib 封装（路由注册、静态服务、WS 升级、token 校验）+ REST 端点适配
+    │                # （http_api_*：JSON 解析、错误码映射、调用应用操作）；HttpServer 本体仍只消费注入钩子
     ├── bus/         # 事件总线 + 事件归一化：MaaCore 回调 → 归一化事件 → 广播 sink / 落盘 / 监听者
     ├── core/        # MaaCoreAdapter 接口 + Native(dlopen) / Stub 两实现
-    ├── tasks/       # 任务队列模型（类型、参数 schema、编排）+ TaskRunTracker 运行跟踪读模型
+    ├── tasks/       # 任务队列模型（类型、参数 schema、编排）+ TaskRunTracker + queue_control（运行中队列共享操作）
     ├── config/      # config/maaweb.json 读写（防抖落盘、.bak 备份、版本号迁移）
-    └── app/         # 组合根 / 运行时所有者：持有全部组件、绑定 handler、固定启动/停机顺序
+    └── app/         # 组合根 / 运行时所有者：装载配置与 core、持有全部组件、安装端点、固定启动/停机顺序
 ```
 
-依赖方向：`app` 是唯一装配点与运行时所有者，依赖并持有 `{ http, bus, tasks, core, config }`；`http` 不依赖业务模块，只消费注入的 handler 钩子（`ConfigReply`/回调）；`bus` 通过注入的广播 sink 与事件监听者向外扇出，不感知 `http`/`tasks`；`core` 与 `config` 不感知上层；`tasks` 依赖 `core::MaaCoreAdapter` 与 `config`（持久化）。`main` 只做进程初始化并把 `DaemonOptions` 交给 `app::DaemonApp`。
+依赖方向：`app` 是唯一装配点与运行时所有者，依赖并持有 `{ http, bus, tasks, core, config }`；启动装配拆在 `app/daemon_boot`（配置/监听解析、core 探测、静态资源来源），组合根通过 `app/daemon_context` 的非拥有视图调用各 `http::bind_*_api`。`http/http_server` 不依赖业务模块，只消费注入的 handler 钩子（`ConfigReply`/回调）；`http/http_api_*` 是端点适配层，依赖 `app::DaemonContext` 与配置/任务接口，只做请求解析、操作编排与稳定错误码映射，不持有生命周期或锁。队列校验/热更新的共享策略在 `tasks/queue_control`，返回结构化 `QueueControlError`，不依赖 HTTP；HTTP 层负责将其映射为错误体。`bus` 通过注入的广播 sink 与事件监听者向外扇出，不感知 `http`/`tasks`；`core` 与 `config` 不感知上层；`tasks` 依赖 `core::MaaCoreAdapter` 与 `config`（持久化）。`main` 只做进程初始化并把 `DaemonOptions` 交给 `app::DaemonApp`。
 
 ## MaaCoreAdapter
 

@@ -1,0 +1,248 @@
+#include "http/http_api.h"
+
+#include "core/maa_core_adapter.h"
+#include "http/http_reply.h"
+#include "main/version.h"
+#include "tasks/task_executor.h"
+#include "tasks/task_queue.h"
+
+#include <spdlog/spdlog.h>
+
+#include <mutex>
+#include <optional>
+#include <string>
+#include <utility>
+
+namespace maaweb::webui::http {
+
+void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_ref)
+{
+    const app::DaemonContext ctx = ctx_ref;
+
+    // M2：status 钩子——core 状态如实上报（001 REST 草案 + core_mode 字段）。
+    // core_mode 为装配槽写入的实际值（native / stub）；current_chain 由 M3
+    // tracker 填充当前运行链名，空闲为 null
+    config.get_status = [ctx]() -> ConfigReply {
+        std::lock_guard lock(ctx.runtime_mutex);
+        if (!ctx.core_adapter) {
+            return error_reply(503, "core_not_ready");
+        }
+        const bool connected = ctx.core_adapter->connected();
+        const bool running = ctx.core_adapter->running();
+        // 空闲语义优先于 Tracker 短暂滞后：core 已停但停止事件仍在 bus
+        // 队列中时，current_chain 也必须为 null（001 status 契约）。
+        const std::optional<std::string> current_chain
+            = running ? ctx.task_tracker.current_chain() : std::nullopt;
+        nlohmann::json active_tasks = nlohmann::json::array();
+        if (running) {
+            for (const tasks::ActiveTaskInfo& task : ctx.task_tracker.active_tasks()) {
+                active_tasks.push_back({
+                    { "index", task.index },
+                    { "type", task.type },
+                    { "task_id", task.task_id },
+                    { "status", task.status },
+                });
+            }
+        }
+        const nlohmann::json body = {
+            { "webui_version", kWebUiVersion },
+            { "core_mode", ctx.core_mode },
+            { "core_version", ctx.core_adapter->version() },
+            { "core_loaded", true },
+            { "connected", connected },
+            { "running", running },
+            { "current_chain", current_chain ? nlohmann::json(*current_chain) : nlohmann::json(nullptr) },
+            { "active_tasks", std::move(active_tasks) },
+        };
+        return { 200, body.dump() };
+    };
+    // M2：connect 钩子——字段校验 + "先选项后连接"编排（001 接口节）。
+    // 202 + call_id；结果经 WS async_call 帧（async_call_id 关联）回传
+    config.connect = [ctx](const std::string& body) -> ConfigReply {
+        std::lock_guard lock(ctx.runtime_mutex);
+        if (!ctx.core_adapter) {
+            return error_reply(503, "core_not_ready");
+        }
+        const nlohmann::json parsed
+            = nlohmann::json::parse(body, nullptr, /*allow_exceptions=*/false);
+        if (parsed.is_discarded()) {
+            spdlog::warn("POST /api/connect 请求体不是合法 JSON");
+            return error_reply(400, "invalid_json");
+        }
+        // 必填字段：非空字符串（client_type 为游戏客户端类型，表单必选）
+        const auto string_field = [&](const char* key) -> std::optional<std::string> {
+            const auto it = parsed.find(key);
+            if (it == parsed.end() || !it->is_string() || it->get_ref<const std::string&>().empty()) {
+                return std::nullopt;
+            }
+            return it->get<std::string>();
+        };
+        const auto adb_path = string_field("adb_path");
+        const auto address = string_field("address");
+        const auto client_type = string_field("client_type");
+        if (!adb_path || !address || !client_type) {
+            spdlog::warn("POST /api/connect 缺少必填字段（adb_path/address/client_type）");
+            return error_reply(400, "missing_field");
+        }
+        // 可选字段缺省（Q13/Q14：config 默认 General、touch_mode 默认 adb——均透传 core）
+        std::string touch_mode = "adb";
+        std::string connect_config = "General";
+        if (const auto it = parsed.find("touch_mode"); it != parsed.end() && it->is_string()) {
+            touch_mode = it->get<std::string>();
+        }
+        if (const auto it = parsed.find("config"); it != parsed.end() && it->is_string()) {
+            connect_config = it->get<std::string>();
+        }
+        // running 中拒绝重连（重复 Start 由状态机拒绝——002 M3 验收同款语义）；
+        // 已连接（idle）允许重复 connect = 重连语义
+        if (ctx.core_adapter->running()) {
+            spdlog::info("POST /api/connect 拒绝：任务运行中（address={}）", *address);
+            return error_reply(409, "task_running");
+        }
+        if (!ctx.core_adapter->set_instance_option(
+                core::InstanceOptionKey::TouchMode, touch_mode)) {
+            spdlog::warn("POST /api/connect 无效触控模式: touch_mode={}", touch_mode);
+            return error_reply(400, "invalid_touch_mode");
+        }
+        if (!ctx.core_adapter->set_instance_option(
+                core::InstanceOptionKey::ClientType, *client_type)) {
+            spdlog::warn("设置 client_type 选项被 core 拒绝: client_type={}", *client_type);
+        }
+        // 可选 extras（M2 Native 轮 D-c）：touch mode 对应 control-unit 的附加
+        // 配置对象，透传 AsstSetConnectionExtras（name = touch_mode 取值）——
+        // MaaFw（MaaLinuxControlUnit）与 MumuExtras 等依赖此通道。
+        // 时序：实例选项后、连接前（001 接口节约定）
+        if (const auto it = parsed.find("extras"); it != parsed.end()) {
+            if (!it->is_object()
+                || !ctx.core_adapter->set_connection_extras(touch_mode, *it)) {
+                spdlog::warn("POST /api/connect extras 无效或被 core 拒绝（touch_mode={}）",
+                    touch_mode);
+                return error_reply(400, "invalid_extras");
+            }
+        }
+        const core::AsyncCallId call_id = ctx.core_adapter->async_connect(
+            core::ConnectParams { *adb_path, *address, connect_config });
+        if (call_id <= core::kInvalidAsyncCallId) {
+            spdlog::warn("POST /api/connect 提交 core 失败: address={} adb_path={}", *address,
+                *adb_path);
+            return error_reply(502, "connect_submit_failed");
+        }
+        spdlog::info("连接请求已提交: address={} adb_path={} client_type={} touch_mode={} "
+                     "config={} call_id={}",
+            *address, *adb_path, *client_type, touch_mode, connect_config, call_id);
+        return { 202, nlohmann::json { { "call_id", call_id } }.dump() };
+    };
+
+    // M3：start 编排（002）：配置队列校验 → tasks 层按序 append / start，
+    // 失败回滚 core 待跑队列；结果码由 app 映射为 REST 错误体。
+    config.start = [ctx]() -> ConfigReply {
+        std::lock_guard lock(ctx.runtime_mutex);
+        if (!ctx.core_adapter) {
+            return error_reply(503, "core_not_ready");
+        }
+        nlohmann::json queue = nlohmann::json::array();
+        const nlohmann::json doc = ctx.config_store.document();
+        if (const auto it = doc.find("task_queue"); it != doc.end() && !it->is_null()) {
+            if (!it->is_array()) {
+                spdlog::warn("POST /api/start 失败：配置 task_queue 不是数组");
+                return error_reply(500, "invalid_task_queue");
+            }
+            queue = *it;
+        }
+        const tasks::QueueValidation validation = tasks::validate_task_queue(queue);
+        if (!validation.ok) {
+            spdlog::warn("POST /api/start 失败：任务队列条目无效: index={} field={} reason={}",
+                validation.index, validation.field, validation.reason);
+            return invalid_entry_reply(500, validation.index, validation.field,
+                validation.reason);
+        }
+        const tasks::StartQueueResult result
+            = tasks::start_task_queue(*ctx.core_adapter, validation.normalized,
+                &ctx.task_tracker);
+        switch (result.error) {
+        case tasks::StartQueueError::None: {
+            std::string ids;
+            for (const tasks::AppendedTask& task : result.tasks) {
+                if (!ids.empty()) {
+                    ids += ", ";
+                }
+                ids += task.type + "#" + std::to_string(task.task_id);
+            }
+            spdlog::info("任务队列已启动: 启用 {} 条 [{}]", result.appended, ids);
+            return json_reply(202, nlohmann::json { { "started", true } });
+        }
+        case tasks::StartQueueError::TaskRunning:
+            spdlog::info("POST /api/start 拒绝：已有任务运行中");
+            return error_reply(409, "task_running");
+        case tasks::StartQueueError::NotConnected:
+            spdlog::warn("POST /api/start 拒绝：尚未连接设备");
+            return error_reply(409, "not_connected");
+        case tasks::StartQueueError::NoEnabledTasks:
+            spdlog::info("POST /api/start 拒绝：队列中没有启用的任务");
+            return error_reply(409, "no_enabled_tasks");
+        case tasks::StartQueueError::AppendFailed:
+            spdlog::warn("POST /api/start 失败：追加任务被 core 拒绝: index={} type={}",
+                result.index, result.type);
+            return error_reply(502, "task_append_failed",
+                nlohmann::json { { "index", result.index }, { "type", result.type } });
+        case tasks::StartQueueError::StartFailed:
+            spdlog::warn("POST /api/start 失败：core 启动失败（已回滚待跑队列）");
+            return error_reply(502, "start_failed");
+        }
+        return error_reply(500, "internal");
+    };
+
+    // M3：stop（002）：立即受理 AsstStop（只发停止标记，不阻塞等 core 线程收尾）；
+    // 异步收敛以 WS task_chain(stopped) 与 status.running 翻 false 为准。
+    config.stop = [ctx]() -> ConfigReply {
+        std::lock_guard lock(ctx.runtime_mutex);
+        if (!ctx.core_adapter) {
+            return error_reply(503, "core_not_ready");
+        }
+        if (!ctx.core_adapter->running()) {
+            spdlog::info("POST /api/stop 拒绝：当前没有运行中的任务");
+            return error_reply(409, "not_running");
+        }
+        if (!ctx.core_adapter->stop()) {
+            // 自然完成与 stop 竞态：按当前状态如实报
+            if (!ctx.core_adapter->running()) {
+                spdlog::info("POST /api/stop 与自然完成竞态：任务已停止");
+                return error_reply(409, "not_running");
+            }
+            spdlog::warn("POST /api/stop 失败：core 未受理停止请求");
+            return error_reply(502, "stop_failed");
+        }
+        spdlog::info("已提交停止请求（等待 core 异步收敛）");
+        return json_reply(202, nlohmann::json { { "stopping", true } });
+    };
+
+    // M3：截图（001 接口表）：强制刷新后返回二进制 PNG（成功 image/png，
+    // 错误统一 JSON 错误体）。慢截图不持 runtime_mutex——仅在锁内快照
+    // adapter 指针，避免拖住 status/start/stop；adapter 生命周期由停机序保证
+    // （HTTP 停止并 join handler 后才析构）。
+    config.get_screenshot = [ctx]() -> ConfigReply {
+        core::MaaCoreAdapter* adapter = nullptr;
+        {
+            std::lock_guard lock(ctx.runtime_mutex);
+            if (!ctx.core_adapter) {
+                return error_reply(503, "core_not_ready");
+            }
+            adapter = ctx.core_adapter.get();
+        }
+        if (!adapter->connected()) {
+            return error_reply(409, "not_connected");
+        }
+        const auto image = adapter->screencap(/*force_refresh=*/true);
+        if (!image || image->empty()) {
+            spdlog::warn("截图失败：core 未返回有效图像");
+            return error_reply(502, "screenshot_failed");
+        }
+        spdlog::debug("截图成功: {} 字节", image->size());
+        return { 200,
+            std::string(
+                reinterpret_cast<const char*>(image->data()), image->size()),
+            "image/png" };
+    };
+}
+
+} // namespace maaweb::webui::http

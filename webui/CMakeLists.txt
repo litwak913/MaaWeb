@@ -5,6 +5,7 @@ option(MAAWEB_EMBED_FRONT "将 front/dist 嵌入 MaaWebUI（发布构建形态�
 add_library(
     MaaWebUI SHARED
     src/app/daemon_app.cpp
+    src/app/daemon_boot.cpp
     src/bus/event_bus.cpp
     src/bus/event_normalizer.cpp
     src/config/config_store.cpp
@@ -12,6 +13,10 @@ add_library(
     src/core/core_paths.cpp
     src/core/core_stub.cpp
     src/http/embedded_front.cpp
+    src/http/http_api_config.cpp
+    src/http/http_api_control.cpp
+    src/http/http_api_tasks.cpp
+    src/http/http_reply.cpp
     src/http/http_server.cpp
     src/http/mime_types.cpp
     src/http/ws_frame_queue.cpp
@@ -19,6 +24,7 @@ add_library(
     src/main/heartbeat.cpp
     src/main/logging.cpp
     src/main/signals.cpp
+    src/tasks/queue_control.cpp
     src/tasks/task_executor.cpp
     src/tasks/task_queue.cpp
     src/tasks/task_registry.cpp

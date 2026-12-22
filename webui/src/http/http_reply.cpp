@@ -1,0 +1,47 @@
+#include "http/http_reply.h"
+
+namespace maaweb::webui::http {
+
+ConfigReply json_reply(int status, nlohmann::json body)
+{
+    return { status, body.dump() };
+}
+
+ConfigReply error_reply(int status, std::string_view code, nlohmann::json params)
+{
+    nlohmann::json body { { "error", code } };
+    if (params.is_object() && !params.empty()) {
+        body["params"] = std::move(params);
+    }
+    return { status, body.dump() };
+}
+
+ConfigReply invalid_entry_reply(int status, std::size_t index,
+    const std::string& field, const std::string& reason)
+{
+    return error_reply(status, "invalid_task_entry",
+        nlohmann::json {
+            { "index", index },
+            { "field", field },
+            { "reason", reason },
+        });
+}
+
+ConfigReply queue_error_reply(int status, const tasks::QueueControlError& error)
+{
+    switch (error.kind) {
+    case tasks::QueueControlError::Kind::InvalidQueue:
+        return error_reply(status, "invalid_task_queue");
+    case tasks::QueueControlError::Kind::InvalidEntry:
+        return invalid_entry_reply(status, error.index, error.field, error.reason);
+    case tasks::QueueControlError::Kind::TaskParamsRejected:
+        return error_reply(status, "task_params_rejected",
+            nlohmann::json {
+                { "index", error.index },
+                { "type", error.type },
+            });
+    }
+    return error_reply(500, "internal");
+}
+
+} // namespace maaweb::webui::http
