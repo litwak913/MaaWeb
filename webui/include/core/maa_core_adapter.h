@@ -114,6 +114,11 @@ public:
     // AsstStop（001 stop 语义：当前链 TaskChainStopped，不发 AllTasksCompleted）
     virtual bool stop() = 0;
 
+    // M3 Start 失败收尾：清空空闲态待跑任务队列（不触发任务链事件、不断开连接）。
+    // 运行中拒绝（false）——与 stop() 的"非运行中返回 false"分立：
+    // core 侧 AsstStop 在空闲态也清 m_tasks_list，故 Clear 走 AsstStop 但绕过 stop 守卫。
+    virtual bool clear_tasks() = 0;
+
     // AsstGetImage：PNG 字节流；未连接/无截图 → nullopt
     virtual std::optional<std::vector<std::uint8_t>> screencap() = 0;
 };

@@ -381,6 +381,20 @@ bool CoreNative::stop()
     return impl_->api.stop(impl_->handle);
 }
 
+bool CoreNative::clear_tasks()
+{
+    std::lock_guard lock(impl_->mutex);
+    if (!impl_->loaded || impl_->handle == nullptr) {
+        return false;
+    }
+    // M3 Start 失败收尾：仅允许空闲态清队列。core 的 AsstStop 在 idle 下
+    // 同样清空 m_tasks_list（Assistant.cpp stop:551-564）且无任务链事件。
+    if (impl_->api.running(impl_->handle)) {
+        return false;
+    }
+    return impl_->api.stop(impl_->handle);
+}
+
 std::optional<std::vector<std::uint8_t>> CoreNative::screencap()
 {
     std::lock_guard lock(impl_->mutex);

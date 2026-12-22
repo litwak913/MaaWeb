@@ -284,10 +284,28 @@ void HttpServer::Impl::configure()
         res.set_content(reply.body, "application/json");
     });
 
-    // 占位端点：M3 其余能力落地前统一 501（tasks 读写已于本轮落地，见上）
+    // M3：start / stop 动作端点（未注入保持 501 占位）
+    server.Post("/api/start", [this](const httplib::Request& req, httplib::Response& res) {
+        if (!config.start) {
+            placeholder(req, res);
+            return;
+        }
+        const ConfigReply reply = config.start();
+        res.status = reply.status;
+        res.set_content(reply.body, "application/json");
+    });
+    server.Post("/api/stop", [this](const httplib::Request& req, httplib::Response& res) {
+        if (!config.stop) {
+            placeholder(req, res);
+            return;
+        }
+        const ConfigReply reply = config.stop();
+        res.status = reply.status;
+        res.set_content(reply.body, "application/json");
+    });
+
+    // 占位端点：M3 其余能力落地前统一 501（tasks/start/stop 已落地，见上）
     server.Post("/api/disconnect", placeholder);
-    server.Post("/api/start", placeholder);
-    server.Post("/api/stop", placeholder);
     server.Get("/api/screenshot", placeholder);
     server.Post("/api/copilot", placeholder);
     server.Post("/api/copilot/upload", placeholder);

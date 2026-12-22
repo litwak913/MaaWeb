@@ -19,6 +19,7 @@ add_library(
     src/main/heartbeat.cpp
     src/main/logging.cpp
     src/main/signals.cpp
+    src/tasks/task_executor.cpp
     src/tasks/task_queue.cpp
     src/tasks/task_registry.cpp
     src/tasks/task_run_tracker.cpp

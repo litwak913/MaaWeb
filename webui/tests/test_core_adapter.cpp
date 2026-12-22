@@ -369,6 +369,30 @@ TEST_CASE("stop 中断契约：SubTaskStopped + TaskChainStopped，无 AllTasksC
     CHECK_FALSE(stub.stop());
 }
 
+TEST_CASE("clear_tasks 契约：空闲清空待跑队列，运行中拒绝，不影响连接")
+{
+    Collector collector;
+    core::CoreStub stub(collector.callbacks(), fast_stub());
+    REQUIRE(stub.load(core::CorePaths { }).ok);
+    CHECK(stub.clear_tasks()); // 已装载空闲态清空恒成功
+    CHECK_FALSE(stub.start()); // 未连接
+
+    connect_stub(stub, collector);
+    REQUIRE(stub.append_task("Fight", nlohmann::json { }) > 0);
+    CHECK(stub.clear_tasks());
+    CHECK_FALSE(stub.start()); // 队列已清空
+    CHECK(stub.connected());
+
+    REQUIRE(stub.append_task("Fight", nlohmann::json { }) > 0);
+    REQUIRE(stub.start());
+    CHECK_FALSE(stub.clear_tasks()); // 运行中拒绝（不干扰 stop 语义）
+    REQUIRE(stub.stop());
+    REQUIRE(collector.wait_for_msg(AsstMsg::TaskChainStopped));
+    CHECK(eventually_true([&] { return !stub.running(); }));
+    CHECK(stub.connected());
+    CHECK(stub.clear_tasks()); // 停止后再次清空幂等
+}
+
 // ---- screencap ----
 
 TEST_CASE("screencap 契约：未连接 nullopt；连接后返回带 PNG magic 的字节流")
@@ -492,6 +516,7 @@ TEST_CASE("Native 契约（安全子集）：装载/版本/选项值域/任务�
     CHECK(native.append_task("StartUp", nlohmann::json { { "client_type", "Official" } }) > 0);
     CHECK(native.append_task("Fight", nlohmann::json { }) > 0);
     CHECK(native.append_task("NotATask", nlohmann::json { }) == core::kInvalidTaskId);
+    CHECK(native.clear_tasks()); // 空闲态清空待跑队列（M3 Start 失败收尾契约）
 
     // 连接失败异步回传：假 adb 路径受理（id>0）→ 回调流 AsyncCallInfo
     // （what=Connect、async_call_id 关联、details.ret=false）——无需真实设备

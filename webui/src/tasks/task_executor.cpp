@@ -1,0 +1,72 @@
+#include "tasks/task_executor.h"
+
+#include "core/maa_core_adapter.h"
+
+#include <nlohmann/json.hpp>
+
+#include <utility>
+#include <vector>
+
+namespace maaweb::webui::tasks {
+
+StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
+    const nlohmann::json& normalized_queue)
+{
+    if (core_adapter.running()) {
+        return { StartQueueError::TaskRunning };
+    }
+    if (!core_adapter.connected()) {
+        return { StartQueueError::NotConnected };
+    }
+
+    // 选中 enabled 条目，保留原顺序与原下标（错误定位用）
+    std::vector<std::pair<std::size_t, const nlohmann::json*>> enabled;
+    if (normalized_queue.is_array()) {
+        for (std::size_t index = 0; index < normalized_queue.size(); ++index) {
+            const nlohmann::json& entry = normalized_queue.at(index);
+            if (!entry.is_object()) {
+                continue;
+            }
+            const auto enabled_it = entry.find("enabled");
+            const bool is_enabled
+                = enabled_it == entry.end() || !enabled_it->is_boolean() || enabled_it->get<bool>();
+            if (is_enabled) {
+                enabled.emplace_back(index, &entry);
+            }
+        }
+    }
+    if (enabled.empty()) {
+        return { StartQueueError::NoEnabledTasks };
+    }
+
+    // 防御性清空：正常情况下空闲态队列已空；若上次异常留下残留，
+    // 在追加本轮队列前先清掉，保证本轮只执行配置里的条目。
+    if (!core_adapter.clear_tasks()) {
+        return { StartQueueError::StartFailed };
+    }
+
+    StartQueueResult result;
+    for (const auto& [index, entry] : enabled) {
+        const std::string type = entry->at("type").get<std::string>();
+        const nlohmann::json params
+            = entry->contains("params") ? entry->at("params") : nlohmann::json::object();
+        if (core_adapter.append_task(type, params) <= core::kInvalidTaskId) {
+            core_adapter.clear_tasks();
+            result.error = StartQueueError::AppendFailed;
+            result.index = index;
+            result.type = type;
+            return result;
+        }
+        ++result.appended;
+    }
+
+    if (!core_adapter.start()) {
+        core_adapter.clear_tasks();
+        result.error = StartQueueError::StartFailed;
+        return result;
+    }
+
+    return result;
+}
+
+} // namespace maaweb::webui::tasks

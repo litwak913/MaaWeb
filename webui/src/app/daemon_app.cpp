@@ -11,6 +11,7 @@
 #include "main/heartbeat.h"
 #include "main/logging.h"
 #include "main/version.h"
+#include "tasks/task_executor.h"
 #include "tasks/task_queue.h"
 #include "tasks/task_registry.h"
 #include "tasks/task_run_tracker.h"
@@ -21,6 +22,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -69,6 +71,11 @@ struct DaemonApp::Impl {
 
     std::filesystem::path data_dir;
     DaemonOptions options;
+
+    // M3 生命周期状态机串行化：保护 start/stop/connect/put_tasks/status 的
+    // "检查 → 动作"原子性，避免并发 Start / Start·Stop / Connect·Start 的 TOCTOU。
+    // 仅 app 组合根持有；core 回调线程只 publish_raw，不触碰此锁（无锁链反转）。
+    std::mutex runtime_mutex;
 
     // 声明序 = 逆析构序的安全约束：heartbeat / core_adapter 依赖 event_bus，
     // event_bus 广播 sink 捕获 http_server，故逆序析构为
@@ -256,6 +263,7 @@ struct DaemonApp::Impl {
             return json_reply(200, nlohmann::json { { "queue", validation.normalized } });
         };
         http_config.put_tasks = [this](const std::string& body) -> http::ConfigReply {
+            std::lock_guard lock(runtime_mutex);
             const nlohmann::json parsed
                 = nlohmann::json::parse(body, nullptr, /*allow_exceptions=*/false);
             if (parsed.is_discarded()) {
@@ -291,18 +299,23 @@ struct DaemonApp::Impl {
         // core_mode 为装配槽写入的实际值（native / stub）；current_chain 由 M3
         // tracker 填充当前运行链名，空闲为 null
         http_config.get_status = [this]() -> http::ConfigReply {
+            std::lock_guard lock(runtime_mutex);
             if (!core_adapter) {
-                return { 503, nlohmann::json { { "error", "core_not_ready" } }.dump() };
+                return error_reply(503, "core_not_ready");
             }
+            const bool connected = core_adapter->connected();
+            const bool running = core_adapter->running();
+            // 空闲语义优先于 Tracker 短暂滞后：core 已停但停止事件仍在 bus
+            // 队列中时，current_chain 也必须为 null（001 status 契约）。
             const std::optional<std::string> current_chain
-                = task_tracker ? task_tracker->current_chain() : std::nullopt;
+                = running && task_tracker ? task_tracker->current_chain() : std::nullopt;
             const nlohmann::json body = {
                 { "webui_version", kWebUiVersion },
                 { "core_mode", core_mode },
                 { "core_version", core_adapter->version() },
                 { "core_loaded", true },
-                { "connected", core_adapter->connected() },
-                { "running", core_adapter->running() },
+                { "connected", connected },
+                { "running", running },
                 { "current_chain", current_chain ? nlohmann::json(*current_chain) : nlohmann::json(nullptr) },
             };
             return { 200, body.dump() };
@@ -310,6 +323,7 @@ struct DaemonApp::Impl {
         // M2：connect 钩子——字段校验 + "先选项后连接"编排（001 接口节）。
         // 202 + call_id；结果经 WS async_call 帧（async_call_id 关联）回传
         http_config.connect = [this](const std::string& body) -> http::ConfigReply {
+            std::lock_guard lock(runtime_mutex);
             const auto error = [](int status, std::string_view code) {
                 return http::ConfigReply { status, nlohmann::json { { "error", code } }.dump() };
             };
@@ -371,6 +385,66 @@ struct DaemonApp::Impl {
             return { 202, nlohmann::json { { "call_id", call_id } }.dump() };
         };
 
+        // M3：start 编排（002）：配置队列校验 → tasks 层按序 append / start，
+        // 失败回滚 core 待跑队列；结果码由 app 映射为 REST 错误体。
+        http_config.start = [this]() -> http::ConfigReply {
+            std::lock_guard lock(runtime_mutex);
+            if (!core_adapter) {
+                return error_reply(503, "core_not_ready");
+            }
+            nlohmann::json queue = nlohmann::json::array();
+            const nlohmann::json doc = config_store->document();
+            if (const auto it = doc.find("task_queue"); it != doc.end() && !it->is_null()) {
+                if (!it->is_array()) {
+                    return error_reply(500, "invalid_task_queue");
+                }
+                queue = *it;
+            }
+            const tasks::QueueValidation validation = tasks::validate_task_queue(queue);
+            if (!validation.ok) {
+                return invalid_entry_reply(500, validation.index, validation.field,
+                    validation.reason);
+            }
+            const tasks::StartQueueResult result
+                = tasks::start_task_queue(*core_adapter, validation.normalized);
+            switch (result.error) {
+            case tasks::StartQueueError::None:
+                return json_reply(202, nlohmann::json { { "started", true } });
+            case tasks::StartQueueError::TaskRunning:
+                return error_reply(409, "task_running");
+            case tasks::StartQueueError::NotConnected:
+                return error_reply(409, "not_connected");
+            case tasks::StartQueueError::NoEnabledTasks:
+                return error_reply(409, "no_enabled_tasks");
+            case tasks::StartQueueError::AppendFailed:
+                return error_reply(502, "task_append_failed",
+                    nlohmann::json { { "index", result.index }, { "type", result.type } });
+            case tasks::StartQueueError::StartFailed:
+                return error_reply(502, "start_failed");
+            }
+            return error_reply(500, "internal");
+        };
+
+        // M3：stop（002）：立即受理 AsstStop（只发停止标记，不阻塞等 core 线程收尾）；
+        // 异步收敛以 WS task_chain(stopped) 与 status.running 翻 false 为准。
+        http_config.stop = [this]() -> http::ConfigReply {
+            std::lock_guard lock(runtime_mutex);
+            if (!core_adapter) {
+                return error_reply(503, "core_not_ready");
+            }
+            if (!core_adapter->running()) {
+                return error_reply(409, "not_running");
+            }
+            if (!core_adapter->stop()) {
+                // 自然完成与 stop 竞态：按当前状态如实报
+                if (!core_adapter->running()) {
+                    return error_reply(409, "not_running");
+                }
+                return error_reply(502, "stop_failed");
+            }
+            return json_reply(202, nlohmann::json { { "stopping", true } });
+        };
+
         http_server = std::make_unique<http::HttpServer>(std::move(http_config));
         if (!http_server->start()) {
             return fail();
@@ -409,8 +483,11 @@ struct DaemonApp::Impl {
             const core::CoreLoadResult native_load = native->load(
                 core::CorePaths { core_probe.lib_path, core_probe.dir, data_dir });
             if (native_load.ok) {
-                core_adapter = std::move(native);
-                core_mode = "native";
+                {
+                    std::lock_guard lock(runtime_mutex);
+                    core_adapter = std::move(native);
+                    core_mode = "native";
+                }
                 core_ready = true;
                 spdlog::info("core 就绪: MaaCore v{}（模式: native，事件经总线归一化至 WS）",
                     core_adapter->version());
@@ -428,17 +505,23 @@ struct DaemonApp::Impl {
             }
         }
         if (!core_ready) {
-            core_adapter = std::make_unique<core::CoreStub>(
+            auto stub = std::make_unique<core::CoreStub>(
                 core_callbacks, core::StubConfig { }); // 默认 150ms 步进：前端日志滚动有真实节奏
             const core::CoreLoadResult core_load
-                = core_adapter->load(core::CorePaths { { }, { }, data_dir });
+                = stub->load(core::CorePaths { { }, { }, data_dir });
             if (!core_load.ok) {
                 // Stub 恒 ok：防御性兜底（Native 装载失败已在上文分派处理）
                 spdlog::error("core 装载失败，拒绝启动: [{}] {}", core_load.code, core_load.detail);
                 return fail();
             }
-            spdlog::info("core 就绪: 版本 {}（模式: stub，事件经总线归一化至 WS）",
-                core_adapter->version());
+            const std::string stub_version = stub->version();
+            {
+                std::lock_guard lock(runtime_mutex);
+                core_adapter = std::move(stub);
+                core_mode = "stub";
+            }
+            core_ready = true;
+            spdlog::info("core 就绪: 版本 {}（模式: stub，事件经总线归一化至 WS）", stub_version);
         }
 
         // Q8b：心跳生产者是独立组件（与 M2 真回调生产者同形态），组合根持有线程。

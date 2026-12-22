@@ -1,0 +1,267 @@
+// M3 POST /api/start 编排契约测试（002）：
+// tasks::start_task_queue 的前置拒绝、跳过 disabled、保序 append、
+// append/start 失败回滚（clear_tasks），以及 Stub 端到端跑完队列。
+#include "core/core_stub.h"
+#include "tasks/task_executor.h"
+
+#include <doctest/doctest.h>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+namespace {
+
+namespace core = maaweb::webui::core;
+namespace tasks = maaweb::webui::tasks;
+
+using core::AsstMsg;
+
+core::StubConfig fast_stub()
+{
+    return core::StubConfig { std::chrono::milliseconds(1) };
+}
+
+class Collector {
+public:
+    struct Entry {
+        core::AsstMsgId msg;
+        nlohmann::json details;
+    };
+
+    core::CoreCallbacks callbacks()
+    {
+        return core::CoreCallbacks { [this](core::AsstMsgId msg, std::string_view details) {
+            std::lock_guard lock(mutex_);
+            entries_.push_back(Entry { msg, nlohmann::json::parse(details) });
+            cv_.notify_all();
+        } };
+    }
+
+    bool wait_for_msg(AsstMsg msg,
+        std::chrono::milliseconds timeout = std::chrono::milliseconds(5000))
+    {
+        const auto target = static_cast<core::AsstMsgId>(msg);
+        std::unique_lock lock(mutex_);
+        return cv_.wait_for(lock, timeout, [&] {
+            return std::any_of(entries_.begin(), entries_.end(),
+                [&](const Entry& e) { return e.msg == target; });
+        });
+    }
+
+    std::vector<Entry> entries() const
+    {
+        std::lock_guard lock(mutex_);
+        return entries_;
+    }
+
+private:
+    mutable std::mutex mutex_;
+    std::condition_variable cv_;
+    std::vector<Entry> entries_;
+};
+
+bool eventually_true(const std::function<bool()>& probe)
+{
+    for (int i = 0; i < 500; ++i) {
+        if (probe()) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return probe();
+}
+
+// 可观测/可注入失败的 Stub：记录 append 序列、clear_tasks 调用次数，
+// 支持 append 第 N 次失败或 start 拒绝。
+class RecordingStub : public core::CoreStub {
+public:
+    using CoreStub::CoreStub;
+
+    struct Appended {
+        std::string type;
+        nlohmann::json params;
+    };
+
+    std::vector<Appended> appended;
+    std::size_t clear_calls = 0;
+    int fail_append_at = 0; // >0：第 N 次 append 返回 0
+    bool fail_start = false;
+
+    core::TaskId append_task(std::string_view type, const nlohmann::json& params) override
+    {
+        appended.push_back(Appended { std::string(type), params });
+        if (fail_append_at > 0 && static_cast<int>(appended.size()) >= fail_append_at) {
+            return core::kInvalidTaskId;
+        }
+        return CoreStub::append_task(type, params);
+    }
+
+    bool start() override
+    {
+        if (fail_start) {
+            return false;
+        }
+        return CoreStub::start();
+    }
+
+    bool clear_tasks() override
+    {
+        ++clear_calls;
+        return CoreStub::clear_tasks();
+    }
+};
+
+void load_and_connect(RecordingStub& stub, Collector& collector)
+{
+    REQUIRE(stub.load(core::CorePaths { }).ok);
+    REQUIRE(stub.async_connect({ "adb", "127.0.0.1:5555", "General" }) > 0);
+    REQUIRE(collector.wait_for_msg(AsstMsg::AsyncCallInfo));
+    REQUIRE(eventually_true([&] { return stub.connected(); }));
+}
+
+nlohmann::json enabled_entry(const char* type, nlohmann::json params = nlohmann::json::object())
+{
+    return nlohmann::json {
+        { "type", type },
+        { "enabled", true },
+        { "params", std::move(params) },
+    };
+}
+
+} // namespace
+
+TEST_CASE("start_task_queue 前置：未连接 / 运行中 / 空队列与全 disabled 拒绝")
+{
+    Collector collector;
+    RecordingStub stub(collector.callbacks(), fast_stub());
+
+    const nlohmann::json queue = nlohmann::json::array({ enabled_entry("StartUp") });
+    CHECK(tasks::start_task_queue(stub, queue).error == tasks::StartQueueError::NotConnected);
+    CHECK(stub.clear_calls == 0);
+    CHECK(stub.appended.empty());
+
+    load_and_connect(stub, collector);
+
+    CHECK(tasks::start_task_queue(stub, nlohmann::json::array()).error
+        == tasks::StartQueueError::NoEnabledTasks);
+    const nlohmann::json disabled = nlohmann::json::array({
+        { { "type", "StartUp" }, { "enabled", false }, { "params", nlohmann::json::object() } },
+    });
+    CHECK(tasks::start_task_queue(stub, disabled).error
+        == tasks::StartQueueError::NoEnabledTasks);
+    CHECK(stub.clear_calls == 0); // 无启用任务不触碰 core 队列
+    CHECK(stub.appended.empty());
+
+    // 运行中重复 Start：先由 helper 自己 append/start 一轮，立即再调
+    REQUIRE(stub.append_task("StartUp", nlohmann::json::object()) > 0);
+    REQUIRE(stub.start());
+    CHECK(stub.running());
+    const auto running_result = tasks::start_task_queue(stub, queue);
+    CHECK(running_result.error == tasks::StartQueueError::TaskRunning);
+    CHECK(stub.clear_calls == 0); // 拒绝发生在最前，不清理运行中队列
+
+    REQUIRE(stub.stop());
+    REQUIRE(collector.wait_for_msg(AsstMsg::TaskChainStopped));
+    CHECK(eventually_true([&] { return !stub.running(); }));
+    CHECK(stub.connected());
+
+    // Stop 后可再次跑完整轮（无 Tracker/core 队列残留；独立 Start 仅 StartUp）
+    const auto restart = tasks::start_task_queue(stub, queue);
+    REQUIRE(restart.ok());
+    REQUIRE(collector.wait_for_msg(AsstMsg::AllTasksCompleted));
+    CHECK(eventually_true([&] { return !stub.running(); }));
+}
+
+TEST_CASE("start_task_queue 正常：跳过 disabled、保序 append、Stub 跑完自然完成")
+{
+    Collector collector;
+    RecordingStub stub(collector.callbacks(), fast_stub());
+    load_and_connect(stub, collector);
+
+    const nlohmann::json queue = nlohmann::json::array({
+        enabled_entry("StartUp", { { "client_type", "Official" } }),
+        { { "type", "Fight" }, { "enabled", false }, { "params", { { "stage", "1-7" } } } },
+        enabled_entry("Award"),
+    });
+
+    const auto result = tasks::start_task_queue(stub, queue);
+    REQUIRE(result.ok());
+    CHECK(result.appended == 2);
+    CHECK(stub.running()); // start() 返回即真
+    CHECK(stub.clear_calls == 1); // 启动前防御性清空一次
+
+    REQUIRE(stub.appended.size() == 2);
+    CHECK(stub.appended[0].type == "StartUp");
+    CHECK(stub.appended[0].params.at("client_type") == "Official");
+    CHECK(stub.appended[1].type == "Award");
+
+    REQUIRE(collector.wait_for_msg(AsstMsg::AllTasksCompleted));
+    CHECK(eventually_true([&] { return !stub.running(); }));
+
+    std::vector<std::string> chains;
+    for (const auto& entry : collector.entries()) {
+        if (entry.msg == static_cast<core::AsstMsgId>(AsstMsg::TaskChainStart)) {
+            chains.push_back(entry.details.at("taskchain").get<std::string>());
+        }
+    }
+    CHECK(chains == std::vector<std::string> { "StartUp", "Award" });
+    CHECK(stub.connected());
+}
+
+TEST_CASE("start_task_queue append 失败：回滚已追加任务并定位原队列下标")
+{
+    Collector collector;
+    RecordingStub stub(collector.callbacks(), fast_stub());
+    load_and_connect(stub, collector);
+    stub.fail_append_at = 2;
+
+    const nlohmann::json queue = nlohmann::json::array({
+        enabled_entry("StartUp"),
+        { { "type", "Fight" }, { "enabled", false }, { "params", nlohmann::json::object() } },
+        enabled_entry("Award"),
+    });
+
+    const auto result = tasks::start_task_queue(stub, queue);
+    CHECK(result.error == tasks::StartQueueError::AppendFailed);
+    CHECK(result.index == 2); // 原始队列下标（含 disabled 项）
+    CHECK(result.type == "Award");
+    CHECK(result.appended == 1);
+    CHECK(stub.clear_calls == 2); // 启动前清空 + 失败回滚
+    CHECK_FALSE(stub.running());
+
+    // 回滚后待跑队列为空：正常 start 必须拒绝（不能让半套队列残留）
+    stub.fail_append_at = 0;
+    CHECK_FALSE(stub.start());
+    CHECK(stub.connected());
+}
+
+TEST_CASE("start_task_queue start 失败：回滚全部已追加任务")
+{
+    Collector collector;
+    RecordingStub stub(collector.callbacks(), fast_stub());
+    load_and_connect(stub, collector);
+    stub.fail_start = true;
+
+    const nlohmann::json queue = nlohmann::json::array({
+        enabled_entry("StartUp"),
+        enabled_entry("Award"),
+    });
+
+    const auto result = tasks::start_task_queue(stub, queue);
+    CHECK(result.error == tasks::StartQueueError::StartFailed);
+    CHECK(result.appended == 2);
+    CHECK(stub.clear_calls == 2); // 启动前清空 + start 失败回滚
+    CHECK_FALSE(stub.running());
+
+    stub.fail_start = false;
+    CHECK_FALSE(stub.start()); // core 侧无残留任务
+    CHECK(stub.connected());
+}

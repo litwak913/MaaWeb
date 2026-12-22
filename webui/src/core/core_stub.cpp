@@ -675,6 +675,16 @@ bool CoreStub::stop()
     return true; // 异步语义（同 AsstStop）：生效以 TaskChainStopped 事件为准
 }
 
+bool CoreStub::clear_tasks()
+{
+    std::lock_guard lock(impl_->mutex);
+    if (!impl_->loaded || impl_->running_) {
+        return false;
+    }
+    impl_->tasks.clear();
+    return true;
+}
+
 std::optional<std::vector<std::uint8_t>> CoreStub::screencap()
 {
     std::lock_guard lock(impl_->mutex);
