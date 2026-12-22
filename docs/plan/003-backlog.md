@@ -12,6 +12,7 @@
 
 ### 功能补齐
 
+- **一键长草页对齐 WpfGui**：缺口盘点与优先级（P0 日志/状态 → P1 队列交互 → P2 表单完整度 → P3 后处理/定时/剩余任务类型）见 `011-taskqueue-parity.md`；本文件中与长草页重叠的条目（定时任务、工具箱资源接口等）以 011 的拆分与优先级为准，不重复立项。
 - **WPF 配置只读导入器**：`gui.json` / `gui.new.json` → `maaweb.json`，一次性导入（照抄 MAAUnified `GuiJsonConfigImporter` 模式；存在 maaweb.json 时不读旧文件）。
 - **定时任务**：计划时间执行队列（参考 `MaaWpfGui` TimerSettings + PostAction）。
 - **工具箱**：公招识别（RecruitStartCalc）、仓库/干员识别快照页。

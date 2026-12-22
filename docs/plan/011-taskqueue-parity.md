@@ -1,0 +1,216 @@
+# 011 · 一键长草页与 MaaWpfGui 缺口盘点与优先级
+
+> 基准：`MaaWpfGui/Views/UI/TaskQueueView.xaml`、`Views/UserControl/TaskQueue/*`、`ViewModels/UI/TaskQueueViewModel.cs`、`ViewModels/UserControl/TaskQueue/*`；参考实现版本为当前 `~/Repo/MaaAssistantArknights`。
+> 现状：`front/src/routes/index.svelte`、`front/src/lib/components/tasks/*`、`front/src/lib/api/tasks.svelte.ts`、`front/src/lib/tasks/param-schema.ts`、`webui/src/tasks/task_registry.cpp`。
+> 关联文档：009（日志流）、010（M3 收尾）、003（backlog）、004（连接设置页）、001（API/配置契约）。
+> 本文是**缺口盘点与优先级排序**，不改变既有决策（Q1–Q13 / D1–D21）。动工前把对应条目移入当前里程碑并补验收标准；涉及新 API / 配置 schema / 任务类型注册的条目先同步 001。
+
+## 原则
+
+- 差异化优先（D1）：核心闭环（连接 → 编排 → Start/Stop → 实时日志）优先于全功能对齐。
+- 能前端单独做的先做；需要后端 schema/API/资源接口的单独标明改动面，不混成前端任务。
+- 原版 WPF 中属于工具箱或其它页面的能力（Copilot、生息演算、卫戍协议、仓库/干员识别等）不进入本页缺口，按 003/其它计划独立处理。
+- 已明确的非缺口（Q3 显式保存、Q12 `squad` 文本输入、Q13 移动端堆叠、Q8 添加菜单范围、`Fight.stage` 硬编码清单等）见文末「有意取舍」。
+
+## 优先级总表
+
+| 优先级 | 主题 | 主要改动面 | 说明 |
+| --- | --- | --- | --- |
+| **P0** | M3 验收阻塞项：日志流、条目运行状态/汇总、010 收尾 | 前端为主（WS 消费）+ 冒烟 | 009/010 尚未完成；右栏日志仍是占位，`active_tasks`/`chains`/`summary` 已采集但无消费 |
+| **P1** | 队列核心交互：重命名 / 复制 / 单次运行 / 从此处运行 / 全选反选 / 拖拽 / StartUp 唯一性 | 前端 + 配置 schema / 后端运行 API | 高频编排操作；「重命名」需 `TaskEntry.name`，「单次/从此处运行」需部分队列运行 API |
+| **P2** | 参数表单完整度：Recruit / Infrast / Fight 下拉与联动、通用表单机制、资源接口、descriptor 补全 | 前端 + `task_registry` / 资源数据接口 / 配置 schema | 把裸数字/自由文本/JSON 文本框替换为 WPF 同款选项与联动 |
+| **P3** | 大块跨端能力：PostAction、定时任务、Roguelike 完整表单、OperProgress / SwitchTheme / UserDataUpdate / DepotMaintain、页面辅助（Wait&Stop、时长限制、今日关卡、日报、引导、Overlay 等） | 后端配置/执行器 + 前端 + 资源接口 | 依赖 schema 扩展与新接口，按需拆分立项；部分已在 003/004 |
+
+---
+
+## P0 · M3 验收阻塞项（先把 009/010 收口）
+
+### P0.1 日志流（对应 009，未落地）
+
+当前 `front/src/lib/components/tasks/log-view.svelte` 仅占位；`run-log.svelte.ts` 不存在，`App.svelte` 未启动日志 store。
+
+- [ ] `run-log.svelte.ts`：订阅 WS `subtask` / `task_chain` / `completed`，生成渲染条目；环形缓冲 1000；WS 真 online 转移清空重记；App boot 启动（与 `debug-events.svelte.ts` 同点位）。
+- [ ] `log-view.svelte`：虚拟列表（`@tanstack/svelte-virtual`）；near-bottom 自动跟随 + 用户上滑暂停跟随、回底恢复；level 四色。
+- [ ] 日志渲染：时间戳 + kind 文案（`Web.Log.Kind.*` 双语约 30 键）+ params 扁平摘要；`core_event`/未知 kind 回退 `what`/`why`（Q7）。
+- [ ] 两处特化（Q11）：`stage_drops` 掉落统计卡、`recruit_result` 干员结果卡（`level>=5` 高亮）。
+- [ ] 链分节（start / completed / error / stopped + `duration_ms` / `error_kind` / extra 的 `what`、`why`）与 `completed` 汇总卡（`finished_tasks` / `duration_ms` / `chains[]`）。
+- [ ] WPF 对照补充（可随 009 一起做）：文本/卡片样式切换、下载日志区（如后端提供）。
+
+**验收**：Stub 六链回放日志实时滚动无卡顿；native 真跑 `StartUp → Fight` 能看到掉落卡与链分节；断线重连日志清空重记、会话进度态不跳变。
+
+### P0.2 任务条目状态与运行汇总可视化
+
+`tasksSession.activeTasks` 已通过 3s 轮询刷新，`chains` / `summary` 已从 WS 收集，但页面无组件消费；`queue-item.svelte` 没有状态字段。
+
+- [ ] 条目状态映射：把 `GET /api/status.active_tasks` 的 `index` ↔ 队列条目对齐，展示 `pending / running / completed / error / stopped` 状态（列表着色/标记对齐 WPF：进行中蓝、完成绿、错误红、跳过灰）。
+- [ ] 运行中当前链与条目的对应高亮；完成/错误后保留状态直到下一次 Start 或重新加载。
+- [ ] 汇总展示组件 `run-summary`（消费 `summary` / `chains`；Stop 路径不伪造 completed）。
+- [ ] 禁用条目（`enabled=false`）与跳过条目的视觉区分。
+- [ ] 反馈补强：运行中热更参数后的本地反馈与 `live_indices` toast 已有，确认与条目状态/日志不冲突。
+
+**验收**：Stub/native 流程中，队列条目能随 `task_chain` 与 `active_tasks` 正确变化；自然完成显示汇总卡，Stop 后状态收敛为 stopped 且无 completed 卡。
+
+### P0.3 M3 收尾与文档同步（对应 010）
+
+- [ ] `pnpm check`（svelte-check + tsc + i18n:check）与 `pnpm build` 绿；`cmake --preset vcpkg` / `vcpkg-embed` 构建与 ctest 绿。
+- [ ] Stub 全流程与 native（`--core-dir ~/maarepl`）全流程冒烟：连接 → 编排六链 → Start 日志滚动 → 运行中热改参 → Stop 立即生效 → 重复 Start 409 → 再 Start 无残留。
+- [ ] 同步 001（front 模块结构/运行态同步）、002（勾选 M3）、003（新增缺口条目对齐或引用本文）。
+
+---
+
+## P1 · 队列核心交互（高频，先于表单细化）
+
+### P1.1 重命名 / 复制任务
+
+- [ ] **任务自定义名称**（需后端 + schema）：`TaskEntry` 增加可选 `name`（或等价字段），配置/`PUT /api/tasks`/`task_registry` 校验与规范化同步；队列展示优先显示自定义名，无名称回退类型标签（对齐 WPF `NameOrTaskType`）。
+- [ ] **重命名 UI**：条目上下文菜单/悬停按钮入口 + 输入弹窗（或内联编辑）；空名回退类型名；持久化走现有保存流程（dirty + Save）。
+- [ ] **复制任务**：复制 `type`、`enabled`、`params`（深拷贝），默认命名 `原名 (2)` 递增；插入到原条目后并选中；运行中禁用（结构锁定）。
+- [ ] **StartUp 唯一性**：已有 `StartUp` 时添加菜单禁用该项、复制入口禁用（对齐 WPF `StartUpTaskCount < 1`）；后端在 `PUT /api/tasks` 可加非致命校验或依赖前端（实现时定，写入 001 校验表）。
+
+**验收**：重命名后刷新/重连仍保留；复制出的任务参数独立修改互不影响；第二个 `StartUp` 无法通过菜单/复制添加。
+
+### P1.2 单次运行 / 从此处运行
+
+- [ ] **后端运行 API 扩展**（需先改 001）：支持按队列下标的子集运行（如 `POST /api/start` 可选 `from_index` / 单下标覆盖，或 `POST /api/tasks/{index}/run`）；语义对齐 WPF：
+  - `RunOnce`：只运行该条目（即使 `enabled=false`，使用当前参数，不落盘修改其他条目）；
+  - `RunFromHere`：从该条目起按原顺序运行后续启用条目（跳过禁用项）。
+- [ ] 前端队列右键菜单 + 工具入口；运行中禁用；错误码沿用 `Web.Error.*` 体系（新增码同步 001 / error-message.ts）。
+- [ ] 运行态与日志/汇总按子集条目正确推导 `finished_tasks` / `active_tasks`。
+
+**验收**：Stub 下 RunOnce 仅执行选中条目且不改配置 `enabled`；RunFromHere 跳过前面条目与禁用项；运行结束日志/汇总与 WPF 语义一致。
+
+### P1.3 批量选择 / 拖拽排序 / 条目操作完善
+
+- [ ] **全选 / 反选**：批量设置 `enabled`（WPF `SelectAll` / `InverseSelected`）；是否需要 WPF 的「反选模式可切换」可暂不做，先提供全选/反选两个动作。
+- [ ] **拖拽排序**：队列条目支持 drag-drop 重排（保留现有上下箭头作为移动端/无拖拽备选）；运行中锁定。
+- [ ] **条目上下文菜单补全**：单次运行、从此处运行、上移、下移、复制、重命名、删除（对齐 WPF 右键菜单）；hover 操作按钮按需补齐。
+- [ ] **启用三态（可选，低优先）**：是否移植 WPF `IsEnable=null`（按全局设置/不落盘）与 `MainTasksInvertNullFunction`；涉及 config schema 与后端校验，若决定不做则在 003 明确记录为非目标。
+
+**验收**：批量启停与拖拽后保存/刷新一致；运行中所有结构操作被锁定；右键菜单项按状态正确启用/禁用。
+
+---
+
+## P2 · 参数表单完整度（优先 Recruit / Infrast / Fight）
+
+### P2.0 通用表单机制与 descriptor 补全
+
+- [ ] **「常规设置 / 高级设置」分区**：descriptor 增字段分组元数据（或前端维护分组表），页面按 WPF 语义把高级项折叠到二级视图；替代现在全字段平铺。
+- [ ] **字段联动/显隐**：建立 descriptor 驱动的 `depends_on` / 条件规则（或前端按 `(type, field)` 注册联动表），至少覆盖 Recruit / Infrast / Fight / Mall / Roguelike 的主要依赖（见各节）。
+- [ ] **Tooltip / 帮助文案**：为现有字段补 WPF `.Tip` 文案的 i18n 键（优先高危/反直觉字段：`DrGrandet`、`threshold`、`force_refresh`、`reserve_max_credit`、`collectible_mode_*`、`fiammetta_targets` 等）。
+- [ ] **非空 descriptor 的原始 JSON 逃生口**：对 `fields` 非空的任务类型提供「高级：编辑原始 JSON」入口，避免 descriptor 漏字段时完全不可编辑（并保持校验）。
+- [ ] **descriptor 漏字段补齐**（`webui/src/tasks/task_registry.cpp`，先同步 001）：
+  - [ ] `Recruit.preserve_tags`（string_array；前端补标签多选，`skip_robot` 标为弃用）。
+  - [ ] `Roguelike` 缺失的核心参数：`investment_with_more_score`、`core_char`、`core_char_list`、`use_support`、`collectible_mode_roles`、`collectible_mode_core_char_list`，以及 WPF 当前发送的 `blackflow_*` / `start_with_seed` / `seed` / `stop_at_max_level` / `stop_when_investment_full` 等（按 WPF 实际序列化清单核对）。
+  - [ ] 枚举化：`Recruit.extra_tags_mode` 补 values 与文案；`Infrast.drones` 改为 enum（对齐 core 合法取值）；`Roguelike.mode` / `difficulty` 提供可选值与展示；`Mall.formation_index` 提供编队候选数据源。
+- [ ] **资源/数据接口**（需后端或配置提供）：
+  - [ ] 关卡清单与今日开放/过期状态、活动到期信息；
+  - [ ] 材料清单与图标、仓库库存（配合掉落/目标库存）；
+  - [ ] 公招 Tag 字典（用于优先级/保留标签多选）；
+  - [ ] 干员列表与头像（培养计划、Roguelike 开局干员、Fiammetta 目标）；
+  - [ ] 编队列表、基建方案文件列表、主题列表等。
+
+**验收**：主要任务面板不再出现需要用户手记 core 常量的自由文本/裸 JSON；字段有分组、说明与必要联动；descriptor 与 WPF 发送参数清单对齐（差异有文档说明）。
+
+### P2.1 Recruit 自动公招
+
+- [ ] **星级招募时间**：用结构化时:分选择器替换 `recruitment_time` JSON 文本域，按 3/4/5 星启用、默认 9:00（对齐 WPF `ChooseLevel3Hour/Min` 等）；6 星固定默认提示。
+- [ ] **3 星保留招聘许可**：启用 checkbox + 步进数联动（`level3_recruitment_permit_reserve`），并仅在 3 星自动选择开启时可用。
+- [ ] **多选 Tag 策略**：`extra_tags_mode` 改为带文案的下拉（对齐 WPF `AutoRecruitSelectExtraTagsList`）。
+- [ ] **3 星 Tag 倾向**：`first_tags` 改为 Tag 字典多选/可搜索选择（偏好标签），而非自由字符串数组；保留用户已存未知值的回显方式。
+- [ ] **保留 Tags**：`preserve_tags`（需先补 descriptor）+ 多选 Tag 选择器；`skip_robot` 标注弃用/隐藏（或仅保留兼容展示）。
+- [ ] 其余字段/联动：`refresh` 启用 `force_refresh`；`times`/`expedite`/`expedite_times`/`set_time` 已有；补 tooltip。
+
+**验收**：Recruit 表单可完成星级时间、Tag 偏好、保留 Tags 全流程配置，保存后 `GET /api/tasks` 回读结构正确；native 热更/下次启动生效与 core 行为一致。
+
+### P2.2 Infrast 基建换班
+
+- [ ] **自定义基建方案**：方案下拉（内置列表 + 已导入文件）、自定义文件选择/路径输入、打开生成器链接、`plan_index`/`filename` 联动校验；替换裸 `filename`/`plan_index` 输入。
+- [ ] **无人机用途**：改为下拉（`_NotUse` + 各合法用途），文案对齐 WPF `UsesOfDronesList`。
+- [ ] **模式联动**：按 `mode`（Normal/Rotation/Custom）切换设施列表、无人机/阈值、Fiammetta 等区块；Rotation 补要求提示。
+- [ ] **设施选择增强**：全选 / 清空；Normal 直接勾选顺序，Rotation/Custom 顺序编辑（保留现有已选顺序徽章，可考虑拖拽）。
+- [ ] **Fiammetta 目标**：改用可选干员列表/多选（需干员资源接口）替代自由标签；补 `threshold` 百分比语义提示。
+- [ ] **每周排班**（若纳入 P2 后半或随 Fight 一起做）：按星期勾选启用；后端需任务级 GUI 字段承载。
+- [ ] 高级项说明与仅 Normal 生效提示（pinus/perception/worldly/abyssal 等）。
+
+**验收**：三种模式切换下字段正确显隐；自定义方案可从列表选择并回显；设施顺序保存/回读不变；未知/错误方案名有明确校验错误。
+
+### P2.3 Fight 理智作战
+
+- [ ] **关卡数据与选择器**：改为完整关卡清单（随资源热更，移除硬编码 `STAGE_GROUPS`），标注今日开放/关闭/过期，支持「隐藏不可用关卡」；保留自定义关卡输入。
+- [ ] **备选关卡计划**：`UseAlternateStage` 开关、候选关卡列表（添加/删除/拖拽排序）、`StageResetMode`（当前/上次 vs 不切换）；补 `stage_plan` 任务级字段/params 承载（按 WPF 实际序列化行为定并更新 001）。
+- [ ] **每周排班**：`UseWeeklySchedule` + 按星期开关；非排班日跳过并写日志（日志 kind 对齐）。
+- [ ] **时效药品**：`UseExpiringMedicine` + `medicine_expire_days` 选择器、`UseExpireMedicineForActivity` + 活动信息/到期提示。
+- [ ] **指定掉落物**：物品下拉（图标 + 名称 + 搜索）、数量模式 vs 目标库存模式、当前库存/实际需求数量展示与换算；替换 `drops` JSON 文本框（仍需保留原始 JSON 逃生口）。
+- [ ] **其余高级项**：`HideSeries`、`AllowUseStoneSave`、`CustomStageCode` 的开关/联动；`series` 改用带文案下拉；补关键 tooltip。
+- [ ] **提示区**：今日开放关卡 Tip、仓库同步时间 tooltip。
+
+**验收**：可选活动/资源关卡并看到开放状态；备选关卡与排班保存/回读正确、非开放日跳过；掉落指定可用下拉与库存模式完成；native 跑一次指定关卡验证生成参数被 core 接受。
+
+### P2.4 Mall / Award / StartUp
+
+- [ ] **Mall**：`formation_index` 改为编队下拉（需编队列表数据源/接口）；访好友与信用作战的「仅一次/天」开关及任务级存储（WPF GUI 编排字段）；`credit_fight` → 编队控件的联动启用；接收室提示块；tooltip 补全。
+- [ ] **Award**：修正 `recruit` 字段中文标签/语义为「进行限定池赠送的每日免费单抽」（对齐 `Gacha.ReceiveFreeGacha`）；保持 7 字段。
+- [ ] **StartUp**：账号切换开启时有值校验/手动执行入口（若后端提供触发能力）；全局客户端/启动游戏设置与任务参数的语义说明或统一；与 004 连接设置页联动（不重复做连接页能力，缺口归 004）。
+
+---
+
+## P3 · 大块跨端能力与剩余任务类型
+
+### P3.1 后处理（PostAction，整套缺失）
+
+- [ ] 配置 schema 增 `post_action` 配置（同步 001）：`once`、`skip_on_error`、`if_no_other_maa`、`exit_arknights`、`exit_emulator`、`back_to_android_home`、`exit_pc_client`、`exit_self`、`lock_screen`、`sleep`、`hibernate`、`shutdown`。
+- [ ] 后端实现任务结束/手动停止后的执行链（平台能力分级：Linux/macOS 先日志/不支持提示）；明确与定时器、时长限制、错误退出的关系。
+- [ ] 前端本页补后处理设置面板（齿轮入口 + 摘要标题/描述）与「仅一次」等交互；`CloseDown` 任务类型与后处理退出游戏语义对齐（避免两套机制冲突）。
+- [ ] 003 增/更新条目；注意外部通知在 P2 另列。
+
+### P3.2 定时任务（TimerSettings）
+
+- [ ] 配置 schema 增 timers（开始时间/启用/配置切换/强制启动/启动前提示等，对齐 WPF `TimerList`）；后端调度器 + 与运行态互斥语义。
+- [ ] 前端设置页（或本页入口）管理定时项；与多客户端/单 daemon 并发语义对齐（001）。
+- [ ] 003 已有「定时任务」P1 条目，落此项时将其移入里程碑。
+
+### P3.3 Roguelike 完整表单
+
+- [ ] 主题 / 难度 / 策略 / 分队下拉与主题联动（含 `squad` 下拉，落地 Q12 后续 backlog）。
+- [ ] 开局干员 1/2/3 号位（搜索/候选、支援开关、互斥联动）；开局收藏品奖励（按主题显示可选项）；Sami 密文板/新分队密文板、坍缩范式列表。
+- [ ] BlackFlow 专属整套参数（开局奖励/动物/utopia/培养方向/结局/快速飞行/诊断等）。
+- [ ] 投资/停止条件/月度小队与深入调查自动迭代/种子等高级项；依赖 P2.0 的 descriptor 补全与资源接口。
+- [ ] 战斗中等待再停的状态/按钮联动（见 P3.5）。
+
+### P3.4 其余任务类型
+
+- [ ] **OperProgress 干员培养**：从原始 JSON 升级为计划编辑器——在线编辑器链接、清空/折叠/从剪贴板解析、干员搜索与添加、目标列表（精英化/技能）、排序与删除；依赖干员资源接口与结构化 params。
+- [ ] **SwitchTheme 更换主题**：主题名列表编辑（增删/占位提示）替代原始 JSON。
+- [ ] **UserDataUpdate 更新数据**：后端注册任务类型；干员识别/仓库识别开关、上次同步时间显示、触发间隔下拉。
+- [ ] **DepotMaintain 仓库补给**：后端注册任务类型；补给计划列表、预设（当前活动/永久）、排序、预算/缺口、活动与资源本跳过、自动系列、使用药剂/石头与过期药、开始前更新数据等。
+- [ ] **Custom 自定任务**：仅 debug 模式展示（按需，非默认缺口）。
+
+### P3.5 页面辅助与运行控制
+
+- [ ] **等待并停止（Wait & Stop）**：肉鸽战斗中延迟停止（前后端状态/按钮切换 + 退出条件）。
+- [ ] **自动重载资源**复选框（后端资源重载能力到位后）。
+- [ ] **限制单次运行时长**：`RunDurationLimitMinutes` + 到点停止 + 是否执行后处理（与 P3.1 联动）。
+- [ ] **今日开放关卡提示 / 活动信息 / 仓库同步时间**（依赖资源与 UserDataUpdate）。
+- [ ] **每日简报**：数据源 + 入口按钮/弹窗（可拆独立页面）。
+- [ ] **首次引导 Guide**；**Overlay 悬浮窗开关**（003 P2）；**添加菜单新任务红点**（`AddTaskMenuSeenVersion`，低优先）。
+- [ ] **非页面但关联**：WPF 配置只读导入器、外部通知、资源更新器、多客户端类型等按 003 既有条目推进，不在本文重复展开。
+
+---
+
+## 有意取舍 / 不算缺口（避免重复立项）
+
+- **显式保存 + dirty 标记**（Q3）：保留，不改为 WPF 自动保存。
+- **Roguelike `squad` 文本输入**（Q12）：P3.3 之前的已知简化，后续再改下拉。
+- **`Fight.stage` 硬编码常用关卡**（005 非范围 / 003）：P2.3 随资源接口升级时移除。
+- **添加菜单仅 9 项**（Q8）：工具箱/其它页面任务不进入添加菜单；P3.4 的 UserDataUpdate/DepotMaintain 属例外，需要后端注册后评估是否入菜单。
+- **截图预览/截图测试按钮**：归 `004-connection-settings.md` C2，不在此重复。
+- **窄屏上下堆叠**（Q13）：已实现，属预期形态。
+- **Copilot / 生息演算 / 卫戍协议 / 仓库/干员识别 / 自动战斗**：不在本页范围。
+- **Overlay / 外部通知 / 自更新 / 防睡眠等**：按 003 的 P1/P2 分层推进，不在本页 MVP 补齐。
+
+## 与现有文档的关系
+
+- P0 的日志/收尾条目与 `009-m3-frontend-log-stream.md`、`010-m3-frontend-wrapup.md` 是同一批工作：009/010 是实施规格，本文是缺口视角的汇总；完成时勾选两边并同步 002/003。
+- P1 的 `name` / 部分队列运行 API、P2.0 的 descriptor 与配置扩展、P3.1/P3.2 的 schema 扩展，落地前需更新 `001-architecture.md` 的 API、配置与任务注册表章节及错误码目录。
+- P2.0 的关卡/活动/库存/公招 Tag/干员/编队资源接口与 `003-backlog.md` 中「工具箱」「Fight.stage 随资源热更」「Roguelike 分队下拉」等条目合并评估，避免重复立项。
+- 连接相关缺口（StartUp 内嵌的连接配置、PC 模式、结构化 extras 等）以 `004-connection-settings.md` 为准，本页只保留与本页表单/联动相关的引用。

@@ -10,6 +10,7 @@
 
 非范围（本系列明确不做）：
 
+- 一键长草页相对 WpfGui 的其余缺口（队列交互、表单细化、后处理等）见 `011-taskqueue-parity.md` 分级盘点
 - 截图预览 / 截图测试按钮——已归属 `004-connection-settings.md` C2，不重复立项
 - Copilot 页（M4）；`Roguelike.squad` 分队下拉（Q12：MVP 文本输入 + placeholder）
 - 关卡清单随资源热更（`Fight.stage` 特化清单硬编码前端，漂移列 003）
