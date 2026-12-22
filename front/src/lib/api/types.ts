@@ -19,7 +19,7 @@ export interface ActiveTaskStatus {
 	index: number;
 	type: string;
 	task_id: number;
-	status: "pending" | "running" | "completed" | "error";
+	status: "pending" | "running" | "completed" | "error" | "stopped";
 }
 
 /** GET /api/status 响应（001 REST 草案字段全集，未落地能力如实上报 null/false） */
@@ -34,6 +34,102 @@ export interface StatusSnapshot {
 	current_chain: string | null;
 	/** M3 运行中改参/进度：仅 running 时非空 */
 	active_tasks: ActiveTaskStatus[];
+}
+
+/** 任务参数描述符字段类型（对齐后端 describe_task_types） */
+export type TaskFieldKind =
+	| "string"
+	| "int"
+	| "number"
+	| "bool"
+	| "enum"
+	| "string_array"
+	| "json";
+
+/** GET /api/tasks/types 字段描述符 */
+export interface FieldDescriptor {
+	name: string;
+	kind: TaskFieldKind;
+	default: unknown;
+	required?: boolean;
+	values?: unknown[];
+	min?: number;
+	max?: number;
+	runtime_editable: boolean;
+}
+
+/** GET /api/tasks/types 任务类型描述符 */
+export interface TaskTypeDescriptor {
+	type: string;
+	label_key: string;
+	runtime_params_supported: boolean;
+	fields: FieldDescriptor[];
+}
+
+export interface TaskTypesResponse {
+	types: TaskTypeDescriptor[];
+}
+
+/** 配置队列条目（规范化后仅这三个字段） */
+export interface TaskEntry {
+	type: string;
+	enabled: boolean;
+	params: Record<string, unknown>;
+}
+
+/** GET /api/tasks 响应 */
+export interface TasksResponse {
+	queue: TaskEntry[];
+}
+
+/** PUT /api/tasks 响应（live_indices = 已热更新的活动条目下标） */
+export interface PutTasksResponse {
+	queue: TaskEntry[];
+	live_indices: number[];
+}
+
+/** POST /api/start 202 响应 */
+export interface StartAccepted {
+	started: boolean;
+}
+
+/** POST /api/stop 202 响应 */
+export interface StopAccepted {
+	stopping: boolean;
+}
+
+export type TaskChainAction = "start" | "completed" | "error" | "stopped" | "extra";
+
+/** WS task_chain 帧负载（action 稳定；完成/错误/停止带 duration_ms，extra 展平 what/why/params） */
+export interface TaskChainPayload {
+	action: TaskChainAction;
+	task_chain: string;
+	task_id: number;
+	ts: number;
+	duration_ms?: number;
+	error_kind?: string;
+	what?: string;
+	why?: string;
+	params?: Record<string, unknown>;
+}
+
+/** WS completed 帧 chains[] 汇总条目 */
+export interface CompletedChainSummary {
+	task_id: number;
+	task_chain: string;
+	status: string;
+	duration_ms: number;
+	error_kind: string | null;
+}
+
+/** WS completed 帧负载（仅在自然完成时发出；Stop 路径不伪造） */
+export interface CompletedPayload {
+	ts: number;
+	task_chain: string;
+	task_id: number;
+	finished_tasks: number[];
+	duration_ms: number;
+	chains: CompletedChainSummary[];
 }
 
 /** POST /api/connect 请求体（001 REST 草案；config 字段前端不暴露、写死 "General"） */

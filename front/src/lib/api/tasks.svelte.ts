@@ -1,0 +1,564 @@
+import { untrack } from "svelte";
+import { toast } from "svelte-sonner";
+import { apiFetch, ApiError } from "./client.js";
+import { apiErrorToMessage } from "./error-message.js";
+import { ws } from "./ws.svelte.js";
+import { refreshStatus } from "./status.svelte.js";
+import { tm, type Message } from "$lib/i18n/index.svelte.js";
+import type {
+	ActiveTaskStatus,
+	CompletedChainSummary,
+	CompletedPayload,
+	PutTasksResponse,
+	StartAccepted,
+	StatusSnapshot,
+	StopAccepted,
+	TaskChainPayload,
+	TaskEntry,
+	TaskTypeDescriptor,
+	TaskTypesResponse,
+	TasksResponse,
+} from "./types.js";
+
+/** 链级进度状态（task_chain 帧推导；completed 汇总回填最终值） */
+export interface RunChainState {
+	task_id: number;
+	task_chain: string;
+	status: "running" | "completed" | "error" | "stopped";
+	duration_ms?: number;
+	error_kind?: string;
+}
+
+/** 运行中状态轮询间隔（Q4：running 期间 3s 拉 status 补 active_tasks/current_chain） */
+const STATUS_POLL_MS = 3_000;
+
+function cloneJson<T>(value: T): T {
+	return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function cloneQueue(queue: readonly TaskEntry[]): TaskEntry[] {
+	return cloneJson([...queue]);
+}
+
+/** JSON 值结构相等（对象键序无关；dirty 用 queue 与基线对比） */
+function jsonEqual(a: unknown, b: unknown): boolean {
+	if (Object.is(a, b)) {
+		return true;
+	}
+	if (typeof a === "number" && typeof b === "number" && Number.isNaN(a) && Number.isNaN(b)) {
+		return true;
+	}
+	if (Array.isArray(a) || Array.isArray(b)) {
+		if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+			return false;
+		}
+		for (let i = 0; i < a.length; i += 1) {
+			if (!jsonEqual(a[i], b[i])) {
+				return false;
+			}
+		}
+		return true;
+	}
+	if (
+		a !== null &&
+		b !== null &&
+		typeof a === "object" &&
+		typeof b === "object"
+	) {
+		const left = a as Record<string, unknown>;
+		const right = b as Record<string, unknown>;
+		const leftKeys = Object.keys(left);
+		const rightKeys = Object.keys(right);
+		if (leftKeys.length !== rightKeys.length) {
+			return false;
+		}
+		for (const key of leftKeys) {
+			if (!Object.prototype.hasOwnProperty.call(right, key)) {
+				return false;
+			}
+			if (!jsonEqual(left[key], right[key])) {
+				return false;
+			}
+		}
+		return true;
+	}
+	return false;
+}
+
+function chainStatus(value: unknown): RunChainState["status"] {
+	if (value === "error" || value === "stopped" || value === "running") {
+		return value;
+	}
+	return "completed";
+}
+
+/**
+ * 任务队列会话单例（M3）：描述符缓存、队列读写、显式保存、开始/停止、
+ * WS 运行态（task_chain/completed）与 running 期间 status 轮询。
+ * 模块级常驻 WS 订阅——页面切换不丢运行态；重连后按 REST 快照自拉对齐。
+ */
+class TasksSession {
+	descriptors = $state<TaskTypeDescriptor[]>([]);
+	descriptorsLoaded = $state(false);
+	queue = $state<TaskEntry[]>([]);
+	loaded = $state(false);
+
+	saving = $state(false);
+	starting = $state(false);
+	/** Stop 已发起/已受理，等待 running 收敛为 false */
+	stopping = $state(false);
+
+	running = $state(false);
+	/** 当前链（WS task_chain / status 轮询同步；空闲为 null） */
+	currentChain = $state<string | null>(null);
+	activeTasks = $state<ActiveTaskStatus[]>([]);
+	chains = $state<RunChainState[]>([]);
+	/** 最近一次自然完成的汇总（Stop 路径没有，保持 null） */
+	summary = $state<CompletedPayload | null>(null);
+
+	/** 保存基线：dirty = 当前 queue 与基线任意结构/enabled/params 差异 */
+	#baseline = $state<TaskEntry[]>([]);
+	#typesPromise: Promise<void> | null = null;
+	#queuePromise: Promise<boolean> | null = null;
+	#initialized = false;
+	#wasOnline = false;
+	#runLive = false;
+	#pollTimer: ReturnType<typeof setInterval> | null = null;
+	#pollInFlight = false;
+
+	constructor() {
+		ws.on("task_chain", (data) => this.#onTaskChain(data));
+		ws.on("completed", (data) => this.#onCompleted(data));
+	}
+
+	/** dirty：结构 / enabled / params 任一变更（响应式派生） */
+	get dirty(): boolean {
+		return !jsonEqual(this.queue, this.#baseline);
+	}
+
+	/** App 启动调用一次：监听 WS 重连并自拉 status + 队列 */
+	init(): void {
+		if (this.#initialized) {
+			return;
+		}
+		this.#initialized = true;
+		this.#wasOnline = ws.connection === "online";
+		$effect.root(() => {
+			$effect(() => {
+				const online = ws.connection === "online";
+				const entered = online && !this.#wasOnline;
+				this.#wasOnline = online;
+				if (entered) {
+					// 清理/自拉不追踪运行态，否则每次事件都会重跑重拉
+					untrack(() => {
+						void this.#resyncOnline();
+					});
+				}
+			});
+		});
+		if (this.#wasOnline) {
+			void this.#resyncOnline();
+		}
+	}
+
+	descriptorFor(type: string): TaskTypeDescriptor | undefined {
+		return this.descriptors.find((descriptor) => descriptor.type === type);
+	}
+
+	/** 首次进页面（或初始化）确保描述符与队列各拉一次（在途去重） */
+	async ensureLoaded(): Promise<void> {
+		await Promise.all([
+			this.descriptorsLoaded ? Promise.resolve() : this.loadTypes(),
+			this.loaded ? Promise.resolve() : this.loadQueue(),
+		]);
+	}
+
+	/** GET /api/tasks/types：成功缓存，失败下次重试；不打断只读展示 */
+	async loadTypes(): Promise<void> {
+		if (this.descriptorsLoaded) {
+			return;
+		}
+		if (this.#typesPromise) {
+			return this.#typesPromise;
+		}
+		const task = (async () => {
+			try {
+				const res = await apiFetch<TaskTypesResponse>("/api/tasks/types");
+				if (Array.isArray(res?.types)) {
+					this.descriptors = res.types;
+					this.descriptorsLoaded = true;
+				}
+			} catch {
+				// 描述符失败不阻断队列展示；下次 ensureLoaded/重连重试
+			} finally {
+				this.#typesPromise = null;
+			}
+		})();
+		this.#typesPromise = task;
+		return task;
+	}
+
+	/** GET /api/tasks：以服务端真值覆盖队列并重置 dirty 基线 */
+	async loadQueue(): Promise<boolean> {
+		if (this.#queuePromise) {
+			return this.#queuePromise;
+		}
+		const task = (async () => {
+			try {
+				const res = await apiFetch<TasksResponse>("/api/tasks");
+				const next = Array.isArray(res?.queue) ? cloneQueue(res.queue) : [];
+				this.queue = next;
+				this.#baseline = cloneQueue(next);
+				this.loaded = true;
+				return true;
+			} catch {
+				return false;
+			} finally {
+				this.#queuePromise = null;
+			}
+		})();
+		this.#queuePromise = task;
+		return task;
+	}
+
+	/** PUT /api/tasks（Q10 唯一保存通道）：成功清 dirty；错误 toast + 必要时重拉对齐 */
+	async save(): Promise<boolean> {
+		if (this.saving) {
+			return false;
+		}
+		this.saving = true;
+		try {
+			const res = await apiFetch<PutTasksResponse>("/api/tasks", {
+				method: "PUT",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ queue: this.queue }),
+			});
+			const next = Array.isArray(res?.queue) ? cloneQueue(res.queue) : cloneQueue(this.queue);
+			this.queue = next;
+			this.#baseline = cloneQueue(next);
+			const liveCount = Array.isArray(res?.live_indices) ? res.live_indices.length : 0;
+			if (liveCount > 0) {
+				const message: Message = {
+					key: "Web.Tasks.Toast.LiveUpdated",
+					params: { count: liveCount },
+				};
+				toast.success(tm(message));
+			}
+			return true;
+		} catch (error) {
+			this.#toastError(error);
+			if (
+				error instanceof ApiError &&
+				(error.code === "task_structure_locked" ||
+					error.code === "task_params_rejected" ||
+					(error.status === 400 && error.code === "invalid_task_entry"))
+			) {
+				await this.loadQueue();
+			}
+			return false;
+		} finally {
+			this.saving = false;
+		}
+	}
+
+	/** Q9：dirty 先 save（失败中止）；POST /api/start 202 即受理并进入轮询 */
+	async start(): Promise<boolean> {
+		if (this.starting || this.stopping) {
+			return false;
+		}
+		this.starting = true;
+		try {
+			if (this.dirty) {
+				const saved = await this.save();
+				if (!saved) {
+					return false;
+				}
+			}
+			await apiFetch<StartAccepted>("/api/start", { method: "POST" });
+			if (!this.#runLive) {
+				this.chains = [];
+				this.summary = null;
+			}
+			this.running = true;
+			this.stopping = false;
+			this.#startPolling();
+			return true;
+		} catch (error) {
+			this.#toastError(error);
+			if (error instanceof ApiError && error.code === "task_running") {
+				// 本地状态滞后（如漏帧/他端已启动）：拉快照对齐
+				await this.#syncStatus();
+			}
+			return false;
+		} finally {
+			this.starting = false;
+		}
+	}
+
+	/** POST /api/stop 202 即受理不本地等待；409 not_running 按竞态收敛 */
+	async stop(): Promise<boolean> {
+		if (!this.running || this.stopping) {
+			return false;
+		}
+		this.stopping = true;
+		try {
+			await apiFetch<StopAccepted>("/api/stop", { method: "POST" });
+			return true;
+		} catch (error) {
+			if (error instanceof ApiError && error.code === "not_running") {
+				this.#convergeStopped();
+				void this.#syncStatus();
+				return true;
+			}
+			this.stopping = false;
+			this.#toastError(error);
+			return false;
+		}
+	}
+
+	/** 统一错误反馈：Message → tm 渲染（不存已渲染字符串） */
+	#toastError(error: unknown): void {
+		const message = apiErrorToMessage(error);
+		toast.error(tm(message));
+	}
+
+	/** WS 回 online：服务端不推初始帧/无重放，自拉 status 快照 + 重拉队列 */
+	async #resyncOnline(): Promise<void> {
+		await this.#syncStatus();
+		// 强制重拉队列（ensureLoaded 会因 loaded 跳过；多客户端下队列可能已被他端改写）
+		await Promise.all([this.loadTypes(), this.loadQueue()]);
+	}
+
+	async #syncStatus(): Promise<void> {
+		const snapshot = await refreshStatus();
+		if (!snapshot) {
+			return;
+		}
+		this.#applySnapshot(snapshot);
+	}
+
+	#applySnapshot(snapshot: StatusSnapshot): void {
+		this.activeTasks = Array.isArray(snapshot.active_tasks) ? snapshot.active_tasks : [];
+		this.currentChain = snapshot.running ? snapshot.current_chain : null;
+		if (snapshot.running) {
+			this.running = true;
+			this.#startPolling();
+			return;
+		}
+		this.running = false;
+		this.stopping = false;
+		this.#runLive = false;
+		this.#stopPolling();
+	}
+
+	#startPolling(): void {
+		if (this.#pollTimer !== null) {
+			return;
+		}
+		this.#pollTimer = setInterval(() => {
+			void this.#pollOnce();
+		}, STATUS_POLL_MS);
+	}
+
+	#stopPolling(): void {
+		if (this.#pollTimer !== null) {
+			clearInterval(this.#pollTimer);
+			this.#pollTimer = null;
+		}
+	}
+
+	async #pollOnce(): Promise<void> {
+		if (this.#pollInFlight) {
+			return;
+		}
+		this.#pollInFlight = true;
+		try {
+			const snapshot = await refreshStatus();
+			if (snapshot) {
+				this.#applySnapshot(snapshot);
+			}
+		} finally {
+			this.#pollInFlight = false;
+		}
+	}
+
+	#onTaskChain(data: unknown): void {
+		if (!data || typeof data !== "object") {
+			return;
+		}
+		const payload = data as Partial<TaskChainPayload>;
+		const action = payload.action;
+		if (
+			action !== "start" &&
+			action !== "completed" &&
+			action !== "error" &&
+			action !== "stopped" &&
+			action !== "extra"
+		) {
+			return;
+		}
+		if (action === "extra") {
+			// extra 仅透传信息（009 日志流消费），不改变运行态/链状态
+			return;
+		}
+		const taskId = typeof payload.task_id === "number" ? payload.task_id : 0;
+		const namedChain = typeof payload.task_chain === "string" ? payload.task_chain : "";
+
+		if (action === "start") {
+			if (!this.#runLive) {
+				this.chains = [];
+				this.summary = null;
+				this.#runLive = true;
+			}
+			this.running = true;
+			this.stopping = false;
+			if (namedChain) {
+				this.currentChain = namedChain;
+			}
+			this.#upsertChain(taskId, namedChain, "start");
+			this.#startPolling();
+			return;
+		}
+
+		const durationMs =
+			typeof payload.duration_ms === "number" ? payload.duration_ms : undefined;
+		const errorKind =
+			typeof payload.error_kind === "string" ? payload.error_kind : undefined;
+		const index = this.#findChain(taskId, namedChain);
+		if (index >= 0) {
+			const chain = this.chains[index];
+			if (namedChain) {
+				chain.task_chain = namedChain;
+			}
+			// 对齐 TaskRunTracker：链间等待的 stopped 不覆盖已完成的链
+			if (!(action === "stopped" && chain.status === "completed")) {
+				chain.status = chainStatus(action);
+			}
+			if (durationMs !== undefined) {
+				chain.duration_ms = durationMs;
+			}
+			if (errorKind !== undefined) {
+				chain.error_kind = errorKind;
+			}
+		} else if (namedChain) {
+			this.chains.push({
+				task_id: taskId,
+				task_chain: namedChain,
+				status: chainStatus(action),
+				...(durationMs !== undefined ? { duration_ms: durationMs } : {}),
+				...(errorKind !== undefined ? { error_kind: errorKind } : {}),
+			});
+		} else if (action === "stopped") {
+			// 空 payload 的 TaskChainStopped 兜底：把最后一条运行中链标停
+			const last = this.#findLastChain();
+			if (last >= 0) {
+				this.chains[last].status = "stopped";
+			}
+		}
+
+		if (action === "stopped") {
+			this.#markRunEnded();
+		} else if (action === "completed" || action === "error") {
+			if (this.currentChain === null || namedChain === "" || this.currentChain === namedChain) {
+				this.currentChain = null;
+			}
+		}
+	}
+
+	#onCompleted(data: unknown): void {
+		if (!data || typeof data !== "object") {
+			return;
+		}
+		const payload = data as Partial<CompletedPayload>;
+		const chains: CompletedChainSummary[] = Array.isArray(payload.chains)
+			? payload.chains.map((item) => ({
+					task_id: typeof item?.task_id === "number" ? item.task_id : 0,
+					task_chain: typeof item?.task_chain === "string" ? item.task_chain : "",
+					status: typeof item?.status === "string" ? item.status : "completed",
+					duration_ms: typeof item?.duration_ms === "number" ? item.duration_ms : 0,
+					error_kind: typeof item?.error_kind === "string" ? item.error_kind : null,
+				}))
+			: [];
+		this.summary = {
+			ts: typeof payload.ts === "number" ? payload.ts : 0,
+			task_chain: typeof payload.task_chain === "string" ? payload.task_chain : "",
+			task_id: typeof payload.task_id === "number" ? payload.task_id : 0,
+			finished_tasks: Array.isArray(payload.finished_tasks)
+				? payload.finished_tasks.filter((value): value is number => typeof value === "number")
+				: [],
+			duration_ms: typeof payload.duration_ms === "number" ? payload.duration_ms : 0,
+			chains,
+		};
+		this.chains = chains.map((item) => ({
+			task_id: item.task_id,
+			task_chain: item.task_chain,
+			status: chainStatus(item.status),
+			duration_ms: item.duration_ms,
+			...(item.error_kind !== null ? { error_kind: item.error_kind } : {}),
+		}));
+		this.#markRunEnded();
+	}
+
+	#markRunEnded(): void {
+		this.running = false;
+		this.stopping = false;
+		this.currentChain = null;
+		this.activeTasks = [];
+		this.#runLive = false;
+		this.#stopPolling();
+	}
+
+	#convergeStopped(): void {
+		for (const chain of this.chains) {
+			if (chain.status === "running") {
+				chain.status = "stopped";
+			}
+		}
+		this.#markRunEnded();
+	}
+
+	#findChain(taskId: number, namedChain: string): number {
+		if (taskId > 0) {
+			for (let i = this.chains.length - 1; i >= 0; i -= 1) {
+				if (this.chains[i].task_id === taskId) {
+					return i;
+				}
+			}
+			return -1;
+		}
+		if (namedChain) {
+			for (let i = this.chains.length - 1; i >= 0; i -= 1) {
+				if (this.chains[i].task_chain === namedChain) {
+					return i;
+				}
+			}
+		}
+		return -1;
+	}
+
+	#findLastChain(): number {
+		return this.chains.length - 1;
+	}
+
+	#upsertChain(taskId: number, namedChain: string, action: "start"): void {
+		const index = this.#findChain(taskId, namedChain);
+		if (index >= 0) {
+			const chain = this.chains[index];
+			chain.task_id = taskId || chain.task_id;
+			if (namedChain) {
+				chain.task_chain = namedChain;
+			}
+			chain.status = chainStatus(action);
+			chain.duration_ms = undefined;
+			chain.error_kind = undefined;
+			return;
+		}
+		this.chains.push({
+			task_id: taskId,
+			task_chain: namedChain,
+			status: "running",
+		});
+	}
+}
+
+export const tasksSession = new TasksSession();

@@ -6,6 +6,8 @@
 	import { probeAuth } from '$lib/api/client.js';
 	import { ws } from '$lib/api/ws.svelte.js';
 	import { debugEvents } from '$lib/api/debug-events.svelte.js';
+	import { tasksSession } from '$lib/api/tasks.svelte.js';
+	import { Toaster } from '$lib/components/ui/sonner/index.js';
 	import { ModeWatcher } from "mode-watcher";
 
 	// 启动流程（Q10）：捕获 URL token → 探针 → 决定进门页还是开壳。
@@ -13,6 +15,8 @@
 	captureTokenFromUrl();
 	// Debug 事件缓冲从应用启动即开始收集，不随 Debug 页挂载/卸载
 	debugEvents.start();
+	// 队列会话：监听 WS 重连自拉 status/队列，页面切换不丢运行态
+	tasksSession.init();
 
 	let authState = $state<'checking' | 'authorized' | 'unauthorized'>('checking');
 
@@ -35,6 +39,7 @@
 </script>
 
 <ModeWatcher />
+<Toaster />
 {#if authState === 'checking'}
 	<!-- 启动探针毫秒级完成，留白即可 -->
 {:else if gateNeeded}
