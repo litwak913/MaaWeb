@@ -17,6 +17,8 @@ add_library(
     src/main/heartbeat.cpp
     src/main/logging.cpp
     src/main/signals.cpp
+    src/tasks/task_queue.cpp
+    src/tasks/task_registry.cpp
 )
 
 # entry / tests 以 "main/xxx.h" 形式消费头文件（include/ 与 src/ 镜像分层）

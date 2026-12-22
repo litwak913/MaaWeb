@@ -87,7 +87,8 @@ export interface HeartbeatPayload {
 	ts: number;
 }
 
-/** 服务端统一错误体（Q12a）：扁平 {"error":"..."}，前端一行判断 */
+/** 服务端统一错误体（Q12a / M3 Q10）：{"error":"code","params":{...}}，params 可缺席 */
 export interface ApiErrorBody {
 	error: string;
+	params?: Record<string, unknown>;
 }

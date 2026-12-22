@@ -55,6 +55,12 @@ struct HttpServerConfig {
     // connect 保持 501 占位（测试路径不受影响）。
     std::function<ConfigReply()> get_status;
     std::function<ConfigReply(const std::string& body)> connect;
+
+    // M3：tasks 端点钩子（与 config/status 同款注入模式；http 与 tasks 模块零耦合）。
+    // 未设置 = 保持 501 占位（测试路径不受影响）。
+    std::function<ConfigReply()> get_task_types;
+    std::function<ConfigReply()> get_tasks;
+    std::function<ConfigReply(const std::string& body)> put_tasks;
 };
 
 // cpp-httplib 封装：REST 路由表、静态挂载、/ws/events 升级、token 校验。

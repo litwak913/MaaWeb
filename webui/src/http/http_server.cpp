@@ -254,10 +254,37 @@ void HttpServer::Impl::configure()
         res.set_content(reply.body, "application/json");
     });
 
-    // 占位端点：M3 落地前统一 501（connect 已于 M2 落地，见上）
+    // tasks 读写 + 类型元数据（M3）：钩子由 app 组合根装配注入，未注入保持 501
+    server.Get("/api/tasks/types", [this](const httplib::Request& req, httplib::Response& res) {
+        if (!config.get_task_types) {
+            placeholder(req, res);
+            return;
+        }
+        const ConfigReply reply = config.get_task_types();
+        res.status = reply.status;
+        res.set_content(reply.body, "application/json");
+    });
+    server.Get("/api/tasks", [this](const httplib::Request& req, httplib::Response& res) {
+        if (!config.get_tasks) {
+            placeholder(req, res);
+            return;
+        }
+        const ConfigReply reply = config.get_tasks();
+        res.status = reply.status;
+        res.set_content(reply.body, "application/json");
+    });
+    server.Put("/api/tasks", [this](const httplib::Request& req, httplib::Response& res) {
+        if (!config.put_tasks) {
+            placeholder(req, res);
+            return;
+        }
+        const ConfigReply reply = config.put_tasks(req.body);
+        res.status = reply.status;
+        res.set_content(reply.body, "application/json");
+    });
+
+    // 占位端点：M3 其余能力落地前统一 501（tasks 读写已于本轮落地，见上）
     server.Post("/api/disconnect", placeholder);
-    server.Get("/api/tasks", placeholder);
-    server.Put("/api/tasks", placeholder);
     server.Post("/api/start", placeholder);
     server.Post("/api/stop", placeholder);
     server.Get("/api/screenshot", placeholder);

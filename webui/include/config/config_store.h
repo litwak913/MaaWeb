@@ -76,6 +76,10 @@ public:
     // POSIX 侧文件权限 0600（含 token 的秘密文件）。
     ApplyResult apply(const nlohmann::json& body);
 
+    // PUT /api/tasks（M3）：只替换 task_queue 槽位，保留文档其余字段与未知字段；
+    // 与 apply 同款 .bak 滚动 + tmp/rename 原子写，成功才更新内存。
+    ApplyResult apply_task_queue(const nlohmann::json& queue);
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

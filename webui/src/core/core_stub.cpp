@@ -14,8 +14,9 @@ namespace maaweb::webui::core {
 
 namespace {
 
-    // 已知任务类型白名单（Q15a）：对齐 MaaWpfGui MaaService.AsstTaskType，
-    // 白名单外返回 0——与真 core 行为同构（契约测试同套用例跑两实现的前提）
+    // 已知任务类型白名单（Q15a）：对齐 MaaCore Assistant.cpp 发布分支
+    // （MaaWpfGui MaaService.AsstTaskType 19 型 + VideoRecognition；Debug 仅
+    // ASST_DEBUG 构建可见，不登记），白名单外返回 0——与真 core 行为同构
     const char* const kKnownTaskTypes[] = {
         "StartUp",
         "CloseDown",
@@ -29,6 +30,7 @@ namespace {
         "SSSCopilot",
         "ParadoxCopilot",
         "SingleStep",
+        "VideoRecognition",
         "Depot",
         "OperBox",
         "Reclamation",

@@ -5,6 +5,7 @@ add_executable(
     test_event_bus.cpp
     test_config.cpp
     test_core_adapter.cpp
+    test_tasks.cpp
 )
 target_link_libraries(
     maaweb-tests

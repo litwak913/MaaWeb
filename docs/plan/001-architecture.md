@@ -1,7 +1,7 @@
 # 001 · 架构
 
 > 架构事实来源。与实现冲突时，先裁决本文，再改其中一侧。
-> 实现进度（M2 完成 / M3 进行中）：webui daemon、HTTP/WS、事件总线、配置、Native/Stub Adapter、`app/` 组合根已落地；M3 任务与截图端点仍为 501 占位；M4 前 entry 两种模式均直接运行 daemon，desktop 为占位。
+> 实现进度（M2 完成 / M3 进行中）：webui daemon、HTTP/WS、事件总线、配置、Native/Stub Adapter、`app/` 组合根已落地；M3 tasks 注册表、任务队列读写与类型元数据端点已落地；Start/Stop 与截图端点仍为 501 占位；M4 前 entry 两种模式均直接运行 daemon，desktop 为占位。
 
 ## 进程拓扑
 
@@ -139,14 +139,15 @@ WS 消息（M1/M2 已落地，前端消费契约；M3 扩展 task_chain/subtask/
 | `GET /api/status` | M1/M2 已实现 | `{ webui_version, core_mode, core_version, core_loaded, connected, running, current_chain }`；`core_mode = "stub" \| "native" \| "none"`（M2 新增，前端据此显示演示模式标记）；`current_chain` 在 M3 状态机落地前为 `null` |
 | `POST /api/connect` | M2 已实现 | `{ adb_path*, address*, client_type*, touch_mode?, config?, extras? }`（`touch_mode` 缺省 `"adb"`、`config` 缺省 `"General"`，均透传 core；`extras` 可选对象（M2 Native 轮），透传 `AsstSetConnectionExtras`，name = `touch_mode` 取值——MaaFw 的 MaaLinuxControlUnit / MumuExtras 等依赖此通道，须为 JSON 对象否则 400）→ `202 + {call_id}`，结果走 WS `async_call` 帧（`async_call_id` 关联）；错误：`400` 字段缺失/非法、`409` running 中、`502` 提交失败、`503` core 未装配；已连接时允许重复 connect（重连语义） |
 | `POST /api/disconnect` | 占位 501 | 断开 |
-| `GET /api/tasks` / `PUT /api/tasks` | 占位 501（M3） | 任务队列读写（增删改排序、参数 JSON） |
-| `POST /api/start` / `POST /api/stop` | 占位 501（M3） | AsstStart / AsstStop |
-| `GET /api/screenshot` | 占位 501（M3） | 截图 base64（MVP 手动触发，不做流） |
-| `GET /api/config` / `PUT /api/config` | M1 已实现 | 配置读写（含 listen 地址、token）；PUT 整份替换，响应含 `restart_required` 与 CLI 覆盖 `warning` |
+| `GET /api/tasks` / `PUT /api/tasks` | M3 已实现（注册表/队列读写） | `GET` → `{ queue: [{ type, enabled, params }] }`（读配置 `task_queue`，缺席按 `[]`）；`PUT` 同形整份替换，经任务类型注册表校验并规范化（`enabled` 缺省 `true`、`params` 缺省 `{}`，条目仅允许三字段，未知 params 字段透传；允许空队列、重复 type、保序）后原子落盘到配置 `task_queue`；运行中 `409 {"error":"task_running"}` |
+| `GET /api/tasks/types` | M3 已实现 | `{ types: [{ type, label_key, fields: [{ name, kind, default, required?, values?, min?, max? }] }] }`；登记 20 个 core 发布类型（含 `VideoRecognition`，不含 `Debug`）；`kind` = `string \| int \| number \| bool \| enum \| string_array \| json`；MVP 8 型带字段表，其余 `fields: []` 表示原始 JSON 对象编辑器 |
+| `POST /api/start` / `POST /api/stop` | 占位 501（M3 后续） | AsstStart / AsstStop |
+| `GET /api/screenshot` | 占位 501（M3 后续） | 截图 base64（MVP 手动触发，不做流） |
+| `GET /api/config` / `PUT /api/config` | M1 已实现；M3 增 `task_queue` 联动校验 | 配置读写（含 listen 地址、token）；PUT 整份替换，响应含 `restart_required` 与 CLI 覆盖 `warning`；若文档含 `task_queue` 则按任务注册表逐条校验（缺席兼容） |
 | `POST /api/copilot` | 占位 501（M4） | `{ filename }` 指向上传后的作业文件；`POST /api/copilot/upload` 接收粘贴/导入的作业 JSON，校验后落盘 |
 | `WS /ws/events` | M1/M2 已实现 | 上节事件流 |
 
-鉴权（M1 httplib 装配已实现；M1 前端收尾轮修订）：`set_pre_routing_handler` 单点校验，覆盖 REST（`/api`）与 WS 升级（`/ws`），**静态 SPA 壳放开**——前端产物开源无机密，数据全在 API/WS 鉴权后，远程无凭据冷开由前端门页引导输入 token，而非裸 401；loopback 免验按**请求来源**（`remote_addr` 为回环）而非监听地址；非 loopback 校验 `Authorization: Bearer <token>` **或** `?token=` 查询参数（两者等价——浏览器导航带不了 Authorization 头，desktop 壳与远程页面靠后者）。错误响应统一扁平 JSON `{"error":"..."}`；尚未落地端点统一 501 占位。token 融入三层优先级（CLI `--token` 最高）并首次启动生成写入配置；非回环监听且 token 为空时拒绝启动。
+鉴权（M1 httplib 装配已实现；M1 前端收尾轮修订）：`set_pre_routing_handler` 单点校验，覆盖 REST（`/api`）与 WS 升级（`/ws`），**静态 SPA 壳放开**——前端产物开源无机密，数据全在 API/WS 鉴权后，远程无凭据冷开由前端门页引导输入 token，而非裸 401；loopback 免验按**请求来源**（`remote_addr` 为回环）而非监听地址；非 loopback 校验 `Authorization: Bearer <token>` **或** `?token=` 查询参数（两者等价——浏览器导航带不了 Authorization 头，desktop 壳与远程页面靠后者）。错误响应统一 JSON 体：M3 起需参数的错误为 `{"error":"<stable_code>","params":{...}}`（无参数时省略 `params`；旧端点仅 `{"error":"..."}` 保持兼容，如 `invalid_json` / `invalid_task_queue` / `invalid_task_entry` + `{index,field,reason}` / `task_running` / `config_write_failed`）；尚未落地端点统一 501 占位。`PUT /api/config` 若含 `task_queue` 字段先走同一注册表校验（条目错误同款 envelope，缺席兼容）。token 融入三层优先级（CLI `--token` 最高）并首次启动生成写入配置；非回环监听且 token 为空时拒绝启动。
 
 ## 配置 schema（M1 落地，M2 增 `connection.extras`）
 

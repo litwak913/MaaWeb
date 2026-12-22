@@ -1,0 +1,373 @@
+// M3 tasks 注册表 / 队列模型契约测试（002 M3 doctest 要求）：
+// 类型注册表完整性、字段级校验与未知字段透传、队列规范化（顺序/重复/空）、
+// GET /api/tasks/types 描述符结构、ConfigStore::apply_task_queue 持久化语义、
+// 以及注册表 20 型与 CoreStub 白名单的一致性。
+#include "config/config_store.h"
+#include "core/core_stub.h"
+#include "tasks/task_queue.h"
+#include "tasks/task_registry.h"
+
+#include <doctest/doctest.h>
+#include <nlohmann/json.hpp>
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <random>
+#include <set>
+#include <string>
+#include <system_error>
+
+namespace {
+
+namespace tasks = maaweb::webui::tasks;
+namespace core = maaweb::webui::core;
+namespace cfg = maaweb::webui::config;
+
+std::filesystem::path make_temp_dir()
+{
+    static int counter = 0;
+    const auto dir = std::filesystem::temp_directory_path()
+        / ("maaweb-tasks-test-" + std::to_string(std::random_device { }()) + "-"
+            + std::to_string(++counter));
+    std::filesystem::create_directories(dir);
+    return dir;
+}
+
+struct TempDir {
+    std::filesystem::path path;
+    TempDir()
+        : path(make_temp_dir())
+    {
+    }
+    ~TempDir()
+    {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+};
+
+const nlohmann::json* find_field_in_desc(
+    const nlohmann::json& desc, const std::string& type, const std::string& field_name)
+{
+    for (const auto& type_item : desc.at("types")) {
+        if (type_item.at("type") == type) {
+            for (const auto& field : type_item.at("fields")) {
+                if (field.at("name") == field_name) {
+                    return &field;
+                }
+            }
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+// ---- 注册表完整性 ----
+
+TEST_CASE("task_types：20 个 core 发布类型，唯一、含 VideoRecognition、不含 Debug")
+{
+    const auto& types = tasks::task_types();
+    CHECK(types.size() == 20);
+
+    std::set<std::string> names;
+    for (const auto& spec : types) {
+        CHECK_FALSE(spec.type.empty());
+        CHECK_FALSE(spec.label_key.empty());
+        names.insert(std::string(spec.type));
+    }
+    CHECK(names.size() == types.size());
+
+    CHECK(tasks::find_task_type("StartUp") != nullptr);
+    CHECK(tasks::find_task_type("Fight") != nullptr);
+    CHECK(tasks::find_task_type("VideoRecognition") != nullptr);
+    CHECK(tasks::find_task_type("OperProgress") != nullptr);
+    CHECK(tasks::find_task_type("Debug") == nullptr);
+    CHECK(tasks::find_task_type("NotATask") == nullptr);
+    CHECK(tasks::find_task_type("") == nullptr);
+}
+
+TEST_CASE("MVP 8 型带字段表，其余 12 型 fields 为空（原始 JSON 对象编辑器）")
+{
+    const std::set<std::string> mvp = {
+        "StartUp", "CloseDown", "Fight", "Award", "Mall", "Infrast", "Recruit", "Roguelike"
+    };
+    for (const auto& spec : tasks::task_types()) {
+        if (mvp.contains(std::string(spec.type))) {
+            CHECK_FALSE(spec.fields.empty());
+        } else {
+            CHECK(spec.fields.empty());
+        }
+    }
+}
+
+// ---- 描述符序列化（GET /api/tasks/types）----
+
+TEST_CASE("describe_task_types：结构 / label_key / kind / default / enum / required")
+{
+    const nlohmann::json desc = tasks::describe_task_types();
+    REQUIRE(desc.contains("types"));
+    CHECK(desc.at("types").size() == 20);
+
+    const auto* battle = find_field_in_desc(desc, "Fight", "medicine_expire_days");
+    REQUIRE(battle != nullptr);
+    CHECK(battle->at("kind") == "int");
+    CHECK(battle->at("min") == 0);
+
+    const auto* select = find_field_in_desc(desc, "Recruit", "select");
+    REQUIRE(select != nullptr);
+    CHECK(select->at("kind") == "json");
+    CHECK(select->at("required") == true);
+
+    const auto* mode = find_field_in_desc(desc, "Infrast", "mode");
+    REQUIRE(mode != nullptr);
+    CHECK(mode->at("kind") == "enum");
+    CHECK(mode->at("values") == nlohmann::json::array({ 0, 10000, 20000 }));
+
+    const auto* theme = find_field_in_desc(desc, "Roguelike", "theme");
+    REQUIRE(theme != nullptr);
+    CHECK(theme->at("kind") == "enum");
+    CHECK(theme->at("default") == "Phantom");
+
+    bool found_fight_label = false;
+    bool found_sss_empty = false;
+    for (const auto& item : desc.at("types")) {
+        if (item.at("type") == "Fight") {
+            CHECK(item.at("label_key") == "TaskQueue.Task.Fight");
+            found_fight_label = true;
+        }
+        if (item.at("type") == "SSSCopilot") {
+            CHECK(item.at("fields").empty());
+            found_sss_empty = true;
+        }
+    }
+    CHECK(found_fight_label);
+    CHECK(found_sss_empty);
+}
+
+// ---- 条目校验与规范化 ----
+
+TEST_CASE("有效条目：缺省 enabled=true / params={}，输出规范化为三字段且不注入字段默认值")
+{
+    const auto result = tasks::validate_task_entry(nlohmann::json { { "type", "Fight" } });
+    REQUIRE(result.ok);
+    CHECK(result.normalized == nlohmann::json {
+              { "type", "Fight" },
+              { "enabled", true },
+              { "params", nlohmann::json::object() },
+          });
+}
+
+TEST_CASE("条目结构错误：缺 type / 未知类型 / enabled 非布尔 / params 非对象 / 未知条目键")
+{
+    {
+        const auto r = tasks::validate_task_entry(nlohmann::json::object());
+        CHECK_FALSE(r.ok);
+        CHECK(r.field == "type");
+        CHECK(r.reason == "missing_field");
+    }
+    {
+        const auto r = tasks::validate_task_entry(nlohmann::json { { "type", "" } });
+        CHECK_FALSE(r.ok);
+        CHECK(r.field == "type");
+        CHECK(r.reason == "invalid_type");
+    }
+    {
+        const auto r = tasks::validate_task_entry(nlohmann::json { { "type", "Nope" } });
+        CHECK_FALSE(r.ok);
+        CHECK(r.field == "type");
+        CHECK(r.reason == "unknown_type");
+    }
+    {
+        const auto r = tasks::validate_task_entry(
+            nlohmann::json { { "type", "Fight" }, { "enabled", "yes" } });
+        CHECK_FALSE(r.ok);
+        CHECK(r.field == "enabled");
+        CHECK(r.reason == "invalid_enabled");
+    }
+    {
+        const auto r = tasks::validate_task_entry(
+            nlohmann::json { { "type", "Fight" }, { "params", nlohmann::json::array() } });
+        CHECK_FALSE(r.ok);
+        CHECK(r.field == "params");
+        CHECK(r.reason == "invalid_params_type");
+    }
+    {
+        const auto r = tasks::validate_task_entry(nlohmann::json {
+            { "type", "Fight" }, { "params", nlohmann::json::object() }, { "extra", 1 } });
+        CHECK_FALSE(r.ok);
+        CHECK(r.field == "extra");
+        CHECK(r.reason == "invalid_field");
+    }
+}
+
+TEST_CASE("字段级校验：类型 / 枚举 / 范围 / 必填，未知字段透传")
+{
+    {
+        const auto r = tasks::validate_task_entry(nlohmann::json {
+            { "type", "Fight" }, { "params", { { "times", "many" } } } });
+        CHECK_FALSE(r.ok);
+        CHECK(r.field == "params.times");
+        CHECK(r.reason == "invalid_type");
+    }
+    {
+        const auto r = tasks::validate_task_entry(nlohmann::json {
+            { "type", "Fight" }, { "params", { { "medicine_expire_days", -1 } } } });
+        CHECK_FALSE(r.ok);
+        CHECK(r.field == "params.medicine_expire_days");
+        CHECK(r.reason == "invalid_range");
+    }
+    {
+        const auto r = tasks::validate_task_entry(nlohmann::json {
+            { "type", "Fight" }, { "params", { { "series", 11 } } } });
+        CHECK_FALSE(r.ok);
+        CHECK(r.field == "params.series");
+        CHECK(r.reason == "invalid_range");
+    }
+    {
+        const auto r = tasks::validate_task_entry(nlohmann::json {
+            { "type", "Infrast" }, { "params", { { "mode", 123 } } } });
+        CHECK_FALSE(r.ok);
+        CHECK(r.field == "params.mode");
+        CHECK(r.reason == "invalid_field");
+    }
+    {
+        const auto r = tasks::validate_task_entry(nlohmann::json {
+            { "type", "Recruit" }, { "params", nlohmann::json::object() } });
+        CHECK_FALSE(r.ok);
+        CHECK(r.field == "params.select");
+        CHECK(r.reason == "missing_field");
+    }
+    {
+        const auto r = tasks::validate_task_entry(nlohmann::json {
+            { "type", "Infrast" }, { "params", nlohmann::json::object() } });
+        CHECK_FALSE(r.ok);
+        CHECK(r.field == "params.facility");
+        CHECK(r.reason == "missing_field");
+    }
+    {
+        const nlohmann::json params = {
+            { "times", 2 },
+            { "custom_future_key", { { "nested", true } } },
+        };
+        const auto r = tasks::validate_task_entry(nlohmann::json {
+            { "type", "Fight" }, { "params", params } });
+        REQUIRE(r.ok);
+        CHECK(r.normalized.at("params") == params);
+        // 未列字段保留，未提供的已知字段不补默认值
+        CHECK_FALSE(r.normalized.at("params").contains("stage"));
+    }
+    {
+        const auto r = tasks::validate_task_entry(nlohmann::json {
+            { "type", "Infrast" }, { "params", { { "facility", { "Manufacture", "Trade" } } } } });
+        REQUIRE(r.ok);
+        CHECK(r.normalized.at("params").at("facility").size() == 2);
+    }
+}
+
+// ---- 队列校验 ----
+
+TEST_CASE("队列：空数组通过、顺序保留、允许重复 type")
+{
+    {
+        const auto r = tasks::validate_task_queue(nlohmann::json::array());
+        REQUIRE(r.ok);
+        CHECK(r.normalized == nlohmann::json::array());
+    }
+    {
+        const nlohmann::json queue = nlohmann::json::array({
+            { { "type", "StartUp" } },
+            { { "type", "Fight" }, { "params", { { "stage", "1-7" } } } },
+            { { "type", "Fight" }, { "params", { { "stage", "CE-6" } } } },
+            { { "type", "Award" }, { "enabled", false } },
+        });
+        const auto r = tasks::validate_task_queue(queue);
+        REQUIRE(r.ok);
+        REQUIRE(r.normalized.size() == 4);
+        CHECK(r.normalized.at(0).at("type") == "StartUp");
+        CHECK(r.normalized.at(1).at("params").at("stage") == "1-7");
+        CHECK(r.normalized.at(2).at("type") == "Fight");
+        CHECK(r.normalized.at(2).at("params").at("stage") == "CE-6");
+        CHECK(r.normalized.at(3).at("enabled") == false);
+    }
+}
+
+TEST_CASE("队列：错误定位到具体下标 / 字段 / 原因，非数组报 queue")
+{
+    {
+        const auto r = tasks::validate_task_queue(nlohmann::json::object());
+        CHECK_FALSE(r.ok);
+        CHECK(r.field == "queue");
+        CHECK(r.reason == "invalid_type");
+    }
+    {
+        const nlohmann::json queue = nlohmann::json::array({
+            { { "type", "StartUp" } },
+            { { "type", "Fight" }, { "params", { { "times", "bad" } } } },
+        });
+        const auto r = tasks::validate_task_queue(queue);
+        CHECK_FALSE(r.ok);
+        CHECK(r.index == 1);
+        CHECK(r.field == "params.times");
+        CHECK(r.reason == "invalid_type");
+    }
+}
+
+// ---- ConfigStore::apply_task_queue ----
+
+TEST_CASE("apply_task_queue：只替换 task_queue 槽位、保留未知字段、滚动 .bak、失败不改内存")
+{
+    TempDir tmp;
+    const auto file = tmp.path / "config" / "maaweb.json";
+    cfg::ConfigStore store { file };
+    REQUIRE(store.load_and_init().ok);
+
+    auto doc = store.document();
+    doc["custom_unknown"] = { { "keep", true } };
+    doc["task_queue"] = nlohmann::json::array({ { { "type", "Fight" } } });
+    REQUIRE(store.apply(doc).ok);
+
+    const nlohmann::json queue = nlohmann::json::array({
+        { { "type", "StartUp" }, { "enabled", false }, { "params", { { "account_name", "x" } } } },
+        { { "type", "Fight" }, { "enabled", true }, { "params", { { "stage", "1-7" } } } },
+    });
+    const auto result = store.apply_task_queue(queue);
+    REQUIRE(result.ok);
+    CHECK(result.status == 200);
+
+    const auto after = store.document();
+    CHECK(after.at("task_queue") == queue);
+    CHECK(after.at("custom_unknown").at("keep") == true);
+    CHECK(after.at("listen").at("host") == "127.0.0.1");
+    CHECK(std::filesystem::exists(file.string() + ".bak"));
+
+    const auto disk = nlohmann::json::parse(
+        [&] {
+            std::ifstream in { file, std::ios::binary };
+            return std::string { std::istreambuf_iterator<char> { in },
+                std::istreambuf_iterator<char> { } };
+        }());
+    CHECK(disk.at("task_queue") == queue);
+
+    const auto bad = store.apply_task_queue(nlohmann::json::object());
+    CHECK_FALSE(bad.ok);
+    CHECK(bad.status == 400);
+    CHECK(store.document().at("task_queue") == queue);
+}
+
+// ---- 注册表与 CoreStub 白名单一致性 ----
+
+TEST_CASE("CoreStub 受理注册表全部 20 型，拒绝 Debug / 未知类型")
+{
+    core::CoreStub stub(core::CoreCallbacks { },
+        core::StubConfig { std::chrono::milliseconds(1) });
+    REQUIRE(stub.load(core::CorePaths { }).ok);
+
+    for (const auto& spec : tasks::task_types()) {
+        CHECK(stub.append_task(spec.type, nlohmann::json::object()) > 0);
+    }
+    CHECK(stub.append_task("Debug", nlohmann::json::object()) == 0);
+    CHECK(stub.append_task("NotATask", nlohmann::json::object()) == 0);
+}

@@ -383,4 +383,30 @@ ApplyResult ConfigStore::apply(const nlohmann::json& body)
     return result;
 }
 
+ApplyResult ConfigStore::apply_task_queue(const nlohmann::json& queue)
+{
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    ApplyResult result;
+
+    if (!queue.is_array()) {
+        result.error = "task_queue 必须为 JSON 数组";
+        return result;
+    }
+
+    nlohmann::json next = impl_->doc.is_object() ? impl_->doc : nlohmann::json::object();
+    next["task_queue"] = queue;
+
+    std::string write_error;
+    if (!impl_->write_file(next, /*make_bak=*/true, write_error)) {
+        result.status = 500;
+        result.error = "配置写盘失败: " + write_error;
+        return result;
+    }
+
+    impl_->doc = std::move(next);
+    result.ok = true;
+    result.status = 200;
+    return result;
+}
+
 } // namespace maaweb::webui::config

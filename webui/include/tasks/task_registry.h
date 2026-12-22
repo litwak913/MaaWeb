@@ -1,0 +1,65 @@
+#pragma once
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+namespace maaweb::webui::tasks {
+
+// 字段描述符种类（001 / M3 tasks 注册表）：覆盖前端表单与字段级校验需要的
+// 全部形态；嵌套结构统一走 Json（前端用原始 JSON 编辑器）。
+enum class FieldKind {
+    String,
+    Int,
+    Number,
+    Bool,
+    Enum,
+    StringArray,
+    Json,
+};
+
+// 单字段描述（对齐 AsstAppendTask 已知参数；default 仅作元数据，不写入 params）
+struct FieldSpec {
+    std::string_view name;
+    FieldKind kind = FieldKind::String;
+    bool required = false;
+    nlohmann::json default_value;
+    std::vector<nlohmann::json> enum_values;
+    std::optional<double> min_value;
+    std::optional<double> max_value;
+};
+
+// 任务类型描述：type 类型名与 AsstAppendTask 的 type 字符串一致；
+// label_key 对齐 MaaWpfGui 的 WPF 本地化键名。
+struct TaskTypeSpec {
+    std::string_view type;
+    std::string_view label_key;
+    std::vector<FieldSpec> fields;
+};
+
+// 20 个 core 发布类型（不含 ASST_DEBUG 门控的 Debug）；顺序即 /api/tasks/types 声明序。
+const std::vector<TaskTypeSpec>& task_types();
+
+// 未命中返回 nullptr。空字符串视为未知类型。
+const TaskTypeSpec* find_task_type(std::string_view type);
+
+// 名称映射（描述符序列化与测试诊断用）
+const char* field_kind_name(FieldKind kind);
+
+// 字段级参数校验结果（params 必须是对象；未知字段透传不校验）
+struct ParamFailure {
+    bool ok = true;
+    std::string field; // 形如 "params.times"；params 本身非法时为 "params"
+    std::string reason; // invalid_type / missing_field / invalid_field / invalid_range
+};
+
+ParamFailure validate_task_params(const TaskTypeSpec& spec, const nlohmann::json& params);
+
+// GET /api/tasks/types 响应体 {"types":[...]}：含 type / label_key / fields[]；
+// fields[] 为空表示该类型由前端用原始 JSON 对象编辑器（其余 12 型）。
+nlohmann::json describe_task_types();
+
+} // namespace maaweb::webui::tasks

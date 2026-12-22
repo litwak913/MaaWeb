@@ -10,6 +10,8 @@
 #include "main/heartbeat.h"
 #include "main/logging.h"
 #include "main/version.h"
+#include "tasks/task_queue.h"
+#include "tasks/task_registry.h"
 
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
@@ -24,6 +26,37 @@
 #include <vector>
 
 namespace maaweb::webui::app {
+
+namespace {
+
+    http::ConfigReply json_reply(int status, nlohmann::json body)
+    {
+        return { status, body.dump() };
+    }
+
+    // M3 统一错误体（Q10）：{"error":"<code>","params":{...}}，无参数时省略 params
+    http::ConfigReply error_reply(int status, std::string_view code,
+        nlohmann::json params = nlohmann::json::object())
+    {
+        nlohmann::json body { { "error", code } };
+        if (params.is_object() && !params.empty()) {
+            body["params"] = std::move(params);
+        }
+        return { status, body.dump() };
+    }
+
+    http::ConfigReply invalid_entry_reply(int status, std::size_t index,
+        const std::string& field, const std::string& reason)
+    {
+        return error_reply(status, "invalid_task_entry",
+            nlohmann::json {
+                { "index", index },
+                { "field", field },
+                { "reason", reason },
+            });
+    }
+
+} // namespace
 
 struct DaemonApp::Impl {
     Impl(std::filesystem::path dir, const DaemonOptions& opts)
@@ -164,6 +197,21 @@ struct DaemonApp::Impl {
             if (parsed.is_discarded()) {
                 return { 400, nlohmann::json { { "error", "invalid_json" } }.dump() };
             }
+            // M3：PUT /api/config 联动校验 task_queue（缺席兼容，存在须为数组）
+            if (parsed.is_object()) {
+                if (const auto task_queue = parsed.find("task_queue");
+                    task_queue != parsed.end()) {
+                    if (!task_queue->is_array()) {
+                        return error_reply(400, "invalid_task_queue");
+                    }
+                    const tasks::QueueValidation validation
+                        = tasks::validate_task_queue(*task_queue);
+                    if (!validation.ok) {
+                        return invalid_entry_reply(400, validation.index, validation.field,
+                            validation.reason);
+                    }
+                }
+            }
             const config::ApplyResult applied = config_store->apply(parsed);
             if (!applied.ok) {
                 return { applied.status, nlohmann::json { { "error", applied.error } }.dump() };
@@ -180,6 +228,56 @@ struct DaemonApp::Impl {
                 response["warning"] = hint.warning;
             }
             return { 200, response.dump() };
+        };
+
+        // M3：tasks 端点（001 REST 表 + Q8/Q9 契约）
+        http_config.get_task_types = []() -> http::ConfigReply {
+            return json_reply(200, tasks::describe_task_types());
+        };
+        http_config.get_tasks = [this]() -> http::ConfigReply {
+            const nlohmann::json doc = config_store->document();
+            nlohmann::json queue = nlohmann::json::array();
+            if (const auto it = doc.find("task_queue");
+                it != doc.end() && !it->is_null()) {
+                if (!it->is_array()) {
+                    return error_reply(500, "invalid_task_queue");
+                }
+                queue = *it;
+            }
+            const tasks::QueueValidation validation = tasks::validate_task_queue(queue);
+            if (!validation.ok) {
+                return invalid_entry_reply(500, validation.index, validation.field,
+                    validation.reason);
+            }
+            return json_reply(200, nlohmann::json { { "queue", validation.normalized } });
+        };
+        http_config.put_tasks = [this](const std::string& body) -> http::ConfigReply {
+            const nlohmann::json parsed
+                = nlohmann::json::parse(body, nullptr, /*allow_exceptions=*/false);
+            if (parsed.is_discarded()) {
+                return error_reply(400, "invalid_json");
+            }
+            if (core_adapter && core_adapter->running()) {
+                return error_reply(409, "task_running");
+            }
+            if (!parsed.is_object()) {
+                return error_reply(400, "invalid_task_queue");
+            }
+            const auto queue_it = parsed.find("queue");
+            if (queue_it == parsed.end() || !queue_it->is_array()) {
+                return error_reply(400, "invalid_task_queue");
+            }
+            const tasks::QueueValidation validation = tasks::validate_task_queue(*queue_it);
+            if (!validation.ok) {
+                return invalid_entry_reply(400, validation.index, validation.field,
+                    validation.reason);
+            }
+            const config::ApplyResult applied
+                = config_store->apply_task_queue(validation.normalized);
+            if (!applied.ok) {
+                return error_reply(500, "config_write_failed");
+            }
+            return json_reply(200, nlohmann::json { { "queue", validation.normalized } });
         };
         // M2：status 钩子——core 状态如实上报（001 REST 草案 + core_mode 字段）。
         // core_mode 为装配槽写入的实际值（native / stub）；current_chain 留 null
