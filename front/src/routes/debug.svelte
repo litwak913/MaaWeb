@@ -1,22 +1,11 @@
 <script lang="ts">
-	import { untrack } from "svelte";
 	import { Button } from "$lib/components/ui/button/index.js";
 	import { cn } from "$lib/utils.js";
 	import { ws } from "$lib/api/ws.svelte.js";
+	import { debugEvents } from "$lib/api/debug-events.svelte.js";
 	import { getStatus, refreshStatus } from "$lib/api/status.svelte.js";
-	import type { StatusSnapshot } from "$lib/api/types.js";
-	import type { WsEventType } from "$lib/api/types.js";
+	import type { StatusSnapshot, WsEventType } from "$lib/api/types.js";
 	import { formatClock, t } from "$lib/i18n/index.svelte.js";
-
-	// 环形缓冲（Q8）：上限 200 丢最旧，1s 心跳下足够；虚拟滚动留 M3 日志页
-	const BUFFER_LIMIT = 200;
-
-	interface DebugEvent {
-		id: number;
-		type: WsEventType;
-		data: unknown;
-		at: Date;
-	}
 
 	const typeList: WsEventType[] = [
 		"connection",
@@ -36,7 +25,6 @@
 		completed: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
 	};
 
-	const buffer = $state<DebugEvent[]>([]);
 	const enabled = $state<Record<WsEventType, boolean>>({
 		connection: true,
 		task_chain: true,
@@ -45,46 +33,10 @@
 		completed: true,
 		heartbeat: false, // Q8：默认折叠，只显计数
 	});
-	let heartbeatCount = $state(0);
-	let nextId = 0;
 	let scrollEl: HTMLDivElement | null = $state(null);
 
-	const visible = $derived(buffer.filter((event) => enabled[event.type]));
+	const visible = $derived(debugEvents.events.filter((event) => enabled[event.type]));
 	const snapshot = $derived(getStatus()) as StatusSnapshot | null;
-
-	// 全量订阅（Q3：typed onAny）
-	$effect(() => {
-		return ws.onAny((frame) => {
-			if (frame.type === "heartbeat") {
-				heartbeatCount += 1;
-			}
-			buffer.push({
-				id: nextId++,
-				type: frame.type,
-				data: frame.data,
-				at: new Date(),
-			});
-			if (buffer.length > BUFFER_LIMIT) {
-				buffer.splice(0, buffer.length - BUFFER_LIMIT);
-			}
-		});
-	});
-
-	// 001 背压原则：日志类事件前端重连即清——只在"进入 online 的边沿"清一次。
-	// 清理必须 untrack：若让 buffer/heartbeatCount 成为依赖，每次心跳 push 都会
-	// 重跑本 effect 把缓冲清空，列表将永远为空（实测踩过的坑）
-	let wasOnline = false;
-	$effect(() => {
-		const online = ws.connection === "online";
-		const entered = online && !wasOnline;
-		wasOnline = online;
-		if (entered) {
-			untrack(() => {
-				buffer.splice(0, buffer.length);
-				heartbeatCount = 0;
-			});
-		}
-	});
 
 	// 滚动跟随：用户贴近底部时自动跟随，上翻浏览时不打扰
 	$effect(() => {
@@ -100,7 +52,7 @@
 	});
 
 	function clearBuffer() {
-		buffer.splice(0, buffer.length);
+		debugEvents.clear();
 	}
 </script>
 
@@ -132,7 +84,7 @@
 						: "text-muted-foreground hover:bg-secondary/60"
 				)}
 			>
-				{type}{type === "heartbeat" ? ` · ${heartbeatCount}` : ""}
+				{type}{type === "heartbeat" ? ` · ${debugEvents.heartbeatCount}` : ""}
 			</button>
 		{/each}
 	</div>

@@ -5,11 +5,14 @@
 	import { captureTokenFromUrl } from '$lib/api/token.js';
 	import { probeAuth } from '$lib/api/client.js';
 	import { ws } from '$lib/api/ws.svelte.js';
+	import { debugEvents } from '$lib/api/debug-events.svelte.js';
 	import { ModeWatcher } from "mode-watcher";
 
 	// 启动流程（Q10）：捕获 URL token → 探针 → 决定进门页还是开壳。
 	// 探针非 401 的失败（daemon 未起等）也放行进壳，由状态点与 WS 退避兜底。
 	captureTokenFromUrl();
+	// Debug 事件缓冲从应用启动即开始收集，不随 Debug 页挂载/卸载
+	debugEvents.start();
 
 	let authState = $state<'checking' | 'authorized' | 'unauthorized'>('checking');
 
