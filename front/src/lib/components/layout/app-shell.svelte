@@ -11,10 +11,17 @@
 
 	let drawerOpen = $state(false);
 
-	// 未注册路径（如直接深链）回退到长草，保证 Tabs 选中态始终有落点
-	const activePath = $derived(
-		navItems.some((item) => item.path === route.pathname) ? route.pathname : "/"
-	);
+	// 子路由（如 /settings/connection）归属其顶级导航项；未注册路径回退到长草，
+	// 保证 Tabs 选中态始终有落点，且不会因设置页重定向而跳回长草
+	const activePath = $derived.by(() => {
+		const pathname = route.pathname;
+		const matched = navItems.find((item) =>
+			item.path === "/"
+				? pathname === "/"
+				: pathname === item.path || pathname.startsWith(`${item.path}/`)
+		);
+		return matched?.path ?? "/";
+	});
 	const activeLabel = $derived(
 		navItems.find((item) => item.path === activePath)?.label ?? "MaaWeb"
 	);

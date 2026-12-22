@@ -152,11 +152,13 @@ WS 消息（草案，前端消费契约）：
 {
   "version": 1,
   "listen": { "host": "127.0.0.1", "port": 9527, "token": "…" },
-  "connection": { "adb_path": "", "address": "", "client_type": "", "touch_mode": "adb" },
+  "connection": { "adb_path": "", "address": "", "client_type": "", "touch_mode": "adb", "extras": {} },
   "task_queue": [ { "type": "Fight", "enabled": true, "params": {} } ],
   "gui": {}
 }
 ```
+
+- `connection.extras`（M2 连接页轮加入）：连接附加配置对象，透传 `AsstSetConnectionExtras`（name = `touch_mode` 取值）——MaaFw 的 `control_unit` / wlr socket 等依赖此通道；可缺席，前端清空 extras 即从配置删除该键。
 
 - 防抖落盘 + `.bak` 备份（沿用 MaaWpfGui `ConfigFactory` 的成熟做法）。
 - 迁移策略：`version` 不识别即拒绝启动并报错，不做静默猜测。
