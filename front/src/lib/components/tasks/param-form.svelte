@@ -1,14 +1,19 @@
 <script lang="ts">
-	import { untrack } from "svelte";
+	import * as Alert from "$lib/components/ui/alert/index.js";
 	import { Badge } from "$lib/components/ui/badge/index.js";
 	import * as Card from "$lib/components/ui/card/index.js";
 	import * as Empty from "$lib/components/ui/empty/index.js";
 	import * as Field from "$lib/components/ui/field/index.js";
-	import { Textarea } from "$lib/components/ui/textarea/index.js";
+	import LockIcon from "@lucide/svelte/icons/lock";
 	import { tasksSession } from "$lib/api/tasks.svelte.js";
 	import { t, type MessageKey } from "$lib/i18n/index.svelte.js";
+	import { validateTaskEntry } from "$lib/tasks/param-schema.js";
+	import { setParamDraftError } from "$lib/tasks/param-form-status.svelte.js";
+	import ParamField from "./param-field.svelte";
+	import RawParamsEditor from "./raw-params-editor.svelte";
 
 	const entry = $derived(tasksSession.selectedEntry);
+	const entryIndex = $derived(tasksSession.selectedIndex);
 	const descriptor = $derived(entry ? tasksSession.descriptorFor(entry.type) : undefined);
 	const title = $derived(
 		entry
@@ -18,57 +23,83 @@
 			: t("TaskQueue.TaskSettings"),
 	);
 
-	// 007 占位：原始 JSON 编辑（008 替换为 descriptor 驱动的结构化表单；
-	// 同时保留作为 fields:[] 类型的整 params JSON 编辑器）。
-	let draft = $state("");
-	let error = $state<MessageKey | null>(null);
-	let syncedIndex: number | null = null;
-	let syncedSnapshot = "";
+	const isRawJson = $derived(descriptor ? descriptor.fields.length === 0 : entry !== null);
+	const runtimeLocked = $derived(
+		tasksSession.running && (!descriptor || !descriptor.runtime_params_supported),
+	);
+	const runtimeEditableHint = $derived(
+		tasksSession.running && !runtimeLocked && descriptor !== undefined,
+	);
+
+	const issues = $derived(
+		descriptor && entry ? validateTaskEntry(descriptor, entry.params) : [],
+	);
+	const issueByField = $derived(
+		new Map(issues.map((issue) => [issue.field, issue.reason] as const)),
+	);
+
+	// 当前选中条目的本地草稿错误（数字未完成输入 / JSON 解析失败等），由 ParamField 上报
+	let draftErrors = $state<Record<string, MessageKey>>({});
+	const contextKey = $derived(
+		entry && entryIndex !== null ? `${entryIndex}:${entry.type}` : null,
+	);
+	let syncedContext: string | null = null;
 
 	$effect(() => {
-		const currentIndex = tasksSession.selectedIndex;
-		const currentEntry = tasksSession.selectedEntry;
-		if (!currentEntry || currentIndex === null) {
-			draft = "";
-			error = null;
-			syncedIndex = null;
-			syncedSnapshot = "";
-			return;
-		}
-		const snapshot = JSON.stringify(currentEntry.params);
-		const lastIndex = untrack(() => syncedIndex);
-		const lastSnapshot = untrack(() => syncedSnapshot);
-		if (currentIndex !== lastIndex || snapshot !== lastSnapshot) {
-			draft = JSON.stringify(currentEntry.params, null, 2);
-			error = null;
-			syncedIndex = currentIndex;
-			syncedSnapshot = snapshot;
+		const key = contextKey;
+		if (key !== syncedContext) {
+			syncedContext = key;
+			draftErrors = {};
 		}
 	});
 
-	function handleInput(value: string): void {
-		draft = value;
-		const currentIndex = tasksSession.selectedIndex;
-		if (currentIndex === null || !tasksSession.selectedEntry) {
+	function reportDraftError(field: string, error: MessageKey | null): void {
+		if (error === null) {
+			if (!(field in draftErrors)) {
+				return;
+			}
+			const next = { ...draftErrors };
+			delete next[field];
+			draftErrors = next;
 			return;
 		}
-		let parsed: unknown;
-		try {
-			parsed = JSON.parse(value);
-		} catch {
-			error = "Web.Tasks.ParamsJsonInvalid";
+		if (draftErrors[field] === error) {
 			return;
 		}
-		if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-			error = "Web.Tasks.ParamsJsonObject";
-			return;
-		}
-		error = null;
-		const record = parsed as Record<string, unknown>;
-		tasksSession.setParams(currentIndex, record);
-		syncedIndex = currentIndex;
-		syncedSnapshot = JSON.stringify(record);
+		draftErrors = { ...draftErrors, [field]: error };
 	}
+
+	function handleFieldDraftError(fieldName: string, error: MessageKey | null): void {
+		reportDraftError(fieldName, error);
+	}
+
+	function handleRawDraftError(error: MessageKey | null): void {
+		reportDraftError("__raw__", error);
+	}
+
+	function updateParam(fieldName: string, value: unknown): void {
+		const index = tasksSession.selectedIndex;
+		if (index === null) {
+			return;
+		}
+		tasksSession.setParam(index, fieldName, value);
+	}
+
+	function updateRawParams(params: Record<string, unknown>): void {
+		const index = tasksSession.selectedIndex;
+		if (index === null) {
+			return;
+		}
+		tasksSession.setParams(index, params);
+	}
+
+	const firstDraftError = $derived(Object.values(draftErrors)[0] ?? null);
+
+	$effect(() => {
+		setParamDraftError(entry ? firstDraftError : null);
+	});
+
+	$effect(() => () => setParamDraftError(null));
 </script>
 
 <Card.Root class="flex h-full min-h-0 flex-col">
@@ -94,27 +125,55 @@
 				</Empty.Header>
 			</Empty.Root>
 		{:else}
-			<Field.FieldGroup>
-				<Field.Field data-invalid={error !== null}>
-					<Field.FieldLabel for="task-params-json">
-						{t("Web.Tasks.ParamsJsonLabel")}
-					</Field.FieldLabel>
-					<Textarea
-						id="task-params-json"
-						value={draft}
-						oninput={(event) => handleInput(event.currentTarget.value)}
-						aria-invalid={error !== null}
-						rows={14}
-						spellcheck={false}
-						class="font-mono text-xs"
-					/>
-					{#if error}
-						<Field.FieldError>{t(error)}</Field.FieldError>
-					{:else}
-						<Field.FieldDescription>{t("Web.Tasks.ParamsJsonHint")}</Field.FieldDescription>
-					{/if}
-				</Field.Field>
-			</Field.FieldGroup>
+			<div class="flex flex-col gap-4">
+				{#if runtimeLocked}
+					<Alert.Root>
+						<LockIcon />
+						<Alert.Title>{t("Web.Tasks.RuntimeLockedTitle")}</Alert.Title>
+						<Alert.Description>
+							{t("Web.Tasks.RuntimeUnsupportedHint")}
+						</Alert.Description>
+					</Alert.Root>
+				{:else if runtimeEditableHint}
+					<p class="text-muted-foreground text-xs">
+						{t("Web.Tasks.RuntimeEditableHint")}
+					</p>
+				{/if}
+
+				{#if isRawJson}
+					{#key contextKey}
+						<RawParamsEditor
+							entryType={entry.type}
+							params={entry.params}
+							disabled={runtimeLocked}
+							onchange={updateRawParams}
+							onDraftError={handleRawDraftError}
+						/>
+					{/key}
+				{:else if descriptor}
+					{#key contextKey}
+						<Field.FieldGroup>
+							{#each descriptor.fields as field (field.name)}
+								<ParamField
+									entryIndex={entryIndex ?? 0}
+									taskType={entry.type}
+									{field}
+									value={entry.params[field.name]}
+									disabled={runtimeLocked ||
+										(tasksSession.running && !field.runtime_editable)}
+									nextRunHint={tasksSession.running &&
+										!runtimeLocked &&
+										!field.runtime_editable}
+									errorKey={issueByField.get(field.name) ?? null}
+									onchange={(next) => updateParam(field.name, next)}
+									onDraftError={(error) =>
+										handleFieldDraftError(field.name, error)}
+								/>
+							{/each}
+						</Field.FieldGroup>
+					{/key}
+				{/if}
+			</div>
 		{/if}
 	</Card.Content>
 </Card.Root>

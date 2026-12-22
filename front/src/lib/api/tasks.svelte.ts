@@ -4,7 +4,9 @@ import { apiFetch, ApiError } from "./client.js";
 import { apiErrorToMessage } from "./error-message.js";
 import { ws } from "./ws.svelte.js";
 import { refreshStatus } from "./status.svelte.js";
-import { tm, type Message } from "$lib/i18n/index.svelte.js";
+import { tm, t, type Message } from "$lib/i18n/index.svelte.js";
+import { fieldLabelKey, validateTaskEntry } from "$lib/tasks/param-schema.js";
+import { getParamDraftError } from "$lib/tasks/param-form-status.svelte.js";
 import type {
 	ActiveTaskStatus,
 	CompletedChainSummary,
@@ -274,6 +276,26 @@ class TasksSession {
 		return true;
 	}
 
+	/** 单字段更新（保留未知 params 键；undefined 删除字段以使用 core 默认值） */
+	setParam(index: number, field: string, value: unknown): boolean {
+		const entry = this.queue[index];
+		if (!entry) {
+			return false;
+		}
+		if (value === undefined) {
+			if (!Object.prototype.hasOwnProperty.call(entry.params, field)) {
+				return false;
+			}
+			delete entry.params[field];
+			return true;
+		}
+		if (jsonEqual(entry.params[field], value)) {
+			return false;
+		}
+		entry.params[field] = value;
+		return true;
+	}
+
 	dismissStructureConflict(): void {
 		this.structureConflict = false;
 	}
@@ -350,9 +372,43 @@ class TasksSession {
 		return task;
 	}
 
+	/** 保存前前端预检：本地非法草稿 + descriptor 已知字段校验；未知 params 键放行 */
+	#preflightError(): Message | null {
+		const draftError = getParamDraftError();
+		if (draftError) {
+			return { key: draftError };
+		}
+		for (let index = 0; index < this.queue.length; index += 1) {
+			const entry = this.queue[index];
+			const descriptor = this.descriptorFor(entry.type);
+			if (!descriptor) {
+				continue;
+			}
+			const issue = validateTaskEntry(descriptor, entry.params)[0];
+			if (!issue) {
+				continue;
+			}
+			const labelKey = fieldLabelKey(entry.type, issue.field);
+			return {
+				key: "Web.Error.InvalidTaskEntry",
+				params: {
+					index,
+					field: labelKey ? t(labelKey) : issue.field,
+					reason: t(issue.reason),
+				},
+			};
+		}
+		return null;
+	}
+
 	/** PUT /api/tasks（Q10 唯一保存通道）：成功清 dirty；错误 toast + 必要时重拉对齐 */
 	async save(): Promise<boolean> {
 		if (this.saving) {
+			return false;
+		}
+		const preflight = this.#preflightError();
+		if (preflight) {
+			toast.error(tm(preflight));
 			return false;
 		}
 		this.saving = true;
@@ -382,13 +438,11 @@ class TasksSession {
 				// 他端并发修改结构：Alert 提示并强制重拉服务端真值
 				this.structureConflict = true;
 				await this.loadQueue();
-			} else if (
-				error instanceof ApiError &&
-				(error.code === "task_params_rejected" ||
-					(error.status === 400 && error.code === "invalid_task_entry"))
-			) {
+			} else if (error instanceof ApiError && error.code === "invalid_task_entry") {
+				// 400 服务端兜底校验失败：重拉服务端真值对齐（006 约定）
 				await this.loadQueue();
 			}
+			// 409 task_params_rejected 不落盘：保持 dirty（本地值即重试值）
 			return false;
 		} finally {
 			this.saving = false;
