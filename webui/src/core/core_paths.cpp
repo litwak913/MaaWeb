@@ -1,5 +1,7 @@
 #include "core/core_paths.h"
 
+#include <spdlog/spdlog.h>
+
 #include <optional>
 
 namespace maaweb::webui::core {
@@ -37,6 +39,7 @@ CoreDirProbe probe_core_dir(const std::vector<std::filesystem::path>& candidates
         std::error_code ec;
         if (!std::filesystem::is_directory(dir, ec)) {
             probe.missing.push_back("目录不存在: " + dir.string());
+            spdlog::debug("core 候选目录不可用: {}（目录不存在）", dir.string());
             continue;
         }
         const auto lib_path = find_core_lib(dir);
@@ -47,13 +50,17 @@ CoreDirProbe probe_core_dir(const std::vector<std::filesystem::path>& candidates
             probe.dir = dir;
             probe.lib_path = *lib_path;
             probe.detail = "core 目录命中: " + dir.string();
+            spdlog::debug("core 候选目录命中: {}（动态库: {}）", dir.string(),
+                lib_path->string());
             return probe;
         }
         if (!has_lib) {
             probe.missing.push_back(dir.string() + ": 缺 MaaCore 动态库");
+            spdlog::debug("core 候选目录未命中: {}（缺 MaaCore 动态库）", dir.string());
         }
         if (!has_resource) {
             probe.missing.push_back(dir.string() + ": 缺 resource/ 目录");
+            spdlog::debug("core 候选目录未命中: {}（缺 resource/ 目录）", dir.string());
         }
     }
 

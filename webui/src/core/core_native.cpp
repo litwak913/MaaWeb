@@ -4,7 +4,9 @@
 #include "core/asst/AsstPort.h"
 
 #include <nlohmann/json.hpp>
+#include <spdlog/spdlog.h>
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <mutex>
@@ -176,9 +178,20 @@ CoreLoadResult CoreNative::load(const CorePaths& paths)
         return CoreLoadResult::success(); // 幂等：重复 load 直接成功（对齐 Stub）
     }
 
+    const auto load_started = std::chrono::steady_clock::now();
+    const auto elapsed_ms = [&load_started] {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - load_started)
+            .count();
+    };
+    spdlog::debug("CoreNative 装载开始: lib={} resource_root={} user_dir={}",
+        paths.lib_path.string(), paths.resource_root.string(), paths.user_dir.string());
+
     // ① 动态库存在性（probe 已保证，此处兜底——CorePaths 亦可不经 probe 组装）
     std::error_code ec;
     if (paths.lib_path.empty() || !std::filesystem::is_regular_file(paths.lib_path, ec)) {
+        spdlog::debug("CoreNative 动态库不存在: {}",
+            paths.lib_path.empty() ? std::string("(未指定)") : paths.lib_path.string());
         return { false, std::string(kLoadCodeLibMissing),
             "MaaCore 动态库不存在: "
                 + (paths.lib_path.empty() ? std::string("(未指定)") : paths.lib_path.string())
@@ -190,9 +203,12 @@ CoreLoadResult CoreNative::load(const CorePaths& paths)
     {
         std::string error = open_library(impl_->lib, paths.lib_path);
         if (!error.empty()) {
+            spdlog::debug("CoreNative 动态库装载失败: {}", error);
             return { false, std::string(kLoadCodeDlopenFailed),
                 paths.lib_path.string() + ": " + error };
         }
+        spdlog::debug("CoreNative 动态库装载成功: {}（{}ms）", paths.lib_path.string(),
+            elapsed_ms());
     }
 
     // ③ 符号解析：必需符号全量、缺失即失败（缺谁报谁）
@@ -235,33 +251,46 @@ CoreLoadResult CoreNative::load(const CorePaths& paths)
             }
         }
         if (!missing.empty()) {
+            spdlog::debug("CoreNative 符号解析缺失: {}", missing);
             return { false, std::string(kLoadCodeSymbolMissing),
                 paths.lib_path.string() + " 缺失导出符号: " + missing
                     + "。动态库版本与 MaaWeb 适配的 AsstCaller.h 不匹配，"
                       "请使用与之配套的 MAA 版本" };
         }
+        spdlog::debug("CoreNative 符号解析完成（{} 个导出符号，{}ms）",
+            sizeof(entries) / sizeof(entries[0]), elapsed_ms());
     }
 
     // ④ 用户数据目录（AsstSetUserDir；core 侧在其下建 debug/ cache/）
     if (paths.user_dir.empty()
         || !impl_->api.set_user_dir(paths.user_dir.string().c_str())) {
+        spdlog::debug("CoreNative AsstSetUserDir 失败: {}",
+            paths.user_dir.empty() ? std::string("(未指定)") : paths.user_dir.string());
         return { false, std::string(kLoadCodeSetUserDirFailed),
             "AsstSetUserDir 失败: "
                 + (paths.user_dir.empty() ? std::string("(未指定)") : paths.user_dir.string())
                 + "。检查路径存在性与写权限" };
     }
 
+    spdlog::debug("CoreNative AsstSetUserDir 成功: {}（{}ms）", paths.user_dir.string(),
+        elapsed_ms());
+
     // ⑤ 资源装载（注意：传 resource/ 的上级目录，AsstLoadResource 语义）
     if (!impl_->api.load_resource(paths.resource_root.string().c_str())) {
+        spdlog::debug("CoreNative AsstLoadResource 失败: {}（{}ms）",
+            paths.resource_root.string(), elapsed_ms());
         return { false, std::string(kLoadCodeResourceLoadFailed),
             "AsstLoadResource 失败: " + paths.resource_root.string()
                 + "（应传 resource/ 的上级目录）。检查目录结构与版本配套；"
                   "core 侧诊断见用户目录下 debug/asst.log" };
     }
+    spdlog::debug("CoreNative 资源装载完成: {}（{}ms）", paths.resource_root.string(),
+        elapsed_ms());
 
     // ⑥ 实例建立 + 回关注入（一次完成，001 Native 实现要点）
     impl_->handle = impl_->api.create_ex(&Impl::trampoline, &impl_->callbacks);
     if (impl_->handle == nullptr) {
+        spdlog::debug("CoreNative AsstCreateEx 返回空实例（{}ms）", elapsed_ms());
         return { false, std::string(kLoadCodeCreateFailed),
             "AsstCreateEx 返回空实例。资源装载状态异常或 core 初始化失败，"
             "详见用户目录下 debug/asst.log" };
@@ -272,6 +301,8 @@ CoreLoadResult CoreNative::load(const CorePaths& paths)
     impl_->version_ = version != nullptr ? version : "";
 
     impl_->loaded = true;
+    spdlog::debug("CoreNative 装载完成: version={}（总耗时 {}ms）", impl_->version_,
+        elapsed_ms());
     return CoreLoadResult::success();
 }
 
@@ -297,11 +328,15 @@ AsyncCallId CoreNative::async_connect(const ConnectParams& params)
 {
     std::lock_guard lock(impl_->mutex);
     if (!impl_->loaded || impl_->handle == nullptr) {
+        spdlog::warn("CoreNative 未装载，拒绝提交连接请求");
         return kInvalidAsyncCallId; // 对齐契约：未装载提交失败
     }
     // block=0（异步）；结果经回调流 AsyncCallInfo{what:"Connect"} 回传
-    return impl_->api.async_connect(impl_->handle, params.adb_path.c_str(),
+    const AsyncCallId call_id = impl_->api.async_connect(impl_->handle, params.adb_path.c_str(),
         params.address.c_str(), params.config.c_str(), /*block=*/0);
+    spdlog::debug("CoreNative AsstAsyncConnect: address={} adb_path={} config={} -> call_id={}",
+        params.address, params.adb_path, params.config, call_id);
+    return call_id;
 }
 
 bool CoreNative::set_instance_option(InstanceOptionKey key, std::string_view value)
@@ -312,8 +347,13 @@ bool CoreNative::set_instance_option(InstanceOptionKey key, std::string_view val
     }
     const std::string value_str { value }; // c_str 生命周期
     // 值域校验归 core（真值域判断比 Stub 副本更可靠——防漂移的正向价值）
-    return impl_->api.set_instance_option(
+    const bool ok = impl_->api.set_instance_option(
         impl_->handle, static_cast<AsstInstanceOptionKey>(key), value_str.c_str());
+    if (!ok) {
+        spdlog::debug("CoreNative AsstSetInstanceOption 被拒绝: key={} value={}",
+            static_cast<int>(key), value_str);
+    }
+    return ok;
 }
 
 bool CoreNative::set_connection_extras(std::string_view name, const nlohmann::json& extras)
@@ -322,11 +362,14 @@ bool CoreNative::set_connection_extras(std::string_view name, const nlohmann::js
     // 适配器层先行校验：C API 返回 void，且 core 对非对象输入行为未定义
     // （ResourceLoader::set_connection_extras 直接 as_object）
     if (!impl_->loaded || name.empty() || !extras.is_object()) {
+        spdlog::debug("CoreNative set_connection_extras 参数无效: loaded={} name={} is_object={}",
+            impl_->loaded, std::string(name), extras.is_object());
         return false;
     }
     const std::string name_str { name };
     const std::string extras_str = extras.dump();
     impl_->api.set_connection_extras(name_str.c_str(), extras_str.c_str());
+    spdlog::debug("CoreNative set_connection_extras 已下发: name={}", name_str);
     return true;
 }
 
@@ -344,7 +387,14 @@ TaskId CoreNative::append_task(std::string_view type, const nlohmann::json& para
         return (p.is_null() || p.is_discarded()) ? std::string("{}") : p.dump();
     };
     const std::string type_str { type };
-    return impl_->api.append_task(impl_->handle, type_str.c_str(), params_str(params).c_str());
+    const TaskId task_id
+        = impl_->api.append_task(impl_->handle, type_str.c_str(), params_str(params).c_str());
+    if (task_id <= kInvalidTaskId) {
+        spdlog::warn("CoreNative AsstAppendTask 被拒绝: type={}", type_str);
+    } else {
+        spdlog::debug("CoreNative AsstAppendTask: type={} -> task_id={}", type_str, task_id);
+    }
+    return task_id;
 }
 
 bool CoreNative::set_task_params(TaskId id, const nlohmann::json& params)
@@ -356,7 +406,11 @@ bool CoreNative::set_task_params(TaskId id, const nlohmann::json& params)
     // 参数归一化同 append_task（null → "{}"）
     const std::string params_str
         = (params.is_null() || params.is_discarded()) ? "{}" : params.dump();
-    return impl_->api.set_task_params(impl_->handle, id, params_str.c_str());
+    const bool ok = impl_->api.set_task_params(impl_->handle, id, params_str.c_str());
+    if (!ok) {
+        spdlog::debug("CoreNative AsstSetTaskParams 被拒绝: task_id={}", id);
+    }
+    return ok;
 }
 
 bool CoreNative::start()
@@ -367,7 +421,13 @@ bool CoreNative::start()
     }
     // 透传 AsstStart：core 侧仅校验 thread_idle（Assistant.cpp:532-548），
     // 连接/队列前置归 daemon 状态机（M3，002 条目）
-    return impl_->api.start(impl_->handle);
+    const bool ok = impl_->api.start(impl_->handle);
+    if (!ok) {
+        spdlog::warn("CoreNative AsstStart 返回失败");
+    } else {
+        spdlog::debug("CoreNative AsstStart 已受理");
+    }
+    return ok;
 }
 
 bool CoreNative::stop()
@@ -379,9 +439,12 @@ bool CoreNative::stop()
     // 对齐 Stub 契约：非运行中 stop 无效果（core 侧 AsstStop 恒 true，
     // 语义收敛在适配器层，停机路径 daemon 无条件调 stop 不受影响）
     if (!impl_->api.running(impl_->handle)) {
+        spdlog::debug("CoreNative AsstStop 跳过：当前未运行");
         return false;
     }
-    return impl_->api.stop(impl_->handle);
+    const bool ok = impl_->api.stop(impl_->handle);
+    spdlog::debug("CoreNative AsstStop -> {}", ok);
+    return ok;
 }
 
 bool CoreNative::clear_tasks()
@@ -393,9 +456,12 @@ bool CoreNative::clear_tasks()
     // M3 Start 失败收尾：仅允许空闲态清队列。core 的 AsstStop 在 idle 下
     // 同样清空 m_tasks_list（Assistant.cpp stop:551-564）且无任务链事件。
     if (impl_->api.running(impl_->handle)) {
+        spdlog::debug("CoreNative clear_tasks 拒绝：任务运行中，不允许清空队列");
         return false;
     }
-    return impl_->api.stop(impl_->handle);
+    const bool ok = impl_->api.stop(impl_->handle);
+    spdlog::debug("CoreNative clear_tasks -> {}", ok);
+    return ok;
 }
 
 std::optional<std::vector<std::uint8_t>> CoreNative::screencap(bool force_refresh)
@@ -405,6 +471,7 @@ std::optional<std::vector<std::uint8_t>> CoreNative::screencap(bool force_refres
     {
         std::lock_guard lock(impl_->mutex);
         if (!impl_->loaded || impl_->handle == nullptr) {
+            spdlog::debug("CoreNative screencap 跳过：core 未装载");
             return std::nullopt;
         }
         // 快照函数表与 handle 后释放锁：强制刷新经 core 异步调用线程执行，
@@ -415,6 +482,7 @@ std::optional<std::vector<std::uint8_t>> CoreNative::screencap(bool force_refres
     }
 
     if (!api.connected(handle)) {
+        spdlog::debug("CoreNative screencap 跳过：设备未连接");
         return std::nullopt;
     }
     if (force_refresh) {
@@ -422,17 +490,22 @@ std::optional<std::vector<std::uint8_t>> CoreNative::screencap(bool force_refres
         // 与 MaaWpfGui 连接测试同款顺序：先强制刷新，再取 PNG。
         const AsyncCallId call_id = api.async_screencap(handle, /*block=*/1);
         if (call_id <= kInvalidAsyncCallId) {
+            spdlog::warn("CoreNative AsstAsyncScreencap 提交失败");
             return std::nullopt;
         }
+        spdlog::debug("CoreNative AsstAsyncScreencap 已提交: call_id={}", call_id);
     }
 
     // 协议：预租大缓冲单次取 PNG；NullSize = 无图（未连接/无缓存帧）
     std::vector<std::uint8_t> buffer(kScreencapBufferBytes);
     const AsstSize size = api.get_image(handle, buffer.data(), buffer.size());
     if (size == api.get_null_size() || size == 0 || size > buffer.size()) {
+        spdlog::warn("CoreNative AsstGetImage 未返回有效图像: size={} null_size={} buffer={}",
+            size, api.get_null_size(), buffer.size());
         return std::nullopt;
     }
     buffer.resize(static_cast<std::size_t>(size));
+    spdlog::debug("CoreNative 截图成功: {} 字节", buffer.size());
     return buffer;
 }
 

@@ -60,11 +60,29 @@ bool init_logging(const std::filesystem::path& data_dir, LogLevel level)
         // error 立即落盘；其余依赖停机时的显式 flush（Q12 停机骨架最后一步）
         logger->flush_on(spdlog::level::err);
         spdlog::set_default_logger(std::move(logger));
-        return true;
     } catch (const spdlog::spdlog_ex& e) {
         std::fprintf(stderr, "MaaWeb: 日志初始化失败: %s\n", e.what());
         return false;
     }
+
+    const char* level_name = "info";
+    switch (level) {
+    case LogLevel::Debug:
+        level_name = "debug";
+        break;
+    case LogLevel::Info:
+        level_name = "info";
+        break;
+    case LogLevel::Warn:
+        level_name = "warn";
+        break;
+    case LogLevel::Error:
+        level_name = "error";
+        break;
+    }
+    spdlog::info("日志系统初始化完成: level={} file={}", level_name,
+        (logs_dir / "maaweb.log").string());
+    return true;
 }
 
 std::shared_ptr<spdlog::logger> init_events_log(const std::filesystem::path& data_dir)

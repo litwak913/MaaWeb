@@ -2,6 +2,8 @@
 
 #include "tasks/task_run_tracker.h"
 
+#include <spdlog/spdlog.h>
+
 #include <chrono>
 #include <optional>
 #include <string_view>
@@ -464,6 +466,7 @@ NormalizeOutput EventNormalizer::normalize(const RawEvent& raw)
         // 未知 SubTaskExtraInfo：通用兜底（保留原始 details），避免新 core 事件不可见
         json params = json::object();
         const std::string subtask = string_field(parsed, "subtask");
+        spdlog::debug("未知 SubTaskExtraInfo，走 core_event 兜底: subtask={} what={}", subtask, what);
         if (!subtask.empty()) {
             params["subtask"] = subtask;
         }

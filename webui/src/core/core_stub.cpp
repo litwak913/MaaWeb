@@ -1,6 +1,7 @@
 #include "core/core_stub.h"
 
 #include <nlohmann/json.hpp>
+#include <spdlog/spdlog.h>
 
 #include <condition_variable>
 #include <mutex>
@@ -362,6 +363,8 @@ struct CoreStub::Impl {
     {
         const auto begin = std::chrono::steady_clock::now();
         const bool fail = job.connect_params.address == kStubFailAddress;
+        spdlog::debug("Stub 开始回放连接: address={} call_id={}{}", job.connect_params.address,
+            job.connect_id, fail ? "（模拟失败）" : "");
         nlohmann::json details = {
             { "adb", job.connect_params.adb_path },
             { "address", job.connect_params.address },
@@ -417,6 +420,8 @@ struct CoreStub::Impl {
             std::lock_guard lock(mutex);
             connected_ = !fail;
         }
+        spdlog::debug("Stub 连接回放结束: address={} connected={} cost={}ms",
+            job.connect_params.address, !fail, cost.count());
     }
 
     // 任务回放：逐链 TaskChainStart → 脚本事件序列 → TaskChainCompleted，
@@ -444,6 +449,7 @@ struct CoreStub::Impl {
                 active_task = task;
             }
 
+            spdlog::debug("Stub 回放任务链: type={} task_id={}", task.type, task.id);
             emit(AsstMsg::TaskChainStart, {
                                               { "taskchain", task.type },
                                               { "taskid", task.id },
@@ -480,6 +486,7 @@ struct CoreStub::Impl {
                                                   { "taskid", task.id },
                                                   { "uuid", "STUB-DEVICE" },
                                               });
+            spdlog::debug("Stub 任务链完成: type={} task_id={}", task.type, task.id);
             {
                 std::lock_guard lock(mutex);
                 active_task.reset();
@@ -534,6 +541,8 @@ struct CoreStub::Impl {
             running_ = false;
             cancel_requested = false;
         }
+        spdlog::debug("Stub 任务回放结束: 完成 {} 条，user_stopped={} shutdown={} all_done={}",
+            finished.size(), user_stopped, shutdown, all_done);
     }
 
     void run()
@@ -615,6 +624,7 @@ AsyncCallId CoreStub::async_connect(const ConnectParams& params)
     impl_->has_job = true;
     impl_->connected_ = false; // 重连语义：连接进行中视作未连接
     impl_->cv.notify_all();
+    spdlog::debug("Stub 受理连接请求: address={} call_id={}", params.address, id);
     return id;
 }
 
@@ -690,6 +700,7 @@ bool CoreStub::start()
     impl_->pending_job = Impl::Job { Impl::Job::Kind::Replay, { }, kInvalidAsyncCallId };
     impl_->has_job = true;
     impl_->cv.notify_all();
+    spdlog::debug("Stub 受理启动请求: 待跑任务 {} 条", impl_->tasks.size());
     return true;
 }
 
@@ -701,6 +712,7 @@ bool CoreStub::stop()
     }
     impl_->cancel_requested = true;
     impl_->cv.notify_all();
+    spdlog::debug("Stub 受理停止请求");
     return true; // 异步语义（同 AsstStop）：生效以 TaskChainStopped 事件为准
 }
 
@@ -708,8 +720,11 @@ bool CoreStub::clear_tasks()
 {
     std::lock_guard lock(impl_->mutex);
     if (!impl_->loaded || impl_->running_) {
+        spdlog::debug("Stub clear_tasks 拒绝: loaded={} running={}", impl_->loaded,
+            impl_->running_);
         return false;
     }
+    spdlog::debug("Stub 清空待跑任务: {} 条", impl_->tasks.size());
     impl_->tasks.clear();
     return true;
 }

@@ -4,6 +4,7 @@
 #include "tasks/task_run_tracker.h"
 
 #include <nlohmann/json.hpp>
+#include <spdlog/spdlog.h>
 
 #include <utility>
 #include <vector>
@@ -43,6 +44,7 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
     // 防御性清空：正常情况下空闲态队列已空；若上次异常留下残留，
     // 在追加本轮队列前先清掉，保证本轮只执行配置里的条目。
     if (!core_adapter.clear_tasks()) {
+        spdlog::warn("启动任务队列前清空 core 待跑队列失败（可能状态未收敛）");
         return { StartQueueError::StartFailed };
     }
 
@@ -53,6 +55,7 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
             = entry->contains("params") ? entry->at("params") : nlohmann::json::object();
         const core::TaskId task_id = core_adapter.append_task(type, params);
         if (task_id <= core::kInvalidTaskId) {
+            spdlog::warn("追加任务失败，回滚待跑队列: index={} type={}", index, type);
             core_adapter.clear_tasks();
             result.error = StartQueueError::AppendFailed;
             result.index = index;
@@ -60,6 +63,8 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
             result.tasks.clear();
             return result;
         }
+        spdlog::debug("任务已加入 core 待跑队列: index={} type={} task_id={}", index, type,
+            task_id);
         result.tasks.push_back(AppendedTask { index, type, task_id });
         ++result.appended;
     }
@@ -74,6 +79,7 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
     }
 
     if (!core_adapter.start()) {
+        spdlog::warn("core 启动失败，清空本轮任务并重置跟踪状态");
         if (tracker != nullptr) {
             tracker->clear_active_tasks();
         }
@@ -83,6 +89,7 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
         return result;
     }
 
+    spdlog::debug("任务队列已提交 core 启动: {} 条", result.appended);
     return result;
 }
 

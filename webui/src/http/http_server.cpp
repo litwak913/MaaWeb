@@ -14,6 +14,7 @@
 #include <limits>
 #include <cstdio>
 #include <ctime>
+#include <exception>
 #include <deque>
 #include <mutex>
 #include <string_view>
@@ -215,13 +216,25 @@ void HttpServer::Impl::configure()
                     res.set_content(html, "text/html; charset=utf-8");
                     return httplib::Server::HandlerResponse::Handled;
                 }
+                spdlog::warn("SPA fallback 读取 index.html 失败: {}", index_path.string());
             }
             return httplib::Server::HandlerResponse::Unhandled;
         });
 
-    // 异常兜底（Q12a）
+    // 异常兜底（Q12a）：人读详情仅进日志，wire 返回稳定 code
     server.set_exception_handler(
-        [](const httplib::Request&, httplib::Response& res, std::exception_ptr) {
+        [](const httplib::Request& req, httplib::Response& res, std::exception_ptr ep) {
+            std::string detail = "unknown exception";
+            try {
+                if (ep) {
+                    std::rethrow_exception(ep);
+                }
+            } catch (const std::exception& e) {
+                detail = e.what();
+            } catch (...) {
+                detail = "non-std exception";
+            }
+            spdlog::error("HTTP handler 未捕获异常: {} {}: {}", req.method, req.path, detail);
             set_json_error(res, httplib::StatusCode::InternalServerError_500, "internal");
         });
 
@@ -416,6 +429,8 @@ httplib::Server::HandlerResponse HttpServer::Impl::auth_filter(
 
     // Q13a 的守卫在 daemon 侧；此处防御性兜底：非回环且无 token 一律拒绝
     if (config.token.empty()) {
+        spdlog::warn("拒绝访问 {} {}：来源 {} 非回环且服务端 token 为空",
+            req.method, req.path, req.remote_addr);
         set_json_error(res, httplib::StatusCode::Unauthorized_401, "unauthorized");
         return httplib::Server::HandlerResponse::Handled;
     }
@@ -430,6 +445,8 @@ httplib::Server::HandlerResponse HttpServer::Impl::auth_filter(
         authorized = token_equal(req.get_param_value("token"), config.token);
     }
     if (!authorized) {
+        spdlog::warn("拒绝访问 {} {}：来源 {} 鉴权失败（token 缺失或不匹配）",
+            req.method, req.path, req.remote_addr);
         set_json_error(res, httplib::StatusCode::Unauthorized_401, "unauthorized");
         return httplib::Server::HandlerResponse::Handled;
     }
@@ -492,6 +509,7 @@ void HttpServer::Impl::drain(WsSession& session)
         }
         // 发送失败 = 对端已死，read() 会随即 Fail 结束 handler
         if (!session.ws.send(frame)) {
+            spdlog::debug("WS #{} 发送失败（{} 字节），对端可能已断开", session.id, frame.size());
             return;
         }
     }
@@ -577,6 +595,9 @@ void HttpServer::stop()
     // Q7a：先逐个礼貌关闭 WS，再 stop() 打断 accept 与阻塞 read（v0.71 修复已含）
     {
         std::lock_guard<std::mutex> lock(impl_->sessions_mutex);
+        if (!impl_->sessions.empty()) {
+            spdlog::info("停止 HTTP/WS 服务：关闭 {} 个活跃 WS 会话", impl_->sessions.size());
+        }
         for (const auto& session : impl_->sessions) {
             session->ws.close();
         }

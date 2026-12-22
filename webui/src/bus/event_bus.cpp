@@ -60,8 +60,15 @@ struct EventBus::Impl {
 
         // 落点 3：运行时监听者（M3 状态机等；非阻塞约定）
         for (const auto& listener : listeners) {
-            if (listener) {
+            if (!listener) {
+                continue;
+            }
+            try {
                 listener(event.type, event.payload);
+            } catch (const std::exception& e) {
+                spdlog::error("事件监听者处理异常（type={}）: {}", event.type, e.what());
+            } catch (...) {
+                spdlog::error("事件监听者处理未知异常（type={}）", event.type);
             }
         }
     }
@@ -129,6 +136,7 @@ struct EventBus::Impl {
             }
             process(item);
             if (std::chrono::steady_clock::now() >= deadline) {
+                spdlog::debug("停机排空预算已耗尽，残余事件被丢弃");
                 return;
             }
         }
@@ -187,6 +195,7 @@ void EventBus::add_listener(Listener listener)
 void EventBus::start()
 {
     impl_->drain_thread = std::thread([this] { impl_->run(); });
+    spdlog::debug("事件总线 drain 线程已启动");
 }
 
 void EventBus::request_stop_and_drain()
@@ -194,6 +203,7 @@ void EventBus::request_stop_and_drain()
     impl_->stop_requested.store(true);
     if (impl_->drain_thread.joinable()) {
         impl_->drain_thread.join(); // 线程自带有界排空后退出
+        spdlog::debug("事件总线 drain 线程已停止");
     } else {
         impl_->bounded_drain(); // 未 start（测试 / 装配失败路径）：同步排空
     }

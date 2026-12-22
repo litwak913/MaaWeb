@@ -100,6 +100,7 @@ struct DaemonApp::Impl {
         const nlohmann::json doc = config_store->document();
         if (const auto it = doc.find("task_queue"); it != doc.end() && !it->is_null()) {
             if (!it->is_array()) {
+                spdlog::warn("当前配置 task_queue 不是数组，无法执行运行中操作");
                 error = error_reply(500, "invalid_task_queue");
                 return false;
             }
@@ -107,6 +108,8 @@ struct DaemonApp::Impl {
         }
         const tasks::QueueValidation validation = tasks::validate_task_queue(queue);
         if (!validation.ok) {
+            spdlog::warn("当前配置任务队列无效: index={} field={} reason={}",
+                validation.index, validation.field, validation.reason);
             error = invalid_entry_reply(500, validation.index, validation.field, validation.reason);
             return false;
         }
@@ -148,12 +151,16 @@ struct DaemonApp::Impl {
             }
             if (!core_adapter->set_task_params(
                     static_cast<core::TaskId>(*task_id), params)) {
+                spdlog::warn("任务参数热更新被 core 拒绝: index={} type={} task_id={}",
+                    index, incoming.value("type", std::string { }), *task_id);
                 return error_reply(409, "task_params_rejected",
                     nlohmann::json {
                         { "index", index },
                         { "type", incoming.value("type", std::string { }) },
                     });
             }
+            spdlog::info("任务参数热更新已下发: index={} type={} task_id={}",
+                index, incoming.value("type", std::string { }), *task_id);
             live_indices.push_back(index);
         }
         return std::nullopt;
@@ -206,6 +213,17 @@ struct DaemonApp::Impl {
                 core_candidates.emplace_back(env_dir);
             }
             core_candidates.push_back(data_dir);
+        }
+        {
+            std::string candidates_log;
+            for (const auto& candidate : core_candidates) {
+                if (!candidates_log.empty()) {
+                    candidates_log += ", ";
+                }
+                candidates_log += candidate.string();
+            }
+            spdlog::debug("core 候选目录链: [{}]（来源: {}）", candidates_log,
+                core_dir_explicit ? "--core-dir 显式" : "MAA_CORE_DIR / 可执行文件同目录");
         }
         const core::CoreDirProbe core_probe = core::probe_core_dir(core_candidates);
         if (options.skip_core) {
@@ -273,6 +291,7 @@ struct DaemonApp::Impl {
             const nlohmann::json parsed
                 = nlohmann::json::parse(body, nullptr, /*allow_exceptions=*/false);
             if (parsed.is_discarded()) {
+                spdlog::warn("PUT /api/config 请求体不是合法 JSON");
                 return error_reply(400, "invalid_json");
             }
             // M3：PUT /api/config 联动校验 task_queue（缺席兼容，存在须为数组）
@@ -282,11 +301,14 @@ struct DaemonApp::Impl {
                 if (const auto task_queue = parsed.find("task_queue");
                     task_queue != parsed.end()) {
                     if (!task_queue->is_array()) {
+                        spdlog::warn("PUT /api/config 的 task_queue 不是数组");
                         return error_reply(400, "invalid_task_queue");
                     }
                     const tasks::QueueValidation validation
                         = tasks::validate_task_queue(*task_queue);
                     if (!validation.ok) {
+                        spdlog::warn("PUT /api/config 任务队列条目无效: index={} field={} reason={}",
+                            validation.index, validation.field, validation.reason);
                         return invalid_entry_reply(400, validation.index, validation.field,
                             validation.reason);
                     }
@@ -306,6 +328,7 @@ struct DaemonApp::Impl {
                 const nlohmann::json incoming_queue
                     = task_queue_present ? parsed_task_queue : nlohmann::json::array();
                 if (!tasks::same_queue_structure(current_queue, incoming_queue)) {
+                    spdlog::warn("PUT /api/config 拒绝：运行中任务队列结构不可变");
                     return error_reply(409, "task_structure_locked");
                 }
                 if (const auto live_error = apply_live_param_changes(
@@ -331,6 +354,8 @@ struct DaemonApp::Impl {
             if (!hint.warning.empty()) {
                 response["warning"] = hint.warning;
             }
+            spdlog::info("配置已保存: restart_required={} live_params={}",
+                hint.restart_required, live_indices.size());
             return { 200, response.dump() };
         };
 
@@ -360,17 +385,22 @@ struct DaemonApp::Impl {
             const nlohmann::json parsed
                 = nlohmann::json::parse(body, nullptr, /*allow_exceptions=*/false);
             if (parsed.is_discarded()) {
+                spdlog::warn("PUT /api/tasks 请求体不是合法 JSON");
                 return error_reply(400, "invalid_json");
             }
             if (!parsed.is_object()) {
+                spdlog::warn("PUT /api/tasks 请求体不是 object");
                 return error_reply(400, "invalid_task_queue");
             }
             const auto queue_it = parsed.find("queue");
             if (queue_it == parsed.end() || !queue_it->is_array()) {
+                spdlog::warn("PUT /api/tasks 缺少 queue 数组");
                 return error_reply(400, "invalid_task_queue");
             }
             const tasks::QueueValidation validation = tasks::validate_task_queue(*queue_it);
             if (!validation.ok) {
+                spdlog::warn("PUT /api/tasks 队列条目无效: index={} field={} reason={}",
+                    validation.index, validation.field, validation.reason);
                 return invalid_entry_reply(400, validation.index, validation.field,
                     validation.reason);
             }
@@ -382,6 +412,7 @@ struct DaemonApp::Impl {
                     return queue_error;
                 }
                 if (!tasks::same_queue_structure(current_queue, validation.normalized)) {
+                    spdlog::warn("PUT /api/tasks 拒绝：运行中任务队列结构不可变");
                     return error_reply(409, "task_structure_locked");
                 }
                 if (const auto live_error = apply_live_param_changes(
@@ -395,6 +426,8 @@ struct DaemonApp::Impl {
                 spdlog::warn("任务队列写入失败: {}", applied.error);
                 return error_reply(applied.status, applied.code, applied.params);
             }
+            spdlog::info("任务队列已保存: {} 条，热更新 {} 条", validation.normalized.size(),
+                live_indices.size());
             return json_reply(200,
                 nlohmann::json {
                     { "queue", validation.normalized },
@@ -410,13 +443,16 @@ struct DaemonApp::Impl {
             const nlohmann::json parsed
                 = nlohmann::json::parse(body, nullptr, /*allow_exceptions=*/false);
             if (parsed.is_discarded()) {
+                spdlog::warn("PUT /api/tasks/{}/params 请求体不是合法 JSON", index);
                 return error_reply(400, "invalid_json");
             }
             if (!parsed.is_object()) {
+                spdlog::warn("PUT /api/tasks/{}/params 请求体不是 object", index);
                 return error_reply(400, "invalid_task_params");
             }
             const auto params_it = parsed.find("params");
             if (params_it == parsed.end() || !params_it->is_object()) {
+                spdlog::warn("PUT /api/tasks/{}/params 缺少 params 对象", index);
                 return error_reply(400, "invalid_task_params");
             }
             nlohmann::json current_queue;
@@ -425,12 +461,16 @@ struct DaemonApp::Impl {
                 return queue_error;
             }
             if (index >= current_queue.size()) {
+                spdlog::warn("PUT /api/tasks/{}/params 任务不存在（当前 {} 条）", index,
+                    current_queue.size());
                 return error_reply(404, "task_not_found", nlohmann::json { { "index", index } });
             }
             nlohmann::json entry = current_queue.at(index);
             entry["params"] = *params_it;
             const tasks::EntryValidation validation = tasks::validate_task_entry(entry);
             if (!validation.ok) {
+                spdlog::warn("PUT /api/tasks/{}/params 参数无效: field={} reason={}", index,
+                    validation.field, validation.reason);
                 return invalid_entry_reply(400, index, validation.field, validation.reason);
             }
             bool live = false;
@@ -441,12 +481,16 @@ struct DaemonApp::Impl {
                 if (task_id) {
                     if (!core_adapter->set_task_params(static_cast<core::TaskId>(*task_id),
                             validation.normalized.at("params"))) {
+                        spdlog::warn("单条目参数热更新被 core 拒绝: index={} type={} task_id={}",
+                            index, validation.normalized.at("type").get<std::string>(), *task_id);
                         return error_reply(409, "task_params_rejected",
                             nlohmann::json {
                                 { "index", index },
                                 { "type", validation.normalized.at("type") },
                             });
                     }
+                    spdlog::info("单条目参数热更新已下发: index={} type={} task_id={}", index,
+                        validation.normalized.at("type").get<std::string>(), *task_id);
                     live = true;
                 }
             }
@@ -456,6 +500,8 @@ struct DaemonApp::Impl {
                 spdlog::warn("任务参数写入失败: {}", applied.error);
                 return error_reply(applied.status, applied.code, applied.params);
             }
+            spdlog::info("任务参数已保存: index={} type={} live={}", index,
+                validation.normalized.at("type").get<std::string>(), live);
             return json_reply(200,
                 nlohmann::json {
                     { "index", index },
@@ -514,6 +560,7 @@ struct DaemonApp::Impl {
             const nlohmann::json parsed
                 = nlohmann::json::parse(body, nullptr, /*allow_exceptions=*/false);
             if (parsed.is_discarded()) {
+                spdlog::warn("POST /api/connect 请求体不是合法 JSON");
                 return error_reply(400, "invalid_json");
             }
             // 必填字段：非空字符串（client_type 为游戏客户端类型，表单必选）
@@ -528,6 +575,7 @@ struct DaemonApp::Impl {
             const auto address = string_field("address");
             const auto client_type = string_field("client_type");
             if (!adb_path || !address || !client_type) {
+                spdlog::warn("POST /api/connect 缺少必填字段（adb_path/address/client_type）");
                 return error_reply(400, "missing_field");
             }
             // 可选字段缺省（Q13/Q14：config 默认 General、touch_mode 默认 adb——均透传 core）
@@ -542,12 +590,17 @@ struct DaemonApp::Impl {
             // running 中拒绝重连（重复 Start 由状态机拒绝——002 M3 验收同款语义）；
             // 已连接（idle）允许重复 connect = 重连语义
             if (core_adapter->running()) {
+                spdlog::info("POST /api/connect 拒绝：任务运行中（address={}）", *address);
                 return error_reply(409, "task_running");
             }
             if (!core_adapter->set_instance_option(core::InstanceOptionKey::TouchMode, touch_mode)) {
+                spdlog::warn("POST /api/connect 无效触控模式: touch_mode={}", touch_mode);
                 return error_reply(400, "invalid_touch_mode");
             }
-            core_adapter->set_instance_option(core::InstanceOptionKey::ClientType, *client_type);
+            if (!core_adapter->set_instance_option(
+                    core::InstanceOptionKey::ClientType, *client_type)) {
+                spdlog::warn("设置 client_type 选项被 core 拒绝: client_type={}", *client_type);
+            }
             // 可选 extras（M2 Native 轮 D-c）：touch mode 对应 control-unit 的附加
             // 配置对象，透传 AsstSetConnectionExtras（name = touch_mode 取值）——
             // MaaFw（MaaLinuxControlUnit）与 MumuExtras 等依赖此通道。
@@ -555,14 +608,21 @@ struct DaemonApp::Impl {
             if (const auto it = parsed.find("extras"); it != parsed.end()) {
                 if (!it->is_object()
                     || !core_adapter->set_connection_extras(touch_mode, *it)) {
+                    spdlog::warn("POST /api/connect extras 无效或被 core 拒绝（touch_mode={}）",
+                        touch_mode);
                     return error_reply(400, "invalid_extras");
                 }
             }
             const core::AsyncCallId call_id = core_adapter->async_connect(
                 core::ConnectParams { *adb_path, *address, connect_config });
             if (call_id <= core::kInvalidAsyncCallId) {
+                spdlog::warn("POST /api/connect 提交 core 失败: address={} adb_path={}", *address,
+                    *adb_path);
                 return error_reply(502, "connect_submit_failed");
             }
+            spdlog::info("连接请求已提交: address={} adb_path={} client_type={} touch_mode={} "
+                         "config={} call_id={}",
+                *address, *adb_path, *client_type, touch_mode, connect_config, call_id);
             return { 202, nlohmann::json { { "call_id", call_id } }.dump() };
         };
 
@@ -577,30 +637,48 @@ struct DaemonApp::Impl {
             const nlohmann::json doc = config_store->document();
             if (const auto it = doc.find("task_queue"); it != doc.end() && !it->is_null()) {
                 if (!it->is_array()) {
+                    spdlog::warn("POST /api/start 失败：配置 task_queue 不是数组");
                     return error_reply(500, "invalid_task_queue");
                 }
                 queue = *it;
             }
             const tasks::QueueValidation validation = tasks::validate_task_queue(queue);
             if (!validation.ok) {
+                spdlog::warn("POST /api/start 失败：任务队列条目无效: index={} field={} reason={}",
+                    validation.index, validation.field, validation.reason);
                 return invalid_entry_reply(500, validation.index, validation.field,
                     validation.reason);
             }
             const tasks::StartQueueResult result
                 = tasks::start_task_queue(*core_adapter, validation.normalized, task_tracker.get());
             switch (result.error) {
-            case tasks::StartQueueError::None:
+            case tasks::StartQueueError::None: {
+                std::string ids;
+                for (const tasks::AppendedTask& task : result.tasks) {
+                    if (!ids.empty()) {
+                        ids += ", ";
+                    }
+                    ids += task.type + "#" + std::to_string(task.task_id);
+                }
+                spdlog::info("任务队列已启动: 启用 {} 条 [{}]", result.appended, ids);
                 return json_reply(202, nlohmann::json { { "started", true } });
+            }
             case tasks::StartQueueError::TaskRunning:
+                spdlog::info("POST /api/start 拒绝：已有任务运行中");
                 return error_reply(409, "task_running");
             case tasks::StartQueueError::NotConnected:
+                spdlog::warn("POST /api/start 拒绝：尚未连接设备");
                 return error_reply(409, "not_connected");
             case tasks::StartQueueError::NoEnabledTasks:
+                spdlog::info("POST /api/start 拒绝：队列中没有启用的任务");
                 return error_reply(409, "no_enabled_tasks");
             case tasks::StartQueueError::AppendFailed:
+                spdlog::warn("POST /api/start 失败：追加任务被 core 拒绝: index={} type={}",
+                    result.index, result.type);
                 return error_reply(502, "task_append_failed",
                     nlohmann::json { { "index", result.index }, { "type", result.type } });
             case tasks::StartQueueError::StartFailed:
+                spdlog::warn("POST /api/start 失败：core 启动失败（已回滚待跑队列）");
                 return error_reply(502, "start_failed");
             }
             return error_reply(500, "internal");
@@ -614,15 +692,19 @@ struct DaemonApp::Impl {
                 return error_reply(503, "core_not_ready");
             }
             if (!core_adapter->running()) {
+                spdlog::info("POST /api/stop 拒绝：当前没有运行中的任务");
                 return error_reply(409, "not_running");
             }
             if (!core_adapter->stop()) {
                 // 自然完成与 stop 竞态：按当前状态如实报
                 if (!core_adapter->running()) {
+                    spdlog::info("POST /api/stop 与自然完成竞态：任务已停止");
                     return error_reply(409, "not_running");
                 }
+                spdlog::warn("POST /api/stop 失败：core 未受理停止请求");
                 return error_reply(502, "stop_failed");
             }
+            spdlog::info("已提交停止请求（等待 core 异步收敛）");
             return json_reply(202, nlohmann::json { { "stopping", true } });
         };
 
@@ -647,6 +729,7 @@ struct DaemonApp::Impl {
                 spdlog::warn("截图失败：core 未返回有效图像");
                 return error_reply(502, "screenshot_failed");
             }
+            spdlog::debug("截图成功: {} 字节", image->size());
             return { 200,
                 std::string(
                     reinterpret_cast<const char*>(image->data()), image->size()),

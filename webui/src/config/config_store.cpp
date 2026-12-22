@@ -264,6 +264,11 @@ bool ConfigStore::Impl::write_file(
     std::filesystem::permissions(tmp,
         std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
         std::filesystem::perm_options::replace, ec);
+    if (ec) {
+        spdlog::warn("配置文件权限收紧失败（{}）: {}，token 文件可能对同机其他用户可读",
+            tmp.string(), ec.message());
+    }
+    ec.clear();
 #endif
 
     std::filesystem::rename(tmp, file, ec);
@@ -272,6 +277,7 @@ bool ConfigStore::Impl::write_file(
         error = "原子替换失败: " + ec.message();
         return false;
     }
+    spdlog::debug("配置文件已原子写盘: {}（备份滚动={}）", file.string(), make_bak);
     return true;
 }
 
@@ -316,6 +322,7 @@ InitResult ConfigStore::load_and_init()
         }
         impl_->doc = std::move(*parsed);
         disk_doc_ok = true;
+        spdlog::debug("已读取现有配置: {}", impl_->file.string());
     } else {
         // Q5a：主文件损坏 → .bak 采纳回写；.bak 缺失/同坏 → 拒启
         const auto bak = impl_->bak_path();

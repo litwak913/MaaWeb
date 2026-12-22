@@ -3,6 +3,7 @@
 #include "bus/event_normalizer.h"
 
 #include <nlohmann/json.hpp>
+#include <spdlog/spdlog.h>
 
 #include <algorithm>
 
@@ -60,12 +61,14 @@ void TaskRunTracker::register_active_tasks(std::vector<ActiveTaskInfo> tasks)
             task.status = "pending";
         }
     }
+    spdlog::debug("运行跟踪器登记活动任务: {} 条", active_tasks_.size());
 }
 
 void TaskRunTracker::clear_active_tasks()
 {
     std::lock_guard lock(mutex_);
     active_tasks_.clear();
+    spdlog::debug("运行跟踪器清空活动任务");
 }
 
 std::optional<std::int64_t> TaskRunTracker::active_task_id(std::size_t index) const
@@ -96,6 +99,7 @@ void TaskRunTracker::reset()
     chains_.clear();
     current_.reset();
     active_tasks_.clear();
+    spdlog::debug("运行跟踪器已重置");
 }
 
 void TaskRunTracker::update_active_status(std::int64_t task_id, const std::string& status)
@@ -146,6 +150,7 @@ void TaskRunTracker::observe_task_chain(nlohmann::json& payload)
     const std::int64_t now = int_or_zero(payload, "ts");
     const std::int64_t task_id = int_or_zero(payload, "task_id");
     const std::string task_chain = payload.value("task_chain", std::string { });
+    spdlog::debug("任务链状态事件: action={} chain={} task_id={}", action, task_chain, task_id);
 
     if (action == "start") {
         if (!run_active_) {
@@ -186,10 +191,14 @@ void TaskRunTracker::observe_task_chain(nlohmann::json& payload)
         }
     }
     if (!index && current_ && *current_ < chains_.size()) {
+        spdlog::debug("任务链事件未按 task_id 命中，回退当前活动链: action={} chain={} task_id={}",
+            action, task_chain, task_id);
         index = current_;
     }
 
     if (!index && action != "stopped" && !task_chain.empty()) {
+        spdlog::warn("任务链事件缺少 start 记录，补建链状态: action={} chain={} task_id={}",
+            action, task_chain, task_id);
         ChainState chain;
         chain.task_id = task_id;
         chain.task_chain = task_chain;
@@ -208,13 +217,19 @@ void TaskRunTracker::observe_task_chain(nlohmann::json& payload)
     if (index) {
         ChainState& chain = chains_[*index];
         if (action == "stopped" && task_chain.empty() && payload.value("task_chain", std::string { }).empty()) {
+            spdlog::debug("stopped 事件缺少 task_chain，按当前链补全: chain={}", chain.task_chain);
             payload["task_chain"] = chain.task_chain;
         }
         if (action == "stopped" && int_or_zero(payload, "task_id") <= 0) {
+            spdlog::debug("stopped 事件缺少 task_id，按当前链补全: task_id={}", chain.task_id);
             payload["task_id"] = chain.task_id;
         }
 
         const bool keep_completed = action == "stopped" && chain.status == "completed";
+        if (keep_completed) {
+            spdlog::debug("任务链已完成后再收到 stopped，保留 completed 状态: chain={}",
+                chain.task_chain);
+        }
         if (!keep_completed) {
             chain.status = status_for_action(action);
         }
@@ -268,6 +283,7 @@ void TaskRunTracker::observe_completed(nlohmann::json& payload)
     if (!payload.contains("finished_tasks") || !payload.at("finished_tasks").is_array()) {
         payload["finished_tasks"] = nlohmann::json::array();
     }
+    spdlog::debug("本轮任务全部完成: chains={} duration={}ms", chains_.size(), duration);
 
     run_active_ = false;
     run_started_ms_ = 0;
