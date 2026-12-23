@@ -4,7 +4,9 @@
 	import * as ContextMenu from "$lib/components/ui/context-menu/index.js";
 	import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
 	import ChevronUpIcon from "@lucide/svelte/icons/chevron-up";
+	import CopyIcon from "@lucide/svelte/icons/copy";
 	import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
+	import PencilIcon from "@lucide/svelte/icons/pencil";
 	import SettingsIcon from "@lucide/svelte/icons/settings";
 	import Trash2Icon from "@lucide/svelte/icons/trash-2";
 	import { cn } from "$lib/utils.js";
@@ -45,11 +47,14 @@
 		total,
 		selected,
 		locked,
+		canCopy,
 		label,
 		status,
 		isCurrent,
 		onselect,
 		onmove,
+		onrename,
+		oncopy,
 		onremove,
 		onenabledchange,
 	}: {
@@ -58,11 +63,14 @@
 		total: number;
 		selected: boolean;
 		locked: boolean;
+		canCopy: boolean;
 		label: string;
 		status: EntryRunStatus;
 		isCurrent: boolean;
 		onselect: () => void;
 		onmove: (delta: -1 | 1) => void;
+		onrename: () => void;
+		oncopy: () => void;
 		onremove: () => void;
 		onenabledchange: (enabled: boolean) => void;
 	} = $props();
@@ -166,6 +174,26 @@
 				<Button
 					variant="ghost"
 					size="icon-xs"
+					disabled={!canCopy}
+					aria-label={t("Common.Copy")}
+					title={t("Common.Copy")}
+					onclick={oncopy}
+				>
+					<CopyIcon />
+				</Button>
+				<Button
+					variant="ghost"
+					size="icon-xs"
+					disabled={locked}
+					aria-label={t("TaskQueue.Rename")}
+					title={t("TaskQueue.Rename")}
+					onclick={onrename}
+				>
+					<PencilIcon />
+				</Button>
+				<Button
+					variant="ghost"
+					size="icon-xs"
 					disabled={locked}
 					aria-label={t("Common.Delete")}
 					title={t("Common.Delete")}
@@ -203,6 +231,15 @@
 		>
 			<ChevronDownIcon data-icon="inline-start" />
 			{t("TaskQueue.MoveDown")}
+		</ContextMenu.Item>
+		<ContextMenu.Separator />
+		<ContextMenu.Item disabled={!canCopy} onSelect={oncopy}>
+			<CopyIcon data-icon="inline-start" />
+			{t("Common.Copy")}
+		</ContextMenu.Item>
+		<ContextMenu.Item disabled={locked} onSelect={onrename}>
+			<PencilIcon data-icon="inline-start" />
+			{t("TaskQueue.Rename")}
 		</ContextMenu.Item>
 		<ContextMenu.Separator />
 		<ContextMenu.Item variant="destructive" disabled={locked} onSelect={onremove}>

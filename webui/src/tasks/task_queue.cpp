@@ -5,15 +5,47 @@
 
 namespace maaweb::webui::tasks {
 
+namespace {
+
+    // 去 CR/LF 并 trim；空结果表示未设置自定义名称（对齐 WPF RenameTask 处理）。
+    std::string normalize_task_name(const std::string& raw)
+    {
+        std::string cleaned;
+        cleaned.reserve(raw.size());
+        for (const char ch : raw) {
+            if (ch != '\r' && ch != '\n') {
+                cleaned.push_back(ch);
+            }
+        }
+        constexpr const char* spaces = " \t\f\v";
+        const auto first = cleaned.find_first_not_of(spaces);
+        if (first == std::string::npos) {
+            return { };
+        }
+        const auto last = cleaned.find_last_not_of(spaces);
+        return cleaned.substr(first, last - first + 1);
+    }
+
+    std::string entry_name(const nlohmann::json& entry)
+    {
+        const auto it = entry.find("name");
+        if (it == entry.end() || !it->is_string()) {
+            return { };
+        }
+        return it->get_ref<const std::string&>();
+    }
+
+} // namespace
+
 EntryValidation validate_task_entry(const nlohmann::json& entry)
 {
     if (!entry.is_object()) {
         return { false, "", "invalid_type", nlohmann::json() };
     }
 
-    // 条目仅允许 type / enabled / params：未知键拒绝（M3 Q4）
+    // 条目仅允许 type / enabled / params / name：未知键拒绝（M3 Q4，P1.1 增 name）
     for (const auto& [key, value] : entry.items()) {
-        if (key != "type" && key != "enabled" && key != "params") {
+        if (key != "type" && key != "enabled" && key != "params" && key != "name") {
             return { false, key, "invalid_field", nlohmann::json() };
         }
     }
@@ -52,12 +84,23 @@ EntryValidation validate_task_entry(const nlohmann::json& entry)
         return { false, failure.field, failure.reason, nlohmann::json() };
     }
 
-    return { true, "", "",
-        nlohmann::json {
-            { "type", type },
-            { "enabled", enabled },
-            { "params", std::move(params) },
-        } };
+    std::string name;
+    if (const auto name_it = entry.find("name"); name_it != entry.end()) {
+        if (!name_it->is_string()) {
+            return { false, "name", "invalid_type", nlohmann::json() };
+        }
+        name = normalize_task_name(name_it->get_ref<const std::string&>());
+    }
+
+    nlohmann::json normalized {
+        { "type", type },
+        { "enabled", enabled },
+        { "params", std::move(params) },
+    };
+    if (!name.empty()) {
+        normalized["name"] = std::move(name);
+    }
+    return { true, "", "", std::move(normalized) };
 }
 
 QueueValidation validate_task_queue(const nlohmann::json& queue)
@@ -100,6 +143,9 @@ bool same_queue_structure(const nlohmann::json& lhs, const nlohmann::json& rhs)
         const bool enabled_va = enabled_a == a.end() || !enabled_a->is_boolean() || enabled_a->get<bool>();
         const bool enabled_vb = enabled_b == b.end() || !enabled_b->is_boolean() || enabled_b->get<bool>();
         if (enabled_va != enabled_vb) {
+            return false;
+        }
+        if (entry_name(a) != entry_name(b)) {
             return false;
         }
     }

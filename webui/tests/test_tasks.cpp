@@ -172,6 +172,36 @@ TEST_CASE("有效条目：缺省 enabled=true / params={}，输出规范化为�
           });
 }
 
+TEST_CASE("name 可选：规范化 trim/去换行，空名省略；非字符串拒绝")
+{
+    {
+        const auto r = tasks::validate_task_entry(nlohmann::json {
+            { "type", "Fight" },
+            { "name", "  1-7 刷铁\r\n  " },
+            { "enabled", true },
+            { "params", { { "stage", "1-7" } } },
+        });
+        REQUIRE(r.ok);
+        CHECK(r.normalized.at("name") == "1-7 刷铁");
+        CHECK(r.normalized.at("params").at("stage") == "1-7");
+    }
+    {
+        const auto r = tasks::validate_task_entry(nlohmann::json {
+            { "type", "Fight" },
+            { "name", " \r\n\t " },
+        });
+        REQUIRE(r.ok);
+        CHECK_FALSE(r.normalized.contains("name"));
+    }
+    {
+        const auto r = tasks::validate_task_entry(
+            nlohmann::json { { "type", "Fight" }, { "name", 42 } });
+        CHECK_FALSE(r.ok);
+        CHECK(r.field == "name");
+        CHECK(r.reason == "invalid_type");
+    }
+}
+
 TEST_CASE("条目结构错误：缺 type / 未知类型 / enabled 非布尔 / params 非对象 / 未知条目键")
 {
     {
@@ -343,7 +373,10 @@ TEST_CASE("apply_task_queue：只替换 task_queue 槽位、保留未知字段�
 
     const nlohmann::json queue = nlohmann::json::array({
         { { "type", "StartUp" }, { "enabled", false }, { "params", { { "account_name", "x" } } } },
-        { { "type", "Fight" }, { "enabled", true }, { "params", { { "stage", "1-7" } } } },
+        { { "type", "Fight" },
+            { "name", "1-7 刷铁" },
+            { "enabled", true },
+            { "params", { { "stage", "1-7" } } } },
     });
     const auto result = store.apply_task_queue(queue);
     REQUIRE(result.ok);
@@ -392,7 +425,7 @@ TEST_CASE("apply_task_queue 写盘失败：500 config_write_failed 且内存不�
     CHECK(store.document() == before);
 }
 
-TEST_CASE("same_queue_structure：只比较长度/type/enabled，不比较 params")
+TEST_CASE("same_queue_structure：比较长度/type/enabled/name，不比较 params")
 {
     const nlohmann::json a = nlohmann::json::array({
         { { "type", "StartUp" }, { "enabled", true }, { "params", nlohmann::json::object() } },
@@ -411,6 +444,13 @@ TEST_CASE("same_queue_structure：只比较长度/type/enabled，不比较 param
     auto different_type = b;
     different_type[1]["type"] = "Award";
     CHECK_FALSE(tasks::same_queue_structure(a, different_type));
+
+    auto renamed = b;
+    renamed[1]["name"] = "1-7";
+    CHECK_FALSE(tasks::same_queue_structure(a, renamed));
+    auto same_renamed = b;
+    same_renamed[1]["name"] = "1-7";
+    CHECK(tasks::same_queue_structure(renamed, same_renamed));
 
     auto shorter = b;
     shorter.erase(1);

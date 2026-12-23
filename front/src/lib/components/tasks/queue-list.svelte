@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { navigate } from "sv-router/generated";
 	import * as Alert from "$lib/components/ui/alert/index.js";
+	import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
 	import { Badge } from "$lib/components/ui/badge/index.js";
 	import { Button, buttonVariants } from "$lib/components/ui/button/index.js";
 	import * as Card from "$lib/components/ui/card/index.js";
@@ -13,10 +14,12 @@
 	import XIcon from "@lucide/svelte/icons/x";
 	import { getStatus } from "$lib/api/status.svelte.js";
 	import { ADDABLE_TASK_TYPES, tasksSession } from "$lib/api/tasks.svelte.js";
+	import { taskEntryDisplayName, taskTypeLabel } from "$lib/tasks/task-entry.js";
 	import { cn } from "$lib/utils.js";
 	import { t, type MessageKey } from "$lib/i18n/index.svelte.js";
 	import type { TaskEntry, TaskTypeDescriptor } from "$lib/api/types.js";
 	import QueueItem from "./queue-item.svelte";
+	import RenameTaskDialog from "./rename-task-dialog.svelte";
 
 	const snapshot = $derived(getStatus());
 	const running = $derived(tasksSession.running);
@@ -25,6 +28,26 @@
 	const saving = $derived(tasksSession.saving);
 	const dirty = $derived(tasksSession.dirty);
 	const locked = $derived(running);
+	const hasStartUp = $derived(tasksSession.hasStartUp);
+
+	let renameOpen = $state(false);
+	let renameIndex = $state<number | null>(null);
+	const renameEntry = $derived(
+		renameIndex !== null ? (tasksSession.queue[renameIndex] ?? null) : null,
+	);
+	const renameTypeLabel = $derived(
+		renameEntry
+			? taskTypeLabel(renameEntry.type, tasksSession.descriptorFor(renameEntry.type))
+			: "",
+	);
+
+	let removeOpen = $state(false);
+	let removeTarget = $state<{ index: number; positionLabel: string; name: string } | null>(null);
+	const removeMessage = $derived(
+		removeTarget
+			? t("TaskQueue.ConfirmDeleteTaskMessage", [removeTarget.positionLabel, removeTarget.name])
+			: "",
+	);
 
 	const statusKind = $derived<"idle" | "connected" | "running">(
 		running ? "running" : snapshot?.connected ? "connected" : "idle",
@@ -45,10 +68,46 @@
 	);
 
 	function labelFor(entry: TaskEntry, descriptor: TaskTypeDescriptor | undefined): string {
-		if (!descriptor) {
-			return entry.type;
+		return taskEntryDisplayName(entry, descriptor);
+	}
+
+	function openRename(index: number): void {
+		if (locked || !tasksSession.queue[index]) {
+			return;
 		}
-		return t(descriptor.label_key as MessageKey);
+		renameIndex = index;
+		renameOpen = true;
+	}
+
+	function confirmRename(name: string): void {
+		if (renameIndex === null) {
+			return;
+		}
+		tasksSession.renameTask(renameIndex, name);
+	}
+
+	function openRemove(index: number): void {
+		const entry = tasksSession.queue[index];
+		if (locked || !entry) {
+			return;
+		}
+		const descriptor = tasksSession.descriptorFor(entry.type);
+		removeTarget = {
+			index,
+			positionLabel: `${index + 1}-${taskTypeLabel(entry.type, descriptor)}`,
+			name: labelFor(entry, descriptor),
+		};
+		removeOpen = true;
+	}
+
+	function confirmRemove(): void {
+		const target = removeTarget;
+		removeOpen = false;
+		// 对齐 WPF：确认后再次检查空闲状态，运行中不删除
+		if (!target || locked) {
+			return;
+		}
+		tasksSession.removeTask(target.index);
 	}
 
 	function goToConnection(): void {
@@ -111,12 +170,15 @@
 								total={tasksSession.queue.length}
 								selected={tasksSession.selectedIndex === index}
 								{locked}
+								canCopy={!locked && entry.type !== "StartUp"}
 								status={tasksSession.entryStatus(index)}
 								isCurrent={tasksSession.currentEntryIndex === index}
 								label={labelFor(entry, tasksSession.descriptorFor(entry.type))}
 								onselect={() => tasksSession.select(index)}
 								onmove={(delta) => tasksSession.moveTask(index, delta)}
-								onremove={() => tasksSession.removeTask(index)}
+								onrename={() => openRename(index)}
+								oncopy={() => tasksSession.copyTask(index)}
+								onremove={() => openRemove(index)}
 								onenabledchange={(enabled) => tasksSession.setEnabled(index, enabled)}
 							/>
 						</li>
@@ -165,7 +227,10 @@
 			<DropdownMenu.Content class="max-h-80">
 				<DropdownMenu.Group>
 					{#each addableTypes as descriptor (descriptor.type)}
-						<DropdownMenu.Item onSelect={() => tasksSession.addTask(descriptor.type)}>
+						<DropdownMenu.Item
+							disabled={descriptor.type === "StartUp" && hasStartUp}
+							onSelect={() => tasksSession.addTask(descriptor.type)}
+						>
 							<span class="min-w-0 flex-1 truncate">
 								{t(descriptor.label_key as MessageKey)}
 							</span>
@@ -224,3 +289,26 @@
 		{/if}
 	</Card.Footer>
 </Card.Root>
+
+<RenameTaskDialog
+	bind:open={renameOpen}
+	entry={renameEntry}
+	typeLabel={renameTypeLabel}
+	{locked}
+	onconfirm={confirmRename}
+/>
+
+<AlertDialog.Root bind:open={removeOpen}>
+	<AlertDialog.Content>
+		<AlertDialog.Header>
+			<AlertDialog.Title>{t("TaskQueue.ConfirmDeleteTask")}</AlertDialog.Title>
+			<AlertDialog.Description>{removeMessage}</AlertDialog.Description>
+		</AlertDialog.Header>
+		<AlertDialog.Footer>
+			<AlertDialog.Cancel variant="outline">{t("Common.No")}</AlertDialog.Cancel>
+			<AlertDialog.Action variant="destructive" disabled={locked} onclick={confirmRemove}>
+				{t("Common.Yes")}
+			</AlertDialog.Action>
+		</AlertDialog.Footer>
+	</AlertDialog.Content>
+</AlertDialog.Root>

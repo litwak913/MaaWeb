@@ -7,6 +7,11 @@ import { refreshStatus } from "./status.svelte.js";
 import { tm, t, type Message } from "$lib/i18n/index.svelte.js";
 import { fieldLabelKey, validateTaskEntry } from "$lib/tasks/param-schema.js";
 import { getParamDraftError } from "$lib/tasks/param-form-status.svelte.js";
+import {
+	nextCopyName,
+	normalizeTaskName,
+	taskEntryDisplayName,
+} from "$lib/tasks/task-entry.js";
 import type {
 	ActiveTaskStatus,
 	CompletedChainSummary,
@@ -197,6 +202,11 @@ class TasksSession {
 		return this.queue[index] ?? null;
 	}
 
+	/** 已有开始唤醒条目（StartUp 至多一个，前端编排约束） */
+	get hasStartUp(): boolean {
+		return this.queue.some((entry) => entry.type === "StartUp");
+	}
+
 	/** 条目运行状态；未参与/未开始返回 idle */
 	entryStatus(index: number): EntryRunStatus {
 		return this.entryStatuses[index] ?? "idle";
@@ -287,11 +297,67 @@ class TasksSession {
 		if (this.running) {
 			return false;
 		}
+		if (type === "StartUp" && this.hasStartUp) {
+			return false;
+		}
 		this.queue.push({ type, enabled: true, params: {} });
 		if (this.entryStatuses.length > 0) {
 			this.entryStatuses.push("idle");
 		}
 		this.selectedIndex = this.queue.length - 1;
+		return true;
+	}
+
+	/** 重命名条目：空名删除自定义名回退类型标签（运行中锁定，只改本地 dirty） */
+	renameTask(index: number, rawName: string): boolean {
+		if (this.running) {
+			return false;
+		}
+		const entry = this.queue[index];
+		if (!entry) {
+			return false;
+		}
+		const name = normalizeTaskName(rawName);
+		if (name.length === 0) {
+			if (!Object.prototype.hasOwnProperty.call(entry, "name")) {
+				return false;
+			}
+			delete entry.name;
+			return true;
+		}
+		if (entry.name === name) {
+			return false;
+		}
+		entry.name = name;
+		return true;
+	}
+
+	/** 复制条目：深拷贝 params，插入原条目后并选中；StartUp 不允许复制 */
+	copyTask(index: number): boolean {
+		if (this.running) {
+			return false;
+		}
+		const source = this.queue[index];
+		if (!source || source.type === "StartUp") {
+			return false;
+		}
+		const displayNames = this.queue.map((entry) =>
+			taskEntryDisplayName(entry, this.descriptorFor(entry.type)),
+		);
+		const sourceName = taskEntryDisplayName(source, this.descriptorFor(source.type));
+		const copy: TaskEntry = {
+			type: source.type,
+			enabled: source.enabled,
+			params: cloneJson(source.params),
+			name: nextCopyName(sourceName, displayNames),
+		};
+		const insertAt = index + 1;
+		this.queue.splice(insertAt, 0, copy);
+		if (this.entryStatuses.length > index) {
+			this.entryStatuses.splice(insertAt, 0, "idle");
+		}
+		this.#taskIdToIndex.clear();
+		this.selectedIndex = insertAt;
 		return true;
 	}
 

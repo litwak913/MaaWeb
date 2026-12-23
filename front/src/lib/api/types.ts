@@ -80,11 +80,12 @@ export interface TaskTypesResponse {
 	types: TaskTypeDescriptor[];
 }
 
-/** 配置队列条目（规范化后仅这三个字段） */
+/** 配置队列条目（规范化后三字段 + 可选自定义名称；空名不落盘） */
 export interface TaskEntry {
 	type: string;
 	enabled: boolean;
 	params: Record<string, unknown>;
+	name?: string;
 }
 
 /** GET /api/tasks 响应 */
