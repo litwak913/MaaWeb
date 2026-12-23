@@ -73,6 +73,14 @@ export const zhCn = {
 	"TaskQueue.Task.Custom": "自定任务",
 	"TaskQueue.Task.OperProgress": "干员培养",
 	"Toolbox.Title": "小工具",
+	"Recruit.Recognition.Title": "公招识别",
+	"OperBox.Title": "{key=Game.Operator}识别",
+	"Depot.Title": "仓库识别",
+	"TaskQueue.Task.Gacha": "牛牛抽卡",
+	"Gacha.Peep.Title": "牛牛监控",
+	"Toolbox.MiniGame.Title": "牛杂",
+	"Gacha.Peep.Tip": "看看牛牛眼中的世界？",
+	"Gacha.Peep.TargetFps": "目标帧率",
 
 	// ---- 任务参数表单字段标签（WPF 复用键）----
 	"Connection.AccountSwitch": "账号切换",
@@ -269,6 +277,7 @@ export const zhCn = {
 	"Web.Error.TaskAppendFailed": "添加任务失败（#{index} {type}）",
 	"Web.Error.StartFailed": "启动任务失败",
 	"Web.Error.StopFailed": "停止任务失败",
+	"Web.Error.ScreenshotFailed": "截图失败（core 未返回有效图像）",
 	"Web.Error.TaskStructureLocked": "任务运行中不能修改队列结构（仅可修改参数）",
 	"Web.Error.InvalidTaskParams": "任务参数格式非法",
 	"Web.Error.TaskNotFound": "任务条目不存在（#{index}）",
@@ -461,8 +470,18 @@ export const zhCn = {
 	// ---- 占位页 ----
 	"Web.Farming.Placeholder": "任务队列编排与开始/停止将于 M3 落地。",
 	"Web.Copilot.Placeholder": "作业粘贴/导入与执行将于 M4 落地。",
-	"Web.Tools.Placeholder":
-		"工具箱（对齐 WPF Toolbox）列于 backlog，将随后续里程碑落地。",
+	// ---- 小工具（牛牛监控）----
+	"Web.Tools.ComingSoon": "该工具尚未移植，后续会补齐。",
+	"Web.Peep.Start": "开始监控",
+	"Web.Peep.Stop": "停止监控",
+	"Web.Peep.Connecting": "正在连接设备…",
+	"Web.Peep.FpsBadge": "{fps} FPS",
+	"Web.Peep.Retrying": "截图失败，正在重试…",
+	"Web.Peep.BadConfig":
+		"连接配置不完整，请先在连接设置中填写 ADB 路径、地址与客户端类型",
+	"Web.Peep.ConnectFailed": "自动连接设备失败，请检查连接设置后重试",
+	"Web.Peep.ConnectTimeout": "等待连接结果超时，请检查连接设置或稍后重试",
+	"Web.Peep.GoConnection": "前往连接设置",
 
 	// ---- 通用 ----
 	"Web.Common.NetworkError": "网络错误",

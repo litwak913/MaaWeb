@@ -74,6 +74,14 @@ export const enUs = {
 	"TaskQueue.Task.Custom": "Custom Task",
 	"TaskQueue.Task.OperProgress": "Operator Progression",
 	"Toolbox.Title": "Toolbox",
+	"Recruit.Recognition.Title": "Recruitment",
+	"OperBox.Title": "{key=Game.Operator}",
+	"Depot.Title": "Depot",
+	"TaskQueue.Task.Gacha": "Gacha",
+	"Gacha.Peep.Title": "Peep",
+	"Toolbox.MiniGame.Title": "Useful Tasks",
+	"Gacha.Peep.Tip": "See the world through Pallas?",
+	"Gacha.Peep.TargetFps": "Target Frame Rate",
 
 	// ---- Task parameter field labels (WPF shared keys) ----
 	"Connection.AccountSwitch": "Account Switch",
@@ -282,6 +290,7 @@ export const enUs = {
 	"Web.Error.TaskAppendFailed": "Failed to add task (#{index} {type})",
 	"Web.Error.StartFailed": "Failed to start tasks",
 	"Web.Error.StopFailed": "Failed to stop tasks",
+	"Web.Error.ScreenshotFailed": "Screenshot failed (core returned no valid image)",
 	"Web.Error.TaskStructureLocked":
 		"Cannot change the queue structure while tasks are running (only parameters can be edited)",
 	"Web.Error.InvalidTaskParams": "Invalid task parameters",
@@ -487,8 +496,20 @@ export const enUs = {
 		"Task queue editing and start/stop land in M3.",
 	"Web.Copilot.Placeholder":
 		"Job paste/import and execution land in M4.",
-	"Web.Tools.Placeholder":
-		"Toolbox (aligned with the WPF Toolbox) is on the backlog and will land in later milestones.",
+	// ---- Toolbox (Peep monitor) ----
+	"Web.Tools.ComingSoon": "This tool has not been ported yet and will land in a later milestone.",
+	"Web.Peep.Start": "Start monitoring",
+	"Web.Peep.Stop": "Stop monitoring",
+	"Web.Peep.Connecting": "Connecting to device…",
+	"Web.Peep.FpsBadge": "{fps} FPS",
+	"Web.Peep.Retrying": "Screenshot failed; retrying…",
+	"Web.Peep.BadConfig":
+		"Connection settings are incomplete. Fill in the ADB path, address, and client type in Connection settings first.",
+	"Web.Peep.ConnectFailed":
+		"Failed to connect to the device automatically. Check Connection settings and try again.",
+	"Web.Peep.ConnectTimeout":
+		"Timed out waiting for the connection result. Check Connection settings or try again later.",
+	"Web.Peep.GoConnection": "Connection settings",
 
 	// ---- Common ----
 	"Web.Common.NetworkError": "Network error",

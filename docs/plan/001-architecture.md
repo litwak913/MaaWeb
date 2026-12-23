@@ -167,7 +167,7 @@ WS 消息（M1/M2 已落地，前端消费契约；M3 扩展 task_chain/subtask/
 - 配置：`config_not_object` / `config_version_invalid {supported}` / `config_version_unsupported {version,supported}` / `config_listen_missing` / `config_listen_invalid` / `config_token_invalid` / `config_write_failed` / `invalid_task_queue` / `invalid_task_entry {index,field,reason}`
 - 任务队列 / 状态机：`not_connected` / `task_running` / `not_running` / `no_enabled_tasks` / `task_append_failed {index,type}` / `start_failed` / `stop_failed` / `invalid_task_params` / `task_not_found {index}` / `task_structure_locked` / `task_params_rejected {index,type}` / `screenshot_failed`
 
-`PUT /api/config` 若含 `task_queue` 字段先走同一注册表校验（条目错误同款 envelope，缺席兼容）。`ConfigStore::ApplyResult` 返回 `code`/`params`（人读 `error` 仅供日志），`load_and_init()` 的启动拒启 detail 不变。前端 `lib/api/error-message.ts` 统一 `code → Message` 映射：连接专属码沿用 `Web.Connection.Error.*`，共享/配置/任务/HTTP 错误用 `Web.Error.*`，`invalid_task_entry.reason` 走 `Web.Error.TaskReason.*`，未知码/非 JSON/网络异常有兜底文案。
+`PUT /api/config` 若含 `task_queue` 字段先走同一注册表校验（条目错误同款 envelope，缺席兼容）。`ConfigStore::ApplyResult` 返回 `code`/`params`（人读 `error` 仅供日志），`load_and_init()` 的启动拒启 detail 不变。前端 `lib/api/error-message.ts` 统一 `code → Message` 映射：连接专属码沿用 `Web.Connection.Error.*`，共享/配置/任务/HTTP 错误用 `Web.Error.*`（含 `screenshot_failed`），`invalid_task_entry.reason` 走 `Web.Error.TaskReason.*`，未知码/非 JSON/网络异常有兜底文案。
 
 ## 配置 schema（M1 落地，M2 增 `connection.extras`）
 
@@ -221,11 +221,12 @@ front/
 └── src/
     ├── main.ts / App.svelte  # SPA 入口，挂载 sv-router
     ├── app.css               # Tailwind 4 + shadcn 主题变量（oklch，亮/暗双主题）+ Noto Sans 变量字体
-    ├── routes/               # sv-router 文件路由（index、copilot、tools、debug、settings/{connection,appearance,advanced}；路由表由 Vite 插件构建期生成）
+    ├── routes/               # sv-router 文件路由（index、copilot、debug、tools/{layout,recruit,operbox,depot,gacha,peep,minigame}、settings/{connection,appearance,advanced}；路由表由 Vite 插件构建期生成）
     └── lib/
-        ├── api/              # daemon 客户端单例：client.ts、error-message.ts（code→i18n）、token.ts、ws.svelte.ts（WS 重连）、status.svelte.ts（快照）、connect.svelte.ts（连接会话）、tasks.svelte.ts（队列会话：描述符/队列/dirty/保存/start/stop/运行态轮询）、run-log.svelte.ts（日志 store：环形缓冲 1000，重连清空）、debug-events.svelte.ts、types.ts
+        ├── api/              # daemon 客户端单例：client.ts（含 apiFetchBlob 截图）、error-message.ts（code→i18n）、token.ts、ws.svelte.ts（WS 重连）、status.svelte.ts（快照）、connect.svelte.ts（连接会话）、connect-call.ts（连接提交 + async_call 定音）、tasks.svelte.ts（队列会话：描述符/队列/dirty/保存/start/stop/运行态轮询）、run-log.svelte.ts（日志 store：环形缓冲 1000，重连清空）、debug-events.svelte.ts、types.ts
         ├── tasks/            # 前端任务逻辑：param-schema.ts（descriptor 字段校验）、param-form-status.svelte.ts（草稿错误桥）、log-format.ts（时长格式）
-        ├── components/       # layout/（应用壳导航）、auth-gate、connection-dot、tasks/（queue-list、queue-item、param-form、param-*-field、raw-params-editor、log-view、log-card、run-summary）、ui/（shadcn-svelte 组件按需引入）
+        ├── tools/            # 小工具会话：peep.svelte.ts（牛牛监控：自动连接、目标 FPS 拉帧循环、失败重试与停止）
+        ├── components/       # layout/（应用壳导航）、auth-gate、connection-dot、tasks/（queue-list、queue-item、param-form、param-*-field、raw-params-editor、log-view、log-card、run-summary）、tools/（peep-panel、tool-placeholder）、ui/（shadcn-svelte 组件按需引入）
         ├── i18n/             # 手写 i18n：index.svelte.ts（t/tm/locale/时间格式）+ locales/{zh-cn,en-us}.ts + README（D21）
         ├── nav.ts            # 应用级导航单一数据源（桌面 Tabs 与移动 Drawer 共用）
         └── utils.ts          # cn() 等 shadcn 工具
@@ -236,6 +237,7 @@ front/
 - **路由**：sv-router 文件路由（`sv-router/generated`），保持纯 Vite SPA，不引入 SvelteKit，与 D4 一致；设置页为子路由布局（`/settings` 重定向到连接分区）。
 - **连接页（M2 已落地）**：`settings/connection.svelte` 表单 + 连接会话单例 `lib/api/connect.svelte.ts`——提交走 `POST /api/connect`，结果按 `call_id` 关联 WS `async_call` 帧定音，`connection` 帧作过程日志，成功后 `GET → merge → PUT` best-effort 持久化 `connection`（含可选 `extras` 对象）；Stub 模式显示演示横幅；外观页含亮/暗切换，高级页与更丰富的连接配置对齐见 `004-connection-settings.md`。
 - **长草页 `/`（M3 已落地）**：三栏 master-detail（左栏队列 + LinkStart/Stop、中栏选中任务参数表单、右栏日志流；移动端上下堆叠）；`tasksSession` 统一显式保存（dirty + `PUT /api/tasks`，运行中 params-only 热更读 `live_indices`）、Start/Stop 与 WS `task_chain`/`completed` 链级状态，running 期间 3s 轮询 `GET /api/status` 补 `active_tasks`/`current_chain`（`running` 翻 false 即停，WS 重连自拉 status + 队列对齐）；`runLog` 在 App boot 常驻订阅 `subtask`/`task_chain`/`completed`，日志流虚拟滚动，`stage_drops`/`recruit_result` 两处特化。
+- **小工具页 `/tools`（M3 追加，文件路由）**：`tools/layout.svelte` 顶部工具 Tab（对齐 WPF `ToolboxView` 顺序：公招识别 / 干员识别 / 仓库识别 / 牛牛抽卡 / 牛牛监控 / 牛杂），子路由 `tools/{recruit,operbox,depot,gacha,peep,minigame}.svelte`，`/tools` 重定向 `/tools/peep`；窄屏 Tab 栏横向滚动并自动把选中项滚入可视区。首版仅 `peep` 可用：`PeepPanel` + `tools/peep.svelte.ts` 复用 `GET /api/screenshot`（Blob → `createImageBitmap` → canvas），未连接时按配置 `connection` 自动 `POST /api/connect` 并等 WS `async_call` 定音；目标 FPS 1–60 存 `localStorage["maaweb.peep.targetFps"]`；停止、切换工具或离开页面仅中止拉帧（`AbortController`），不停止任务、不断开连接；其余工具为 `tool-placeholder`。
 - **开发流**：`pnpm dev` 由 Vite 将 `/api`、`/ws` 代理至 webui daemon，目标地址可用环境变量 `MAAWEB_DEV_SERVER` 覆盖（默认 `http://127.0.0.1:9527`）；`pnpm build` 产物 `front/dist` 交 webui 静态挂载。
 - **发布形态（D19）**：`MAAWEB_EMBED_FRONT=ON` 构建经 CMakeRC（vcpkg `cmakerc`，OBJECT 库 PRIVATE 链入）把 `front/dist` 编入 `libMaaWebUI`（preset `vcpkg-embed`）；`front/dist` 残缺即 configure 报错。运行时来源解析序：`MAAWEB_FRONT_DIR`（env 逃生口，指向不存在即拒启）> 嵌入资源 > 目录搜索链（仅未嵌入构建可达）。嵌入模式以 catch-all GET/HEAD 处理器直读内存 FS（httplib mount 只认文件系统；注册序在 `/api` `/ws` 具体路由之后），SPA fallback 语义与 Q4a 对齐；缓存头 `assets/*` immutable（文件名含内容 hash）、`index.html` 及其余 no-cache。
 - 日志流长列表使用 `@tanstack/svelte-virtual` 虚拟滚动（M3 已落地）。

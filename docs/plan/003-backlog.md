@@ -17,7 +17,7 @@
 - **Fight 关卡清单随资源热更**：移除前端硬编码 `STAGE_GROUPS`，接入完整关卡清单与开放/过期状态（见 `011-taskqueue-parity.md` P2.3 / P2.0）。
 - **WPF 配置只读导入器**：`gui.json` / `gui.new.json` → `maaweb.json`，一次性导入（照抄 MAAUnified `GuiJsonConfigImporter` 模式；存在 maaweb.json 时不读旧文件）。
 - **定时任务**：计划时间执行队列（参考 `MaaWpfGui` TimerSettings + PostAction）。
-- **工具箱**：公招识别（RecruitStartCalc）、仓库/干员识别快照页。
+- **工具箱**：牛牛监控已于 `/tools/peep` 落地（对齐 WPF Toolbox 六 Tab 布局，仅监控可用；停止/离开页面不联动任务）；剩余公招识别（RecruitStartCalc）、牛牛抽卡、仓库/干员识别快照页与牛杂。
 - **Win32 窗口连接**：`AsstAsyncAttachWindow` + 截图/输入方法枚举选择（`AsstWin32ScreencapMethodEnum` / `AsstWin32InputMethodEnum`）；连接页 PC 模式对齐计划见 `004-connection-settings.md` C3。
 - **全局热键**（ShowGui / LinkStart 两动作即可起步）。
 - **移动端 Web 体验**：窄屏布局、常驻刷新策略（远程访问场景的主用端）。

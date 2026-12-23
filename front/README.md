@@ -32,15 +32,18 @@ MAAWEB_DEV_SERVER=http://127.0.0.1:9528 pnpm dev
 src/
 ├── main.ts / App.svelte   # SPA 入口，挂载 sv-router
 ├── app.css                # Tailwind 4 + shadcn 主题变量 + Noto Sans 变量字体
-├── routes/                # 页面（文件路由）：/ /copilot /tools /debug /settings/{connection,appearance,advanced}
+├── routes/                # 页面（文件路由）：/ /copilot /debug /settings/{connection,appearance,advanced} /tools/{layout,recruit,operbox,depot,gacha,peep,minigame}
 └── lib/
-    ├── api/               # daemon 客户端单例：client/token/ws/status/connect 与 types
-    ├── components/        # layout、auth-gate、connection-dot 与 ui/（shadcn-svelte 组件）
+    ├── api/               # daemon 客户端单例：client（含二进制截图）/token/ws/status/connect/connect-call/tasks/run-log 与 types
+    ├── tools/             # 小工具会话：peep.svelte.ts（牛牛监控自动连接与拉帧循环）
+    ├── tasks/             # 任务参数校验、草稿错误桥、日志格式化
+    ├── components/        # layout、auth-gate、connection-dot、tasks/、tools/、ui/（shadcn-svelte 组件）
+    ├── i18n/              # 手写双语字典
     ├── nav.ts             # 应用级导航单一数据源
     └── utils.ts           # cn() 等 shadcn 工具
 ```
 
-当前页面：长草（`/`）、战斗（`/copilot` 占位）、工具（`/tools` 占位）、设置（`/settings`：连接表单已随 M2 落地，外观含亮暗切换，高级占位待 M3）、Debug（事件流）。连接会话单例在 `lib/api/connect.svelte.ts`，WS 连接与重连在 `lib/api/ws.svelte.ts`。
+当前页面：长草（`/`）、战斗（`/copilot` 占位）、小工具（`/tools` 文件路由，六 Tab 布局；`/tools/peep` 牛牛监控可用，其余占位）、设置（`/settings`：连接表单已随 M2 落地，外观含亮暗切换，高级占位待 M3）、Debug（事件流）。连接会话单例在 `lib/api/connect.svelte.ts`，WS 连接与重连在 `lib/api/ws.svelte.ts`，监控会话在 `lib/tools/peep.svelte.ts`。
 
 ## 约定
 

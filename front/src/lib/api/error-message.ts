@@ -40,6 +40,7 @@ const ERROR_KEYS: Record<string, MessageKey> = {
 	task_append_failed: "Web.Error.TaskAppendFailed",
 	start_failed: "Web.Error.StartFailed",
 	stop_failed: "Web.Error.StopFailed",
+	screenshot_failed: "Web.Error.ScreenshotFailed",
 };
 
 /** invalid_task_entry.params.reason → 本地化文案键 */
