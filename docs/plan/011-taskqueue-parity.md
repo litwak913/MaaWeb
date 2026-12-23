@@ -2,7 +2,7 @@
 
 > 基准：`MaaWpfGui/Views/UI/TaskQueueView.xaml`、`Views/UserControl/TaskQueue/*`、`ViewModels/UI/TaskQueueViewModel.cs`、`ViewModels/UserControl/TaskQueue/*`；参考实现版本为当前 `~/Repo/MaaAssistantArknights`。
 > 现状：`front/src/routes/index.svelte`、`front/src/lib/components/tasks/*`、`front/src/lib/api/tasks.svelte.ts`、`front/src/lib/tasks/param-schema.ts`、`webui/src/tasks/task_registry.cpp`。
-> 关联文档：009（日志流）、010（M3 收尾）、003（backlog）、004（连接设置页）、001（API/配置契约）。
+> 关联文档：009（日志流）、010（M3 收尾）、012（日志展示可读性对齐）、003（backlog）、004（连接设置页）、001（API/配置契约）。
 > 本文是**缺口盘点与优先级排序**，不改变既有决策（Q1–Q13 / D1–D21）。动工前把对应条目移入当前里程碑并补验收标准；涉及新 API / 配置 schema / 任务类型注册的条目先同步 001。
 
 ## 原则
@@ -34,7 +34,7 @@
 - [x] 日志渲染：时间戳 + kind 文案（`Web.Log.Kind.*` 双语约 30 键）+ params 扁平摘要；`core_event`/未知 kind 回退 `what`/`why`（Q7）。
 - [x] 两处特化（Q11）：`stage_drops` 掉落统计卡、`recruit_result` 干员结果卡（`level>=5` 高亮）。
 - [x] 链分节（start / completed / error / stopped + `duration_ms` / `error_kind` / extra 的 `what`、`why`）与 `completed` 汇总卡（`finished_tasks` / `duration_ms` / `chains[]`）。
-- [ ] WPF 对照补充（未纳入 009，留作后续）：文本/卡片样式切换、下载日志区（如后端提供）。
+- [ ] WPF 对照补充（未纳入 009，留作后续）：按 `012-subtask-log-parity.md` 推进核心六链文案可读性对齐；文本/卡片样式切换、下载日志区等属于有意不对齐项（见 012 非目标）。
 
 **验收**：Stub 六链回放日志实时滚动无卡顿；native 真跑 `StartUp → Fight` 能看到掉落卡与链分节；断线重连日志清空重记、会话进度态不跳变。
 

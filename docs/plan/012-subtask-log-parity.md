@@ -1,0 +1,85 @@
+# 012 · 一键长草日志展示与 WPF 的核心可读性对齐
+
+> 基准：`MaaWpfGui/Views/UI/TaskQueueView.xaml`、`Main/AsstProxy.cs`（`ProcSubTask*`）、`ViewModels/UserControl/TaskQueue/*.Callback.cs`、`Constants/UILogColor.cs`；现状：`webui/src/bus/event_normalizer.cpp`、`front/src/lib/api/run-log.svelte.ts`、`front/src/lib/components/tasks/log-card.svelte`、`front/src/lib/components/tasks/run-summary.svelte`。
+> 关联：`005-m3-frontend.md`（Q7/Q11）、`009-m3-frontend-log-stream.md`、`011-taskqueue-parity.md`（P0.1 后续）。
+> 本文只覆盖「一键长草」页 `sub_task` 日志的**可读性对齐**，不是 WPF 展示形态的逐项移植。
+
+## 结论与边界
+
+目标：核心六链（`StartUp → Fight → Award → Mall → Infrast → Recruit`）的日志读起来接近 WPF 的人类可读文案，常见事件不再以原始参数键值作为主要信息；保留 front 现有虚拟列表、统一四档 level、单一渲染体系。
+
+非目标（明确不对齐，避免重复立项）：
+
+- **卡片分组**（`LogCardItemViewModel`、起止时间、`LogCardSplitMode`）与**游戏截图缩略图**
+- **纯文本 / 卡片两种日志样式切换**（`UseCardLog`）
+- **WPF 细粒度颜色体系、Bold、Toast / 成就 / 通知联动**
+- **移除虚拟滚动或 1000 条环形缓冲**（Web 端保留）
+- **Tooltip**（掉落材料、公招详情）暂缓，非阻塞阅读
+- **WPF 所有分支逐条移植**：肉鸽、Copilot、活动、弹窗、资源损坏流程等仍按 003 / 各自计划，不进入本页日志流
+- **运行期上下文强绑定摘要**：如 WPF 用 `FightReport`/`SanityReport` 拼「开始行动 x 次 -n 理智 + 当前理智 + 药/石计数」；若 front 低成本可取则做，需大改后端状态才拿到的信息可降级为简洁文案，不硬追
+
+原则：
+
+- 保持 WS 归一化契约与 `kind + params` 结构化负载；**不在后端拼自然语言文案**，由前端按 `kind` 格式化并使用 i18n（D21，复用 WPF 键名/译文概念）。
+- 未知 kind 与 `core_event` 继续走 Q7 的 `what`/`why` 原文兜底，新增 core 事件不会不可见。
+- 仅当某类文案必须依赖后端未提供的字段时，才增补 `EventNormalizer` 的精选 kind / params，并同步归一化测试与 `001-architecture.md` 契约；不因展示随意扩展 WS 负载。
+- 列表类内容（标签、材料、产物）允许多行 / 分行展示；图标、徽标沿用 front 现有组件语言。
+
+## 对齐清单
+
+### P1 · 核心六链文案与字段可读化
+
+目标：已归一化的常见 kind 不再显示 `task: StartButton2 · exec_times: 1` 这类原始字段；关键事件都有本地化完整句/列表。
+
+**Fight / StartUp**
+
+- [ ] `mission_started`：从「开始行动 + 原始 ProcessTask 参数」改为自然文案；优先消费现有参数中可读部分，次数/理智/药剂摘要视后端可得性决定是否补字段，不强行复制 WPF 运行期拼接
+- [ ] `sanity_before_stage`、`fight_times`：展示理智值与次数等核心数值，隐藏内部字段名；`fight_times` 的「次数未用完」告警如依赖 WPF 任务配置状态则另行评估
+- [ ] `stone_used`：对齐 WPF「已使用源石 n 次」（消费 `exec_times` 并格式化，不裸显 `task`）
+- [ ] `battle_started`、`acting_command_error`、`mission_failed_stop`、`game_drop`：确认文案语义完整，必要时补充关键参数
+- [ ] `stage_drops`：已特化，基本对齐；仅核对格式/排序/空掉落的本地化一致性
+- [ ] `drops_recognition_error`、`check_stage_invalid`、`penguin_upload_skipped`：核对 `why` 本地化映射（见错误处理）
+- [ ] `start_game_failed`、`stop_game_failed`：确认错误文案完整
+
+**Recruit**
+
+- [ ] `recruit_tags_detected`、`recruit_tags_selected`：标签列表换行 / 标签徽标逐项展示，去掉原始 `tags: [...]` 摘要
+- [ ] `recruit_support_operator`、`recruit_tags_refreshed`、`recruit_no_permit`、`recruit_permit_reserved`、`recruit_permit_count_failed`、`not_enough_staff`：消费对应参数生成完整句（如助战干员名、刷新次数、保留许可数）
+- [ ] `recruit_result`：已特化卡（`level>=5` 高亮）；保留现状并核对与 WPF 星级/标签语义一致
+- [ ] `recruit_special_tag`、`recruit_preserved_tag`、`recruit_robot_tag`：确认标签参数可见且可读（不裸显键值）
+- [ ] `recruit_error`：`why` 走本地化映射（对齐 WPF `GetLocalizedWhy`）
+
+**Infrast / Award / Mall**
+
+- [ ] `enter_facility`：本地化设施名 + 两位序号（对齐 WPF「当前设施: 贸易站 03」），隐藏原始 `facility/index`
+- [ ] `infrast_recycle_product`：标题 + 产物逐行列表（对齐 WPF 回收站产出），不显示原始 `drops` JSON/数组摘要
+- [ ] `product_incorrect`、`product_unknown`、`product_changed`、`product_change_fail`、`infrast_confirm_button`：核对语义与必要参数（设施/产物名若存在则本地化展示）
+- [ ] `infrast_training_idle`、`infrast_training_completed`、`infrast_training_time_left`、`infrast_rooms_not_configured`：消费技能/时间等参数生成完整句
+- [ ] `credit_full_only_buy_discount`：带信用点数值的可读文案（对齐 WPF 显示 `credit`）
+- [ ] `credit_fight_completed`、`visit_completed`、`dorm_double_confirmed`、`clue_exchange_unlocked`：核对完整句，必要时接入干员/线索等参数
+- [ ] `start_game_failed` / `stop_game_failed` / `unknown_task` 等错误类：展示关键原因，隐藏 `taskchain/taskid/subtask` 内部字段
+
+**TaskChain / 错误通用**
+
+- [ ] `task_chain_*` 与 `completed` 汇总卡保留现有结构；仅统一文案语气与参数展示（耗时、错误码保持徽标）
+- [ ] `subtask_error` 通用兜底：展示 `subtask`、`what`、`why` 的可读信息；已知 `why` 走本地化映射，未知原样兜底（Q7）
+- [ ] 错误类 `why` 映射表：把 WPF `GetLocalizedWhy` 已覆盖的值（如 `recognition error`、`refresh count reached the limit`、`UnknownStage`、`NotThreeStars` 等）落成前端 i18n 映射，未收录值原样返回
+
+### P2 · 交互增强（可选，不阻塞）
+
+- [ ] `stage_drops` 材料悬停详情（对齐 WPF Tooltip 信息）
+- [ ] `recruit_result` 悬停展示 tags/干员详情
+- [ ] 需要后端补字段才能实现的 WPF 上下文摘要（开始行动次数/理智/药剂汇总、次数未用完提示等），按收益单独评估并先更新 `001`/`009`
+
+## 实现约束与改动面
+
+- 前端：新增/整理按 `kind` 的格式化注册表（`front/src/lib/tasks/` 或 `log-card.svelte` 邻近模块），泛化条目默认不再输出裸参数摘要；`log-card.svelte` 仅保留少量富渲染特化（`stage_drops` / `recruit_result`）与格式化回退。
+- i18n：双 locale 增键，优先复用 WPF 已有键名语义；数值/列表插值走 `t`/`tm`，运行期切语言随动。
+- 后端：原则上零改动；若补字段则改 `webui/src/bus/event_normalizer.cpp` 与 `webui/tests/test_event_normalizer.cpp`，并同步 `001-architecture.md` 的 WS 契约说明。
+- 决策记录：落地时同步 `005` Q11（特化不止两处，改为「按 kind 格式化 + 少量富渲染特化」）、`009` 日志流行为与 `011` P0.1 的「WPF 对照补充」条目。
+
+## 验收
+
+- Stub 六链回放与 native 真实跑六链日志中，常见事件不出现 `task:`、`exec_times:`、`taskchain:` 等内部键值作为主要展示；设施名、标签列表、产物列表、掉落与公招结果可读。
+- 中英文 locale 均无硬编码文案；未知 kind / `core_event` 仍按 Q7 原文兜底。
+- 虚拟滚动、1000 条环形缓冲、自动跟随/上滑暂停行为不回归；`pnpm check`、`pnpm build`、`ctest` 通过。
