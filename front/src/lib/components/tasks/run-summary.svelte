@@ -1,20 +1,43 @@
 <script lang="ts">
 	import { Badge } from "$lib/components/ui/badge/index.js";
 	import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
+	import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
 	import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
-	import { formatClock, t, tm } from "$lib/i18n/index.svelte.js";
+	import { formatClock, t } from "$lib/i18n/index.svelte.js";
 	import { cn } from "$lib/utils.js";
-	import type { LogEntry } from "$lib/api/run-log.svelte.js";
 	import { formatDuration } from "$lib/tasks/log-format.js";
 
-	let { entry }: { entry: LogEntry } = $props();
+	interface RunSummaryChain {
+		task_id: number;
+		task_chain: string;
+		status: string;
+		duration_ms?: number;
+		error_kind?: string | null;
+	}
 
-	const chains = $derived(entry.chains ?? []);
-	const finishedTasks = $derived(entry.finished_tasks ?? []);
-	const hasErrors = $derived(
-		entry.level === "error" ||
-			entry.level === "warning" ||
-			chains.some((chain) => chain.status === "error"),
+	interface RunSummaryData {
+		ts?: number;
+		duration_ms?: number;
+		finished_tasks?: number[];
+		chains?: readonly RunSummaryChain[];
+	}
+
+	let {
+		summary,
+		live = false,
+	}: {
+		summary: RunSummaryData;
+		live?: boolean;
+	} = $props();
+
+	const chains = $derived(summary.chains ?? []);
+	const finishedTasks = $derived(summary.finished_tasks ?? []);
+	const hasErrors = $derived(chains.some((chain) => chain.status === "error"));
+	const title = $derived(live ? t("Web.Tasks.RunProgress") : t("Web.Log.Kind.completed"));
+	const clock = $derived(
+		typeof summary.ts === "number" && summary.ts > 0
+			? formatClock(new Date(summary.ts))
+			: "",
 	);
 
 	const STATUS_KEYS = {
@@ -34,12 +57,20 @@
 <div
 	class={cn(
 		"rounded-md px-3 py-2.5 text-sm ring-1",
-		hasErrors ? "bg-amber-500/5 ring-amber-500/50" : "bg-emerald-500/5 ring-emerald-500/50",
+		hasErrors
+			? "bg-amber-500/5 ring-amber-500/50"
+			: live
+				? "bg-blue-500/5 ring-blue-500/50"
+				: "bg-emerald-500/5 ring-emerald-500/50",
 	)}
 >
 	<div class="flex items-center gap-2">
 		{#if hasErrors}
 			<TriangleAlertIcon class="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+		{:else if live}
+			<LoaderCircleIcon
+				class="size-4 shrink-0 animate-spin text-blue-600 dark:text-blue-400"
+			/>
 		{:else}
 			<CircleCheckIcon class="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
 		{/if}
@@ -48,32 +79,38 @@
 				"font-semibold",
 				hasErrors
 					? "text-amber-700 dark:text-amber-300"
-					: "text-emerald-700 dark:text-emerald-300",
+					: live
+						? "text-blue-700 dark:text-blue-300"
+						: "text-emerald-700 dark:text-emerald-300",
 			)}
 		>
-			{tm(entry.message)}
+			{title}
 		</span>
-		<span class="text-muted-foreground ml-auto shrink-0 font-mono text-xs tabular-nums">
-			{formatClock(entry.at)}
-		</span>
+		{#if clock}
+			<span class="text-muted-foreground ml-auto shrink-0 font-mono text-xs tabular-nums">
+				{clock}
+			</span>
+		{/if}
 	</div>
 
-	<div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-		<span>
-			<span class="text-muted-foreground">{t("Web.Log.Summary.TotalDuration")}</span>
-			<span class="ml-1 font-medium tabular-nums">
-				{formatDuration(entry.duration_ms ?? 0)}
+	{#if !live}
+		<div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+			<span>
+				<span class="text-muted-foreground">{t("Web.Log.Summary.TotalDuration")}</span>
+				<span class="ml-1 font-medium tabular-nums">
+					{formatDuration(summary.duration_ms ?? 0)}
+				</span>
 			</span>
-		</span>
-		<span>
-			<span class="text-muted-foreground">{t("Web.Log.Summary.FinishedTasks")}</span>
-			<span class="ml-1 font-medium">
-				{finishedTasks.length > 0
-					? finishedTasks.map((id) => `#${id}`).join(", ")
-					: "—"}
+			<span>
+				<span class="text-muted-foreground">{t("Web.Log.Summary.FinishedTasks")}</span>
+				<span class="ml-1 font-medium">
+					{finishedTasks.length > 0
+						? finishedTasks.map((id) => `#${id}`).join(", ")
+						: "—"}
+				</span>
 			</span>
-		</span>
-	</div>
+		</div>
+	{/if}
 
 	{#if chains.length > 0}
 		<div class="border-border/60 mt-2 border-t pt-2">
@@ -89,15 +126,17 @@
 								"h-4 px-1.5 text-[10px]",
 								chain.status === "completed" &&
 									"bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+								chain.status === "running" &&
+									"bg-blue-500/15 text-blue-700 dark:text-blue-300",
 								chain.status === "stopped" &&
 									"bg-amber-500/15 text-amber-700 dark:text-amber-300",
 							)}
 						>
 							{statusLabel(chain.status)}
 						</Badge>
-						{#if chain.duration_ms > 0}
+						{#if (chain.duration_ms ?? 0) > 0}
 							<span class="text-muted-foreground tabular-nums">
-								{formatDuration(chain.duration_ms)}
+								{formatDuration(chain.duration_ms ?? 0)}
 							</span>
 						{/if}
 						{#if chain.error_kind}

@@ -11,6 +11,7 @@ import type {
 	ActiveTaskStatus,
 	CompletedChainSummary,
 	CompletedPayload,
+	EntryRunStatus,
 	PutTasksResponse,
 	StartAccepted,
 	StatusSnapshot,
@@ -114,6 +115,23 @@ function chainStatus(value: unknown): RunChainState["status"] {
 	return "completed";
 }
 
+function entryStatusFromActive(value: unknown): EntryRunStatus | null {
+	if (
+		value === "pending" ||
+		value === "running" ||
+		value === "completed" ||
+		value === "error" ||
+		value === "stopped"
+	) {
+		return value;
+	}
+	return null;
+}
+
+function isTerminalEntryStatus(status: EntryRunStatus | undefined): boolean {
+	return status === "completed" || status === "error";
+}
+
 /**
  * 任务队列会话单例（M3）：描述符缓存、队列读写、显式保存、开始/停止、
  * WS 运行态（task_chain/completed）与 running 期间 status 轮询。
@@ -144,6 +162,8 @@ class TasksSession {
 	chains = $state<RunChainState[]>([]);
 	/** 最近一次自然完成的汇总（Stop 路径没有，保持 null） */
 	summary = $state<CompletedPayload | null>(null);
+	/** 条目级运行状态（与 queue 下标对齐；运行结束保留到下一次 Start 或重新加载） */
+	entryStatuses = $state<EntryRunStatus[]>([]);
 
 	/** 保存基线：dirty = 当前 queue 与基线任意结构/enabled/params 差异 */
 	#baseline = $state<TaskEntry[]>([]);
@@ -154,6 +174,9 @@ class TasksSession {
 	#runLive = false;
 	#pollTimer: ReturnType<typeof setInterval> | null = null;
 	#pollInFlight = false;
+	#statusSyncPromise: Promise<void> | null = null;
+	/** 当前轮 task_id ↔ 配置队列原下标（来自 active_tasks，含顺序兜底） */
+	#taskIdToIndex = new Map<number, number>();
 
 	constructor() {
 		ws.on("task_chain", (data) => this.#onTaskChain(data));
@@ -172,6 +195,56 @@ class TasksSession {
 			return null;
 		}
 		return this.queue[index] ?? null;
+	}
+
+	/** 条目运行状态；未参与/未开始返回 idle */
+	entryStatus(index: number): EntryRunStatus {
+		return this.entryStatuses[index] ?? "idle";
+	}
+
+	/** 当前正在执行的链对应的队列条目下标（无运行链返回 null） */
+	get currentEntryIndex(): number | null {
+		if (!this.running) {
+			return null;
+		}
+		for (let i = this.chains.length - 1; i >= 0; i -= 1) {
+			const chain = this.chains[i];
+			if (chain.status !== "running") {
+				continue;
+			}
+			if (chain.task_id > 0) {
+				const index = this.#taskIdToIndex.get(chain.task_id);
+				if (index !== undefined && index >= 0 && index < this.queue.length) {
+					return index;
+				}
+			}
+			if (chain.task_chain) {
+				const matched = this.activeTasks.find(
+					(task) =>
+						task.type === chain.task_chain && task.index >= 0 && task.index < this.queue.length,
+				);
+				if (matched) {
+					return matched.index;
+				}
+			}
+		}
+		for (const task of this.activeTasks) {
+			if (task.status === "running" && task.index >= 0 && task.index < this.queue.length) {
+				return task.index;
+			}
+		}
+		if (this.currentChain) {
+			for (const task of this.activeTasks) {
+				if (
+					task.type === this.currentChain &&
+					task.index >= 0 &&
+					task.index < this.queue.length
+				) {
+					return task.index;
+				}
+			}
+		}
+		return null;
 	}
 
 	/** App 启动调用一次：监听 WS 重连并自拉 status + 队列 */
@@ -215,6 +288,9 @@ class TasksSession {
 			return false;
 		}
 		this.queue.push({ type, enabled: true, params: {} });
+		if (this.entryStatuses.length > 0) {
+			this.entryStatuses.push("idle");
+		}
 		this.selectedIndex = this.queue.length - 1;
 		return true;
 	}
@@ -224,6 +300,10 @@ class TasksSession {
 			return false;
 		}
 		this.queue.splice(index, 1);
+		if (this.entryStatuses.length > index) {
+			this.entryStatuses.splice(index, 1);
+		}
+		this.#taskIdToIndex.clear();
 		const selected = this.selectedIndex;
 		if (this.queue.length === 0) {
 			this.selectedIndex = null;
@@ -247,6 +327,11 @@ class TasksSession {
 		}
 		const [entry] = this.queue.splice(index, 1);
 		this.queue.splice(target, 0, entry);
+		if (this.entryStatuses.length > index && this.entryStatuses.length > target) {
+			const [status] = this.entryStatuses.splice(index, 1);
+			this.entryStatuses.splice(target, 0, status);
+		}
+		this.#taskIdToIndex.clear();
 		if (this.selectedIndex === index) {
 			this.selectedIndex = target;
 		} else if (this.selectedIndex === target) {
@@ -264,6 +349,9 @@ class TasksSession {
 			return false;
 		}
 		entry.enabled = enabled;
+		if (this.entryStatuses[index] !== undefined) {
+			this.entryStatuses[index] = "idle";
+		}
 		return true;
 	}
 
@@ -360,6 +448,13 @@ class TasksSession {
 				this.queue = next;
 				this.#baseline = cloneQueue(next);
 				this.loaded = true;
+				if (this.running) {
+					if (this.entryStatuses.length > next.length) {
+						this.entryStatuses = this.entryStatuses.slice(0, next.length);
+					}
+				} else {
+					this.#clearEntryStatuses();
+				}
 				this.#normalizeSelection();
 				return true;
 			} catch {
@@ -370,6 +465,117 @@ class TasksSession {
 		})();
 		this.#queuePromise = task;
 		return task;
+	}
+
+	#ensureEntryStatuses(): void {
+		if (this.entryStatuses.length === this.queue.length) {
+			return;
+		}
+		const next: EntryRunStatus[] = [];
+		for (let index = 0; index < this.queue.length; index += 1) {
+			const current = this.entryStatuses[index];
+			next.push(current ?? (this.queue[index]?.enabled ? "idle" : "skipped"));
+		}
+		this.entryStatuses = next;
+	}
+
+	#clearEntryStatuses(): void {
+		this.entryStatuses = [];
+		this.#taskIdToIndex.clear();
+	}
+
+	#resetEntryStatusesForStart(): void {
+		this.entryStatuses = this.queue.map((entry) => (entry.enabled ? "pending" : "skipped"));
+		this.#taskIdToIndex.clear();
+	}
+
+	#setEntryStatus(index: number, status: EntryRunStatus): void {
+		if (index < 0 || index >= this.queue.length) {
+			return;
+		}
+		if (this.entryStatuses.length !== this.queue.length) {
+			this.#ensureEntryStatuses();
+		}
+		const current = this.entryStatuses[index];
+		// 终态不回退（防止 3s 轮询/迟到事件把已完成或出错条目降级）
+		if (isTerminalEntryStatus(current)) {
+			return;
+		}
+		// stopped 不被迟到的 pending/running 快照复活；completed/error 可覆盖 stopped
+		if (current === "stopped" && (status === "pending" || status === "running")) {
+			return;
+		}
+		if (current !== status) {
+			this.entryStatuses[index] = status;
+		}
+	}
+
+	#applyChainsToEntries(): void {
+		for (const chain of this.chains) {
+			if (chain.task_id <= 0) {
+				continue;
+			}
+			const index = this.#taskIdToIndex.get(chain.task_id);
+			if (index !== undefined) {
+				this.#setEntryStatus(index, chain.status);
+			}
+		}
+	}
+
+	#applyActiveTasks(tasks: ActiveTaskStatus[]): void {
+		for (const task of tasks) {
+			if (
+				typeof task.task_id === "number" &&
+				typeof task.index === "number" &&
+				Number.isFinite(task.task_id) &&
+				Number.isFinite(task.index)
+			) {
+				this.#taskIdToIndex.set(task.task_id, task.index);
+			}
+		}
+		if (this.queue.length === 0) {
+			return;
+		}
+		this.#ensureEntryStatuses();
+		for (const task of tasks) {
+			if (task.index < 0 || task.index >= this.queue.length) {
+				continue;
+			}
+			const status = entryStatusFromActive(task.status);
+			if (status) {
+				this.#setEntryStatus(task.index, status);
+			}
+		}
+		this.#applyChainsToEntries();
+	}
+
+	/** 后端按启用顺序追加 core 任务：首个 start 事件尚未拿到 active_tasks 时按顺序兜底 */
+	#claimPendingIndexForTask(taskId: number): number | undefined {
+		if (taskId <= 0) {
+			return undefined;
+		}
+		this.#ensureEntryStatuses();
+		const mappedIndices = new Set(this.#taskIdToIndex.values());
+		for (let index = 0; index < this.queue.length; index += 1) {
+			if (!this.queue[index]?.enabled || mappedIndices.has(index)) {
+				continue;
+			}
+			const status = this.entryStatuses[index];
+			if (status === "pending" || status === "idle") {
+				this.#taskIdToIndex.set(taskId, index);
+				return index;
+			}
+		}
+		return undefined;
+	}
+
+	#requestStatusSync(): void {
+		if (this.#statusSyncPromise) {
+			return;
+		}
+		this.#statusSyncPromise = this.#syncStatus().finally(() => {
+			this.#statusSyncPromise = null;
+		});
 	}
 
 	/** 保存前前端预检：本地非法草稿 + descriptor 已知字段校验；未知 params 键放行 */
@@ -419,8 +625,24 @@ class TasksSession {
 				body: JSON.stringify({ queue: this.queue }),
 			});
 			const next = Array.isArray(res?.queue) ? cloneQueue(res.queue) : cloneQueue(this.queue);
+			const previous = this.queue;
+			const sameStructure =
+				next.length === previous.length &&
+				next.every(
+					(entry, index) =>
+						entry.type === previous[index]?.type && entry.enabled === previous[index]?.enabled,
+				);
 			this.queue = next;
 			this.#baseline = cloneQueue(next);
+			if (!this.running) {
+				if (!sameStructure) {
+					this.#clearEntryStatuses();
+				} else if (this.entryStatuses.length !== next.length) {
+					this.entryStatuses = this.entryStatuses.slice(0, next.length);
+				}
+			} else if (this.entryStatuses.length !== next.length) {
+				this.entryStatuses = this.entryStatuses.slice(0, next.length);
+			}
 			this.structureConflict = false;
 			this.#normalizeSelection();
 			const liveCount = Array.isArray(res?.live_indices) ? res.live_indices.length : 0;
@@ -467,10 +689,13 @@ class TasksSession {
 				this.chains = [];
 				this.summary = null;
 			}
+			this.#resetEntryStatusesForStart();
+			this.activeTasks = [];
 			this.running = true;
 			this.stopping = false;
 			this.connectionRequired = false;
 			this.#startPolling();
+			void this.#requestStatusSync();
 			return true;
 		} catch (error) {
 			this.#toastError(error);
@@ -519,6 +744,12 @@ class TasksSession {
 		await this.#syncStatus();
 		// 强制重拉队列（ensureLoaded 会因 loaded 跳过；多客户端下队列可能已被他端改写）
 		await Promise.all([this.loadTypes(), this.loadQueue()]);
+		if (this.running) {
+			// 首拉时队列可能晚于 status 就绪：队列到位后按快照重建条目状态
+			this.#applyActiveTasks(this.activeTasks);
+		} else {
+			this.#clearEntryStatuses();
+		}
 	}
 
 	async #syncStatus(): Promise<void> {
@@ -537,6 +768,7 @@ class TasksSession {
 		this.currentChain = snapshot.running ? snapshot.current_chain : null;
 		if (snapshot.running) {
 			this.running = true;
+			this.#applyActiveTasks(this.activeTasks);
 			this.#startPolling();
 			return;
 		}
@@ -544,6 +776,8 @@ class TasksSession {
 		this.stopping = false;
 		this.#runLive = false;
 		this.#stopPolling();
+		// 快照显示已停但事件可能尚未到达：收敛未完成条目为 stopped，不伪造 completed
+		this.#convergeUnfinishedEntries();
 	}
 
 	#startPolling(): void {
@@ -611,6 +845,14 @@ class TasksSession {
 				this.currentChain = namedChain;
 			}
 			this.#upsertChain(taskId, namedChain, "start");
+			let entryIndex = taskId > 0 ? this.#taskIdToIndex.get(taskId) : undefined;
+			if (entryIndex === undefined && taskId > 0) {
+				entryIndex = this.#claimPendingIndexForTask(taskId);
+				this.#requestStatusSync();
+			}
+			if (entryIndex !== undefined) {
+				this.#setEntryStatus(entryIndex, "running");
+			}
 			this.#startPolling();
 			return;
 		}
@@ -649,6 +891,16 @@ class TasksSession {
 			if (last >= 0) {
 				this.chains[last].status = "stopped";
 			}
+		}
+
+		const resolvedTaskId =
+			taskId > 0 ? taskId : index >= 0 ? (this.chains[index]?.task_id ?? 0) : 0;
+		const entryIndex = resolvedTaskId > 0 ? this.#taskIdToIndex.get(resolvedTaskId) : undefined;
+		if (entryIndex !== undefined) {
+			this.#setEntryStatus(entryIndex, chainStatus(action));
+		} else if (resolvedTaskId > 0) {
+			// 事件早于首次 active_tasks 快照：立即补拉映射，映射到位后由 chains 回填
+			this.#requestStatusSync();
 		}
 
 		if (action === "stopped") {
@@ -691,10 +943,27 @@ class TasksSession {
 			duration_ms: item.duration_ms,
 			...(item.error_kind !== null ? { error_kind: item.error_kind } : {}),
 		}));
+		this.#applyChainsToEntries();
+		for (const taskId of this.summary.finished_tasks) {
+			const index = this.#taskIdToIndex.get(taskId);
+			if (index !== undefined) {
+				this.#setEntryStatus(index, "completed");
+			}
+		}
 		this.#markRunEnded();
 	}
 
+	#convergeUnfinishedEntries(): void {
+		for (let index = 0; index < this.entryStatuses.length; index += 1) {
+			const status = this.entryStatuses[index];
+			if (status === "pending" || status === "running") {
+				this.entryStatuses[index] = "stopped";
+			}
+		}
+	}
+
 	#markRunEnded(): void {
+		this.#convergeUnfinishedEntries();
 		this.running = false;
 		this.stopping = false;
 		this.currentChain = null;

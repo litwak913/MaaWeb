@@ -4,11 +4,40 @@
 	import * as ContextMenu from "$lib/components/ui/context-menu/index.js";
 	import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
 	import ChevronUpIcon from "@lucide/svelte/icons/chevron-up";
+	import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
 	import SettingsIcon from "@lucide/svelte/icons/settings";
 	import Trash2Icon from "@lucide/svelte/icons/trash-2";
 	import { cn } from "$lib/utils.js";
-	import { t } from "$lib/i18n/index.svelte.js";
-	import type { TaskEntry } from "$lib/api/types.js";
+	import { t, type MessageKey } from "$lib/i18n/index.svelte.js";
+	import type { EntryRunStatus, TaskEntry } from "$lib/api/types.js";
+
+	const STATUS_KEYS: Record<Exclude<EntryRunStatus, "idle">, MessageKey> = {
+		pending: "Web.Tasks.EntryStatus.Pending",
+		running: "Web.Tasks.EntryStatus.Running",
+		completed: "Web.Tasks.EntryStatus.Completed",
+		error: "Web.Tasks.EntryStatus.Error",
+		stopped: "Web.Tasks.EntryStatus.Stopped",
+		skipped: "Web.Tasks.EntryStatus.Skipped",
+	};
+
+	const STATUS_TONES: Record<EntryRunStatus, string> = {
+		idle: "",
+		pending: "bg-muted/40",
+		running: "bg-blue-500/15",
+		completed: "bg-emerald-500/15",
+		error: "bg-red-500/15",
+		stopped: "bg-amber-500/10",
+		skipped: "bg-muted/30 opacity-60",
+	};
+
+	const STATUS_BADGES: Record<Exclude<EntryRunStatus, "idle">, string> = {
+		pending: "bg-muted text-muted-foreground",
+		running: "bg-blue-500/20 text-blue-700 dark:text-blue-300",
+		completed: "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300",
+		error: "bg-red-500/20 text-red-700 dark:text-red-300",
+		stopped: "bg-amber-500/20 text-amber-700 dark:text-amber-300",
+		skipped: "bg-muted text-muted-foreground",
+	};
 
 	let {
 		entry,
@@ -17,6 +46,8 @@
 		selected,
 		locked,
 		label,
+		status,
+		isCurrent,
 		onselect,
 		onmove,
 		onremove,
@@ -28,6 +59,8 @@
 		selected: boolean;
 		locked: boolean;
 		label: string;
+		status: EntryRunStatus;
+		isCurrent: boolean;
 		onselect: () => void;
 		onmove: (delta: -1 | 1) => void;
 		onremove: () => void;
@@ -36,14 +69,23 @@
 
 	const canMoveUp = $derived(index === 0 || locked);
 	const canMoveDown = $derived(index >= total - 1 || locked);
+	const statusLabel = $derived(status === "idle" ? null : t(STATUS_KEYS[status]));
 </script>
 
 <ContextMenu.Root>
 	<ContextMenu.Trigger>
 		<div
+			data-status={status}
+			data-current={isCurrent ? "true" : undefined}
 			class={cn(
 				"group flex items-center gap-1 rounded-md border p-1 transition-colors",
-				selected ? "border-primary bg-muted" : "border-transparent hover:bg-muted/50",
+				isCurrent
+					? "border-blue-500 ring-2 ring-blue-500/60"
+					: selected
+						? "border-primary ring-1 ring-primary/40"
+						: "border-transparent hover:bg-muted/50",
+				selected && status === "idle" && "bg-muted",
+				STATUS_TONES[status],
 			)}
 		>
 			<Checkbox
@@ -56,10 +98,16 @@
 
 			<button
 				type="button"
-				class="focus-visible:ring-ring/50 flex min-w-0 flex-1 items-center rounded-sm px-1 py-1 text-left outline-none focus-visible:ring-2"
+				class="focus-visible:ring-ring/50 flex min-w-0 flex-1 items-center gap-1.5 rounded-sm px-1 py-1 text-left outline-none focus-visible:ring-2"
 				aria-pressed={selected}
 				onclick={onselect}
 			>
+				{#if isCurrent}
+					<LoaderCircleIcon
+						class="size-3.5 shrink-0 animate-spin text-blue-600 dark:text-blue-400"
+						aria-hidden="true"
+					/>
+				{/if}
 				<span
 					class={cn(
 						"min-w-0 flex-1 truncate text-sm",
@@ -68,6 +116,24 @@
 				>
 					{label}
 				</span>
+				{#if !entry.enabled}
+					<span
+						class="text-muted-foreground shrink-0 rounded border border-dashed px-1 text-[10px] leading-4"
+					>
+						{t("Web.Tasks.Disabled")}
+					</span>
+				{/if}
+				{#if status !== "idle" && statusLabel}
+					<span
+						title={statusLabel}
+						class={cn(
+							"shrink-0 rounded px-1 text-[10px] leading-4 font-medium",
+							STATUS_BADGES[status],
+						)}
+					>
+						{statusLabel}
+					</span>
+				{/if}
 			</button>
 
 			<div

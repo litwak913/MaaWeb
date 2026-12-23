@@ -13,6 +13,16 @@ export interface WsFrame {
 	data: unknown;
 }
 
+/** 条目级运行状态（配置态 enabled 独立表达；skipped 为运行期跳过） */
+export type EntryRunStatus =
+	| "idle"
+	| "pending"
+	| "running"
+	| "completed"
+	| "error"
+	| "stopped"
+	| "skipped";
+
 /** 当前轮队列条目 ↔ core TaskId 活动映射（运行中改参定位 + 进度展示） */
 export interface ActiveTaskStatus {
 	/** 配置队列原下标（含 disabled 跳过项） */

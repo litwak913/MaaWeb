@@ -111,6 +111,8 @@
 								total={tasksSession.queue.length}
 								selected={tasksSession.selectedIndex === index}
 								{locked}
+								status={tasksSession.entryStatus(index)}
+								isCurrent={tasksSession.currentEntryIndex === index}
 								label={labelFor(entry, tasksSession.descriptorFor(entry.type))}
 								onselect={() => tasksSession.select(index)}
 								onmove={(delta) => tasksSession.moveTask(index, delta)}

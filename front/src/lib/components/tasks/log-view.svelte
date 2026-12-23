@@ -4,6 +4,7 @@
 	import * as Card from "$lib/components/ui/card/index.js";
 	import * as Empty from "$lib/components/ui/empty/index.js";
 	import { runLog } from "$lib/api/run-log.svelte.js";
+	import { tasksSession } from "$lib/api/tasks.svelte.js";
 	import { t } from "$lib/i18n/index.svelte.js";
 	import LogCard from "./log-card.svelte";
 	import RunSummary from "./run-summary.svelte";
@@ -84,9 +85,18 @@
 	<Card.Header>
 		<Card.Title>{t("Web.Tasks.LogTitle")}</Card.Title>
 	</Card.Header>
-	<Card.Content class="min-h-0 flex-1 overflow-hidden p-0">
+	<Card.Content class="flex min-h-0 flex-1 flex-col overflow-hidden p-0">
+		{#if tasksSession.summary}
+			<div class="border-border/60 shrink-0 border-b p-2" data-run-summary="completed">
+				<RunSummary summary={tasksSession.summary} />
+			</div>
+		{:else if tasksSession.running && tasksSession.chains.length > 0}
+			<div class="border-border/60 shrink-0 border-b p-2" data-run-summary="live">
+				<RunSummary summary={{ chains: tasksSession.chains }} live />
+			</div>
+		{/if}
 		{#if runLog.entries.length === 0}
-			<Empty.Root class="h-full">
+			<Empty.Root class="min-h-0 flex-1">
 				<Empty.Header>
 					<Empty.Description>{t("Web.Tasks.LogPlaceholder")}</Empty.Description>
 				</Empty.Header>
@@ -95,7 +105,7 @@
 			<div
 				bind:this={scrollEl}
 				onscroll={handleScroll}
-				class="h-full min-h-0 overflow-y-auto px-2 py-1"
+				class="min-h-0 flex-1 overflow-y-auto px-2 py-1"
 			>
 				<div class="relative w-full" style={`height: ${$virtualizer.getTotalSize()}px`}>
 					{#each $virtualizer.getVirtualItems() as row (row.key)}
@@ -107,7 +117,14 @@
 						>
 							{#if entry}
 								{#if entry.kind === "completed"}
-									<RunSummary {entry} />
+									<RunSummary
+										summary={{
+											ts: entry.at.getTime(),
+											duration_ms: entry.duration_ms ?? 0,
+											finished_tasks: entry.finished_tasks ?? [],
+											chains: entry.chains ?? [],
+										}}
+									/>
 								{:else}
 									<LogCard {entry} />
 								{/if}

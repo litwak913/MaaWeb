@@ -40,15 +40,15 @@
 
 ### P0.2 任务条目状态与运行汇总可视化
 
-`tasksSession.activeTasks` 已通过 3s 轮询刷新，`chains` / `summary` 已从 WS 收集，但页面无组件消费；`queue-item.svelte` 没有状态字段。
+`tasksSession.activeTasks` 已通过 3s 轮询刷新，`chains` / `summary` 已从 WS 收集；页面已消费条目运行态与汇总（P0.2 已落地：`tasksSession.entryStatuses` 与 `taskIdToIndex` 对齐 `active_tasks` / WS `task_chain`，运行结束保留状态至下一次 Start 或重载；`queue-item` 状态着色/当前链高亮/禁用与跳过区分；日志面板顶部 `run-summary` 汇总与运行中链进度）。
 
-- [ ] 条目状态映射：把 `GET /api/status.active_tasks` 的 `index` ↔ 队列条目对齐，展示 `pending / running / completed / error / stopped` 状态（列表着色/标记对齐 WPF：进行中蓝、完成绿、错误红、跳过灰）。
-- [ ] 运行中当前链与条目的对应高亮；完成/错误后保留状态直到下一次 Start 或重新加载。
-- [ ] 汇总展示组件 `run-summary`（消费 `summary` / `chains`；Stop 路径不伪造 completed）。
-- [ ] 禁用条目（`enabled=false`）与跳过条目的视觉区分。
-- [ ] 反馈补强：运行中热更参数后的本地反馈与 `live_indices` toast 已有，确认与条目状态/日志不冲突。
+- [x] 条目状态映射：把 `GET /api/status.active_tasks` 的 `index` ↔ 队列条目对齐，展示 `pending / running / completed / error / stopped` 状态（列表着色/标记对齐 WPF：进行中蓝、完成绿、错误红、跳过灰）；另含 `idle` 与运行期 `skipped`。
+- [x] 运行中当前链与条目的对应高亮；完成/错误后保留状态直到下一次 Start 或重新加载（`task_chain` 首帧早于 `active_tasks` 时立即补拉快照，并按启用顺序兜底映射）。
+- [x] 汇总展示组件 `run-summary`（日志面板顶部消费 `summary` / `chains`，运行中显示链进度；Stop 路径不伪造 completed，`summary` 保持 `null`）。
+- [x] 禁用条目（`enabled=false`）与跳过条目的视觉区分：禁用为持久配置态标记（复选框 + 虚线「禁用」），跳过为运行态灰色徽标/降低透明度。
+- [x] 反馈补强：运行中热更参数后的本地反馈与 `live_indices` toast 已有；保存替换队列时保持条目状态不变，不与状态/日志冲突。
 
-**验收**：Stub/native 流程中，队列条目能随 `task_chain` 与 `active_tasks` 正确变化；自然完成显示汇总卡，Stop 后状态收敛为 stopped 且无 completed 卡。
+**验收**：Stub/native 流程中，队列条目能随 `task_chain` 与 `active_tasks` 正确变化；自然完成显示汇总卡，Stop 后状态收敛为 stopped 且无 completed 卡（Stub 冒烟通过；native 待 P0.3 补跑）。
 
 ### P0.3 M3 收尾与文档同步（对应 010）
 
