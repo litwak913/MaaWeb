@@ -439,6 +439,39 @@ TEST_CASE("clear_tasks 契约：空闲清空待跑队列，运行中拒绝，不
 
 // ---- screencap ----
 
+TEST_CASE("disconnect 契约：空闲已连接可断开并清空待跑队列；未连接/运行中拒绝")
+{
+    Collector collector;
+    core::CoreStub stub(collector.callbacks(), fast_stub());
+    CHECK_FALSE(stub.disconnect()); // 未装载
+
+    connect_stub(stub, collector);
+    REQUIRE(stub.append_task("StartUp", nlohmann::json::object()) > 0);
+    CHECK(stub.disconnect());
+    CHECK_FALSE(stub.connected());
+    CHECK_FALSE(stub.disconnect()); // 未连接
+
+    // 待跑队列随断开清空：重连后直接 start 拒绝
+    REQUIRE(collector.wait_for(3));
+    REQUIRE(stub.async_connect({ "adb", "127.0.0.1:5555", "General" }) > 0);
+    REQUIRE(collector.wait_for(6));
+    REQUIRE(eventually_true([&] { return stub.connected(); }));
+    CHECK_FALSE(stub.start());
+    CHECK(eventually_true([&] { return !stub.running(); }));
+
+    // 运行中拒绝断开
+    REQUIRE(stub.append_task("StartUp", nlohmann::json::object()) > 0);
+    REQUIRE(stub.start());
+    CHECK(stub.running());
+    CHECK_FALSE(stub.disconnect());
+    CHECK(stub.connected());
+    REQUIRE(stub.stop());
+    REQUIRE(collector.wait_for_msg(AsstMsg::TaskChainStopped));
+    REQUIRE(eventually_true([&] { return !stub.running(); }));
+    CHECK(stub.disconnect());
+    CHECK_FALSE(stub.connected());
+}
+
 TEST_CASE("screencap 契约：未连接 nullopt；refresh 语义与 AsyncCallInfo 对齐")
 {
     Collector collector;

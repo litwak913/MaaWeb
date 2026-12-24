@@ -2,6 +2,7 @@
 
 #include "config/config_store.h"
 #include "core/maa_core_adapter.h"
+#include "tasks/start_coordinator.h"
 #include "tasks/task_run_tracker.h"
 
 #include <memory>
@@ -18,6 +19,7 @@ struct DaemonContext {
     config::ConfigStore& config_store;
     std::unique_ptr<core::MaaCoreAdapter>& core_adapter;
     tasks::TaskRunTracker& task_tracker;
+    tasks::StartCoordinator& start_coordinator;
     std::string& core_mode;
 };
 

@@ -9,6 +9,7 @@ add_executable(
     test_core_adapter.cpp
     test_tasks.cpp
     test_task_executor.cpp
+    test_start_coordinator.cpp
 )
 target_link_libraries(
     maaweb-tests

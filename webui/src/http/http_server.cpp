@@ -256,6 +256,7 @@ void HttpServer::Impl::configure()
             { "core_loaded", false },
             { "connected", false },
             { "running", false },
+            { "starting", false },
             { "current_chain", nullptr },
         };
         res.status = httplib::StatusCode::OK_200;
@@ -358,8 +359,18 @@ void HttpServer::Impl::configure()
         res.set_content(reply.body, reply.content_type);
     });
 
-    // 占位端点：M3 其余能力落地前统一 501（tasks/start/stop/screenshot 已落地，见上）
-    server.Post("/api/disconnect", placeholder);
+    // M3.5：断开当前设备连接（同步；空闲且已连接才受理）
+    server.Post("/api/disconnect", [this](const httplib::Request& req, httplib::Response& res) {
+        if (!config.disconnect) {
+            placeholder(req, res);
+            return;
+        }
+        const ConfigReply reply = config.disconnect();
+        res.status = reply.status;
+        res.set_content(reply.body, "application/json");
+    });
+
+    // 占位端点：M3 其余能力落地前统一 501（tasks/start/stop/screenshot/disconnect 已落地，见上）
     server.Post("/api/copilot", placeholder);
     server.Post("/api/copilot/upload", placeholder);
 

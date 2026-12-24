@@ -1,7 +1,7 @@
 import { untrack } from "svelte";
 import { toast } from "svelte-sonner";
 import { apiFetch, ApiError } from "./client.js";
-import { apiErrorToMessage } from "./error-message.js";
+import { apiCodeToMessage, apiErrorToMessage } from "./error-message.js";
 import { ws } from "./ws.svelte.js";
 import { refreshStatus } from "./status.svelte.js";
 import { tm, t, type Message } from "$lib/i18n/index.svelte.js";
@@ -19,6 +19,7 @@ import type {
 	EntryRunStatus,
 	PutTasksResponse,
 	StartAccepted,
+	StartFailedPayload,
 	StatusSnapshot,
 	StopAccepted,
 	TaskChainPayload,
@@ -154,6 +155,8 @@ class TasksSession {
 	starting = $state(false);
 	/** Stop 已发起/已受理，等待 running 收敛为 false */
 	stopping = $state(false);
+	/** 断开连接请求进行中 */
+	disconnecting = $state(false);
 
 	/** 保存撞 409 task_structure_locked：Alert 提示 + 已强制重拉队列 */
 	structureConflict = $state(false);
@@ -161,6 +164,8 @@ class TasksSession {
 	connectionRequired = $state(false);
 
 	running = $state(false);
+	/** 自动连接→启动进行中（/api/start 202 connecting；可取消） */
+	linking = $state(false);
 	/** 当前链（WS task_chain / status 轮询同步；空闲为 null） */
 	currentChain = $state<string | null>(null);
 	activeTasks = $state<ActiveTaskStatus[]>([]);
@@ -184,10 +189,13 @@ class TasksSession {
 	#taskIdToIndex = new Map<number, number>();
 	/** 当前轮选区（null = 全部启用条目；子集运行见 011 P1.2） */
 	#runIndices: Set<number> | null = null;
+	/** start_failed 早于 POST /api/start 响应到达（极快失败）时避免误置 linking */
+	#startFailedBeforeAccepted = false;
 
 	constructor() {
 		ws.on("task_chain", (data) => this.#onTaskChain(data));
 		ws.on("completed", (data) => this.#onCompleted(data));
+		ws.on("start_failed", (data) => this.#onStartFailed(data));
 	}
 
 	/** dirty：结构 / enabled / params 任一变更（响应式派生） */
@@ -812,7 +820,7 @@ class TasksSession {
 
 	/** 单次运行指定条目（即使 enabled=false；不修改持久 enabled，对齐 WPF RunOnce） */
 	async runOnce(index: number): Promise<boolean> {
-		if (this.running || index < 0 || index >= this.queue.length) {
+		if (this.running || this.linking || index < 0 || index >= this.queue.length) {
 			return false;
 		}
 		return this.#startWith("once", index);
@@ -820,7 +828,7 @@ class TasksSession {
 
 	/** 从指定条目起运行后续启用条目（跳过前置与禁用项，对齐 WPF RunTasksFromHere） */
 	async runFromHere(index: number): Promise<boolean> {
-		if (this.running || index < 0 || index >= this.queue.length) {
+		if (this.running || this.linking || index < 0 || index >= this.queue.length) {
 			return false;
 		}
 		return this.#startWith("from_here", index);
@@ -843,10 +851,11 @@ class TasksSession {
 	}
 
 	async #startWith(mode: "all" | "once" | "from_here", index?: number): Promise<boolean> {
-		if (this.starting || this.stopping) {
+		if (this.starting || this.stopping || this.linking) {
 			return false;
 		}
 		this.starting = true;
+		this.#startFailedBeforeAccepted = false;
 		try {
 			if (this.dirty) {
 				const saved = await this.save();
@@ -860,16 +869,35 @@ class TasksSession {
 				init.headers = { "Content-Type": "application/json" };
 				init.body = JSON.stringify({ mode, index });
 			}
-			await apiFetch<StartAccepted>("/api/start", init);
+			const accepted = await apiFetch<StartAccepted>("/api/start", init);
 			if (!this.#runLive) {
 				this.chains = [];
 				this.summary = null;
 			}
-			this.#resetEntryStatusesForStart(selected);
+			const failedEarly = this.#startFailedBeforeAccepted;
+			this.#startFailedBeforeAccepted = false;
 			this.activeTasks = [];
-			this.running = true;
 			this.stopping = false;
 			this.connectionRequired = false;
+			if (accepted.connecting) {
+				if (failedEarly) {
+					// start_failed 已先于 202 响应处理（toast/清状态均已做过）
+					this.running = false;
+					this.linking = false;
+					this.#clearEntryStatuses();
+					void this.#syncStatus();
+					return true;
+				}
+				this.#resetEntryStatusesForStart(selected);
+				// 自动连接阶段：状态以 status.starting / task_chain / start_failed 收敛
+				this.running = false;
+				this.linking = true;
+				this.#startPolling();
+				void this.#requestStatusSync();
+				return true;
+			}
+			this.#resetEntryStatusesForStart(selected);
+			this.running = true;
 			this.#startPolling();
 			void this.#requestStatusSync();
 			return true;
@@ -878,7 +906,10 @@ class TasksSession {
 			if (error instanceof ApiError && error.code === "task_running") {
 				// 本地状态滞后（如漏帧/他端已启动）：拉快照对齐
 				await this.#syncStatus();
-			} else if (error instanceof ApiError && error.code === "not_connected") {
+			} else if (
+				error instanceof ApiError &&
+				(error.code === "not_connected" || error.code === "connection_not_configured")
+			) {
 				this.connectionRequired = true;
 				await this.#syncStatus();
 			}
@@ -890,22 +921,67 @@ class TasksSession {
 
 	/** POST /api/stop 202 即受理不本地等待；409 not_running 按竞态收敛 */
 	async stop(): Promise<boolean> {
-		if (!this.running || this.stopping) {
+		const wasLinking = this.linking && !this.running;
+		if ((!this.running && !this.linking) || this.stopping) {
 			return false;
 		}
 		this.stopping = true;
+		if (wasLinking) {
+			this.linking = false;
+		}
 		try {
-			await apiFetch<StopAccepted>("/api/stop", { method: "POST" });
+			const accepted = await apiFetch<StopAccepted>("/api/stop", { method: "POST" });
+			if (wasLinking && accepted.cancelled) {
+				this.stopping = false;
+				this.#stopPolling();
+				this.#clearEntryStatuses();
+				void this.#syncStatus();
+				return true;
+			}
+			if (wasLinking) {
+				// 连接完成与停止竞态：任务已在后台启动，交由 task_chain/status 收敛
+				this.running = true;
+				this.#startPolling();
+				void this.#syncStatus();
+			}
 			return true;
 		} catch (error) {
 			if (error instanceof ApiError && error.code === "not_running") {
+				if (wasLinking) {
+					this.linking = false;
+				}
 				this.#convergeStopped();
 				void this.#syncStatus();
 				return true;
 			}
+			if (wasLinking) {
+				this.linking = true;
+			}
 			this.stopping = false;
 			this.#toastError(error);
 			return false;
+		}
+	}
+
+	/** 空闲态断开当前设备连接；下次 Start 会按保存配置自动重连 */
+	async disconnect(): Promise<boolean> {
+		if (this.running || this.linking || this.disconnecting) {
+			return false;
+		}
+		this.disconnecting = true;
+		try {
+			await apiFetch("/api/disconnect", { method: "POST" });
+			this.connectionRequired = false;
+			await this.#syncStatus();
+			return true;
+		} catch (error) {
+			this.#toastError(error);
+			if (error instanceof ApiError && (error.code === "not_connected" || error.code === "task_running")) {
+				await this.#syncStatus();
+			}
+			return false;
+		} finally {
+			this.disconnecting = false;
 		}
 	}
 
@@ -944,17 +1020,66 @@ class TasksSession {
 		this.currentChain = snapshot.running ? snapshot.current_chain : null;
 		if (snapshot.running) {
 			this.running = true;
+			this.linking = false;
 			this.#applyActiveTasks(this.activeTasks);
 			this.#startPolling();
 			return;
 		}
 		this.running = false;
+		if (snapshot.starting === true) {
+			// 自动连接→启动窗口：保持轮询，不把条目收敛为已停止；
+			// 取消请求在途时不让过期快照复活 connecting 状态
+			if (!this.stopping) {
+				this.linking = true;
+			}
+			this.#startPolling();
+			return;
+		}
 		this.stopping = false;
+		if (this.linking) {
+			// 自动连接失败/已取消（失败原因另由 start_failed 提示）：清空条目状态
+			this.linking = false;
+			this.#runLive = false;
+			this.#runIndices = null;
+			this.#stopPolling();
+			this.#clearEntryStatuses();
+			return;
+		}
 		this.#runLive = false;
 		this.#runIndices = null;
 		this.#stopPolling();
 		// 快照显示已停但事件可能尚未到达：收敛未完成条目为 stopped，不伪造 completed
 		this.#convergeUnfinishedEntries();
+	}
+
+	#onStartFailed(data: unknown): void {
+		if (!data || typeof data !== "object") {
+			return;
+		}
+		if (this.starting && !this.running && !this.linking) {
+			this.#startFailedBeforeAccepted = true;
+		}
+		const payload = data as Partial<StartFailedPayload>;
+		const phase = payload.phase;
+		const code = typeof payload.code === "string" ? payload.code : "";
+		const why = typeof payload.why === "string" ? payload.why : "";
+		if (!this.running) {
+			this.linking = false;
+			this.stopping = false;
+			this.#stopPolling();
+			this.#clearEntryStatuses();
+		}
+		if (phase === "connect" || code === "connect_failed") {
+			const message: Message = why
+				? { key: "Web.Tasks.AutoConnectFailedWithReason", params: { why } }
+				: { key: "Web.Tasks.AutoConnectFailed" };
+			toast.error(tm(message));
+		} else {
+			toast.error(tm(apiCodeToMessage(code, payload.params)));
+		}
+		if (!this.running) {
+			void this.#syncStatus();
+		}
 	}
 
 	#startPolling(): void {
@@ -1017,6 +1142,7 @@ class TasksSession {
 				this.#runLive = true;
 			}
 			this.running = true;
+			this.linking = false;
 			this.stopping = false;
 			if (namedChain) {
 				this.currentChain = namedChain;

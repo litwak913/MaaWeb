@@ -58,6 +58,12 @@ struct StartQueueResult {
     bool ok() const { return error == StartQueueError::None; }
 };
 
+// 选区校验（不触碰 core）：队列须已经 validate_task_queue 规范化。
+// 返回 None / NoEnabledTasks / IndexOutOfRange（其余错误不会出现）。
+// /api/start 先校验选区再决定是否自动连接，避免无任务时白连设备。
+StartQueueResult validate_start_selection(const nlohmann::json& normalized_queue,
+    StartSelection selection);
+
 // 队列编排（002 M3）：校验前置于 app（队列须已经 validate_task_queue 规范化）。
 // 顺序：
 //   未运行 + 已连接 → 至少一个 enabled 条目 → 清空空闲残留队列

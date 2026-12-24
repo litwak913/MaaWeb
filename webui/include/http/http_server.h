@@ -56,9 +56,10 @@ struct HttpServerConfig {
     // connect 保持 501 占位（测试路径不受影响）。
     std::function<ConfigReply()> get_status;
     std::function<ConfigReply(const std::string& body)> connect;
-    // M3：start / stop 端点钩子（未注入保持 501 占位）
+    // M3：start / stop / disconnect 端点钩子（未注入保持 501 占位）
     std::function<ConfigReply(const std::string& body)> start;
     std::function<ConfigReply()> stop;
+    std::function<ConfigReply()> disconnect;
 
     // M3：tasks 端点钩子（与 config/status 同款注入模式；http 与 tasks 模块零耦合）。
     // 未设置 = 保持 501 占位（测试路径不受影响）。

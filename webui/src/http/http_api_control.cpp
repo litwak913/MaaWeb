@@ -3,6 +3,7 @@
 #include "core/maa_core_adapter.h"
 #include "http/http_reply.h"
 #include "main/version.h"
+#include "tasks/connect_request.h"
 #include "tasks/task_executor.h"
 #include "tasks/task_queue.h"
 
@@ -29,6 +30,7 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
         }
         const bool connected = ctx.core_adapter->connected();
         const bool running = ctx.core_adapter->running();
+        const bool starting = ctx.start_coordinator.pending();
         // 空闲语义优先于 Tracker 短暂滞后：core 已停但停止事件仍在 bus
         // 队列中时，current_chain 也必须为 null（001 status 契约）。
         const std::optional<std::string> current_chain
@@ -51,6 +53,7 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
             { "core_loaded", true },
             { "connected", connected },
             { "running", running },
+            { "starting", starting },
             { "current_chain", current_chain ? nlohmann::json(*current_chain) : nlohmann::json(nullptr) },
             { "active_tasks", std::move(active_tasks) },
         };
@@ -93,36 +96,37 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
         if (const auto it = parsed.find("config"); it != parsed.end() && it->is_string()) {
             connect_config = it->get<std::string>();
         }
-        // running 中拒绝重连（重复 Start 由状态机拒绝——002 M3 验收同款语义）；
-        // 已连接（idle）允许重复 connect = 重连语义
-        if (ctx.core_adapter->running()) {
-            spdlog::info("POST /api/connect 拒绝：任务运行中（address={}）", *address);
+        // running / 自动连接启动中拒绝重连（重复 Start 由状态机拒绝——
+        // 002 M3 验收同款语义）；已连接（idle）允许重复 connect = 重连语义
+        if (ctx.core_adapter->running() || ctx.start_coordinator.pending()) {
+            spdlog::info("POST /api/connect 拒绝：任务运行中或自动连接启动中（address={}）",
+                *address);
             return error_reply(409, "task_running");
-        }
-        if (!ctx.core_adapter->set_instance_option(
-                core::InstanceOptionKey::TouchMode, touch_mode)) {
-            spdlog::warn("POST /api/connect 无效触控模式: touch_mode={}", touch_mode);
-            return error_reply(400, "invalid_touch_mode");
-        }
-        if (!ctx.core_adapter->set_instance_option(
-                core::InstanceOptionKey::ClientType, *client_type)) {
-            spdlog::warn("设置 client_type 选项被 core 拒绝: client_type={}", *client_type);
         }
         // 可选 extras（M2 Native 轮 D-c）：touch mode 对应 control-unit 的附加
         // 配置对象，透传 AsstSetConnectionExtras（name = touch_mode 取值）——
         // MaaFw（MaaLinuxControlUnit）与 MumuExtras 等依赖此通道。
         // 时序：实例选项后、连接前（001 接口节约定）
+        tasks::ConnectRequest request;
+        request.adb_path = *adb_path;
+        request.address = *address;
+        request.client_type = *client_type;
+        request.touch_mode = touch_mode;
+        request.config = connect_config;
         if (const auto it = parsed.find("extras"); it != parsed.end()) {
-            if (!it->is_object()
-                || !ctx.core_adapter->set_connection_extras(touch_mode, *it)) {
-                spdlog::warn("POST /api/connect extras 无效或被 core 拒绝（touch_mode={}）",
-                    touch_mode);
-                return error_reply(400, "invalid_extras");
-            }
+            request.extras = *it;
         }
-        const core::AsyncCallId call_id = ctx.core_adapter->async_connect(
-            core::ConnectParams { *adb_path, *address, connect_config });
-        if (call_id <= core::kInvalidAsyncCallId) {
+        core::AsyncCallId call_id = core::kInvalidAsyncCallId;
+        switch (tasks::submit_connect_request(*ctx.core_adapter, request, call_id)) {
+        case tasks::ConnectSubmitError::None:
+            break;
+        case tasks::ConnectSubmitError::InvalidTouchMode:
+            return error_reply(400, "invalid_touch_mode");
+        case tasks::ConnectSubmitError::InvalidExtras:
+            spdlog::warn("POST /api/connect extras 无效或被 core 拒绝（touch_mode={}）",
+                touch_mode);
+            return error_reply(400, "invalid_extras");
+        case tasks::ConnectSubmitError::SubmitFailed:
             spdlog::warn("POST /api/connect 提交 core 失败: address={} adb_path={}", *address,
                 *adb_path);
             return error_reply(502, "connect_submit_failed");
@@ -139,6 +143,10 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
         std::lock_guard lock(ctx.runtime_mutex);
         if (!ctx.core_adapter) {
             return error_reply(503, "core_not_ready");
+        }
+        if (ctx.core_adapter->running() || ctx.start_coordinator.pending()) {
+            spdlog::info("POST /api/start 拒绝：已有任务运行中或正在自动连接启动");
+            return error_reply(409, "task_running");
         }
         // 可选 body：{ mode: "all" | "once" | "from_here", index }。
         // 空 body 等价 all（兼容既有调用方）；once/from_here 必须带非负整数 index。
@@ -191,6 +199,47 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
             return invalid_entry_reply(500, validation.index, validation.field,
                 validation.reason);
         }
+        // 选区先校验再决定连接：空队列/越界不白发一次连接
+        const tasks::StartQueueResult selection_check
+            = tasks::validate_start_selection(validation.normalized, selection);
+        if (selection_check.error == tasks::StartQueueError::IndexOutOfRange) {
+            spdlog::warn("POST /api/start 拒绝：任务下标越界 index={}",
+                selection_check.index);
+            return error_reply(404, "task_not_found",
+                nlohmann::json { { "index", selection_check.index } });
+        }
+        if (selection_check.error == tasks::StartQueueError::NoEnabledTasks) {
+            spdlog::info("POST /api/start 拒绝：队列中没有启用的任务");
+            return error_reply(409, "no_enabled_tasks");
+        }
+        if (!ctx.core_adapter->connected()) {
+            // 未连接：按已保存 connection 配置自动连接，成功后由协调器启动同一快照队列
+            core::AsyncCallId call_id = core::kInvalidAsyncCallId;
+            const tasks::AutoStartError auto_error = ctx.start_coordinator.begin(
+                validation.normalized, selection, call_id);
+            switch (auto_error) {
+            case tasks::AutoStartError::None:
+                spdlog::info(
+                    "POST /api/start：尚未连接，已用保存的 connection 配置提交自动连接 call_id={}",
+                    call_id);
+                return json_reply(202, nlohmann::json {
+                                        { "started", false },
+                                        { "connecting", true },
+                                        { "call_id", call_id },
+                                    });
+            case tasks::AutoStartError::NotConfigured:
+                spdlog::warn("POST /api/start 拒绝：尚未连接且未配置 connection");
+                return error_reply(409, "connection_not_configured");
+            case tasks::AutoStartError::InvalidTouchMode:
+            case tasks::AutoStartError::InvalidExtras:
+                spdlog::warn("POST /api/start 拒绝：已保存 connection 配置无效");
+                return error_reply(409, "connection_not_configured");
+            case tasks::AutoStartError::SubmitFailed:
+                spdlog::warn("POST /api/start 失败：自动连接提交 core 失败");
+                return error_reply(502, "connect_submit_failed");
+            }
+            return error_reply(500, "internal");
+        }
         const tasks::StartQueueResult result
             = tasks::start_task_queue(*ctx.core_adapter, validation.normalized,
                 &ctx.task_tracker, selection);
@@ -238,6 +287,11 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
             return error_reply(503, "core_not_ready");
         }
         if (!ctx.core_adapter->running()) {
+            if (ctx.start_coordinator.cancel_pending()) {
+                spdlog::info("POST /api/stop：已取消自动连接启动（连接请求可能仍在后台完成）");
+                return json_reply(
+                    202, nlohmann::json { { "stopping", true }, { "cancelled", true } });
+            }
             spdlog::info("POST /api/stop 拒绝：当前没有运行中的任务");
             return error_reply(409, "not_running");
         }
@@ -252,6 +306,29 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
         }
         spdlog::info("已提交停止请求（等待 core 异步收敛）");
         return json_reply(202, nlohmann::json { { "stopping", true } });
+    };
+
+    // M3.5：disconnect——空闲态断开当前设备连接（运行中/自动连接启动中拒绝）；
+    // 断开后下次 start 按保存配置自动重连，或由连接页显式重连。
+    config.disconnect = [ctx]() -> ConfigReply {
+        std::lock_guard lock(ctx.runtime_mutex);
+        if (!ctx.core_adapter) {
+            return error_reply(503, "core_not_ready");
+        }
+        if (ctx.core_adapter->running() || ctx.start_coordinator.pending()) {
+            spdlog::info("POST /api/disconnect 拒绝：任务运行中或自动连接启动中");
+            return error_reply(409, "task_running");
+        }
+        if (!ctx.core_adapter->connected()) {
+            spdlog::info("POST /api/disconnect 拒绝：当前未连接设备");
+            return error_reply(409, "not_connected");
+        }
+        if (!ctx.core_adapter->disconnect()) {
+            spdlog::warn("POST /api/disconnect 失败：core 未受理断开请求");
+            return error_reply(502, "disconnect_failed");
+        }
+        spdlog::info("已断开设备连接");
+        return json_reply(200, nlohmann::json { { "disconnected", true } });
     };
 
     // M3：截图（001 接口表）：强制刷新后返回二进制 PNG（成功 image/png，

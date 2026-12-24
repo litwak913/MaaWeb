@@ -11,6 +11,7 @@
 #include "http/http_server.h"
 #include "main/heartbeat.h"
 #include "main/logging.h"
+#include "tasks/start_coordinator.h"
 #include "tasks/task_run_tracker.h"
 
 #include <spdlog/spdlog.h>
@@ -45,6 +46,7 @@ struct DaemonApp::Impl {
     std::unique_ptr<config::ConfigStore> config_store;
     std::unique_ptr<http::HttpServer> http_server;
     std::unique_ptr<tasks::TaskRunTracker> task_tracker;
+    std::unique_ptr<tasks::StartCoordinator> start_coordinator;
     std::unique_ptr<bus::EventNormalizer> event_normalizer;
     std::unique_ptr<bus::EventBus> event_bus;
     std::unique_ptr<core::MaaCoreAdapter> core_adapter;
@@ -92,6 +94,8 @@ struct DaemonApp::Impl {
 
         // M3：运行跟踪与事件归一化（drain 线程更新 tracker；status 只读当前链）
         task_tracker = std::make_unique<tasks::TaskRunTracker>();
+        start_coordinator = std::make_unique<tasks::StartCoordinator>(
+            *config_store, core_adapter, *task_tracker, runtime_mutex);
         event_normalizer = std::make_unique<bus::EventNormalizer>(*task_tracker);
 
         // 端点实现拆于 http_api_*：REST 解析/编排不进入生命周期组合根。
@@ -100,6 +104,7 @@ struct DaemonApp::Impl {
             *config_store,
             core_adapter,
             *task_tracker,
+            *start_coordinator,
             core_mode,
         };
         http::bind_config_api(http_config, context, options);
@@ -124,6 +129,18 @@ struct DaemonApp::Impl {
             [normalizer_ptr](const bus::RawEvent& raw) {
                 return normalizer_ptr->normalize(raw);
             });
+        // 自动连接→启动协调器：drain 线程只喂状态机（非阻塞），发布走总线无锁入队；
+        // 监听者须在 bus.start() 前注册（001 事件流约定）。
+        bus::EventBus* const bus_ptr = event_bus.get();
+        tasks::StartCoordinator* const coordinator_ptr = start_coordinator.get();
+        event_bus->add_listener(
+            [coordinator_ptr](const std::string& type, const nlohmann::json& payload) {
+                coordinator_ptr->on_event(type, payload);
+            });
+        start_coordinator->set_event_publisher(
+            [bus_ptr](const std::string& type, const nlohmann::json& payload) {
+                bus_ptr->publish(type, payload);
+            });
         event_bus->start();
 
         // ---- [M2 · core 装配：Native 优先，失败按来源分派（D-a）]----
@@ -132,7 +149,6 @@ struct DaemonApp::Impl {
         // CoreDirProbe，user_dir = 数据根目录（debug/asst.log 与 events.log 同住
         // debug/，cache/ 落数据根目录）。装载需数秒（全量资源）——装载窗口内
         // core_adapter 未发布，/api/status 由空指针检查 503 兜底
-        bus::EventBus* const bus_ptr = event_bus.get();
         const core::CoreCallbacks core_callbacks {
             [bus_ptr](core::AsstMsgId msg, std::string_view details) {
                 bus_ptr->publish_raw(msg, details);
@@ -188,6 +204,7 @@ struct DaemonApp::Impl {
         // Q8b：心跳生产者是独立组件（与 M2 真回调生产者同形态），组合根持有线程。
         // Q3a：永久保留，1s 一发，兼作 WS 应用层存活探测。
         heartbeat = start_heartbeat_producer(*event_bus);
+        start_coordinator->start();
         spdlog::info("事件总线就绪：心跳间隔 1s，事件落盘 debug/events.log");
         return true;
     }
@@ -203,6 +220,11 @@ struct DaemonApp::Impl {
         // [插槽 1] http stop：先礼貌关闭 WS，再打断 accept（Q7a）
         if (http_server) {
             http_server->stop();
+        }
+        // 自动连接 worker 先停（可能在等 runtime_mutex 或已挂起连接）：
+        // 取消 pending 并 join，之后才允许 core adapter 析构。
+        if (start_coordinator) {
+            start_coordinator->stop();
         }
 
         // [插槽 2] 生产者停止：心跳 → core adapter。adapter 先 stop（运行中则触发

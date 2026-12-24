@@ -36,11 +36,13 @@ const ERROR_KEYS: Record<string, MessageKey> = {
 	task_structure_locked: "Web.Error.TaskStructureLocked",
 	task_params_rejected: "Web.Error.TaskParamsRejected",
 	not_connected: "Web.Error.NotConnected",
+	connection_not_configured: "Web.Error.ConnectionNotConfigured",
 	not_running: "Web.Error.NotRunning",
 	no_enabled_tasks: "Web.Error.NoEnabledTasks",
 	task_append_failed: "Web.Error.TaskAppendFailed",
 	start_failed: "Web.Error.StartFailed",
 	stop_failed: "Web.Error.StopFailed",
+	disconnect_failed: "Web.Error.DisconnectFailed",
 	screenshot_failed: "Web.Error.ScreenshotFailed",
 };
 
@@ -117,6 +119,19 @@ export function apiErrorToMessage(error: unknown): Message {
 		return { key: "Web.Error.HttpStatus", params: { status: error.status } };
 	}
 	return { key: "Web.Error.Unknown", params: { code: error.code, status: error.status } };
+}
+
+/** 稳定错误码 → 待翻译 Message（WS 失败事件等非 ApiError 通道复用同一映射） */
+export function apiCodeToMessage(
+	code: string,
+	params?: Record<string, unknown>,
+): Message {
+	const key = ERROR_KEYS[code];
+	const normalized = normalizeParams(params);
+	if (key) {
+		return { key, params: normalized };
+	}
+	return { key: "Web.Error.Unknown", params: { code, status: 0 } };
 }
 
 /** 立即渲染文案（用于只能存字符串的 Message 参数，如连接持久化警告） */

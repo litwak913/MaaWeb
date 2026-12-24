@@ -11,6 +11,65 @@
 
 namespace maaweb::webui::tasks {
 
+namespace {
+
+    struct SelectionPlan {
+        StartQueueResult error;
+        std::vector<std::pair<std::size_t, const nlohmann::json*>> entries;
+    };
+
+    SelectionPlan plan_start_selection(const nlohmann::json& normalized_queue,
+        StartSelection selection)
+    {
+        // 按选区选中条目，保留原顺序与原下标（错误定位用）
+        const std::size_t queue_size = normalized_queue.is_array() ? normalized_queue.size() : 0;
+        if (selection.kind != StartSelectionKind::AllEnabled && selection.index >= queue_size) {
+            SelectionPlan plan;
+            plan.error.error = StartQueueError::IndexOutOfRange;
+            plan.error.index = selection.index;
+            return plan;
+        }
+        SelectionPlan plan;
+        if (normalized_queue.is_array()) {
+            for (std::size_t index = 0; index < normalized_queue.size(); ++index) {
+                const nlohmann::json& entry = normalized_queue.at(index);
+                if (!entry.is_object()) {
+                    continue;
+                }
+                const auto enabled_it = entry.find("enabled");
+                const bool is_enabled = enabled_it == entry.end() || !enabled_it->is_boolean()
+                    || enabled_it->get<bool>();
+                bool selected = false;
+                switch (selection.kind) {
+                case StartSelectionKind::AllEnabled:
+                    selected = is_enabled;
+                    break;
+                case StartSelectionKind::Once:
+                    selected = index == selection.index;
+                    break;
+                case StartSelectionKind::FromHere:
+                    selected = index >= selection.index && is_enabled;
+                    break;
+                }
+                if (selected) {
+                    plan.entries.emplace_back(index, &entry);
+                }
+            }
+        }
+        if (plan.entries.empty()) {
+            plan.error.error = StartQueueError::NoEnabledTasks;
+        }
+        return plan;
+    }
+
+} // namespace
+
+StartQueueResult validate_start_selection(const nlohmann::json& normalized_queue,
+    StartSelection selection)
+{
+    return plan_start_selection(normalized_queue, selection).error;
+}
+
 StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
     const nlohmann::json& normalized_queue, TaskRunTracker* tracker,
     StartSelection selection)
@@ -22,44 +81,11 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
         return { StartQueueError::NotConnected };
     }
 
-    // 按选区选中条目，保留原顺序与原下标（错误定位用）
-    const std::size_t queue_size = normalized_queue.is_array() ? normalized_queue.size() : 0;
-    if (selection.kind != StartSelectionKind::AllEnabled && selection.index >= queue_size) {
-        StartQueueResult result;
-        result.error = StartQueueError::IndexOutOfRange;
-        result.index = selection.index;
-        return result;
+    SelectionPlan plan = plan_start_selection(normalized_queue, selection);
+    if (plan.error.error != StartQueueError::None) {
+        return plan.error;
     }
-    std::vector<std::pair<std::size_t, const nlohmann::json*>> enabled;
-    if (normalized_queue.is_array()) {
-        for (std::size_t index = 0; index < normalized_queue.size(); ++index) {
-            const nlohmann::json& entry = normalized_queue.at(index);
-            if (!entry.is_object()) {
-                continue;
-            }
-            const auto enabled_it = entry.find("enabled");
-            const bool is_enabled
-                = enabled_it == entry.end() || !enabled_it->is_boolean() || enabled_it->get<bool>();
-            bool selected = false;
-            switch (selection.kind) {
-            case StartSelectionKind::AllEnabled:
-                selected = is_enabled;
-                break;
-            case StartSelectionKind::Once:
-                selected = index == selection.index;
-                break;
-            case StartSelectionKind::FromHere:
-                selected = index >= selection.index && is_enabled;
-                break;
-            }
-            if (selected) {
-                enabled.emplace_back(index, &entry);
-            }
-        }
-    }
-    if (enabled.empty()) {
-        return { StartQueueError::NoEnabledTasks };
-    }
+    const auto& enabled = plan.entries;
 
     // 防御性清空：正常情况下空闲态队列已空；若上次异常留下残留，
     // 在追加本轮队列前先清掉，保证本轮只执行配置里的条目。

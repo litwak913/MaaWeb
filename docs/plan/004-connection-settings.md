@@ -65,7 +65,7 @@ MaaWeb 目前是「显式连接的最小表单」：adb 路径 / 地址 / 客户
 
 - [ ] **基础自动探测**：后端探测层（`adb devices` + 常见模拟器默认地址 + 可选的进程/配置文件探测，参考 `MaaWpfGui/Helper/EmulatorHelper.cs`），前端展示候选地址供点选；不做 `AlwaysAutoDetectConnection` 强制自动连接。
 - [ ] **PC / Win32 附加窗口配置**：`config == "PC"` 时隐藏 adb/地址区，展示截图/鼠标/键盘方式与运行时静音（序列化进 extras / 连接参数）；仅 Windows 生效，其他平台给出不可用提示。对应 003 的「Win32 窗口连接」条目。
-- [ ] **重连状态机**：在 daemon 侧实现 `RetryOnDisconnected` 与 adb 重启策略（`AllowAdbRestart` / `AllowAdbHardRestart`），连接状态与事件经现有 WS 暴露；需先补 001 的连接生命周期说明。
+- [ ] **重连状态机**：在 daemon 侧实现 `RetryOnDisconnected` 与 adb 重启策略（`AllowAdbRestart` / `AllowAdbHardRestart`），连接状态与事件经现有 WS 暴露；需先补 001 的连接生命周期说明。任务启动自动连接的最小单次尝试已随 M3.5 落地（见 001 `/api/start`），后续在此接入重试策略。
 - [ ] **窗口恢复 / 最小化**：依赖 PC 模式与 core Win32 能力，仅 Windows。
 
 **验收**：无设备时探测候选列表可用；PC 配置在 Windows 可连接附加窗口（Linux 提示不可用）；断连后按配置自动重试且状态可见。
@@ -81,7 +81,7 @@ MaaWeb 目前是「显式连接的最小表单」：adb 路径 / 地址 / 客户
 ## 决策与约束（需同步 001）
 
 1. **不移植即时保存模型**：保持「提交连接 → 成功后持久化」；避免多客户端并发写配置冲突。高级选项等表单字段随连接成功一起保存。
-2. **不移植强制自动探测 / 自动连接**：连接仍由用户显式触发；任务启动自动连接若要做，单开决策。
+2. **不移植强制自动探测；连接页保持显式连接**：连接页仍由用户显式触发；**M3.5 已单开决策并落地「开始时自动连接」**——`POST /api/start` 未连接时按已保存 `connection` 配置提交一次连接（与 `/api/connect` 共用 `connect_request`），成功后 daemon 侧 `StartCoordinator` 自动启动原队列；首版仅单次尝试 + 明确失败，不包含 `RetryOnDisconnected` / adb 重启等 C3 策略。连接页按钮、截图测试、牛牛监控仍走显式 `/api/connect`。
 3. **`config` 字段解禁**：前端允许选择并持久化，`General` 不再是唯一值。
 4. **extras 仍是唯一透传通道**：结构化表单只是前端到 `extras` JSON 的转换，不新增后端字段。
 5. **平台能力显式降级**：PC/Win32、MuMuArm 等仅在支持的平台展示或启用。

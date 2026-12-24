@@ -6,6 +6,7 @@ export type WsEventType =
 	| "subtask" // SubTask* → 日志卡片
 	| "async_call" // 异步连接/截图结果
 	| "completed" // AllTasksCompleted
+	| "start_failed" // 自动连接→启动失败（phase = connect | start）
 	| "heartbeat"; // M1 联调心跳（1s 一发，兼作 WS 应用层存活探测）
 
 export interface WsFrame {
@@ -41,6 +42,8 @@ export interface StatusSnapshot {
 	core_loaded: boolean;
 	connected: boolean;
 	running: boolean;
+	/** 自动连接→启动进行中（/api/start 未连接路径的 202 connecting 阶段） */
+	starting?: boolean;
 	current_chain: string | null;
 	/** M3 运行中改参/进度：仅 running 时非空 */
 	active_tasks: ActiveTaskStatus[];
@@ -99,14 +102,25 @@ export interface PutTasksResponse {
 	live_indices: number[];
 }
 
-/** POST /api/start 202 响应 */
+/** POST /api/start 202 响应：同步启动 started=true；自动连接中 connecting=true */
 export interface StartAccepted {
 	started: boolean;
+	connecting?: boolean;
+	call_id?: number;
 }
 
-/** POST /api/stop 202 响应 */
+/** POST /api/stop 202 响应：cancelled=true 表示取消了自动连接启动（未运行任务） */
 export interface StopAccepted {
 	stopping: boolean;
+	cancelled?: boolean;
+}
+
+/** WS start_failed 帧负载（自动连接→启动失败；可由任意客户端观测） */
+export interface StartFailedPayload {
+	phase: "connect" | "start";
+	code: string;
+	params?: Record<string, unknown>;
+	why?: string;
 }
 
 export type TaskChainAction = "start" | "completed" | "error" | "stopped" | "extra";

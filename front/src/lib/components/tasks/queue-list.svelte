@@ -22,12 +22,13 @@
 
 	const snapshot = $derived(getStatus());
 	const running = $derived(tasksSession.running);
+	const linking = $derived(tasksSession.linking);
 	const stopping = $derived(tasksSession.stopping);
 	const starting = $derived(tasksSession.starting);
 	const saving = $derived(tasksSession.saving);
 	const dirty = $derived(tasksSession.dirty);
-	const locked = $derived(running);
-	const canRun = $derived(!running && !starting && !stopping);
+	const locked = $derived(running || linking);
+	const canRun = $derived(!running && !linking && !starting && !stopping);
 	const hasStartUp = $derived(tasksSession.hasStartUp);
 
 	let renameOpen = $state(false);
@@ -52,15 +53,23 @@
 	let dragIndex = $state<number | null>(null);
 	let dropIndex = $state<number | null>(null);
 
-	const statusKind = $derived<"idle" | "connected" | "running">(
-		running ? "running" : snapshot?.connected ? "connected" : "idle",
+	const statusKind = $derived<"idle" | "connected" | "running" | "connecting">(
+		running
+			? "running"
+			: linking || snapshot?.starting
+				? "connecting"
+				: snapshot?.connected
+					? "connected"
+					: "idle",
 	);
 	const statusKey = $derived<MessageKey>(
 		statusKind === "running"
 			? "Web.Tasks.Status.Running"
-			: statusKind === "connected"
-				? "Web.Tasks.Status.Connected"
-				: "Web.Tasks.Status.Idle",
+			: statusKind === "connecting"
+				? "Web.Tasks.Status.Connecting"
+				: statusKind === "connected"
+					? "Web.Tasks.Status.Connected"
+					: "Web.Tasks.Status.Idle",
 	);
 	const currentChain = $derived(tasksSession.currentChain ?? snapshot?.current_chain ?? null);
 
@@ -348,7 +357,7 @@
 		<Button
 			variant="secondary"
 			class="w-full"
-			disabled={!dirty || saving}
+			disabled={!dirty || saving || linking}
 			onclick={() => void tasksSession.save()}
 		>
 			{#if saving}
@@ -359,7 +368,7 @@
 			{/if}
 		</Button>
 
-		{#if running}
+		{#if running || linking}
 			<Button
 				variant="destructive"
 				size="lg"
@@ -370,6 +379,8 @@
 				{#if stopping}
 					<Spinner data-icon="inline-start" />
 					{t("Web.Tasks.Stopping")}
+				{:else if linking}
+					{t("Web.Tasks.CancelConnecting")}
 				{:else}
 					{t("Common.Stop")}
 				{/if}

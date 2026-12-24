@@ -47,6 +47,7 @@ public:
     bool connected() const override;
     bool running() const override;
     AsyncCallId async_connect(const ConnectParams& params) override;
+    bool disconnect() override;
     bool set_instance_option(InstanceOptionKey key, std::string_view value) override;
     bool set_connection_extras(std::string_view name, const nlohmann::json& extras) override;
     TaskId append_task(std::string_view type, const nlohmann::json& params) override;

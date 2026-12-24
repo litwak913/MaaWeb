@@ -347,6 +347,29 @@ TEST_CASE("start_task_queue FromHere：跳过前面条目与禁用项，保序�
     CHECK(eventually_true([&] { return !stub.running(); }));
 }
 
+TEST_CASE("validate_start_selection：不依赖连接状态即可拒绝空队列与越界")
+{
+    const nlohmann::json queue = nlohmann::json::array({
+        enabled_entry("StartUp"),
+        { { "type", "Fight" }, { "enabled", false }, { "params", nlohmann::json::object() } },
+    });
+    CHECK(tasks::validate_start_selection(nlohmann::json::array(), {}).error
+        == tasks::StartQueueError::NoEnabledTasks);
+    const auto disabled_only = nlohmann::json::array({
+        { { "type", "StartUp" }, { "enabled", false }, { "params", nlohmann::json::object() } },
+    });
+    CHECK(tasks::validate_start_selection(disabled_only, {}).error
+        == tasks::StartQueueError::NoEnabledTasks);
+    const auto out_of_range = tasks::validate_start_selection(
+        queue, tasks::StartSelection { tasks::StartSelectionKind::Once, 5 });
+    CHECK(out_of_range.error == tasks::StartQueueError::IndexOutOfRange);
+    CHECK(out_of_range.index == 5);
+    CHECK(tasks::validate_start_selection(queue, {}).error == tasks::StartQueueError::None);
+    const auto from_here_none = tasks::validate_start_selection(
+        queue, tasks::StartSelection { tasks::StartSelectionKind::FromHere, 1 });
+    CHECK(from_here_none.error == tasks::StartQueueError::NoEnabledTasks);
+}
+
 TEST_CASE("start_task_queue Once/FromHere 边界：越界与无启用项拒绝且不触碰 core")
 {
     Collector collector;

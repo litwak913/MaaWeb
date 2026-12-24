@@ -628,6 +628,21 @@ AsyncCallId CoreStub::async_connect(const ConnectParams& params)
     return id;
 }
 
+bool CoreStub::disconnect()
+{
+    std::lock_guard lock(impl_->mutex);
+    if (!impl_->loaded || impl_->running_ || !impl_->connected_) {
+        spdlog::debug("Stub disconnect 拒绝: loaded={} running={} connected={}",
+            impl_->loaded, impl_->running_, impl_->connected_);
+        return false;
+    }
+    impl_->connected_ = false;
+    impl_->tasks.clear();
+    impl_->active_task.reset();
+    spdlog::debug("Stub 已断开连接");
+    return true;
+}
+
 bool CoreStub::set_instance_option(InstanceOptionKey key, std::string_view value)
 {
     std::lock_guard lock(impl_->mutex);

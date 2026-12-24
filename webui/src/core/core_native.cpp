@@ -339,6 +339,27 @@ AsyncCallId CoreNative::async_connect(const ConnectParams& params)
     return call_id;
 }
 
+bool CoreNative::disconnect()
+{
+    std::lock_guard lock(impl_->mutex);
+    if (!impl_->loaded || impl_->handle == nullptr) {
+        return false;
+    }
+    if (impl_->api.running(impl_->handle) || !impl_->api.connected(impl_->handle)) {
+        return false;
+    }
+    // C API 无断开接口：AsstDestroy 销毁实例（析构停线程并释放控制器）后以同一回调
+    // 重建新实例；已装载资源为进程级单例，保留可用（001 M3.5 决策）。
+    impl_->api.destroy(impl_->handle);
+    impl_->handle = impl_->api.create_ex(&Impl::trampoline, &impl_->callbacks);
+    if (impl_->handle == nullptr) {
+        spdlog::error("断开连接后重建 core 实例失败（后续连接不可用，需重启 daemon）");
+        return false;
+    }
+    spdlog::info("已断开设备连接（重建 core 实例，资源保持已装载）");
+    return true;
+}
+
 bool CoreNative::set_instance_option(InstanceOptionKey key, std::string_view value)
 {
     std::lock_guard lock(impl_->mutex);

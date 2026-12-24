@@ -13,6 +13,7 @@
 		"subtask",
 		"async_call",
 		"completed",
+		"start_failed",
 		"heartbeat",
 	];
 
@@ -23,6 +24,7 @@
 		subtask: "bg-foreground/10 text-foreground",
 		async_call: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
 		completed: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
+		start_failed: "bg-rose-500/15 text-rose-600 dark:text-rose-400",
 	};
 
 	const enabled = $state<Record<WsEventType, boolean>>({
@@ -31,6 +33,7 @@
 		subtask: true,
 		async_call: true,
 		completed: true,
+		start_failed: true,
 		heartbeat: false, // Q8：默认折叠，只显计数
 	});
 	let scrollEl: HTMLDivElement | null = $state(null);

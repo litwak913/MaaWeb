@@ -92,6 +92,12 @@ public:
     // （001：不在 Adapter 层建 pending 表/轮询）
     virtual AsyncCallId async_connect(const ConnectParams& params) = 0;
 
+    // 空闲态断开连接：已装载且已连接、未运行时 teardown 当前控制器，成功返回 true；
+    // 未装载/未连接/运行中返回 false。Native 通过重建 Assistant 实例实现（AsstDestroy +
+    // AsstCreateEx，已装载资源保留）；Stub 清 connected_ 与待跑任务队列。
+    // 断开后下次 /api/connect 或 /api/start 自动连接重新建连。
+    virtual bool disconnect() = 0;
+
     // AsstSetInstanceOption：值域见 InstanceOptionKey 注释；非法值 → false
     virtual bool set_instance_option(InstanceOptionKey key, std::string_view value) = 0;
 

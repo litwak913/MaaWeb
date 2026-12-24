@@ -3,6 +3,10 @@
 	import { createVirtualizer } from "@tanstack/svelte-virtual";
 	import * as Card from "$lib/components/ui/card/index.js";
 	import * as Empty from "$lib/components/ui/empty/index.js";
+	import { Button } from "$lib/components/ui/button/index.js";
+	import { Spinner } from "$lib/components/ui/spinner/index.js";
+	import UnlinkIcon from "@lucide/svelte/icons/unlink";
+	import { getStatus } from "$lib/api/status.svelte.js";
 	import { runLog } from "$lib/api/run-log.svelte.js";
 	import { tasksSession } from "$lib/api/tasks.svelte.js";
 	import { t } from "$lib/i18n/index.svelte.js";
@@ -11,6 +15,14 @@
 
 	let scrollEl: HTMLDivElement | null = $state(null);
 	let follow = $state(true);
+	const connected = $derived(getStatus()?.connected === true);
+	const disconnectDisabled = $derived(
+		tasksSession.running ||
+			tasksSession.linking ||
+			tasksSession.starting ||
+			tasksSession.stopping ||
+			tasksSession.disconnecting,
+	);
 
 	const virtualizer = createVirtualizer<HTMLDivElement, HTMLDivElement>({
 		getScrollElement: () => scrollEl,
@@ -82,8 +94,25 @@
 </script>
 
 <Card.Root class="flex h-full min-h-0 flex-col">
-	<Card.Header>
+	<Card.Header class="flex flex-row items-center justify-between gap-2">
 		<Card.Title>{t("Web.Tasks.LogTitle")}</Card.Title>
+		{#if connected}
+			<Button
+				variant="outline"
+				size="sm"
+				disabled={disconnectDisabled}
+				title={t("Web.Tasks.DisconnectHint")}
+				onclick={() => void tasksSession.disconnect()}
+			>
+				{#if tasksSession.disconnecting}
+					<Spinner data-icon="inline-start" />
+					{t("Web.Tasks.Disconnecting")}
+				{:else}
+					<UnlinkIcon data-icon="inline-start" />
+					{t("Web.Tasks.Disconnect")}
+				{/if}
+			</Button>
+		{/if}
 	</Card.Header>
 	<Card.Content class="flex min-h-0 flex-1 flex-col overflow-hidden p-0">
 		{#if tasksSession.summary}

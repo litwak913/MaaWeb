@@ -40,6 +40,10 @@ void bind_tasks_api(HttpServerConfig& config, const app::DaemonContext& ctx_ref)
     };
     config.put_tasks = [ctx](const std::string& body) -> ConfigReply {
         std::lock_guard lock(ctx.runtime_mutex);
+        if (ctx.start_coordinator.pending()) {
+            spdlog::warn("PUT /api/tasks 拒绝：自动连接启动进行中");
+            return error_reply(409, "task_running");
+        }
         const nlohmann::json parsed
             = nlohmann::json::parse(body, nullptr, /*allow_exceptions=*/false);
         if (parsed.is_discarded()) {
@@ -99,6 +103,10 @@ void bind_tasks_api(HttpServerConfig& config, const app::DaemonContext& ctx_ref)
     config.put_task_params
         = [ctx](std::size_t index, const std::string& body) -> ConfigReply {
         std::lock_guard lock(ctx.runtime_mutex);
+        if (ctx.start_coordinator.pending()) {
+            spdlog::warn("PUT /api/tasks/{}/params 拒绝：自动连接启动进行中", index);
+            return error_reply(409, "task_running");
+        }
         const nlohmann::json parsed
             = nlohmann::json::parse(body, nullptr, /*allow_exceptions=*/false);
         if (parsed.is_discarded()) {
