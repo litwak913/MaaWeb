@@ -21,6 +21,20 @@ enum class StartQueueError {
     NoEnabledTasks, // 队列为空或全部 enabled=false
     AppendFailed, // 某条 append_task 返回 0（已回滚此前追加项）
     StartFailed, // 全部追加成功后 start() 拒绝（已回滚）
+    IndexOutOfRange, // Once/FromHere 指定的队列下标越界
+};
+
+// 本轮选取范围（对齐 WPF RunOnce / RunTasksFromHere）：
+// AllEnabled = 全部 enabled 条目；Once = 仅 index（忽略 enabled）；FromHere = index 起 enabled 条目
+enum class StartSelectionKind {
+    AllEnabled,
+    Once,
+    FromHere,
+};
+
+struct StartSelection {
+    StartSelectionKind kind = StartSelectionKind::AllEnabled;
+    std::size_t index = 0;
 };
 
 // 本轮成功追加到 core 的条目：队列原下标（含 disabled 跳过项）↔ core TaskId。
@@ -52,6 +66,7 @@ struct StartQueueResult {
 // tracker 非空时在 start() 前登记 active 映射（事件可能早于 start 返回），
 // 任一步失败同步清理，避免残留下标映射。
 StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
-    const nlohmann::json& normalized_queue, TaskRunTracker* tracker = nullptr);
+    const nlohmann::json& normalized_queue, TaskRunTracker* tracker = nullptr,
+    StartSelection selection = {});
 
 } // namespace maaweb::webui::tasks

@@ -182,6 +182,8 @@ class TasksSession {
 	#statusSyncPromise: Promise<void> | null = null;
 	/** 当前轮 task_id ↔ 配置队列原下标（来自 active_tasks，含顺序兜底） */
 	#taskIdToIndex = new Map<number, number>();
+	/** 当前轮选区（null = 全部启用条目；子集运行见 011 P1.2） */
+	#runIndices: Set<number> | null = null;
 
 	constructor() {
 		ws.on("task_chain", (data) => this.#onTaskChain(data));
@@ -572,11 +574,18 @@ class TasksSession {
 	#clearEntryStatuses(): void {
 		this.entryStatuses = [];
 		this.#taskIdToIndex.clear();
+		this.#runIndices = null;
 	}
 
-	#resetEntryStatusesForStart(): void {
-		this.entryStatuses = this.queue.map((entry) => (entry.enabled ? "pending" : "skipped"));
+	#resetEntryStatusesForStart(selected: Set<number> | null): void {
+		this.entryStatuses = this.queue.map((entry, index) => {
+			if (selected !== null) {
+				return selected.has(index) ? "pending" : "skipped";
+			}
+			return entry.enabled ? "pending" : "skipped";
+		});
 		this.#taskIdToIndex.clear();
+		this.#runIndices = selected;
 	}
 
 	#setEntryStatus(index: number, status: EntryRunStatus): void {
@@ -647,7 +656,9 @@ class TasksSession {
 		this.#ensureEntryStatuses();
 		const mappedIndices = new Set(this.#taskIdToIndex.values());
 		for (let index = 0; index < this.queue.length; index += 1) {
-			if (!this.queue[index]?.enabled || mappedIndices.has(index)) {
+			const inSelection =
+				this.#runIndices !== null ? this.#runIndices.has(index) : Boolean(this.queue[index]?.enabled);
+			if (!inSelection || mappedIndices.has(index)) {
 				continue;
 			}
 			const status = this.entryStatuses[index];
@@ -763,6 +774,42 @@ class TasksSession {
 
 	/** Q9：dirty 先 save（失败中止）；POST /api/start 202 即受理并进入轮询 */
 	async start(): Promise<boolean> {
+		return this.#startWith("all");
+	}
+
+	/** 单次运行指定条目（即使 enabled=false；不修改持久 enabled，对齐 WPF RunOnce） */
+	async runOnce(index: number): Promise<boolean> {
+		if (this.running || index < 0 || index >= this.queue.length) {
+			return false;
+		}
+		return this.#startWith("once", index);
+	}
+
+	/** 从指定条目起运行后续启用条目（跳过前置与禁用项，对齐 WPF RunTasksFromHere） */
+	async runFromHere(index: number): Promise<boolean> {
+		if (this.running || index < 0 || index >= this.queue.length) {
+			return false;
+		}
+		return this.#startWith("from_here", index);
+	}
+
+	#selectionFor(mode: "all" | "once" | "from_here", index?: number): Set<number> | null {
+		if (mode === "all") {
+			return null;
+		}
+		if (mode === "once") {
+			return new Set(index === undefined ? [] : [index]);
+		}
+		const selected = new Set<number>();
+		for (let i = index ?? 0; i < this.queue.length; i += 1) {
+			if (this.queue[i]?.enabled) {
+				selected.add(i);
+			}
+		}
+		return selected;
+	}
+
+	async #startWith(mode: "all" | "once" | "from_here", index?: number): Promise<boolean> {
 		if (this.starting || this.stopping) {
 			return false;
 		}
@@ -774,12 +821,18 @@ class TasksSession {
 					return false;
 				}
 			}
-			await apiFetch<StartAccepted>("/api/start", { method: "POST" });
+			const selected = this.#selectionFor(mode, index);
+			const init: RequestInit = { method: "POST" };
+			if (mode !== "all") {
+				init.headers = { "Content-Type": "application/json" };
+				init.body = JSON.stringify({ mode, index });
+			}
+			await apiFetch<StartAccepted>("/api/start", init);
 			if (!this.#runLive) {
 				this.chains = [];
 				this.summary = null;
 			}
-			this.#resetEntryStatusesForStart();
+			this.#resetEntryStatusesForStart(selected);
 			this.activeTasks = [];
 			this.running = true;
 			this.stopping = false;
@@ -865,6 +918,7 @@ class TasksSession {
 		this.running = false;
 		this.stopping = false;
 		this.#runLive = false;
+		this.#runIndices = null;
 		this.#stopPolling();
 		// 快照显示已停但事件可能尚未到达：收敛未完成条目为 stopped，不伪造 completed
 		this.#convergeUnfinishedEntries();
@@ -1059,6 +1113,7 @@ class TasksSession {
 		this.currentChain = null;
 		this.activeTasks = [];
 		this.#runLive = false;
+		this.#runIndices = null;
 		this.#stopPolling();
 	}
 

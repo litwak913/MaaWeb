@@ -332,7 +332,7 @@ void HttpServer::Impl::configure()
             placeholder(req, res);
             return;
         }
-        const ConfigReply reply = config.start();
+        const ConfigReply reply = config.start(req.body);
         res.status = reply.status;
         res.set_content(reply.body, "application/json");
     });

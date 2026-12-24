@@ -12,7 +12,8 @@
 namespace maaweb::webui::tasks {
 
 StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
-    const nlohmann::json& normalized_queue, TaskRunTracker* tracker)
+    const nlohmann::json& normalized_queue, TaskRunTracker* tracker,
+    StartSelection selection)
 {
     if (core_adapter.running()) {
         return { StartQueueError::TaskRunning };
@@ -21,7 +22,14 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
         return { StartQueueError::NotConnected };
     }
 
-    // 选中 enabled 条目，保留原顺序与原下标（错误定位用）
+    // 按选区选中条目，保留原顺序与原下标（错误定位用）
+    const std::size_t queue_size = normalized_queue.is_array() ? normalized_queue.size() : 0;
+    if (selection.kind != StartSelectionKind::AllEnabled && selection.index >= queue_size) {
+        StartQueueResult result;
+        result.error = StartQueueError::IndexOutOfRange;
+        result.index = selection.index;
+        return result;
+    }
     std::vector<std::pair<std::size_t, const nlohmann::json*>> enabled;
     if (normalized_queue.is_array()) {
         for (std::size_t index = 0; index < normalized_queue.size(); ++index) {
@@ -32,7 +40,19 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
             const auto enabled_it = entry.find("enabled");
             const bool is_enabled
                 = enabled_it == entry.end() || !enabled_it->is_boolean() || enabled_it->get<bool>();
-            if (is_enabled) {
+            bool selected = false;
+            switch (selection.kind) {
+            case StartSelectionKind::AllEnabled:
+                selected = is_enabled;
+                break;
+            case StartSelectionKind::Once:
+                selected = index == selection.index;
+                break;
+            case StartSelectionKind::FromHere:
+                selected = index >= selection.index && is_enabled;
+                break;
+            }
+            if (selected) {
                 enabled.emplace_back(index, &entry);
             }
         }

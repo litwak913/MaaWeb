@@ -57,7 +57,7 @@ struct HttpServerConfig {
     std::function<ConfigReply()> get_status;
     std::function<ConfigReply(const std::string& body)> connect;
     // M3：start / stop 端点钩子（未注入保持 501 占位）
-    std::function<ConfigReply()> start;
+    std::function<ConfigReply(const std::string& body)> start;
     std::function<ConfigReply()> stop;
 
     // M3：tasks 端点钩子（与 config/status 同款注入模式；http 与 tasks 模块零耦合）。

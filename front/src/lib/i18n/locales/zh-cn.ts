@@ -265,6 +265,9 @@ export const zhCn = {
 
 	// ---- daemon API 错误（M3 错误体 code 化）----
 	"Web.Error.InvalidJson": "请求体不是合法的 JSON",
+	"TaskQueue.RunOnce": "单次运行",
+	"TaskQueue.RunFromHere": "从此处运行",
+	"Web.Error.InvalidStartRequest": "启动参数无效",
 	"Web.Error.InvalidTaskIndex": "任务下标非法",
 	"Web.Error.NotFound": "请求的接口不存在",
 	"Web.Error.Unauthorized": "未授权（访问令牌无效或缺失）",

@@ -135,10 +135,45 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
 
     // M3：start 编排（002）：配置队列校验 → tasks 层按序 append / start，
     // 失败回滚 core 待跑队列；结果码由 app 映射为 REST 错误体。
-    config.start = [ctx]() -> ConfigReply {
+    config.start = [ctx](const std::string& body) -> ConfigReply {
         std::lock_guard lock(ctx.runtime_mutex);
         if (!ctx.core_adapter) {
             return error_reply(503, "core_not_ready");
+        }
+        // 可选 body：{ mode: "all" | "once" | "from_here", index }。
+        // 空 body 等价 all（兼容既有调用方）；once/from_here 必须带非负整数 index。
+        tasks::StartSelection selection;
+        if (!body.empty()) {
+            const nlohmann::json parsed
+                = nlohmann::json::parse(body, nullptr, /*allow_exceptions=*/false);
+            if (parsed.is_discarded() || !parsed.is_object()) {
+                spdlog::warn("POST /api/start 请求体不是合法 JSON 对象");
+                return error_reply(400, "invalid_start_request");
+            }
+            const auto mode_it = parsed.find("mode");
+            std::string mode = "all";
+            if (mode_it != parsed.end()) {
+                if (!mode_it->is_string()) {
+                    return error_reply(400, "invalid_start_request");
+                }
+                mode = mode_it->get<std::string>();
+            }
+            if (mode == "all") {
+                selection = { tasks::StartSelectionKind::AllEnabled, 0 };
+            } else if (mode == "once" || mode == "from_here") {
+                const auto index_it = parsed.find("index");
+                if (index_it == parsed.end() || !index_it->is_number_integer()
+                    || index_it->get<std::int64_t>() < 0) {
+                    spdlog::warn("POST /api/start mode={} 缺少合法 index", mode);
+                    return error_reply(400, "invalid_start_request");
+                }
+                selection.kind = mode == "once" ? tasks::StartSelectionKind::Once
+                                                : tasks::StartSelectionKind::FromHere;
+                selection.index = static_cast<std::size_t>(index_it->get<std::int64_t>());
+            } else {
+                spdlog::warn("POST /api/start 未知 mode: {}", mode);
+                return error_reply(400, "invalid_start_request");
+            }
         }
         nlohmann::json queue = nlohmann::json::array();
         const nlohmann::json doc = ctx.config_store.document();
@@ -158,7 +193,7 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
         }
         const tasks::StartQueueResult result
             = tasks::start_task_queue(*ctx.core_adapter, validation.normalized,
-                &ctx.task_tracker);
+                &ctx.task_tracker, selection);
         switch (result.error) {
         case tasks::StartQueueError::None: {
             std::string ids;
@@ -188,6 +223,9 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
         case tasks::StartQueueError::StartFailed:
             spdlog::warn("POST /api/start 失败：core 启动失败（已回滚待跑队列）");
             return error_reply(502, "start_failed");
+        case tasks::StartQueueError::IndexOutOfRange:
+            spdlog::warn("POST /api/start 拒绝：任务下标越界 index={}", result.index);
+            return error_reply(404, "task_not_found", nlohmann::json { { "index", result.index } });
         }
         return error_reply(500, "internal");
     };

@@ -13,6 +13,7 @@ const ERROR_KEYS: Record<string, MessageKey> = {
 	connect_submit_failed: "Web.Connection.Error.SubmitFailed",
 	// 共享 / HTTP 层
 	invalid_json: "Web.Error.InvalidJson",
+	invalid_start_request: "Web.Error.InvalidStartRequest",
 	core_not_ready: "Web.Error.CoreNotReady",
 	task_running: "Web.Error.TaskRunning",
 	not_found: "Web.Error.NotFound",

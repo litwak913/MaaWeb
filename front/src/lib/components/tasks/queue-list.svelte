@@ -28,6 +28,7 @@
 	const saving = $derived(tasksSession.saving);
 	const dirty = $derived(tasksSession.dirty);
 	const locked = $derived(running);
+	const canRun = $derived(!running && !starting && !stopping);
 	const hasStartUp = $derived(tasksSession.hasStartUp);
 
 	let renameOpen = $state(false);
@@ -243,12 +244,15 @@
 								total={tasksSession.queue.length}
 								selected={tasksSession.selectedIndex === index}
 								{locked}
+								{canRun}
 								canCopy={!locked && entry.type !== "StartUp"}
 								status={tasksSession.entryStatus(index)}
 								isCurrent={tasksSession.currentEntryIndex === index}
 								label={labelFor(entry, tasksSession.descriptorFor(entry.type))}
 								onselect={() => tasksSession.select(index)}
 								onmove={(delta) => tasksSession.moveTask(index, delta)}
+								onrunonce={() => void tasksSession.runOnce(index)}
+								onrunfromhere={() => void tasksSession.runFromHere(index)}
 								onrename={() => openRename(index)}
 								oncopy={() => tasksSession.copyTask(index)}
 								onremove={() => openRemove(index)}

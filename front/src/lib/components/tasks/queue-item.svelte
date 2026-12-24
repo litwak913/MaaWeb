@@ -5,7 +5,9 @@
 	import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
 	import ChevronUpIcon from "@lucide/svelte/icons/chevron-up";
 	import CopyIcon from "@lucide/svelte/icons/copy";
+	import ListStartIcon from "@lucide/svelte/icons/list-start";
 	import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
+	import PlayIcon from "@lucide/svelte/icons/play";
 	import PencilIcon from "@lucide/svelte/icons/pencil";
 	import SettingsIcon from "@lucide/svelte/icons/settings";
 	import Trash2Icon from "@lucide/svelte/icons/trash-2";
@@ -47,12 +49,15 @@
 		total,
 		selected,
 		locked,
+		canRun,
 		canCopy,
 		label,
 		status,
 		isCurrent,
 		onselect,
 		onmove,
+		onrunonce,
+		onrunfromhere,
 		onrename,
 		oncopy,
 		onremove,
@@ -63,12 +68,15 @@
 		total: number;
 		selected: boolean;
 		locked: boolean;
+		canRun: boolean;
 		canCopy: boolean;
 		label: string;
 		status: EntryRunStatus;
 		isCurrent: boolean;
 		onselect: () => void;
 		onmove: (delta: -1 | 1) => void;
+		onrunonce: () => void;
+		onrunfromhere: () => void;
 		onrename: () => void;
 		oncopy: () => void;
 		onremove: () => void;
@@ -199,6 +207,15 @@
 	</ContextMenu.Trigger>
 
 	<ContextMenu.Content>
+		<ContextMenu.Item disabled={!canRun} onSelect={onrunonce}>
+			<PlayIcon data-icon="inline-start" />
+			{t("TaskQueue.RunOnce")}
+		</ContextMenu.Item>
+		<ContextMenu.Item disabled={!canRun} onSelect={onrunfromhere}>
+			<ListStartIcon data-icon="inline-start" />
+			{t("TaskQueue.RunFromHere")}
+		</ContextMenu.Item>
+		<ContextMenu.Separator />
 		<ContextMenu.Item
 			disabled={canMoveUp}
 			onSelect={() => onmove(-1)}

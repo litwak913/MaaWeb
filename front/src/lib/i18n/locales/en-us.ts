@@ -277,6 +277,9 @@ export const enUs = {
 
 	// ---- daemon API errors (M3 error body codes) ----
 	"Web.Error.InvalidJson": "Request body is not valid JSON",
+	"TaskQueue.RunOnce": "Run Once",
+	"TaskQueue.RunFromHere": "Run from Here",
+	"Web.Error.InvalidStartRequest": "Invalid start request",
 	"Web.Error.InvalidTaskIndex": "Invalid task index",
 	"Web.Error.NotFound": "API endpoint not found",
 	"Web.Error.Unauthorized": "Unauthorized (access token is invalid or missing)",

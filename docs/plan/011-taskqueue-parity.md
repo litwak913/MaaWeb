@@ -73,11 +73,11 @@
 
 ### P1.2 单次运行 / 从此处运行
 
-- [ ] **后端运行 API 扩展**（需先改 001）：支持按队列下标的子集运行（如 `POST /api/start` 可选 `from_index` / 单下标覆盖，或 `POST /api/tasks/{index}/run`）；语义对齐 WPF：
+- [x] **后端运行 API 扩展**（001 已同步）：`POST /api/start` 可选 body `{ mode: "all"|"once"|"from_here", index }`；语义对齐 WPF：
   - `RunOnce`：只运行该条目（即使 `enabled=false`，使用当前参数，不落盘修改其他条目）；
   - `RunFromHere`：从该条目起按原顺序运行后续启用条目（跳过禁用项）。
-- [ ] 前端队列右键菜单 + 工具入口；运行中禁用；错误码沿用 `Web.Error.*` 体系（新增码同步 001 / error-message.ts）。
-- [ ] 运行态与日志/汇总按子集条目正确推导 `finished_tasks` / `active_tasks`。
+- [x] 前端队列右键菜单（对齐 WPF 顺序：单次运行 / 从此处运行 / 上移 / 下移 / 复制 / 重命名 / 删除）；运行/启动中禁用；新增 `invalid_start_request` 同步 001 / error-message.ts，越界复用 `task_not_found`。
+- [x] 运行态与日志/汇总按子集条目正确推导 `finished_tasks` / `active_tasks`（`#runIndices` 选区驱动状态初始化与 task_id 兜底映射）。
 
 **验收**：Stub 下 RunOnce 仅执行选中条目且不改配置 `enabled`；RunFromHere 跳过前面条目与禁用项；运行结束日志/汇总与 WPF 语义一致。
 
@@ -86,7 +86,7 @@
 - [ ] **全选 / 反选**：批量设置 `enabled`（WPF `SelectAll` / `InverseSelected`）；是否需要 WPF 的「反选模式可切换」可暂不做，先提供全选/反选两个动作。
 - [x] **行内操作对齐 WPF**：hover/聚焦区只保留复制/重命名/删除（齿轮常驻），上移/下移不再占用行内按钮，统一收进右键菜单，避免窄队列栏拥挤。
 - [x] **拖拽排序**：队列条目支持原生 drag-drop 重排（带落点指示线，运行中锁定）；右键菜单上下移作为触屏/无拖拽备选，`tasksSession.reorderTask` 同步维护选中项与条目状态。
-- [ ] **条目上下文菜单补全**：上移、下移、复制、重命名、删除已齐；单次运行、从此处运行待 P1.2 后端运行 API 落地后补入（对齐 WPF 右键菜单顺序）。
+- [x] **条目上下文菜单补全**：上移、下移、复制、重命名、删除已齐；单次运行、从此处运行随 P1.2 补入（对齐 WPF 右键菜单顺序）。
 - [ ] **启用三态（可选，低优先）**：是否移植 WPF `IsEnable=null`（按全局设置/不落盘）与 `MainTasksInvertNullFunction`；涉及 config schema 与后端校验，若决定不做则在 003 明确记录为非目标。
 
 **验收**：批量启停与拖拽后保存/刷新一致；运行中所有结构操作被锁定；右键菜单项按状态正确启用/禁用。
