@@ -3,5 +3,8 @@
     "kind": "git",
     "baseline": "ab416f89a2d5bcf84b0ca5c38e47bb49f499f36b",
     "repository": "https://github.com/microsoft/vcpkg"
-  }
+  },
+  "overlay-ports": [
+    "./overlay-ports"
+  ]
 }

@@ -1,0 +1,28 @@
+diff --git a/cmake/webview.cmake b/cmake/webview.cmake
+--- a/cmake/webview.cmake
++++ b/cmake/webview.cmake
+@@ -10,14 +10,18 @@
+         list(APPEND WEBVIEW_DEPENDENCIES "-framework WebKit" dl)
+     elseif(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+         if(WEBVIEW_USE_BUILTIN_MSWEBVIEW2)
+-            find_package(MSWebView2 QUIET)
+-            if(NOT MSWebView2_FOUND)
+-                webview_fetch_mswebview2(${WEBVIEW_MSWEBVIEW2_VERSION})
++            # vcpkg: take WebView2 headers from webview2-sdk instead of
++            # fetching NuGet at configure time.
++            find_path(WEBVIEW_MSWEBVIEW2_INCLUDE_DIR WebView2.h)
++            if(NOT WEBVIEW_MSWEBVIEW2_INCLUDE_DIR)
++                message(FATAL_ERROR "WebView2.h not found; install vcpkg webview2-sdk")
+             endif()
+-            find_package(MSWebView2 REQUIRED)
+-            if(MSWebView2_FOUND)
+-                list(APPEND WEBVIEW_DEPENDENCIES MSWebView2::headers)
++            if(NOT TARGET MSWebView2::headers)
++                add_library(MSWebView2::headers INTERFACE IMPORTED)
++                set_target_properties(MSWebView2::headers PROPERTIES
++                    INTERFACE_INCLUDE_DIRECTORIES "${WEBVIEW_MSWEBVIEW2_INCLUDE_DIR}")
+             endif()
++            list(APPEND WEBVIEW_DEPENDENCIES MSWebView2::headers)
+         endif()
+         list(APPEND WEBVIEW_DEPENDENCIES advapi32 ole32 shell32 shlwapi user32 version)
+     else()

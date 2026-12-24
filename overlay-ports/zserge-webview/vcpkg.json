@@ -1,0 +1,15 @@
+{
+  "name": "zserge-webview",
+  "version-string": "0.12.0-58-gf244320",
+  "description": "Tiny cross-platform webview library for C/C++/Golang.",
+  "homepage": "https://github.com/webview/webview",
+  "license": "MIT",
+  "dependencies": [
+    "vcpkg-cmake",
+    "vcpkg-cmake-config",
+    {
+      "name": "webview2-sdk",
+      "platform": "windows"
+    }
+  ]
+}

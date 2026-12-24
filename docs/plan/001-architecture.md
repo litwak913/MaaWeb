@@ -200,7 +200,7 @@ WS 消息（M1/M2 已落地，前端消费契约；M3 扩展 task_chain/subtask/
 
 ## desktop 模块结构
 
-M4 规划；当前 `desktop/src/shell.cpp` 为占位，无实际窗口/托盘。
+M4 规划；当前 `desktop/src/shell.cpp` 为占位，无实际窗口/托盘。WebView 依赖由仓库内 overlay port 固定上游 master commit 并提供 `webview::core_static`（`find_package(webview CONFIG REQUIRED)`，见 000 D22），`desktop` 直接链接该 target；Windows 的 WebView2 头文件来自 vcpkg `webview2-sdk`，禁止 configure 期 FetchContent。
 
 ```
 desktop/src/
