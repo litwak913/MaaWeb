@@ -384,24 +384,48 @@ class TasksSession {
 	}
 
 	moveTask(index: number, delta: -1 | 1): boolean {
+		return this.reorderTask(index, index + delta);
+	}
+
+	/** 拖拽/菜单重排：把 fromIndex 条目移动到 toIndex（运行中锁定） */
+	reorderTask(fromIndex: number, toIndex: number): boolean {
 		if (this.running) {
 			return false;
 		}
-		const target = index + delta;
-		if (index < 0 || index >= this.queue.length || target < 0 || target >= this.queue.length) {
+		const length = this.queue.length;
+		if (
+			fromIndex < 0 ||
+			fromIndex >= length ||
+			toIndex < 0 ||
+			toIndex >= length ||
+			fromIndex === toIndex
+		) {
 			return false;
 		}
-		const [entry] = this.queue.splice(index, 1);
-		this.queue.splice(target, 0, entry);
-		if (this.entryStatuses.length > index && this.entryStatuses.length > target) {
-			const [status] = this.entryStatuses.splice(index, 1);
-			this.entryStatuses.splice(target, 0, status);
+		const [entry] = this.queue.splice(fromIndex, 1);
+		this.queue.splice(toIndex, 0, entry);
+		if (this.entryStatuses.length > fromIndex && this.entryStatuses.length > toIndex) {
+			const [status] = this.entryStatuses.splice(fromIndex, 1);
+			this.entryStatuses.splice(toIndex, 0, status);
 		}
 		this.#taskIdToIndex.clear();
-		if (this.selectedIndex === index) {
-			this.selectedIndex = target;
-		} else if (this.selectedIndex === target) {
-			this.selectedIndex = index;
+		const selected = this.selectedIndex;
+		if (selected === fromIndex) {
+			this.selectedIndex = toIndex;
+		} else if (
+			selected !== null &&
+			fromIndex < toIndex &&
+			selected > fromIndex &&
+			selected <= toIndex
+		) {
+			this.selectedIndex = selected - 1;
+		} else if (
+			selected !== null &&
+			fromIndex > toIndex &&
+			selected >= toIndex &&
+			selected < fromIndex
+		) {
+			this.selectedIndex = selected + 1;
 		}
 		return true;
 	}

@@ -52,7 +52,7 @@
 
 ### P0.3 M3 收尾与文档同步（对应 010）
 
-- [x] `pnpm check`（svelte-check + tsc + i18n:check）与 `pnpm build` 绿（2026-12-23：0 error，i18n 399 键×2）；`cmake --preset vcpkg` / `vcpkg-embed` 双构建 ctest 绿。
+- [x] `pnpm check`（svelte-check + tsc + i18n:check）与 `pnpm build` 绿（2026-12-23：0 error，i18n 399 键×2；2026-12-24 P1.1/P1.3 队列交互补齐后复跑：0 error，i18n 437 键×2，`pnpm build` 绿）；`cmake --preset vcpkg` / `vcpkg-embed` 双构建 ctest 绿。
 - [ ] Stub 全流程与 native（`--core-dir ~/maarepl`）全流程冒烟：Stub 已验证连接 → 六链 → 日志滚动 → 运行中热改参 `live_indices` → Stop → 重复 Start 409 → 再 Start 无残留（API/WS + 无头 Chromium）；native 已验证连接/截图、`StartUp`（`start_game_enabled=false`）、`Award`、`Fight 1-7` 一次，余下 `Mall` / `Infrast` / `Recruit` 与 Stop/反复启停待验（见 010）。
 - [x] 同步 001（front 模块结构/运行态同步/`stopped` 枚举）、002（勾选 M3 前端）、003（Roguelike 分队下拉、`Fight.stage` 随资源热更、日志回放/截图归属对齐）。
 
@@ -84,8 +84,9 @@
 ### P1.3 批量选择 / 拖拽排序 / 条目操作完善
 
 - [ ] **全选 / 反选**：批量设置 `enabled`（WPF `SelectAll` / `InverseSelected`）；是否需要 WPF 的「反选模式可切换」可暂不做，先提供全选/反选两个动作。
-- [ ] **拖拽排序**：队列条目支持 drag-drop 重排（保留现有上下箭头作为移动端/无拖拽备选）；运行中锁定。
-- [ ] **条目上下文菜单补全**：单次运行、从此处运行、上移、下移、复制、重命名、删除（对齐 WPF 右键菜单）；hover 操作按钮按需补齐。
+- [x] **行内操作对齐 WPF**：hover/聚焦区只保留复制/重命名/删除（齿轮常驻），上移/下移不再占用行内按钮，统一收进右键菜单，避免窄队列栏拥挤。
+- [x] **拖拽排序**：队列条目支持原生 drag-drop 重排（带落点指示线，运行中锁定）；右键菜单上下移作为触屏/无拖拽备选，`tasksSession.reorderTask` 同步维护选中项与条目状态。
+- [ ] **条目上下文菜单补全**：上移、下移、复制、重命名、删除已齐；单次运行、从此处运行待 P1.2 后端运行 API 落地后补入（对齐 WPF 右键菜单顺序）。
 - [ ] **启用三态（可选，低优先）**：是否移植 WPF `IsEnable=null`（按全局设置/不落盘）与 `MainTasksInvertNullFunction`；涉及 config schema 与后端校验，若决定不做则在 003 明确记录为非目标。
 
 **验收**：批量启停与拖拽后保存/刷新一致；运行中所有结构操作被锁定；右键菜单项按状态正确启用/禁用。

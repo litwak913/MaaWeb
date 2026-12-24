@@ -49,6 +49,9 @@
 			: "",
 	);
 
+	let dragIndex = $state<number | null>(null);
+	let dropIndex = $state<number | null>(null);
+
 	const statusKind = $derived<"idle" | "connected" | "running">(
 		running ? "running" : snapshot?.connected ? "connected" : "idle",
 	);
@@ -114,6 +117,59 @@
 		tasksSession.dismissConnectionRequired();
 		navigate("/settings/connection");
 	}
+
+	function resetDrag(): void {
+		dragIndex = null;
+		dropIndex = null;
+	}
+
+	function handleDragStart(event: DragEvent, index: number): void {
+		if (locked) {
+			event.preventDefault();
+			return;
+		}
+		dragIndex = index;
+		dropIndex = null;
+		if (event.dataTransfer) {
+			event.dataTransfer.effectAllowed = "move";
+			event.dataTransfer.setData("text/plain", String(index));
+		}
+	}
+
+	function handleDragOver(event: DragEvent, index: number): void {
+		if (locked || dragIndex === null) {
+			return;
+		}
+		event.preventDefault();
+		if (!(event.currentTarget instanceof HTMLElement)) {
+			return;
+		}
+		const rect = event.currentTarget.getBoundingClientRect();
+		dropIndex = event.clientY < rect.top + rect.height / 2 ? index : index + 1;
+		if (event.dataTransfer) {
+			event.dataTransfer.dropEffect = "move";
+		}
+	}
+
+	function handleListDragOver(event: DragEvent): void {
+		if (!locked && dragIndex !== null) {
+			event.preventDefault();
+		}
+	}
+
+	function handleDrop(event: DragEvent): void {
+		event.preventDefault();
+		const from = dragIndex;
+		const insertion = dropIndex;
+		resetDrag();
+		if (locked || from === null || insertion === null) {
+			return;
+		}
+		const target = insertion > from ? insertion - 1 : insertion;
+		if (target !== from) {
+			tasksSession.reorderTask(from, target);
+		}
+	}
 </script>
 
 <Card.Root class="flex h-full min-h-0 flex-col">
@@ -161,9 +217,26 @@
 					</Empty.Header>
 				</Empty.Root>
 			{:else}
-				<ul class="flex flex-col gap-1">
+				<ul
+					class="flex flex-col gap-1"
+					title={locked ? undefined : t("Common.LabelSequence.Tip")}
+					ondragover={handleListDragOver}
+					ondrop={handleDrop}
+				>
 					{#each tasksSession.queue as entry, index (index)}
-						<li>
+						<li
+							class={cn("relative", dragIndex === index && "opacity-50")}
+							draggable={!locked}
+							ondragstart={(event) => handleDragStart(event, index)}
+							ondragover={(event) => handleDragOver(event, index)}
+							ondragend={resetDrag}
+						>
+							{#if dragIndex !== null && dropIndex === index}
+								<span
+									class="bg-primary pointer-events-none absolute inset-x-1 -top-1 z-10 h-0.5 rounded-full"
+									aria-hidden="true"
+								></span>
+							{/if}
 							<QueueItem
 								{entry}
 								{index}
@@ -181,6 +254,12 @@
 								onremove={() => openRemove(index)}
 								onenabledchange={(enabled) => tasksSession.setEnabled(index, enabled)}
 							/>
+							{#if dragIndex !== null && dropIndex === tasksSession.queue.length && index === tasksSession.queue.length - 1}
+								<span
+									class="bg-primary pointer-events-none absolute inset-x-1 -bottom-1 z-10 h-0.5 rounded-full"
+									aria-hidden="true"
+								></span>
+							{/if}
 						</li>
 					{/each}
 				</ul>

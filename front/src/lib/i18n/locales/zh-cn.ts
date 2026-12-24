@@ -12,6 +12,7 @@ export const zhCn = {
 	"Common.Clear": "清空",
 	"Common.Copy": "复制",
 	"Common.Delete": "删除",
+	"Common.LabelSequence.Tip": "标签顺序可拖动",
 	"Common.No": "否",
 	"Common.Ok": "好的",
 	"Common.Stop": "停止",

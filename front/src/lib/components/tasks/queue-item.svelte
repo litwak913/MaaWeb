@@ -144,6 +144,7 @@
 				{/if}
 			</button>
 
+			<!-- 对齐 WPF：行内只放复制/重命名/删除，上移下移交给右键菜单与拖拽 -->
 			<div
 				class={cn(
 					"flex shrink-0 items-center gap-0.5 transition-opacity",
@@ -151,26 +152,6 @@
 						"opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:opacity-100",
 				)}
 			>
-				<Button
-					variant="ghost"
-					size="icon-xs"
-					disabled={canMoveUp}
-					aria-label={t("TaskQueue.MoveUp")}
-					title={t("TaskQueue.MoveUp")}
-					onclick={() => onmove(-1)}
-				>
-					<ChevronUpIcon />
-				</Button>
-				<Button
-					variant="ghost"
-					size="icon-xs"
-					disabled={canMoveDown}
-					aria-label={t("TaskQueue.MoveDown")}
-					title={t("TaskQueue.MoveDown")}
-					onclick={() => onmove(1)}
-				>
-					<ChevronDownIcon />
-				</Button>
 				<Button
 					variant="ghost"
 					size="icon-xs"

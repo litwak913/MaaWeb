@@ -13,6 +13,7 @@ export const enUs = {
 	"Common.Clear": "Clear",
 	"Common.Copy": "Copy",
 	"Common.Delete": "Delete",
+	"Common.LabelSequence.Tip": "The label sequence can be dragged",
 	"Common.No": "No",
 	"Common.Ok": "OK",
 	"Common.Stop": "Stop",
