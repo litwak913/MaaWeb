@@ -2,10 +2,12 @@
 
 #include <charconv>
 #include <cstdio>
+#include <cstdlib>
 #include <optional>
 #include <set>
 #include <string>
 
+#include "desktop/shell.h"
 #include "main/daemon.h"
 #include "main/options.h"
 
@@ -109,6 +111,16 @@ int main(int argc, char* argv[])
     if (!config_path.empty())
         options.config_path = config_path;
 
-    (void)no_gui; // M1：GUI 壳（M4）落地前，两种模式都直接装配 daemon（Q2）
+    // 临时开发桥接：MAAWEB_DESKTOP_URL 非空时默认分支开窗（连手动启动的 --no-gui daemon）。
+    // daemon 探测/spawn 落地后移除；--no-gui 始终优先。未设置时保持 M1 现状直接运行 daemon。
+    if (!no_gui) {
+        const char* desktop_url = std::getenv("MAAWEB_DESKTOP_URL");
+        if (desktop_url != nullptr && desktop_url[0] != '\0') {
+            maaweb::desktop::ShellOptions shell;
+            shell.url = desktop_url;
+            return maaweb::desktop::run_shell(shell);
+        }
+    }
+
     return maaweb::webui::run_daemon(options);
 }

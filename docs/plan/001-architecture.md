@@ -201,15 +201,19 @@ WS 消息（M1/M2 已落地，前端消费契约；M3 扩展 task_chain/subtask/
 
 ## desktop 模块结构
 
-M4 规划；当前 `desktop/src/shell.cpp` 为占位，无实际窗口/托盘。WebView 依赖由仓库内 overlay port 固定上游 master commit 并提供 `webview::core_static`（`find_package(webview CONFIG REQUIRED)`，见 000 D22），`desktop` 直接链接该 target；Windows 的 WebView2 头文件来自 vcpkg `webview2-sdk`，禁止 configure 期 FetchContent。
+M4 窗口与 DevTools 部分已落地，daemon 探测/spawn 与托盘待接入。WebView 依赖由仓库内 overlay port 固定上游 master commit 并提供 `webview::core_static`（`find_package(webview CONFIG REQUIRED)`，见 000 D22），`desktop` 直接链接该 target；Windows 的 WebView2 头文件来自 vcpkg `webview2-sdk`，禁止 configure 期 FetchContent。临时开发桥接：`MAAWEB_DESKTOP_URL` 非空时默认分支开窗连接手动启动的 `--no-gui` daemon（`--no-gui` 始终优先）；daemon 探测/spawn 落地后移除。
 
 ```
-desktop/src/
-├── shell.cpp          # 窗口生命周期：zserge-webview，URL 指向 webui（含 token 参数）
-├── tray/              # win32 / gtk / mac 三文件，接口收敛为 TrayMenu 描述
-├── notify/            # WinRT Toast / libnotify / UserNotifications
-└── devtools.cpp       # 环境变量 MAAWEB_DEVTOOLS=1 时启用各平台调试口
+desktop/
+├── include/desktop/        # export.h（SHARED 导出宏）/ shell.h（ShellOptions + run_shell）
+└── src/
+    ├── shell.cpp           # 窗口生命周期：zserge-webview，完整 URL 指向 webui；只接受 http(s) 绝对地址
+    ├── devtools.cpp        # MAAWEB_DEVTOOLS 严格等于 "1" 时向 webview_create 传 debug
+    ├── tray/               # 规划：win32 / gtk / mac 三文件，接口收敛为 TrayMenu 描述
+    └── notify/             # 规划：WinRT Toast / libnotify / UserNotifications
 ```
+
+当前窗口固定标题 `MaaWeb`、初始 1280×800、单窗口可缩放；不做窗口位置记忆、托盘、自动打开 DevTools 或远程调试端口。关闭窗口只结束壳进程，不联动 daemon。
 
 托盘菜单动作 = 调 webui REST（Start/Stop/显示/退出），desktop 不自持状态。
 

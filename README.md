@@ -34,7 +34,15 @@ pnpm check   # svelte-check + tsc
 
 ## 运行
 
-M4 desktop 壳落地前，默认模式与 `--no-gui` 都直接运行 daemon：
+M4 的 daemon 探测/spawn 尚未接入，默认模式暂仍直接运行 daemon。窗口部分已落地，可用临时开发桥接连手动启动的 daemon：
+
+```bash
+./build/MaaWeb --no-gui --skip-core                              # 终端 1：daemon
+MAAWEB_DESKTOP_URL=http://127.0.0.1:9527 ./build/MaaWeb          # 终端 2：WebView 窗口
+MAAWEB_DEVTOOLS=1 MAAWEB_DESKTOP_URL=http://127.0.0.1:9527 ./build/MaaWeb  # 启用原生 DevTools
+```
+
+`--no-gui` 始终优先，忽略 `MAAWEB_DESKTOP_URL`。窗口关闭只结束壳进程，不停止 daemon。
 
 ```bash
 ./build/MaaWeb --no-gui --skip-core       # Stub 模式（无 core 开发）
