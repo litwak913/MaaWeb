@@ -447,6 +447,39 @@ class TasksSession {
 		return true;
 	}
 
+	/** 全选：所有条目启用（MaaWeb 不照搬 WPF 跳过 Roguelike/Custom，全部条目统一受 enabled 控制） */
+	selectAllEnabled(): boolean {
+		if (this.running) {
+			return false;
+		}
+		return this.#applyEnabled(() => true);
+	}
+
+	/** 反选：翻转各条目 enabled（仅修改实际变化的条目；运行中锁定） */
+	invertEnabled(): boolean {
+		if (this.running) {
+			return false;
+		}
+		return this.#applyEnabled((entry) => !entry.enabled);
+	}
+
+	#applyEnabled(next: (entry: TaskEntry) => boolean): boolean {
+		let changed = false;
+		for (let index = 0; index < this.queue.length; index += 1) {
+			const entry = this.queue[index];
+			const enabled = next(entry);
+			if (entry.enabled === enabled) {
+				continue;
+			}
+			entry.enabled = enabled;
+			if (this.entryStatuses[index] !== undefined) {
+				this.entryStatuses[index] = "idle";
+			}
+			changed = true;
+		}
+		return changed;
+	}
+
 	setParams(index: number, params: Record<string, unknown>): boolean {
 		const entry = this.queue[index];
 		if (!entry) {

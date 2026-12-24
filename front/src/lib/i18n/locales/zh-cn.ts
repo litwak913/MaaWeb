@@ -45,6 +45,8 @@ export const zhCn = {
 	"Settings.Title": "设置",
 	"TaskQueue.Farming": "一键长草",
 	"TaskQueue.AddTask": "添加新任务",
+	"TaskQueue.SelectAll": "全选",
+	"TaskQueue.InverseClear.Inverse": "反选",
 	"TaskQueue.ConfirmDeleteTask": "确认删除",
 	"TaskQueue.ConfirmDeleteTaskMessage": "确定要删除 {0} 任务 \"{1}\" 吗？",
 	"TaskQueue.LinkStart": "Link Start!",

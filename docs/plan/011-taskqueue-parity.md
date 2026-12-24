@@ -83,7 +83,8 @@
 
 ### P1.3 批量选择 / 拖拽排序 / 条目操作完善
 
-- [ ] **全选 / 反选**：批量设置 `enabled`（WPF `SelectAll` / `InverseSelected`）；是否需要 WPF 的「反选模式可切换」可暂不做，先提供全选/反选两个动作。
+- [x] **全选 / 反选**：批量设置 `enabled`（WPF `SelectAll` / `InverseSelected`）；是否需要 WPF 的「反选模式可切换」可暂不做，先提供全选/反选两个动作。
+  > 实施记录：工具条与 WPF 对齐——队列列表下方并排「新建（+ 下拉菜单）/ 全选 / 反选」三按钮，运行中锁定；仅修改实际变化条目并重置其条目运行态为 idle；不照搬 WPF 跳过 Roguelike/Custom 的例外（MaaWeb 全部任务都由 `enabled` 控制）；未引入 WPF 的 `InverseMode` 可切换/清空模式。`tasksSession.selectAllEnabled()` / `invertEnabled()`。
 - [x] **行内操作对齐 WPF**：hover/聚焦区只保留复制/重命名/删除（齿轮常驻），上移/下移不再占用行内按钮，统一收进右键菜单，避免窄队列栏拥挤。
 - [x] **拖拽排序**：队列条目支持原生 drag-drop 重排（带落点指示线，运行中锁定）；右键菜单上下移作为触屏/无拖拽备选，`tasksSession.reorderTask` 同步维护选中项与条目状态。
 - [x] **条目上下文菜单补全**：上移、下移、复制、重命名、删除已齐；单次运行、从此处运行随 P1.2 补入（对齐 WPF 右键菜单顺序）。

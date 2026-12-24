@@ -8,7 +8,6 @@
 	import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
 	import * as Empty from "$lib/components/ui/empty/index.js";
 	import { Spinner } from "$lib/components/ui/spinner/index.js";
-	import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
 	import PlusIcon from "@lucide/svelte/icons/plus";
 	import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
 	import XIcon from "@lucide/svelte/icons/x";
@@ -272,6 +271,56 @@
 	</Card.Content>
 
 	<Card.Footer class="flex-col items-stretch gap-2">
+		<!-- 对齐 WPF：新建 / 全选 / 反选 并排为队列列表下方的工具条 -->
+		<div class="grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)] items-stretch">
+			<DropdownMenu.Root>
+				<DropdownMenu.Trigger
+					class={cn(
+						buttonVariants({ variant: "outline", size: "icon" }),
+						"rounded-r-none",
+					)}
+					disabled={locked || !tasksSession.loaded || !tasksSession.descriptorsLoaded}
+					aria-label={t("TaskQueue.AddTask")}
+					title={t("TaskQueue.AddTask")}
+				>
+					<PlusIcon />
+				</DropdownMenu.Trigger>
+				<DropdownMenu.Content class="max-h-80">
+					<DropdownMenu.Group>
+						{#each addableTypes as descriptor (descriptor.type)}
+							<DropdownMenu.Item
+								disabled={descriptor.type === "StartUp" && hasStartUp}
+								onSelect={() => tasksSession.addTask(descriptor.type)}
+							>
+								<span class="min-w-0 flex-1 truncate">
+									{t(descriptor.label_key as MessageKey)}
+								</span>
+								{#if descriptor.fields.length === 0}
+									<Badge variant="outline">{t("Web.Tasks.JsonAdvanced")}</Badge>
+								{/if}
+							</DropdownMenu.Item>
+						{/each}
+					</DropdownMenu.Group>
+				</DropdownMenu.Content>
+			</DropdownMenu.Root>
+			<Button
+				variant="outline"
+				class="-ml-px w-full rounded-none"
+				disabled={locked || !tasksSession.loaded || tasksSession.queue.length === 0}
+				onclick={() => tasksSession.selectAllEnabled()}
+			>
+				{t("TaskQueue.SelectAll")}
+			</Button>
+			<Button
+				variant="outline"
+				class="-ml-px w-full rounded-l-none"
+				disabled={locked || !tasksSession.loaded || tasksSession.queue.length === 0}
+				onclick={() => tasksSession.invertEnabled()}
+			>
+				{t("TaskQueue.InverseClear.Inverse")}
+			</Button>
+		</div>
+
 		<div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
 			<Badge variant={statusKind === "running" ? "default" : "secondary"}>
 				{t(statusKey)}
@@ -295,36 +344,6 @@
 				</Alert.Action>
 			</Alert.Root>
 		{/if}
-
-		<DropdownMenu.Root>
-			<DropdownMenu.Trigger
-				class={cn(buttonVariants({ variant: "outline" }), "w-full justify-between")}
-				disabled={locked || !tasksSession.loaded || !tasksSession.descriptorsLoaded}
-			>
-				<span class="flex items-center gap-1.5">
-					<PlusIcon data-icon="inline-start" />
-					{t("TaskQueue.AddTask")}
-				</span>
-				<ChevronDownIcon data-icon="inline-end" />
-			</DropdownMenu.Trigger>
-			<DropdownMenu.Content class="max-h-80">
-				<DropdownMenu.Group>
-					{#each addableTypes as descriptor (descriptor.type)}
-						<DropdownMenu.Item
-							disabled={descriptor.type === "StartUp" && hasStartUp}
-							onSelect={() => tasksSession.addTask(descriptor.type)}
-						>
-							<span class="min-w-0 flex-1 truncate">
-								{t(descriptor.label_key as MessageKey)}
-							</span>
-							{#if descriptor.fields.length === 0}
-								<Badge variant="outline">{t("Web.Tasks.JsonAdvanced")}</Badge>
-							{/if}
-						</DropdownMenu.Item>
-					{/each}
-				</DropdownMenu.Group>
-			</DropdownMenu.Content>
-		</DropdownMenu.Root>
 
 		<Button
 			variant="secondary"

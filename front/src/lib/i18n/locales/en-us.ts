@@ -46,6 +46,8 @@ export const enUs = {
 	"Settings.Title": "Settings",
 	"TaskQueue.Farming": "Farming",
 	"TaskQueue.AddTask": "Add New Task",
+	"TaskQueue.SelectAll": "Select All",
+	"TaskQueue.InverseClear.Inverse": "Invert",
 	"TaskQueue.ConfirmDeleteTask": "Confirm Delete",
 	"TaskQueue.ConfirmDeleteTaskMessage": "Are you sure you want to delete {0} task \"{1}\"?",
 	"TaskQueue.LinkStart": "Link Start!",
