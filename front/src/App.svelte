@@ -9,6 +9,7 @@
 	import { runLog } from '$lib/api/run-log.svelte.js';
 	import { tasksSession } from '$lib/api/tasks.svelte.js';
 	import { Toaster } from '$lib/components/ui/sonner/index.js';
+	import * as Tooltip from '$lib/components/ui/tooltip/index.js';
 	import { ModeWatcher } from "mode-watcher";
 
 	// 启动流程（Q10）：捕获 URL token → 探针 → 决定进门页还是开壳。
@@ -48,5 +49,7 @@
 {:else if gateNeeded}
 	<AuthGate onresolved={onGateResolved} />
 {:else}
-	<AppShell />
+	<Tooltip.Provider>
+		<AppShell />
+	</Tooltip.Provider>
 {/if}

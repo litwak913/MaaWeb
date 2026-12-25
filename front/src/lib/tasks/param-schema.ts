@@ -75,6 +75,7 @@ const FIELD_LABEL_KEYS: Record<string, Record<string, MessageKey>> = {
 		force_refresh: "Recruit.ForceRefresh",
 		skip_robot: "Web.Task.Field.skip_robot",
 		first_tags: "Recruit.HighPriority",
+		preserve_tags: "Recruit.PreserveTags",
 		level3_recruitment_permit_reserve: "Recruit.Level3PermitReserve",
 		recruitment_time: "Web.Task.Field.recruitment_time",
 		report_to_penguin: "Web.Task.Field.report_to_penguin",
@@ -87,17 +88,39 @@ const FIELD_LABEL_KEYS: Record<string, Record<string, MessageKey>> = {
 		mode: "Roguelike.Strategy",
 		difficulty: "Roguelike.Difficulty",
 		squad: "Roguelike.StartingSquad",
+		roles: "Roguelike.StartingRoles",
+		core_char: "Roguelike.StartingCoreChar",
+		use_support: "Web.Task.Field.use_support",
+		core_char_list: "Web.Task.Field.core_char_list",
 		starts_count: "Roguelike.StartTimesLimit",
 		stop_at_final_boss: "Web.Task.Field.stop_at_final_boss",
+		stop_at_max_level: "Roguelike.StopAtMaxLevel",
 		investment_enabled: "Roguelike.InvestmentEnabled",
+		investment_with_more_score: "Roguelike.InvestmentWithMoreScore",
+		investments_count: "Web.Task.Field.investments_count",
+		stop_when_investment_full: "Roguelike.StopOnGoldLimit",
 		refresh_trader_with_dice: "Roguelike.RefreshTraderWithDice",
 		start_foldartal_list: "Web.Task.Field.start_foldartal_list",
 		collectible_mode_shopping: "Roguelike.CollectibleMode.Shopping",
+		collectible_mode_start_list: "Web.Task.Field.collectible_mode_start_list",
 		first_floor_foldartal: "Roguelike.Sami.FirstFloorFoldartal",
 		start_with_elite_two: "Roguelike.StartWithEliteTwo",
 		only_start_with_elite_two: "Roguelike.OnlyStartWithEliteTwo",
 		collectible_mode_squad: "Roguelike.CollectibleMode.Squad",
+		collectible_mode_roles: "Web.Task.Field.collectible_mode_roles",
+		collectible_mode_core_char_list: "Web.Task.Field.collectible_mode_core_char_list",
+		monthly_squad_auto_iterate: "Roguelike.MonthlySquad.AutoIterate",
+		monthly_squad_check_comms: "Roguelike.MonthlySquad.CheckComms",
+		deep_exploration_auto_iterate: "Roguelike.DeepExploration.AutoIterate",
 		find_playTime_target: "Roguelike.FindPlaytimeTarget",
+		expected_collapsal_paradigms: "Roguelike.CollapseList",
+		use_nonfriend_support: "Roguelike.UseNonFriendSupport",
+		start_with_seed: "Roguelike.StartWithSeed",
+		blackflow_strategy: "Roguelike.BlackFlow.Ending",
+		blackflow_start_animals: "Web.Task.Field.blackflow_start_animals",
+		blackflow_start_rewards: "Roguelike.BlackFlow.StartRewards",
+		blackflow_start_utopia: "Roguelike.BlackFlow.StartUtopia",
+		blackflow_start_reward_priority: "Roguelike.BlackFlow.StartRewardPriority",
 	},
 };
 
@@ -123,6 +146,64 @@ export function enumValueLabelKey(
 		if (value === 10000) return "Infrast.Mode.Rotation";
 		if (value === 20000) return "Infrast.Mode.Custom";
 		return null;
+	}
+	if (taskType === "Recruit" && fieldName === "extra_tags_mode") {
+		switch (value) {
+			case 0:
+				return "Recruit.SelectStrategy.DefaultNoExtraTags";
+			case 1:
+				return "Recruit.SelectStrategy.ExtraTags";
+			case 2:
+				return "Recruit.SelectStrategy.ExtraOnlyRareTags";
+			default:
+				return null;
+		}
+	}
+	if (taskType === "Infrast" && fieldName === "drones") {
+		switch (value) {
+			case "_NotUse":
+				return "Infrast.Drones.NotUse";
+			case "Money":
+				return "Infrast.Drones.Money";
+			case "SyntheticJade":
+				return "Infrast.Drones.SyntheticJade";
+			case "CombatRecord":
+				return "Infrast.Drones.CombatRecord";
+			case "PureGold":
+				return "Infrast.Drones.PureGold";
+			case "OriginStone":
+				return "Infrast.Drones.OriginStone";
+			case "Chip":
+				return "Infrast.Drones.Chip";
+			default:
+				return null;
+		}
+	}
+	if (taskType === "Roguelike" && fieldName === "mode") {
+		switch (value) {
+			case 0:
+				return "Roguelike.Strategy.Exp";
+			case 1:
+				return "Roguelike.Strategy.Gold";
+			case 4:
+				return "Roguelike.Strategy.LastReward";
+			case 5:
+				return "Roguelike.Strategy.Collapse";
+			case 6:
+				return "Roguelike.Strategy.MonthlySquad";
+			case 7:
+				return "Roguelike.Strategy.DeepExploration";
+			case 10001:
+				return "Web.Task.Field.RoguelikeMode.FastPass";
+			case 20001:
+				return "Roguelike.Strategy.FindPlaytime";
+			case 30001:
+				return "Web.Task.Field.RoguelikeMode.BlackFlowBabyAnimal";
+			case 30003:
+				return "Roguelike.BlackFlow.Strategy.StartRun";
+			default:
+				return null;
+		}
 	}
 	if (taskType === "Roguelike" && fieldName === "theme") {
 		switch (value) {

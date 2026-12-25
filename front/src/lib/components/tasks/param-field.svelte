@@ -4,14 +4,22 @@
 	import { Input } from "$lib/components/ui/input/index.js";
 	import * as Select from "$lib/components/ui/select/index.js";
 	import { Switch } from "$lib/components/ui/switch/index.js";
+	import * as Tooltip from "$lib/components/ui/tooltip/index.js";
+	import CircleHelpIcon from "@lucide/svelte/icons/circle-help";
 	import type { FieldDescriptor } from "$lib/api/types.js";
 	import { t, type MessageKey } from "$lib/i18n/index.svelte.js";
+	import {
+		type FieldRuleContext,
+		fieldEnumValues,
+		fieldTipKey,
+	} from "$lib/tasks/param-layout.js";
 	import {
 		enumValueKey,
 		enumValueLabel,
 		fieldLabelKey,
 		fieldPlaceholderKey,
 	} from "$lib/tasks/param-schema.js";
+	import ParamDifficultyField from "./param-difficulty-field.svelte";
 	import ParamFacilityField from "./param-facility-field.svelte";
 	import ParamJsonField from "./param-json-field.svelte";
 	import ParamNumberField from "./param-number-field.svelte";
@@ -43,6 +51,7 @@
 		disabled,
 		nextRunHint,
 		errorKey,
+		ruleContext,
 		onchange,
 		onDraftError,
 	}: {
@@ -53,6 +62,7 @@
 		disabled: boolean;
 		nextRunHint: boolean;
 		errorKey: MessageKey | null;
+		ruleContext: FieldRuleContext;
 		onchange: (value: unknown) => void;
 		onDraftError: (error: MessageKey | null) => void;
 	} = $props();
@@ -68,8 +78,10 @@
 
 	const specializedKey = $derived(`${taskType}.${field.name}`);
 	const Specialized = $derived(SPECIALIZED_RENDERERS[specializedKey]);
+	const isDifficulty = $derived(specializedKey === "Roguelike.difficulty");
 	const labelKey = $derived(fieldLabelKey(taskType, field.name));
 	const label = $derived(labelKey ? t(labelKey) : field.name);
+	const tipKey = $derived(fieldTipKey(taskType, field.name));
 	const displayError = $derived(draftError ?? errorKey);
 	const inputId = $derived(`task-field-${entryIndex}-${taskType}-${field.name}`);
 	const placeholderKey = $derived(fieldPlaceholderKey(taskType, field.name));
@@ -112,7 +124,7 @@
 		return null;
 	});
 
-	const enumOptions = $derived(field.values ?? []);
+	const enumOptions = $derived(fieldEnumValues(taskType, field, ruleContext));
 	const enumItems = $derived(
 		enumOptions.map((option) => ({
 			value: enumValueKey(option),
@@ -164,15 +176,36 @@
 	);
 </script>
 
+{#snippet fieldLabel(forId: string | undefined)}
+	<Field.FieldLabel for={forId}>
+		{label}
+		{#if field.required}
+			<span class="text-destructive" aria-hidden="true">*</span>
+		{/if}
+	</Field.FieldLabel>
+	{#if tipKey}
+		<Tooltip.Root>
+			<Tooltip.Trigger
+				type="button"
+				class="text-muted-foreground hover:text-foreground inline-flex size-4 shrink-0 items-center justify-center rounded-full"
+				aria-label={t("Web.Task.Field.Help")}
+				onclick={(event) => event.preventDefault()}
+			>
+				<CircleHelpIcon class="size-3.5" />
+			</Tooltip.Trigger>
+			<Tooltip.Content side="top">
+				<span class="whitespace-pre-line">{t(tipKey)}</span>
+			</Tooltip.Content>
+		</Tooltip.Root>
+	{/if}
+{/snippet}
+
 <Field.Field data-invalid={displayError !== null} data-disabled={disabled}>
 	{#if isBool}
 		<div class="flex items-center justify-between gap-2">
-			<Field.FieldLabel for={inputId}>
-				{label}
-				{#if field.required}
-					<span class="text-destructive" aria-hidden="true">*</span>
-				{/if}
-			</Field.FieldLabel>
+			<div class="flex items-center gap-1.5">
+				{@render fieldLabel(inputId)}
+			</div>
 			<Switch
 				id={inputId}
 				checked={boolValue}
@@ -182,14 +215,21 @@
 			/>
 		</div>
 	{:else}
-		<Field.FieldLabel for={labelFor}>
-			{label}
-			{#if field.required}
-				<span class="text-destructive" aria-hidden="true">*</span>
-			{/if}
-		</Field.FieldLabel>
+		<div class="flex items-center gap-1.5">
+			{@render fieldLabel(labelFor)}
+		</div>
 
-		{#if Specialized}
+		{#if isDifficulty}
+			<ParamDifficultyField
+				{value}
+				defaultValue={field.default}
+				theme={ruleContext.string("theme")}
+				{disabled}
+				{inputId}
+				invalid={displayError !== null}
+				{onchange}
+			/>
+		{:else if Specialized}
 			<Specialized
 				{value}
 				{disabled}

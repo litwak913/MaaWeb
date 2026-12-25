@@ -92,6 +92,99 @@ export const zhCn = {
 	"Settings.ThirdParty.PenguinId": "汇报 ID（仅数字部分）",
 	"Game.Operator": "干员",
 	"Roguelike.StartingCoreChar": "开局{key=Game.Operator}",
+	"Roguelike.StartingCoreChar.Tip": "不填写则使用默认策略。三个位置的职业不能相同。",
+	"Roguelike.StartingRoles": "开局职业组",
+	"Roguelike.StartWithSeed": "使用指定种子开局",
+	"Roguelike.StartWithSeed.Tip": "示例：2b3c4d,rogue_1,120",
+	"Roguelike.CollapseList": "坍缩范式列表",
+	"Roguelike.CollapseList.Tip": "用英文分号 ｢;｣ 隔开，留空将使用默认列表。",
+	"Roguelike.StopAtMaxLevel": "满级后自动停止",
+	"Roguelike.InvestmentWithMoreScore": "投资模式启用购物、招募、进2层",
+	"Roguelike.StopOnGoldLimit": "储备源石锭达到上限时停止",
+	"Roguelike.UseNonFriendSupport": "可以使用非好友助战",
+	"Roguelike.MonthlySquad.AutoIterate": "月度小队自动切换",
+	"Roguelike.MonthlySquad.CheckComms": "月度小队通讯",
+	"Roguelike.MonthlySquad.CheckComms.Tip":
+		"勾选后，MAA会检查是否已解锁当前小队的全部通讯，全部解锁后才会切换下一个月度小队\n若只需获取奖励，可取消勾选以减少重复探索\nMAA会继续探索到通讯全部解锁：抵达第三层的小队任务不在第三层结束，其他小队任务在奖励领取后不再提前结束探索",
+	"Roguelike.DeepExploration.AutoIterate": "深入调查自动切换",
+	"Roguelike.Sami.FirstFloorFoldartal.Tip": "填写远见密文板名称，多个用英文分号 ｢;｣ 隔开",
+	"Roguelike.Sami.NewSquad2Foldartal.Tip": "最多写三个，并用英文分号 ｢;｣ 隔开",
+	"Roguelike.BlackFlow.Ending": "目标结局",
+	"Roguelike.BlackFlow.StartRewards": "期望奖励",
+	"Roguelike.BlackFlow.StartRewards.Tip":
+		"期望奖励和羽蛇奖励里勾选的全部算候选，开局出现任意一项就停下。\n鼠标停在选项上可查看效果。",
+	"Roguelike.BlackFlow.StartUtopia": "凹第一层实托邦",
+	"Roguelike.BlackFlow.StartUtopia.Tip":
+		"目标局在支援页出现期望奖励后，按 ｢{key=Roguelike.BlackFlow.StartRewardPriority}｣ 选卡并进入第一层。\n第一层是实托邦就退出并保留这一局，不是就放弃这一局，重新进行准备局。\n目标局用常规设置里的职业组和开局干员开局。\n需难度 6 及以上；难度选择不切换时不检查难度。",
+	"Roguelike.BlackFlow.StartRewardPriority": "开局奖励选择优先级",
+	"Roguelike.BlackFlow.StartRewardPriority.Tip":
+		"拖动调整顺序。\n支援页按从上到下的顺序，选在场的卡。\n顺序和上面的动物、奖励勾选无关：没要求 ｢{key=Roguelike.BlackFlow.CultivationTargetFeatheredSerpent}｣ 时也可能带上它，所以羽蛇奖励也排在里面。",
+	"Roguelike.BlackFlow.CultivationTargetFeatheredSerpent": "襁褓羽蛇",
+	"Roguelike.Strategy.Exp": "刷等级，尽可能稳定地打更多层数",
+	"Roguelike.Strategy.Gold": "刷源石锭，投资完成后自动退出",
+	"Roguelike.Strategy.LastReward": "刷开局，刷取热水壶或精二{key=Game.Operator}开局",
+	"Roguelike.Strategy.Collapse": "刷坍缩范式，遇到非稀有坍缩范式后直接重开",
+	"Roguelike.Strategy.MonthlySquad": "刷月度小队，按小队任务提前结束探索",
+	"Roguelike.Strategy.DeepExploration": "刷深入调查，尽可能稳定地打更多层数",
+	"Roguelike.Strategy.FindPlaytime": "刷常乐节点，第一层进洞，找不到需要的节点就重开",
+	"Roguelike.BlackFlow.Strategy.StartRun": "刷开局，刷到目标后退出并保留这一局",
+	"TaskQueue.AdvancedSettings": "高级设置",
+	"TaskQueue.Task.Base": "基建换班",
+	"TaskQueue.Task.UserDataUpdate": "更新数据",
+	"TaskQueue.NotSwitch": "不切换",
+	"TaskQueue.Award.ReceiveSignInEvent.Tip":
+		"仅支持常见横向版型；其他版型不支持，可能无法正常运作",
+	"TaskQueue.Fight.CandidateStages": "候选关卡",
+	"TaskQueue.Fight.Quantity": "刷取数量",
+	"TaskQueue.Fight.TargetInventory": "目标库存",
+	"TaskQueue.Fight.DrGrandet.Tip":
+		"在恢复理智确认界面等待，直到当前的 1 点理智恢复完成再立即确认。",
+	"TaskQueue.Fight.MedicineExpireDays.Tip":
+		"只吃游戏内显示不足 N 天的理智药，显示 ｢N 天｣ 及以上的不吃。",
+	"TaskQueue.Fight.Series.Tip":
+		"• AUTO:\n自动识别关卡最大代理倍率, 保持最大代理倍率且使用理智药后理智不溢出\n\n• 数值 (1~10):\n按设定倍率执行代理\n若当前理智不足完成设定倍率 (如仅够 5 次但设为 6 倍), 则无法进入战斗\n 或者\n战斗次数不足完成设定倍率 (如仅够 5 次但设为 6 倍), 也将无法进入战斗\n\n• {key=TaskQueue.NotSwitch}:\n不调整游戏内代理倍率设定",
+	"TaskQueue.Fight.SpecifiedDrops.Tip":
+		"进入的关卡仍由下方 ｢{key=TaskQueue.Fight.StageSelect}｣ / ｢{key=TaskQueue.Fight.CandidateStages}｣ 决定。\n• {key=TaskQueue.Fight.Quantity}：以当前理智作战任务中该材料的掉落数量为目标，达到设定数量后停止。\n• {key=TaskQueue.Fight.TargetInventory}：会参考 ｢{key=Toolbox.Title}-{key=Depot.Title}｣ 中保存的库存数据，只补到设定库存为止。\n  • 库存数据是缓存值，手动刷关、合成或消耗材料后可能与实际不一致；可通过 ｢{key=TaskQueue.Task.UserDataUpdate}｣ 或 ｢{key=Toolbox.Title}-{key=Depot.Title}｣ 同步。\n  • 运行时会根据掉落实时更新库存，前序任务刷出的材料会影响后续任务的缺口计算。",
+	"Recruit.PreserveTags": "保留指定词条",
+	"Recruit.SelectStrategy.DefaultNoExtraTags": "默认不选择额外 Tag",
+	"Recruit.SelectStrategy.ExtraTags": "选择高星时总是选择三个 Tag",
+	"Recruit.SelectStrategy.ExtraOnlyRareTags": "尽可能多地选且只选高星 Tag",
+	"Recruit.AutoUseExpedited.Tip":
+		"该选项仅生效一次。\n招募券获取速度低于消耗速度，正常情况下下一轮公招任务时自然已到招募时间，仅在招募券严重溢出等应急场景下使用",
+	"Recruit.HighPriority.Tip": "会尽可能多的选择倾向的 Tag",
+	"Recruit.PreserveTags.Tip": "识别到任一已选词条时跳过该次招募并保留该栏位；留空时不保留任何词条。",
+	"Recruit.Level3PermitReserve.Tip": "当剩余招聘许可小于等于该值时跳过 3 星招聘",
+	"Infrast.Drones.NotUse": "不使用无人机",
+	"Infrast.Drones.Money": "贸易站-龙门币",
+	"Infrast.Drones.SyntheticJade": "贸易站-合成玉",
+	"Infrast.Drones.CombatRecord": "制造站-经验书",
+	"Infrast.Drones.PureGold": "制造站-赤金",
+	"Infrast.Drones.OriginStone": "制造站-源石碎片",
+	"Infrast.Drones.Chip": "制造站-芯片组",
+	"Infrast.Custom.Plan.Tip":
+		"如 ｢{key=Infrast.Custom.Plan}｣ 存在执行时间，｢{key=TaskQueue.Task.Base}｣ 任务开始前或任务运行时不会自动切换，将保持 {key=TaskQueue.LinkStart} 时的状态，仅在空闲或任务完成后切换。",
+	"Infrast.FacilitySelection.Tip":
+		"｢{key=Infrast.Mode.Normal}｣ 下换班顺序由算法统一安排，此处仅选择需要换班的设施类别，列表顺序不生效。\n若需自定义换班顺序，请使用 ｢{key=Infrast.Mode.Custom}｣。",
+	"Infrast.DormThreshold.Tip": "若启用自定义换班，该字段仅针对 autofill 和使用{key=Game.Operator}编组的房间有效",
+	"Infrast.Dorm.FilterNotStationed.Tip":
+		"勾选则不会将艾丽妮等{key=Game.Operator}从训练室移除，但也会导致加工站{key=Game.Operator}不能进入宿舍。",
+	"Infrast.Reception.ClueExchange.Tip":
+		"若无法开启线索交流，换班时会把线索板上的所有线索都取下来；若能开启，则会使用一键放置。\n个人线索上限为 10 张（含已放入会客室的线索），且已放入会客室的线索不计入重复判断。\n提前放入过多线索可能导致到达上限却无法一键赠送或获取新线索，只能靠好友捞起来。",
+	"Infrast.Fiammetta.Recovery.Tip":
+		"开启后，换班开始时会将恢复目标与满心情的菲亚梅塔放入宿舍互换心情，菲亚梅塔随后留在宿舍恢复心情。",
+	"Infrast.Fiammetta.Targets.Tip":
+		"虽然理论上恢复巫恋和龙舌兰可以 007，但是自动换班情况下难以实现，因此不推荐选择恢复巫恋和龙舌兰",
+	"Infrast.UsePinusSylvestris.Tip":
+		"必要干员：焰尾(精二)、薇薇安娜(精二)、野鬃(精二)/灰毫(精二)/远牙(精二)至少一个\n参与计算干员：砾",
+	"Infrast.UsePerceptionInformation.Tip":
+		"必要干员：絮雨(精二)、迷迭香(精二)、黑键(精二)\n参与计算干员：夕、塑心、爱丽丝、车尔尼\n优先度高于人间烟火",
+	"Infrast.UseWorldlyPlight.Tip": "必要干员：桑葚(精二)、乌有(精二)\n参与计算干员：重岳、令、夕",
+	"Infrast.UseAbyssalHunter.Tip":
+		"必要干员：歌蕾蒂娅(精二)、乌尔比安、斯卡蒂、幽灵鲨、安哲拉\n因算法原因同时勾选红松骑士团时不会和红松骑士团同时参与排班",
+	"Mall.CreditFight.Tip":
+		"访问好友后借助战打一把 OF-1 赚 30 信用。\n关卡选择为 ｢{key=TaskQueue.Stage.Label.Default}｣ 时此功能无效。\n别传 ｢火蓝之心｣ 关卡OF-1未解锁时请勿勾选。",
+	"Mall.OnlyBuyDiscount.Tip": "⚠ 注意：可能会导致信用点数溢出！仍然会购买未打折的白名单物品！",
+	"Mall.ReserveMaxCredit.Tip": "低于 300 信用点也仍然会购买白名单物品！",
 	"TaskQueue.Fight.StageSelect": "关卡指定",
 	"TaskQueue.Fight.UseSanityPotion": "使用药剂",
 	"TaskQueue.Fight.InfiniteExpiringMedicine": "无限吃 N 天内过期的理智药",
@@ -362,6 +455,7 @@ export const zhCn = {
 	"Web.Tasks.Leave": "离开",
 	"Web.Tasks.Toast.LiveUpdated": "已热更新生效（{count} 项）",
 	"Web.Tasks.JsonAdvanced": "JSON 高级",
+	"Web.Tasks.RawJsonAdvanced": "高级：编辑原始 JSON",
 	"Web.Tasks.QueueLockedHint": "任务运行中，队列结构已锁定；仅可修改参数。",
 	"Web.Tasks.QueueEmptyHint": "点击下方「添加新任务」开始编排。",
 	"Web.Tasks.SelectTask": "选择左侧任务查看参数",
@@ -388,6 +482,29 @@ export const zhCn = {
 	"Web.Task.Field.recruitment_time": "招募时间（JSON 对象）",
 	"Web.Task.Field.stop_at_final_boss": "遇到结局 Boss 后停止",
 	"Web.Task.Field.start_foldartal_list": "开局密文板列表",
+	"Web.Task.Field.use_support": "使用助战（旧版单干员字段）",
+	"Web.Task.Field.core_char_list": "开局干员顺位列表",
+	"Web.Task.Field.investments_count": "最大投资次数",
+	"Web.Task.Field.collectible_mode_start_list": "刷开局收藏品列表",
+	"Web.Task.Field.collectible_mode_roles": "刷开局职业组",
+	"Web.Task.Field.collectible_mode_core_char_list": "刷开局干员顺位列表",
+	"Web.Task.Field.blackflow_start_animals": "襁褓动物列表",
+	"Web.Task.Field.RoguelikeMode.FastPass": "快速通过（萨卡兹）",
+	"Web.Task.Field.RoguelikeMode.BlackFlowBabyAnimal": "刷襁褓动物（旧黑流模式）",
+	"Web.Task.Field.DifficultyNotSwitch": "不切换 (-1)",
+	"Web.Task.Field.DifficultyMax": "MAX ({max})",
+	"Web.Task.Field.DifficultyMin": "MIN (0)",
+	"Web.Task.Field.Help": "字段说明",
+	"Web.Task.Help.Recruit.force_refresh":
+		"开启时即使没有招聘许可也会继续尝试刷新 Tags；仅在启用自动刷新时生效。",
+	"Web.Task.Help.Recruit.skip_robot":
+		"兼容旧配置的已弃用字段；请改用「保留指定词条」（preserve_tags）添加「支援机械」。",
+	"Web.Task.Help.Roguelike.core_char_list":
+		"按顺序填写 [{\"name\":\"干员名\",\"use_support\":false}, ...]；留空使用默认招募策略；core_char_list 存在时忽略旧版 core_char。",
+	"Web.Task.Help.Roguelike.collectible_mode_shopping":
+		"刷开局模式下是否启用商店购物（默认关闭）。",
+	"Web.Task.Help.Roguelike.collectible_mode_start_list":
+		"JSON 对象：键为收藏品 id（如 hot_water、hope、ideas），值为是否将其作为期望开局奖励。",
 	"Web.Task.Field.RangeBoth": "范围：{min} ~ {max}",
 	"Web.Task.Field.RangeMin": "最小值：{min}",
 	"Web.Task.Field.RangeMax": "最大值：{max}",

@@ -131,6 +131,41 @@ TEST_CASE("describe_task_types：结构 / label_key / kind / default / enum / re
     CHECK(theme->at("kind") == "enum");
     CHECK(theme->at("default") == "Phantom");
 
+    const auto* drones = find_field_in_desc(desc, "Infrast", "drones");
+    REQUIRE(drones != nullptr);
+    CHECK(drones->at("kind") == "enum");
+    CHECK(drones->at("default") == "_NotUse");
+    CHECK(drones->at("values") == nlohmann::json::array({ "_NotUse", "Money", "SyntheticJade",
+                                      "CombatRecord", "PureGold", "OriginStone", "Chip" }));
+
+    const auto* extra_tags_mode = find_field_in_desc(desc, "Recruit", "extra_tags_mode");
+    REQUIRE(extra_tags_mode != nullptr);
+    CHECK(extra_tags_mode->at("kind") == "enum");
+    CHECK(extra_tags_mode->at("default") == 0);
+    CHECK(extra_tags_mode->at("values") == nlohmann::json::array({ 0, 1, 2 }));
+
+    const auto* preserve_tags = find_field_in_desc(desc, "Recruit", "preserve_tags");
+    REQUIRE(preserve_tags != nullptr);
+    CHECK(preserve_tags->at("kind") == "string_array");
+
+    const auto* roguelike_mode = find_field_in_desc(desc, "Roguelike", "mode");
+    REQUIRE(roguelike_mode != nullptr);
+    CHECK(roguelike_mode->at("kind") == "enum");
+    CHECK(roguelike_mode->at("default") == 0);
+    CHECK(roguelike_mode->at("values")
+        == nlohmann::json::array({ 0, 1, 4, 5, 6, 7, 10001, 20001, 30001, 30003 }));
+
+    const auto* core_char_list = find_field_in_desc(desc, "Roguelike", "core_char_list");
+    REQUIRE(core_char_list != nullptr);
+    CHECK(core_char_list->at("kind") == "json");
+    CHECK(core_char_list->at("default") == nlohmann::json::array());
+
+    const auto* blackflow_rewards = find_field_in_desc(desc, "Roguelike", "blackflow_start_rewards");
+    REQUIRE(blackflow_rewards != nullptr);
+    CHECK(blackflow_rewards->at("kind") == "int");
+    CHECK(blackflow_rewards->at("min") == 0);
+    CHECK(blackflow_rewards->at("max") == 4095);
+
     const auto* pastage = find_field_in_desc(desc, "Fight", "stage");
     REQUIRE(pastage != nullptr);
     CHECK(pastage->at("runtime_editable") == false);
@@ -281,6 +316,75 @@ TEST_CASE("字段级校验：类型 / 枚举 / 范围 / 必填，未知字段透
         CHECK_FALSE(r.ok);
         CHECK(r.field == "params.mode");
         CHECK(r.reason == "invalid_field");
+    }
+    {
+        const auto r = tasks::validate_task_entry(nlohmann::json {
+            { "type", "Infrast" },
+            { "params", { { "facility", { "Power" } }, { "drones", "Unknown" } } } });
+        CHECK_FALSE(r.ok);
+        CHECK(r.field == "params.drones");
+        CHECK(r.reason == "invalid_field");
+    }
+    {
+        const auto r = tasks::validate_task_entry(nlohmann::json {
+            { "type", "Infrast" },
+            { "params", { { "facility", { "Power" } }, { "drones", "CombatRecord" } } } });
+        CHECK(r.ok);
+    }
+    {
+        const auto r = tasks::validate_task_entry(nlohmann::json {
+            { "type", "Recruit" },
+            { "params",
+                { { "select", { 4 } }, { "confirm", { 4 } }, { "extra_tags_mode", 3 } } } });
+        CHECK_FALSE(r.ok);
+        CHECK(r.field == "params.extra_tags_mode");
+        CHECK(r.reason == "invalid_field");
+    }
+    {
+        const auto r = tasks::validate_task_entry(nlohmann::json {
+            { "type", "Recruit" },
+            { "params", { { "select", { 4 } }, { "confirm", { 4 } }, { "extra_tags_mode", 2 },
+                            { "preserve_tags", { "支援机械" } } } } });
+        CHECK(r.ok);
+        CHECK(r.normalized.at("params").at("preserve_tags")
+            == nlohmann::json::array({ "支援机械" }));
+    }
+    {
+        const auto r = tasks::validate_task_entry(nlohmann::json {
+            { "type", "Recruit" },
+            { "params", { { "select", { 4 } }, { "confirm", { 4 } },
+                            { "preserve_tags", { 1 } } } } });
+        CHECK_FALSE(r.ok);
+        CHECK(r.field == "params.preserve_tags");
+        CHECK(r.reason == "invalid_type");
+    }
+    {
+        const auto r = tasks::validate_task_entry(nlohmann::json {
+            { "type", "Roguelike" }, { "params", { { "mode", 3 } } } });
+        CHECK_FALSE(r.ok);
+        CHECK(r.field == "params.mode");
+        CHECK(r.reason == "invalid_field");
+    }
+    {
+        const auto r = tasks::validate_task_entry(nlohmann::json {
+            { "type", "Roguelike" },
+            { "params",
+                { { "mode", 1 }, { "investment_with_more_score", true }, { "investments_count", 999 },
+                    { "stop_when_investment_full", true },
+                    { "core_char_list", { { { "name", "清流" }, { "use_support", false } } } },
+                    { "blackflow_start_rewards", 4095 },
+                    { "preserve_unknown", { { "k", "v" } } } } } });
+        CHECK(r.ok);
+        CHECK(r.normalized.at("params").at("mode") == 1);
+        CHECK(r.normalized.at("params").at("core_char_list").size() == 1);
+        CHECK(r.normalized.at("params").at("preserve_unknown").at("k") == "v");
+    }
+    {
+        const auto r = tasks::validate_task_entry(nlohmann::json {
+            { "type", "Roguelike" }, { "params", { { "blackflow_start_rewards", 4096 } } } });
+        CHECK_FALSE(r.ok);
+        CHECK(r.field == "params.blackflow_start_rewards");
+        CHECK(r.reason == "invalid_range");
     }
     {
         const auto r = tasks::validate_task_entry(nlohmann::json {

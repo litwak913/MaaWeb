@@ -93,6 +93,100 @@ export const enUs = {
 	"Settings.ThirdParty.PenguinId": "Report ID (Number part)",
 	"Game.Operator": "Operator",
 	"Roguelike.StartingCoreChar": "Starting {key=Game.Operator}",
+	"Roguelike.StartingCoreChar.Tip": "If not filled out, the default policy will be used. The classes of the three positions must be different.",
+	"Roguelike.StartingRoles": "Starting Roles",
+	"Roguelike.StartWithSeed": "Start with seed",
+	"Roguelike.StartWithSeed.Tip": "Example: 2b3c4d,rogue_1,120",
+	"Roguelike.CollapseList": "Collapse Paradigm List",
+	"Roguelike.CollapseList.Tip": "Separate with ｢;｣. Leave blank to use the default list.",
+	"Roguelike.StopAtMaxLevel": "Stop when max level is achieved",
+	"Roguelike.InvestmentWithMoreScore": "Investment mode enables shopping, recruitment, and entering the second floor",
+	"Roguelike.StopOnGoldLimit": "Stops when invested ingots reach limit",
+	"Roguelike.UseNonFriendSupport": "Enable non-friend support",
+	"Roguelike.MonthlySquad.AutoIterate": "Monthly Squad Auto-Switch",
+	"Roguelike.MonthlySquad.CheckComms": "Monthly Squad Communication",
+	"Roguelike.MonthlySquad.CheckComms.Tip":
+		"When enabled, MAA checks whether all communications for the current squad have been unlocked and only switches to the next Monthly Squad once they are all unlocked.\nIf you only want the rewards, disable this option to reduce repeated exploration.\nMAA keeps exploring until all communications are unlocked: a squad task of reaching the third floor does not end the exploration there, and other squad tasks no longer end it early once the reward is claimed.",
+	"Roguelike.DeepExploration.AutoIterate": "Deep Investigation Auto-Switch",
+	"Roguelike.Sami.FirstFloorFoldartal.Tip": "Enter the foldartal names, separated by ｢;｣",
+	"Roguelike.Sami.NewSquad2Foldartal.Tip": "Write up to three and separate with ｢;｣",
+	"Roguelike.BlackFlow.Ending": "Target Ending",
+	"Roguelike.BlackFlow.StartRewards": "Desired Rewards",
+	"Roguelike.BlackFlow.StartRewards.Tip":
+		"Everything checked in Desired Rewards and Feathered Serpent Rewards counts as a candidate; the task stops as soon as any one of them appears at the start.\nHover over an option to see its effect.",
+	"Roguelike.BlackFlow.StartUtopia": "Reroll until Floor 1 is 实托邦 (a Floor 1 variant)",
+	"Roguelike.BlackFlow.StartUtopia.Tip":
+		"Once a desired reward appears on the support screen, the target run picks cards by ｢{key=Roguelike.BlackFlow.StartRewardPriority}｣ and enters Floor 1.\nIf Floor 1 is 实托邦, the task exits and keeps the run; otherwise it abandons the run and starts another preparation run.\nThe target run starts with the roles and starting operator from General settings.\nRequires difficulty 6 or higher; difficulty is not checked when it is set not to switch.",
+	"Roguelike.BlackFlow.StartRewardPriority": "Starting Reward Pick Priority",
+	"Roguelike.BlackFlow.StartRewardPriority.Tip":
+		"Drag to reorder.\nOn the support screen, the first card in this list that is present is picked.\nThe order is independent of the animals and rewards selected above: a ｢{key=Roguelike.BlackFlow.CultivationTargetFeatheredSerpent}｣ may come along even when not required, so its rewards are listed too.",
+	"Roguelike.BlackFlow.CultivationTargetFeatheredSerpent": "Swaddled Feathered Serpent",
+	"Roguelike.Strategy.Exp": "Gain Experience Points, clear as many nodes as possible",
+	"Roguelike.Strategy.Gold": "Invests ingots, exits automatically after investment completes",
+	"Roguelike.Strategy.LastReward": "Grind to obtain Hot Water Kettle or Elite 2 {key=Game.Operator}s",
+	"Roguelike.Strategy.Collapse": "Farm collapse paradigms, restart immediately after encountering a non-rare collapse paradigm",
+	"Roguelike.Strategy.MonthlySquad": "Grind Monthly Squad, end runs early per squad task",
+	"Roguelike.Strategy.DeepExploration": "Grind Deep Investigation, clear as far as possible",
+	"Roguelike.Strategy.FindPlaytime": "Farm playtime nodes, enter the cave on the first floor, restart if target node not found",
+	"Roguelike.BlackFlow.Strategy.StartRun": "Farm starting rewards, exit and keep the run once a target is met",
+	"TaskQueue.AdvancedSettings": "Advanced",
+	"TaskQueue.Task.Base": "Base",
+	"TaskQueue.Task.UserDataUpdate": "Update Doctor Data",
+	"TaskQueue.NotSwitch": "Don't Switch",
+	"TaskQueue.Award.ReceiveSignInEvent.Tip":
+		"Only standard horizontal layouts are supported; other layouts are unsupported and may not work correctly",
+	"TaskQueue.Fight.CandidateStages": "Candidates",
+	"TaskQueue.Fight.Quantity": "Farm",
+	"TaskQueue.Fight.TargetInventory": "Goal",
+	"TaskQueue.Fight.DrGrandet.Tip":
+		"Wait on the sanity confirmation screen until the current sanity recovers to 1 point, then confirm immediately.",
+	"TaskQueue.Fight.MedicineExpireDays.Tip":
+		"Only uses medicine displayed as less than \"N days\" in-game; anything displayed as \"N days\" or more will not be used.",
+	"TaskQueue.Fight.Series.Tip":
+		"• AUTO:\nAutomatically identify the maximum proxy multiplier of the level, maintain the maximum proxy multiplier and do not overflow sanity after using sanity potion\n\n• Value (1~10):\nExecute proxy according to the set multiplier\nIf the current sanity is not enough to complete the set multiplier (such as only enough for 5 times but set to 6 times), you cannot enter the battle\nOr\nIf the number of battles is not enough to complete the set multiplier (such as only enough for 5 times but set to 6 times), you will not be able to enter the battle\n\n• {key=TaskQueue.NotSwitch}:\nDo not adjust the proxy multiplier setting in the game",
+	"TaskQueue.Fight.SpecifiedDrops.Tip":
+		"The stage entered is still determined by the options below: ｢{key=TaskQueue.Fight.StageSelect}｣ / ｢{key=TaskQueue.Fight.CandidateStages}｣.\n• {key=TaskQueue.Fight.Quantity}: uses the selected material's drop count in this combat task as the target, and stops when the set amount is reached.\n• {key=TaskQueue.Fight.TargetInventory}: uses the saved inventory data from ｢{key=Toolbox.Title}-{key=Depot.Title}｣ and only farms until the target stock is reached.\n  • Inventory data is cached and may differ from your real stock after manual farming, crafting, or material use. Sync it with ｢{key=TaskQueue.Task.UserDataUpdate}｣ or ｢{key=Toolbox.Title}-{key=Depot.Title}｣.\n  • Inventory is updated in real time based on drops during a run; materials farmed by earlier tasks will reduce the deficit of subsequent tasks.",
+	"Recruit.PreserveTags": "Preserve selected tags",
+	"Recruit.SelectStrategy.DefaultNoExtraTags": "Additional Tags are not selected by default",
+	"Recruit.SelectStrategy.ExtraTags": "If higher ★ tags appear, always select 3 tags",
+	"Recruit.SelectStrategy.ExtraOnlyRareTags": "Pick as many high-star Tags as possible",
+	"Recruit.AutoUseExpedited.Tip":
+		"Effective once only.\nRecruitment permits are consumed faster than acquired; normally the timer expires before the next recruit task runs. Use only in emergencies such as severe permit overflow",
+	"Recruit.HighPriority.Tip": "Will select as many Tag preferences as possible",
+	"Recruit.PreserveTags.Tip": "Skip the recruitment and keep the slot when any selected tag is identified. Leave it empty to preserve none.",
+	"Recruit.Level3PermitReserve.Tip": "Skip 3★ recruitment when the remaining permit count is less than or equal to this value",
+	"Infrast.Drones.NotUse": "Do not use Drones",
+	"Infrast.Drones.Money": "LMD",
+	"Infrast.Drones.SyntheticJade": "Orundums",
+	"Infrast.Drones.CombatRecord": "Battle Records",
+	"Infrast.Drones.PureGold": "Pure Gold",
+	"Infrast.Drones.OriginStone": "Originium Shards",
+	"Infrast.Drones.Chip": "Chip Packs",
+	"Infrast.Custom.Plan.Tip":
+		"If ｢{key=Infrast.Custom.Plan}｣ has execution time, it will not switch automatically before ｢{key=TaskQueue.Task.Base}｣ task starts or during task execution, and will remain in the state at {key=TaskQueue.LinkStart}. Switching only occurs when idle or after the task is completed.",
+	"Infrast.FacilitySelection.Tip":
+		"In ｢{key=Infrast.Mode.Normal}｣, the shift order is planned automatically by the algorithm. This list only selects which facility types to process; the order here does not matter.\nTo customize the shift order, please use ｢{key=Infrast.Mode.Custom}｣.",
+	"Infrast.DormThreshold.Tip": "If custom shifts are enabled, this field is only valid for rooms with autofill and {key=Game.Operator} groups",
+	"Infrast.Dorm.FilterNotStationed.Tip":
+		"Checking this box will not remove {key=Game.Operator}s like Irene from the Training Room; this will also prevent {key=Game.Operator}s from the Workshop from entering the Dormitory.",
+	"Infrast.Reception.ClueExchange.Tip":
+		"If Clue Exchange cannot be started, all clues on the clue board will be taken off during shift change; otherwise, one-click placement will be used.\nThe personal clue limit is 10 (including clues already placed in the Reception Room), and placed clues do not count toward duplicate detection.\nPre-placing too many clues may fill the limit while they can neither be one-click sent nor replaced with new ones — only friends picking them up can help.",
+	"Infrast.Fiammetta.Recovery.Tip":
+		"When enabled, the recovery target and a full-mood Fiammetta swap moods in a dormitory at the start of each shift, after which Fiammetta stays in the dormitory to recover.",
+	"Infrast.Fiammetta.Targets.Tip":
+		"Although recovering Shamare and Tequila can theoretically enable 007, it is difficult to achieve with automatic shift changes, so selecting Shamare or Tequila is not recommended.",
+	"Infrast.UsePinusSylvestris.Tip":
+		"Required operators: Flametail (E2), Viviana (E2), and at least one of Wild Mane (E2), Ashlock (E2), or Fartooth (E2)\nOperators included in calculation: Gravel",
+	"Infrast.UsePerceptionInformation.Tip":
+		"Required operators: Whisperain (E2), Rosmontis (E2), and Ebenholz (E2)\nOperators included in calculation: Dusk, Virtuosa, Iris, and Czerny\nHigher priority than Worldly Plight",
+	"Infrast.UseWorldlyPlight.Tip":
+		"Required operators: Mulberry (E2) and Stainless (E2)\nOperators included in calculation: Chongyue, Ling, and Dusk",
+	"Infrast.UseAbyssalHunter.Tip":
+		"Required operators: Gladiia (E2), Ulpianus, Skadi, Specter, and Andreana\nDue to algorithm limitations, when Pinus Sylvestris is also selected, the two teams will not participate in scheduling together.",
+	"Mall.CreditFight.Tip":
+		"Combat with Support Unit in OF-1 after Visit Friends to earn 30 credits.\nThis function is invalid when the stage is selected as ｢{key=TaskQueue.Stage.Label.Default}｣.\nPlease do not check it when the stage OF-1 is not unlocked.",
+	"Mall.OnlyBuyDiscount.Tip": "⚠ Caution: Risk of credits overflow! Purchases of whitelisted items at regular prices will still occur!",
+	"Mall.ReserveMaxCredit.Tip": "Will still purchase whitelisted items even if credits are below 300!",
 	"TaskQueue.Fight.StageSelect": "Stage",
 	"TaskQueue.Fight.UseSanityPotion": "Use Sanity Potion",
 	"TaskQueue.Fight.InfiniteExpiringMedicine": "Unlimited use of sanity potion expiring in <N days",
@@ -383,6 +477,7 @@ export const enUs = {
 	"Web.Tasks.Leave": "Leave",
 	"Web.Tasks.Toast.LiveUpdated": "Live-updated {count} item(s)",
 	"Web.Tasks.JsonAdvanced": "JSON advanced",
+	"Web.Tasks.RawJsonAdvanced": "Advanced: edit raw JSON",
 	"Web.Tasks.QueueLockedHint":
 		"Queue structure is locked while running; only parameters can be changed.",
 	"Web.Tasks.QueueEmptyHint": "Use \"Add New Task\" below to build your queue.",
@@ -411,6 +506,29 @@ export const enUs = {
 	"Web.Task.Field.recruitment_time": "Recruitment time (JSON object)",
 	"Web.Task.Field.stop_at_final_boss": "Stop after final boss",
 	"Web.Task.Field.start_foldartal_list": "Starting foldartal list",
+	"Web.Task.Field.use_support": "Use support (legacy single-operator field)",
+	"Web.Task.Field.core_char_list": "Starting operator priority list",
+	"Web.Task.Field.investments_count": "Max investments",
+	"Web.Task.Field.collectible_mode_start_list": "Collectible start reward list",
+	"Web.Task.Field.collectible_mode_roles": "Collectible mode roles",
+	"Web.Task.Field.collectible_mode_core_char_list": "Collectible mode starting operator list",
+	"Web.Task.Field.blackflow_start_animals": "Swaddled animals",
+	"Web.Task.Field.RoguelikeMode.FastPass": "Fast Pass (Sarkaz)",
+	"Web.Task.Field.RoguelikeMode.BlackFlowBabyAnimal": "Cultivate Swaddled Animals (legacy BlackFlow)",
+	"Web.Task.Field.DifficultyNotSwitch": "Do not switch (-1)",
+	"Web.Task.Field.DifficultyMax": "MAX ({max})",
+	"Web.Task.Field.DifficultyMin": "MIN (0)",
+	"Web.Task.Field.Help": "Field help",
+	"Web.Task.Help.Recruit.force_refresh":
+		"When enabled, keep trying to refresh tags even without recruitment permits; only applies when auto-refresh is enabled.",
+	"Web.Task.Help.Recruit.skip_robot":
+		"Deprecated compatibility field; use Preserve selected tags (preserve_tags) with \"支援机械\" instead.",
+	"Web.Task.Help.Roguelike.core_char_list":
+		"List [{\"name\":\"Operator\",\"use_support\":false}, ...] in priority order; leave empty for the default policy; when present, legacy core_char is ignored.",
+	"Web.Task.Help.Roguelike.collectible_mode_shopping":
+		"Whether to enable shop purchases during Collectible mode (off by default).",
+	"Web.Task.Help.Roguelike.collectible_mode_start_list":
+		"JSON object: keys are collectible ids (e.g. hot_water, hope, ideas), values indicate whether to target them as starting rewards.",
 	"Web.Task.Field.RangeBoth": "Range: {min} – {max}",
 	"Web.Task.Field.RangeMin": "Minimum: {min}",
 	"Web.Task.Field.RangeMax": "Maximum: {max}",

@@ -98,20 +98,23 @@
 
 ### P2.0 通用表单机制与 descriptor 补全
 
-- [ ] **「常规设置 / 高级设置」分区**：descriptor 增字段分组元数据（或前端维护分组表），页面按 WPF 语义把高级项折叠到二级视图；替代现在全字段平铺。
-- [ ] **字段联动/显隐**：建立 descriptor 驱动的 `depends_on` / 条件规则（或前端按 `(type, field)` 注册联动表），至少覆盖 Recruit / Infrast / Fight / Mall / Roguelike 的主要依赖（见各节）。
-- [ ] **Tooltip / 帮助文案**：为现有字段补 WPF `.Tip` 文案的 i18n 键（优先高危/反直觉字段：`DrGrandet`、`threshold`、`force_refresh`、`reserve_max_credit`、`collectible_mode_*`、`fiammetta_targets` 等）。
-- [ ] **非空 descriptor 的原始 JSON 逃生口**：对 `fields` 非空的任务类型提供「高级：编辑原始 JSON」入口，避免 descriptor 漏字段时完全不可编辑（并保持校验）。
-- [ ] **descriptor 漏字段补齐**（`webui/src/tasks/task_registry.cpp`，先同步 001）：
-  - [ ] `Recruit.preserve_tags`（string_array；前端补标签多选，`skip_robot` 标为弃用）。
-  - [ ] `Roguelike` 缺失的核心参数：`investment_with_more_score`、`core_char`、`core_char_list`、`use_support`、`collectible_mode_roles`、`collectible_mode_core_char_list`，以及 WPF 当前发送的 `blackflow_*` / `start_with_seed` / `seed` / `stop_at_max_level` / `stop_when_investment_full` 等（按 WPF 实际序列化清单核对）。
-  - [ ] 枚举化：`Recruit.extra_tags_mode` 补 values 与文案；`Infrast.drones` 改为 enum（对齐 core 合法取值）；`Roguelike.mode` / `difficulty` 提供可选值与展示；`Mall.formation_index` 提供编队候选数据源。
-- [ ] **资源/数据接口**（需后端或配置提供）：
+- [x] **「常规设置 / 高级设置」分区**：descriptor 增字段分组元数据（或前端维护分组表），页面按 WPF 语义把高级项折叠到二级视图；替代现在全字段平铺。
+- [x] **字段联动/显隐**：建立 descriptor 驱动的 `depends_on` / 条件规则（或前端按 `(type, field)` 注册联动表），至少覆盖 Recruit / Infrast / Fight / Mall / Roguelike 的主要依赖（见各节）。
+- [x] **Tooltip / 帮助文案**：为现有字段补 WPF `.Tip` 文案的 i18n 键（优先高危/反直觉字段：`DrGrandet`、`threshold`、`force_refresh`、`reserve_max_credit`、`collectible_mode_*`、`fiammetta_targets` 等）。
+- [x] **非空 descriptor 的原始 JSON 逃生口**：对 `fields` 非空的任务类型提供「高级：编辑原始 JSON」入口，避免 descriptor 漏字段时完全不可编辑（并保持校验）。
+- [x] **descriptor 漏字段补齐**（`webui/src/tasks/task_registry.cpp`，先同步 001）：
+  - [x] `Recruit.preserve_tags`（string_array；前端补标签多选，`skip_robot` 标为弃用）。
+  - [x] `Roguelike` 缺失的核心参数：`investment_with_more_score`、`core_char`、`core_char_list`、`use_support`、`collectible_mode_roles`、`collectible_mode_core_char_list`，以及 WPF 当前发送的 `blackflow_*` / `start_with_seed` / `seed` / `stop_at_max_level` / `stop_when_investment_full` 等（按 WPF 实际序列化清单核对）。
+  - [x] 枚举化：`Recruit.extra_tags_mode` 补 values 与文案；`Infrast.drones` 改为 enum（对齐 core 合法取值）；`Roguelike.mode` / `difficulty` 提供可选值与展示。
+  - [ ] `Mall.formation_index` 提供编队候选数据源（归资源/数据接口，未做）。
+- [ ] **资源/数据接口**（需后端或配置提供；本轮按要求不做）：
   - [ ] 关卡清单与今日开放/过期状态、活动到期信息；
   - [ ] 材料清单与图标、仓库库存（配合掉落/目标库存）；
   - [ ] 公招 Tag 字典（用于优先级/保留标签多选）；
   - [ ] 干员列表与头像（培养计划、Roguelike 开局干员、Fiammetta 目标）；
   - [ ] 编队列表、基建方案文件列表、主题列表等。
+
+> 实施记录：展示/联动元数据放前端 `param-layout.ts`（`(type, field)` 注册表），descriptor 只保留数据形态与校验事实；新增分组折叠、联动显隐/禁用、tooltip 图标及非空 descriptor 的「高级：编辑原始 JSON」折叠区（复用 `RawParamsEditor`，草稿错误随折叠清空）。新增 descriptor 字段：`Recruit.preserve_tags`；`Roguelike` 补 `roles`、`core_char`、`use_support`、`core_char_list`、`stop_at_max_level`、`investment_with_more_score`、`investments_count`、`stop_when_investment_full`、`use_nonfriend_support`、`collectible_mode_start_list`、`collectible_mode_roles`、`collectible_mode_core_char_list`、`expected_collapsal_paradigms`、`monthly_squad_auto_iterate`、`monthly_squad_check_comms`、`deep_exploration_auto_iterate`、`start_with_seed`、`blackflow_strategy`、`blackflow_start_animals`、`blackflow_start_rewards`、`blackflow_start_utopia`、`blackflow_start_reward_priority`。核对结论：core 只有 `start_with_seed`（无 `seed` 参数）；`blackflow_cultivation_target` / `blackflow_diagnostics` 等当前 WPF 不发送，仍可经原始 JSON 透传。`Recruit.extra_tags_mode` / `Infrast.drones` / `Roguelike.mode` 严格枚举校验（旧配置非法值会以 `invalid_field` 提示并可在表单中改选，不静默迁移）；`Roguelike.difficulty` 保持 int，由前端按主题静态最大难度表生成 Select；`Roguelike.mode` 前端按主题过滤候选项（保留当前旧值回显）；`Mall.formation_index` 保留数字输入。tooltip 复用 WPF `.Tip`（含 `{key=}` 引用闭环），WPF 无说明的高危字段补 `Web.Task.Help.*`。
 
 **验收**：主要任务面板不再出现需要用户手记 core 常量的自由文本/裸 JSON；字段有分组、说明与必要联动；descriptor 与 WPF 发送参数清单对齐（差异有文档说明）。
 
