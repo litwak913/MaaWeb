@@ -130,6 +130,7 @@ export const enUs = {
 	"Roguelike.Strategy.FindPlaytime": "Farm playtime nodes, enter the cave on the first floor, restart if target node not found",
 	"Roguelike.BlackFlow.Strategy.StartRun": "Farm starting rewards, exit and keep the run once a target is met",
 	"TaskQueue.AdvancedSettings": "Advanced",
+	"TaskQueue.GeneralSettings": "General",
 	"TaskQueue.Task.Base": "Base",
 	"TaskQueue.Task.UserDataUpdate": "Update Doctor Data",
 	"TaskQueue.NotSwitch": "Don't Switch",

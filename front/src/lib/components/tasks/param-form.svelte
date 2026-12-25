@@ -5,6 +5,7 @@
 	import * as Collapsible from "$lib/components/ui/collapsible/index.js";
 	import * as Empty from "$lib/components/ui/empty/index.js";
 	import * as Field from "$lib/components/ui/field/index.js";
+	import * as Tabs from "$lib/components/ui/tabs/index.js";
 	import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
 	import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
 	import LockIcon from "@lucide/svelte/icons/lock";
@@ -16,6 +17,7 @@
 		fieldGroup,
 		isFieldDisabled,
 		isFieldVisible,
+		type FieldRuleContext,
 	} from "$lib/tasks/param-layout.js";
 	import { validateTaskEntry } from "$lib/tasks/param-schema.js";
 	import { setParamDraftError } from "$lib/tasks/param-form-status.svelte.js";
@@ -111,23 +113,68 @@
 		entry && entryIndex !== null ? `${entryIndex}:${entry.type}` : null,
 	);
 	let syncedContext: string | null = null;
-	let advancedOpen = $state(false);
+	let activeTab = $state("basic");
 	let rawJsonOpen = $state(false);
+
+	const hasBasic = $derived(basicFields.length > 0);
+	const hasAdvanced = $derived(advancedFields.length > 0);
+	const rawDraftError = $derived("__raw__" in draftErrors);
+	const basicErrorCount = $derived.by(() => {
+		let count = basicFields.filter(
+			(row) => row.issue !== null || row.field.name in draftErrors,
+		).length;
+		if (!hasAdvanced && rawDraftError) {
+			count += 1;
+		}
+		return count;
+	});
+	const advancedErrorCount = $derived.by(() => {
+		let count = advancedFields.filter(
+			(row) => row.issue !== null || row.field.name in draftErrors,
+		).length;
+		if (hasAdvanced && rawDraftError) {
+			count += 1;
+		}
+		return count;
+	});
+
+	let lastBasicIssue = false;
+	let lastAdvancedIssue = false;
 
 	$effect(() => {
 		const key = contextKey;
 		if (key !== syncedContext) {
 			syncedContext = key;
 			draftErrors = {};
-			advancedOpen = false;
+			activeTab = "basic";
 			rawJsonOpen = false;
+			lastBasicIssue = false;
+			lastAdvancedIssue = false;
 		}
+
+		// 校验错误出现在另一分区时自动切过去（仅在新出现错误时，避免打断手动切换）
+		const basicHasIssue = basicFields.some((row) => row.issue !== null);
+		const advancedHasIssue = advancedFields.some((row) => row.issue !== null);
+		if (basicHasIssue && !lastBasicIssue) {
+			activeTab = "basic";
+		} else if (
+			advancedHasIssue &&
+			!lastAdvancedIssue &&
+			hasAdvanced &&
+			!basicHasIssue
+		) {
+			activeTab = "advanced";
+		}
+		lastBasicIssue = basicHasIssue;
+		lastAdvancedIssue = advancedHasIssue;
 	});
 
-	// 被规则隐藏但存在校验错误的字段会强制显示（高级区内时自动展开）
+	// 当前分区无可展示字段时回落到另一分区（如联动规则隐藏了某分区全部字段）
 	$effect(() => {
-		if (advancedFields.some((row) => row.issue !== null)) {
-			advancedOpen = true;
+		if (activeTab === "advanced" && !hasAdvanced) {
+			activeTab = "basic";
+		} else if (activeTab === "basic" && !hasBasic && hasAdvanced) {
+			activeTab = "advanced";
 		}
 	});
 
@@ -180,6 +227,65 @@
 	$effect(() => () => setParamDraftError(null));
 </script>
 
+{#snippet fieldRows(
+	rows: DisplayField[],
+	params: Record<string, unknown>,
+	taskType: string,
+	index: number,
+	running: boolean,
+	locked: boolean,
+	ctx: FieldRuleContext,
+)}
+	<Field.FieldGroup>
+		{#each rows as row (row.field.name)}
+			<ParamField
+				entryIndex={index}
+				{taskType}
+				field={row.field}
+				value={params[row.field.name]}
+				disabled={locked ||
+					(running && !row.field.runtime_editable) ||
+					row.disabled}
+				nextRunHint={running && !locked && !row.field.runtime_editable}
+				errorKey={row.issue}
+				ruleContext={ctx}
+				onchange={(next) => updateParam(row.field.name, next)}
+				onDraftError={(error) => handleFieldDraftError(row.field.name, error)}
+			/>
+		{/each}
+	</Field.FieldGroup>
+{/snippet}
+
+{#snippet rawJsonSection(
+	taskType: string,
+	params: Record<string, unknown>,
+	locked: boolean,
+)}
+	<Collapsible.Root bind:open={rawJsonOpen}>
+		<Collapsible.Trigger
+			class="hover:bg-muted/50 flex w-full items-center gap-1.5 rounded-md border px-2 py-1.5 text-left text-sm font-medium transition-colors"
+		>
+			{#if rawJsonOpen}
+				<ChevronDownIcon class="size-4" />
+			{:else}
+				<ChevronRightIcon class="size-4" />
+			{/if}
+			{t("Web.Tasks.RawJsonAdvanced")}
+		</Collapsible.Trigger>
+		<Collapsible.Content class="pt-3">
+			{#if rawJsonOpen}
+				<RawParamsEditor
+					entryType={taskType}
+					{params}
+					disabled={locked}
+					onchange={updateRawParams}
+					onDraftError={handleRawDraftError}
+				/>
+			{/if}
+		</Collapsible.Content>
+	</Collapsible.Root>
+{/snippet}
+
 <Card.Root class="flex h-full min-h-0 flex-col">
 	<Card.Header>
 		<Card.Title>{title}</Card.Title>
@@ -230,94 +336,76 @@
 					{/key}
 				{:else if descriptor && ruleContext}
 					{#key contextKey}
-						{#if basicFields.length > 0}
-							<Field.FieldGroup>
-								{#each basicFields as row (row.field.name)}
-									<ParamField
-										entryIndex={entryIndex ?? 0}
-										taskType={entry.type}
-										field={row.field}
-										value={entry.params[row.field.name]}
-										disabled={runtimeLocked ||
-											(tasksSession.running && !row.field.runtime_editable) ||
-											row.disabled}
-										nextRunHint={tasksSession.running &&
-											!runtimeLocked &&
-											!row.field.runtime_editable}
-										errorKey={row.issue}
-										{ruleContext}
-										onchange={(next) => updateParam(row.field.name, next)}
-										onDraftError={(error) =>
-											handleFieldDraftError(row.field.name, error)}
-									/>
-								{/each}
-							</Field.FieldGroup>
-						{/if}
-
-						{#if advancedFields.length > 0}
-							<Collapsible.Root bind:open={advancedOpen}>
-								<Collapsible.Trigger
-									class="hover:bg-muted/50 flex w-full items-center gap-1.5 rounded-md border px-2 py-1.5 text-left text-sm font-medium transition-colors"
-								>
-									{#if advancedOpen}
-										<ChevronDownIcon class="size-4" />
-									{:else}
-										<ChevronRightIcon class="size-4" />
+						<Tabs.Root bind:value={activeTab} class="gap-3">
+							<Tabs.List class="grid w-full grid-cols-2">
+								<Tabs.Trigger value="basic" disabled={!hasBasic}>
+									{t("TaskQueue.GeneralSettings")}
+									{#if basicErrorCount > 0}
+										<Badge
+											variant="destructive"
+											class="h-4 min-w-4 px-1 text-[10px]"
+										>
+											{basicErrorCount}
+										</Badge>
 									{/if}
+								</Tabs.Trigger>
+								<Tabs.Trigger value="advanced" disabled={!hasAdvanced}>
 									{t("TaskQueue.AdvancedSettings")}
-									<span class="text-muted-foreground text-xs font-normal">
-										{advancedFields.length}
-									</span>
-								</Collapsible.Trigger>
-								<Collapsible.Content class="pt-3">
-									<Field.FieldGroup>
-										{#each advancedFields as row (row.field.name)}
-											<ParamField
-												entryIndex={entryIndex ?? 0}
-												taskType={entry.type}
-												field={row.field}
-												value={entry.params[row.field.name]}
-												disabled={runtimeLocked ||
-													(tasksSession.running && !row.field.runtime_editable) ||
-													row.disabled}
-												nextRunHint={tasksSession.running &&
-													!runtimeLocked &&
-													!row.field.runtime_editable}
-												errorKey={row.issue}
-												{ruleContext}
-												onchange={(next) => updateParam(row.field.name, next)}
-												onDraftError={(error) =>
-													handleFieldDraftError(row.field.name, error)}
-											/>
-										{/each}
-									</Field.FieldGroup>
-								</Collapsible.Content>
-							</Collapsible.Root>
-						{/if}
+									{#if advancedErrorCount > 0}
+										<Badge
+											variant="destructive"
+											class="h-4 min-w-4 px-1 text-[10px]"
+										>
+											{advancedErrorCount}
+										</Badge>
+									{/if}
+								</Tabs.Trigger>
+							</Tabs.List>
 
-						<Collapsible.Root bind:open={rawJsonOpen}>
-							<Collapsible.Trigger
-								class="hover:bg-muted/50 flex w-full items-center gap-1.5 rounded-md border px-2 py-1.5 text-left text-sm font-medium transition-colors"
-							>
-								{#if rawJsonOpen}
-									<ChevronDownIcon class="size-4" />
-								{:else}
-									<ChevronRightIcon class="size-4" />
-								{/if}
-								{t("Web.Tasks.RawJsonAdvanced")}
-							</Collapsible.Trigger>
-							<Collapsible.Content class="pt-3">
-								{#if rawJsonOpen}
-									<RawParamsEditor
-										entryType={entry.type}
-										params={entry.params}
-										disabled={runtimeLocked}
-										onchange={updateRawParams}
-										onDraftError={handleRawDraftError}
-									/>
-								{/if}
-							</Collapsible.Content>
-						</Collapsible.Root>
+							<Tabs.Content value="basic">
+								<div class="flex flex-col gap-4">
+									{#if hasBasic}
+										{@render fieldRows(
+											basicFields,
+											entry.params,
+											entry.type,
+											entryIndex ?? 0,
+											tasksSession.running,
+											runtimeLocked,
+											ruleContext,
+										)}
+									{/if}
+									{#if !hasAdvanced}
+										{@render rawJsonSection(
+											entry.type,
+											entry.params,
+											runtimeLocked,
+										)}
+									{/if}
+								</div>
+							</Tabs.Content>
+
+							<Tabs.Content value="advanced">
+								<div class="flex flex-col gap-4">
+									{#if hasAdvanced}
+										{@render fieldRows(
+											advancedFields,
+											entry.params,
+											entry.type,
+											entryIndex ?? 0,
+											tasksSession.running,
+											runtimeLocked,
+											ruleContext,
+										)}
+										{@render rawJsonSection(
+											entry.type,
+											entry.params,
+											runtimeLocked,
+										)}
+									{/if}
+								</div>
+							</Tabs.Content>
+						</Tabs.Root>
 					{/key}
 				{/if}
 			</div>

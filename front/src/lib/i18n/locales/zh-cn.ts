@@ -129,6 +129,7 @@ export const zhCn = {
 	"Roguelike.Strategy.FindPlaytime": "刷常乐节点，第一层进洞，找不到需要的节点就重开",
 	"Roguelike.BlackFlow.Strategy.StartRun": "刷开局，刷到目标后退出并保留这一局",
 	"TaskQueue.AdvancedSettings": "高级设置",
+	"TaskQueue.GeneralSettings": "常规设置",
 	"TaskQueue.Task.Base": "基建换班",
 	"TaskQueue.Task.UserDataUpdate": "更新数据",
 	"TaskQueue.NotSwitch": "不切换",
