@@ -2,7 +2,7 @@
 
 > 基准：`MaaWpfGui/Views/UI/TaskQueueView.xaml`、`Views/UserControl/TaskQueue/*`、`ViewModels/UI/TaskQueueViewModel.cs`、`ViewModels/UserControl/TaskQueue/*`；参考实现版本为当前 `~/Repo/MaaAssistantArknights`。
 > 现状：`front/src/routes/index.svelte`、`front/src/lib/components/tasks/*`、`front/src/lib/api/tasks.svelte.ts`、`front/src/lib/tasks/param-schema.ts`、`webui/src/tasks/task_registry.cpp`。
-> 关联文档：009（日志流）、010（M3 收尾）、012（日志展示可读性对齐）、003（backlog）、004（连接设置页）、001（API/配置契约）。
+> 关联文档：009（日志流）、010（M3 收尾）、012（日志展示可读性对齐）、013（任务配置与设置页联动收敛）、003（backlog）、004（连接设置页）、001（API/配置契约）。
 > 本文是**缺口盘点与优先级排序**，不改变既有决策（Q1–Q13 / D1–D21）。动工前把对应条目移入当前里程碑并补验收标准；涉及新 API / 配置 schema / 任务类型注册的条目先同步 001。
 
 ## 原则
@@ -154,7 +154,7 @@
 
 - [ ] **Mall**：`formation_index` 改为编队下拉（需编队列表数据源/接口）；访好友与信用作战的「仅一次/天」开关及任务级存储（WPF GUI 编排字段）；`credit_fight` → 编队控件的联动启用；接收室提示块；tooltip 补全。
 - [ ] **Award**：修正 `recruit` 字段中文标签/语义为「进行限定池赠送的每日免费单抽」（对齐 `Gacha.ReceiveFreeGacha`）；保持 7 字段。
-- [ ] **StartUp**：账号切换开启时有值校验/手动执行入口（若后端提供触发能力）；全局客户端/启动游戏设置与任务参数的语义说明或统一；与 004 连接设置页联动（不重复做连接页能力，缺口归 004）。
+- [ ] **StartUp**：账号切换开启时有值校验/手动执行入口（若后端提供触发能力）；账号切换/账号名/是否启动客户端保留为任务参数，全局客户端类型、连接表单与 `client_type`/`server` 等派生项收敛见 `013-task-settings-linkage.md`（不重复做连接页能力，缺口归 004）。
 
 ---
 

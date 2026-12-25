@@ -3,6 +3,7 @@
 > 基准：`MaaWpfGui/Views/UserControl/Settings/ConnectSettingsUserControl.xaml` + `ConnectSettingsUserControlModel.cs`。
 > 现状：`front/src/routes/settings/connection.svelte` + `front/src/lib/api/connect.svelte.ts` + `webui/src/main/daemon.cpp` 的 `POST /api/connect`。
 > 原则：只移植与 MaaWeb「跨平台 + Web + 远程访问」架构契合的部分；不追求全功能对齐（D1）。改动涉及配置 schema / 决策的条目先同步 001。
+> 任务配置与设置页的边界（开始唤醒不内嵌连接表单、全局客户端类型、派生任务字段）见 `013-task-settings-linkage.md`。
 
 ## 现状差异速览
 
