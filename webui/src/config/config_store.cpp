@@ -3,6 +3,7 @@
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
+#include <cctype>
 #include <fstream>
 #include <iterator>
 #include <mutex>
@@ -38,14 +39,42 @@ namespace {
         return nlohmann::json {
             { "version", kSchemaVersion },
             { "listen", { { "host", "127.0.0.1" }, { "port", 9527 }, { "token", token } } },
+            { "game", { { "client_type", std::string(kDefaultClientType) } } },
             { "connection",
                 { { "adb_path", "" },
                     { "address", "" },
-                    { "client_type", "" },
                     { "touch_mode", "adb" } } },
             { "task_queue", nlohmann::json::array() },
             { "gui", nlohmann::json::object() },
         };
+    }
+
+    std::string trim_copy(std::string_view input)
+    {
+        std::size_t begin = 0;
+        while (begin < input.size()
+            && std::isspace(static_cast<unsigned char>(input[begin]))) {
+            ++begin;
+        }
+        std::size_t end = input.size();
+        while (end > begin && std::isspace(static_cast<unsigned char>(input[end - 1]))) {
+            --end;
+        }
+        return std::string(input.substr(begin, end - begin));
+    }
+
+    std::optional<std::string> trimmed_valid_client_type(const nlohmann::json& object,
+        const char* key)
+    {
+        const auto it = object.find(key);
+        if (it == object.end() || !it->is_string()) {
+            return std::nullopt;
+        }
+        std::string value = trim_copy(it->get_ref<const std::string&>());
+        if (!is_valid_client_type(value)) {
+            return std::nullopt;
+        }
+        return value;
     }
 
     // listen 字段读取与校验同源（启动读取 / PUT 校验共用一份判定）
@@ -151,6 +180,61 @@ std::string doc_token(const nlohmann::json& doc)
     if (token == listen->end() || !token->is_string())
         return { };
     return token->get_ref<const std::string&>();
+}
+
+bool is_valid_client_type(std::string_view value)
+{
+    return value == "Official" || value == "Bilibili" || value == "YoStarEN"
+        || value == "YoStarJP" || value == "YoStarKR" || value == "txwy";
+}
+
+std::string doc_client_type(const nlohmann::json& doc)
+{
+    if (!doc.is_object()) {
+        return std::string(kDefaultClientType);
+    }
+    if (const auto game = doc.find("game");
+        game != doc.end() && game->is_object()) {
+        if (auto value = trimmed_valid_client_type(*game, "client_type")) {
+            return *value;
+        }
+    }
+    // 旧配置过渡：仅在 game.client_type 缺失/非法时回退读取 connection.client_type。
+    if (const auto connection = doc.find("connection");
+        connection != doc.end() && connection->is_object()) {
+        if (auto value = trimmed_valid_client_type(*connection, "client_type")) {
+            return *value;
+        }
+    }
+    return std::string(kDefaultClientType);
+}
+
+ApplyResult validate_game_block(const nlohmann::json& body)
+{
+    ApplyResult ok;
+    ok.ok = true;
+    ok.status = 200;
+    if (!body.is_object()) {
+        return ok;
+    }
+    const auto game = body.find("game");
+    if (game == body.end()) {
+        return ok;
+    }
+    if (!game->is_object()) {
+        return make_apply_error(400, "config_game_invalid", nlohmann::json::object(),
+            "game 字段必须为 JSON object");
+    }
+    const auto client_type = game->find("client_type");
+    if (client_type != game->end()) {
+        if (!client_type->is_string()
+            || !is_valid_client_type(client_type->get_ref<const std::string&>())) {
+            return make_apply_error(400, "config_client_type_invalid",
+                nlohmann::json::object(),
+                "game.client_type 取值无效（Official/Bilibili/YoStarEN/YoStarJP/YoStarKR/txwy）");
+        }
+    }
+    return ok;
 }
 
 ListenSpec resolve_listen(const std::optional<ListenSpec>& cli, const nlohmann::json& doc)
@@ -468,6 +552,9 @@ ApplyResult ConfigStore::apply(const nlohmann::json& body)
     if (token != listen->end() && !token->is_string()) {
         return make_apply_error(400, "config_token_invalid", nlohmann::json::object(),
             "listen.token 必须为字符串");
+    }
+    if (ApplyResult game_check = validate_game_block(body); !game_check.ok) {
+        return game_check;
     }
 
     // ---- 落盘：.bak 滚动（Q6）→ tmp+rename 原子写；失败则内存不变（Q13b）----

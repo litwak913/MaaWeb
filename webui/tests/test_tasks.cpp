@@ -89,10 +89,10 @@ TEST_CASE("task_types：20 个 core 发布类型，唯一、含 VideoRecognition
     CHECK(tasks::find_task_type("") == nullptr);
 }
 
-TEST_CASE("MVP 8 型带字段表，其余 12 型 fields 为空（原始 JSON 对象编辑器）")
+TEST_CASE("MVP 7 型带字段表，CloseDown 与其余 12 型 fields 为空（原始 JSON 对象编辑器）")
 {
     const std::set<std::string> mvp = {
-        "StartUp", "CloseDown", "Fight", "Award", "Mall", "Infrast", "Recruit", "Roguelike"
+        "StartUp", "Fight", "Award", "Mall", "Infrast", "Recruit", "Roguelike"
     };
     for (const auto& spec : tasks::task_types()) {
         if (mvp.contains(std::string(spec.type))) {
@@ -157,6 +157,13 @@ TEST_CASE("describe_task_types：结构 / label_key / kind / default / enum / re
     }
     CHECK(found_fight_label);
     CHECK(found_sss_empty);
+
+    // 全局派生字段不进入 descriptor（013 S1）
+    CHECK(find_field_in_desc(desc, "StartUp", "client_type") == nullptr);
+    CHECK(find_field_in_desc(desc, "CloseDown", "client_type") == nullptr);
+    CHECK(find_field_in_desc(desc, "Fight", "client_type") == nullptr);
+    CHECK(find_field_in_desc(desc, "Fight", "server") == nullptr);
+    CHECK(find_field_in_desc(desc, "Recruit", "server") == nullptr);
 }
 
 // ---- 条目校验与规范化 ----
@@ -307,6 +314,63 @@ TEST_CASE("字段级校验：类型 / 枚举 / 范围 / 必填，未知字段透
         REQUIRE(r.ok);
         CHECK(r.normalized.at("params").at("facility").size() == 2);
     }
+}
+
+TEST_CASE("派生字段规范化清理与注入：旧值忽略、按全局客户端映射覆盖")
+{
+    using tasks::server_for_client_type;
+    CHECK(server_for_client_type("Official") == "CN");
+    CHECK(server_for_client_type("Bilibili") == "CN");
+    CHECK(server_for_client_type("YoStarEN") == "US");
+    CHECK(server_for_client_type("YoStarJP") == "JP");
+    CHECK(server_for_client_type("YoStarKR") == "KR");
+    CHECK(server_for_client_type("txwy") == "ZH_TW");
+    CHECK(server_for_client_type("unknown") == "CN");
+
+    // 旧队列残留的派生字段校验后清理，不落盘
+    const auto startup = tasks::validate_task_entry(nlohmann::json {
+        { "type", "StartUp" }, { "params", { { "client_type", "YoStarEN" }, { "account_name", "x" } } } });
+    REQUIRE(startup.ok);
+    CHECK_FALSE(startup.normalized.at("params").contains("client_type"));
+    CHECK(startup.normalized.at("params").at("account_name") == "x");
+
+    const auto fight = tasks::validate_task_entry(nlohmann::json {
+        { "type", "Fight" },
+        { "params", { { "stage", "1-7" }, { "client_type", "YoStarEN" }, { "server", "US" } } } });
+    REQUIRE(fight.ok);
+    CHECK_FALSE(fight.normalized.at("params").contains("client_type"));
+    CHECK_FALSE(fight.normalized.at("params").contains("server"));
+    CHECK(fight.normalized.at("params").at("stage") == "1-7");
+
+    const auto recruit = tasks::validate_task_entry(nlohmann::json {
+        { "type", "Recruit" }, { "params", { { "server", "US" }, { "select", { 4 } }, { "confirm", { 4 } } } } });
+    REQUIRE(recruit.ok);
+    CHECK_FALSE(recruit.normalized.at("params").contains("server"));
+
+    const auto closedown = tasks::validate_task_entry(nlohmann::json {
+        { "type", "CloseDown" }, { "params", { { "client_type", "Official" } } } });
+    REQUIRE(closedown.ok);
+    CHECK(closedown.normalized.at("params").empty());
+
+    // 派发注入覆盖旧值，其它参数保持不变
+    const auto injected_startup = tasks::with_derived_task_params(
+        "StartUp", nlohmann::json { { "client_type", "Official" }, { "account_name", "x" } },
+        "YoStarEN");
+    CHECK(injected_startup.at("client_type") == "YoStarEN");
+    CHECK(injected_startup.at("account_name") == "x");
+    const auto injected_fight = tasks::with_derived_task_params(
+        "Fight", nlohmann::json { { "client_type", "Official" }, { "server", "CN" }, { "stage", "1-7" } },
+        "YoStarJP");
+    CHECK(injected_fight.at("client_type") == "YoStarJP");
+    CHECK(injected_fight.at("server") == "JP");
+    CHECK(injected_fight.at("stage") == "1-7");
+    const auto injected_recruit = tasks::with_derived_task_params(
+        "Recruit", nlohmann::json { { "server", "CN" } }, "txwy");
+    CHECK(injected_recruit.at("server") == "ZH_TW");
+    const auto injected_award = tasks::with_derived_task_params(
+        "Award", nlohmann::json { { "award", true } }, "YoStarKR");
+    CHECK_FALSE(injected_award.contains("client_type"));
+    CHECK_FALSE(injected_award.contains("server"));
 }
 
 // ---- 队列校验 ----

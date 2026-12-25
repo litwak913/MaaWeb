@@ -113,18 +113,14 @@ WPF 一键长草与设置页的联动分三类，MaaWeb 不能按「任务页上
 
 ## 收敛步骤（后续实施）
 
-### S1 · 单一全局客户端类型 + 派发时注入（高优先，正确性问题）
+### S1 · 单一全局客户端类型 + 派发时注入（高优先，正确性问题）— 已落地
 
-- [ ] 在 `001` 定下全局客户端类型字段与迁移方案：推荐独立 `game.client_type`；明确旧 `connection.client_type` 与任务内的 `client_type/server` 如何迁移/忽略。
-- [ ] daemon 侧建立单一读取口；连接/自动连接读取全局值并下发 core；核对客户端类型切换的资源重载/重连策略。
-- [ ] 从结构化参数表单与 descriptor 移除派生字段：
-  - `StartUp.client_type`
-  - `Fight.client_type`、`Fight.server`
-  - `Recruit.server`
-  - 相关前端标签与默认值不再生成这些可编辑项。
-- [ ] 后端在构造任务参数时统一注入覆盖值，保证即使旧配置或原始 JSON 里带旧值，也不会与全局值冲突；明确旧值清理策略（忽略并下次保存清理 / 迁移删除）。
-- [ ] 补测试：切换全局客户端后 `StartUp/Fight` 参数里的 `client_type` 与 `Fight/Recruit` 的 `server` 跟随映射；旧队列残留值不生效；连接与任务一致。
-- [ ] 涉及文件面：`webui/src/tasks/task_registry.cpp`、`webui/src/tasks/connect_request.cpp`、队列启动/热更新编排、`front/src/lib/tasks/param-schema.ts`、连接/任务表单及 i18n；同步 `001`。
+- [x] 在 `001` 定下全局客户端类型字段与迁移方案：独立 `game.client_type`；旧 `connection.client_type` 仅作为 `game.client_type` 缺失时的只读回退，不自动迁移（本轮暂不加配置迁移）；任务内 `client_type/server` 校验时忽略并从保存值清理，派发前按全局值覆盖注入。
+- [x] daemon 侧建立单一读取口（`config::doc_client_type`）；连接/自动连接读取全局值并下发 core；客户端类型切换策略：运行中/自动连接启动中拒绝（`409 client_type_locked`），空闲已连接自动断开，下次连接/启动生效（资源按客户端分组加载的后续处理记录在 001）。
+- [x] 从结构化参数表单与 descriptor 移除派生字段：`StartUp.client_type`、`CloseDown.client_type`、`Fight.client_type`/`Fight.server`、`Recruit.server`；相关前端标签不再生成这些可编辑项。
+- [x] 后端在构造任务参数时统一注入覆盖值（启动、自动连接启动、运行中热更新），保证即使旧配置或原始 JSON 里带旧值也不会与全局值冲突；旧值策略为「校验时忽略并清理，下次保存落盘」。
+- [x] 补测试：全局客户端映射、`StartUp/Fight/Recruit/CloseDown` 参数注入、旧队列残留值不生效、自动连接取全局客户端、配置校验与读取回退。
+- [x] 涉及文件面：`webui/src/tasks/task_registry.cpp`、`webui/src/config/config_store.cpp`、`webui/src/tasks/connect_request.cpp`、队列启动/热更新编排、`front/src/lib/tasks/param-schema.ts`、连接/运行设置/任务表单及 i18n；同步 `001`。
 
 **验收**：界面上不存在逐任务的客户端类型/服务器字段；同一时刻连接与所有任务使用同一客户端类型；修改全局客户端后重启/重连得到的参数一致；旧配置和原始 API 传入冲突值不会产生分裂状态。
 

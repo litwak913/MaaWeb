@@ -176,11 +176,10 @@ export interface CompletedPayload {
 	chains: CompletedChainSummary[];
 }
 
-/** POST /api/connect 请求体（001 REST 草案；config 字段前端不暴露、写死 "General"） */
+/** POST /api/connect 请求体（001；client_type 由 daemon 从全局 game.client_type 注入） */
 export interface ConnectRequestBody {
 	adb_path: string;
 	address: string;
-	client_type: string;
 	touch_mode?: string;
 	extras?: Record<string, unknown>;
 }
@@ -221,9 +220,15 @@ export interface ConnectionInfoPayload {
 /** GET/PUT /api/config 文档；connection 字段（含 extras 对象）外其余原样透传不消费 */
 export interface ConfigDocument {
 	version: number;
+	/** 全局游戏设置（单一客户端类型事实来源） */
+	game?: {
+		client_type?: string;
+		[key: string]: unknown;
+	};
 	connection?: {
 		adb_path?: string;
 		address?: string;
+		/** 旧配置兼容字段：仅在 game.client_type 缺失时由 daemon 回退读取，前端不再写入 */
 		client_type?: string;
 		touch_mode?: string;
 		/** MaaFw / MumuExtras 等连接附加配置，透传 AsstSetConnectionExtras；可缺席 */

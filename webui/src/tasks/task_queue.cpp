@@ -83,6 +83,8 @@ EntryValidation validate_task_entry(const nlohmann::json& entry)
     if (!failure.ok) {
         return { false, failure.field, failure.reason, nlohmann::json() };
     }
+    // 全局派生字段不作为任务配置保存（旧配置/原始 JSON 残留忽略并下次保存清理）
+    strip_derived_task_params(type, params);
 
     std::string name;
     if (const auto name_it = entry.find("name"); name_it != entry.end()) {

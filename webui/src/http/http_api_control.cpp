@@ -1,5 +1,6 @@
 #include "http/http_api.h"
 
+#include "config/config_store.h"
 #include "core/maa_core_adapter.h"
 #include "http/http_reply.h"
 #include "main/version.h"
@@ -89,7 +90,8 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
             spdlog::warn("POST /api/connect 请求体不是合法 JSON");
             return error_reply(400, "invalid_json");
         }
-        // 必填字段：非空字符串（client_type 为游戏客户端类型，表单必选）
+        // 必填字段：非空字符串（adb_path/address）；client_type 不再由连接请求决定，
+        // 统一读取全局游戏设置 game.client_type（请求里即使传入也忽略，防止双源分裂）
         const auto string_field = [&](const char* key) -> std::optional<std::string> {
             const auto it = parsed.find(key);
             if (it == parsed.end() || !it->is_string() || it->get_ref<const std::string&>().empty()) {
@@ -99,11 +101,11 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
         };
         const auto adb_path = string_field("adb_path");
         const auto address = string_field("address");
-        const auto client_type = string_field("client_type");
-        if (!adb_path || !address || !client_type) {
-            spdlog::warn("POST /api/connect 缺少必填字段（adb_path/address/client_type）");
+        if (!adb_path || !address) {
+            spdlog::warn("POST /api/connect 缺少必填字段（adb_path/address）");
             return error_reply(400, "missing_field");
         }
+        const std::string client_type = config::doc_client_type(ctx.config_store.document());
         // 可选字段缺省（Q13/Q14：config 默认 General、touch_mode 默认 adb——均透传 core）
         std::string touch_mode = "adb";
         std::string connect_config = "General";
@@ -127,7 +129,7 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
         tasks::ConnectRequest request;
         request.adb_path = *adb_path;
         request.address = *address;
-        request.client_type = *client_type;
+        request.client_type = client_type;
         request.touch_mode = touch_mode;
         request.config = connect_config;
         if (const auto it = parsed.find("extras"); it != parsed.end()) {
@@ -150,7 +152,7 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
         }
         spdlog::info("连接请求已提交: address={} adb_path={} client_type={} touch_mode={} "
                      "config={} call_id={}",
-            *address, *adb_path, *client_type, touch_mode, connect_config, call_id);
+            *address, *adb_path, client_type, touch_mode, connect_config, call_id);
         return { 202, nlohmann::json { { "call_id", call_id } }.dump() };
     };
 
@@ -257,9 +259,10 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
             }
             return error_reply(500, "internal");
         }
+        const std::string client_type = config::doc_client_type(doc);
         const tasks::StartQueueResult result
             = tasks::start_task_queue(*ctx.core_adapter, validation.normalized,
-                &ctx.task_tracker, selection);
+                &ctx.task_tracker, selection, client_type);
         switch (result.error) {
         case tasks::StartQueueError::None: {
             std::string ids;

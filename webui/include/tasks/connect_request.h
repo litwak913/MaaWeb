@@ -37,8 +37,9 @@ ConnectSubmitError submit_connect_request(core::MaaCoreAdapter& core_adapter,
     const ConnectRequest& request, core::AsyncCallId& call_id);
 
 // 从配置文档读取 connection 块为自动连接请求：
-// adb_path / address / client_type 必填（trim 后非空），touch_mode 缺省 "adb"，
-// config 缺省 "General"；extras 仅在为非空对象时透传。
+// adb_path / address 必填（trim 后非空），touch_mode 缺省 "adb"，
+// config 缺省 "General"；extras 仅在为非空对象时透传；client_type 由全局
+// 游戏设置（config::doc_client_type）生成，不再从 connection.client_type 独立读取。
 // 配置缺失或结构非法返回 nullopt（调用方映射 connection_not_configured）。
 std::optional<ConnectRequest> saved_connect_request(const nlohmann::json& config_doc);
 

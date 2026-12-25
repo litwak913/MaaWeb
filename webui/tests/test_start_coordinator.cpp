@@ -72,12 +72,14 @@ struct RecordingStub : public core::CoreStub {
 
     mutable std::mutex mutex;
     std::vector<std::string> appended;
+    std::vector<nlohmann::json> appended_params;
 
     core::TaskId append_task(std::string_view type, const nlohmann::json& params) override
     {
         {
             std::lock_guard lock(mutex);
             appended.emplace_back(type);
+            appended_params.push_back(params);
         }
         return CoreStub::append_task(type, params);
     }
@@ -86,6 +88,12 @@ struct RecordingStub : public core::CoreStub {
     {
         std::lock_guard lock(mutex);
         return appended;
+    }
+
+    std::vector<nlohmann::json> params_snapshot() const
+    {
+        std::lock_guard lock(mutex);
+        return appended_params;
     }
 };
 
@@ -212,7 +220,7 @@ nlohmann::json enabled_queue()
 
 } // namespace
 
-TEST_CASE("saved_connect_request：缺失/不完整返回 nullopt，完整读取并 trim")
+TEST_CASE("saved_connect_request：缺失/不完整返回 nullopt，全局客户端类型统一读取")
 {
     CHECK_FALSE(tasks::saved_connect_request(nlohmann::json::object()).has_value());
     CHECK_FALSE(tasks::saved_connect_request(nlohmann::json { { "connection", { { "adb_path", "adb" } } } })
@@ -223,11 +231,12 @@ TEST_CASE("saved_connect_request：缺失/不完整返回 nullopt，完整读取
                     .has_value());
 
     const nlohmann::json doc = {
+        { "game", { { "client_type", "YoStarEN" } } },
         { "connection",
             {
                 { "adb_path", " adb " },
                 { "address", " 127.0.0.1:5555 " },
-                { "client_type", "Official" },
+                { "client_type", "Official" }, // 旧字段与全局冲突时忽略
                 { "extras", { { "k", 1 } } },
             } },
     };
@@ -235,17 +244,29 @@ TEST_CASE("saved_connect_request：缺失/不完整返回 nullopt，完整读取
     REQUIRE(request.has_value());
     CHECK(request->adb_path == "adb");
     CHECK(request->address == "127.0.0.1:5555");
+    CHECK(request->client_type == "YoStarEN");
     CHECK(request->touch_mode == "adb");
     CHECK(request->config == "General");
     REQUIRE(request->extras.has_value());
     CHECK(request->extras->at("k") == 1);
+
+    // 旧配置无 game 块时回退 connection.client_type；连接表单不再必填该字段
+    const auto legacy = tasks::saved_connect_request(nlohmann::json {
+        { "connection",
+            { { "adb_path", "adb" }, { "address", "127.0.0.1:5555" }, { "client_type", "YoStarJP" } } } });
+    REQUIRE(legacy.has_value());
+    CHECK(legacy->client_type == "YoStarJP");
+
+    const auto default_client = tasks::saved_connect_request(nlohmann::json {
+        { "connection", { { "adb_path", "adb" }, { "address", "127.0.0.1:5555" } } } });
+    REQUIRE(default_client.has_value());
+    CHECK(default_client->client_type == "Official");
 
     const nlohmann::json bad_extras = {
         { "connection",
             {
                 { "adb_path", "adb" },
                 { "address", "127.0.0.1:5555" },
-                { "client_type", "Official" },
                 { "extras", nlohmann::json::array() },
             } },
     };
@@ -268,6 +289,9 @@ TEST_CASE("StartCoordinator：自动连接成功后按队列启动任务")
 {
     Harness harness;
     harness.set_connection(connection_doc("127.0.0.1:5555"));
+    auto doc = harness.store.document();
+    doc["game"] = { { "client_type", "YoStarEN" } };
+    REQUIRE(harness.store.apply(doc).ok);
 
     core::AsyncCallId call_id = 0;
     REQUIRE(harness.coordinator->begin(enabled_queue(), tasks::StartSelection { }, call_id)
@@ -281,6 +305,10 @@ TEST_CASE("StartCoordinator：自动连接成功后按队列启动任务")
     REQUIRE(appended.size() == 2);
     CHECK(appended[0] == "StartUp");
     CHECK(appended[1] == "Award");
+    const auto params = harness.stub->params_snapshot();
+    REQUIRE(params.size() == 2);
+    CHECK(params[0].at("client_type") == "YoStarEN");
+    CHECK_FALSE(params[1].contains("client_type"));
     CHECK(harness.log.by_type("start_failed").empty());
 
     CHECK(eventually_true([&] { return !harness.stub->running(); }));

@@ -1,6 +1,7 @@
 #include "tasks/task_executor.h"
 
 #include "core/maa_core_adapter.h"
+#include "tasks/task_registry.h"
 #include "tasks/task_run_tracker.h"
 
 #include <nlohmann/json.hpp>
@@ -72,7 +73,7 @@ StartQueueResult validate_start_selection(const nlohmann::json& normalized_queue
 
 StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
     const nlohmann::json& normalized_queue, TaskRunTracker* tracker,
-    StartSelection selection)
+    StartSelection selection, std::string_view client_type)
 {
     if (core_adapter.running()) {
         return { StartQueueError::TaskRunning };
@@ -97,8 +98,10 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
     StartQueueResult result;
     for (const auto& [index, entry] : enabled) {
         const std::string type = entry->at("type").get<std::string>();
-        const nlohmann::json params
+        const nlohmann::json raw_params
             = entry->contains("params") ? entry->at("params") : nlohmann::json::object();
+        const nlohmann::json params
+            = with_derived_task_params(type, raw_params, client_type);
         const core::TaskId task_id = core_adapter.append_task(type, params);
         if (task_id <= core::kInvalidTaskId) {
             spdlog::warn("追加任务失败，回滚待跑队列: index={} type={}", index, type);

@@ -160,8 +160,7 @@ class PeepSession {
 		const conn = doc.connection ?? {};
 		const adbPath = typeof conn.adb_path === "string" ? conn.adb_path.trim() : "";
 		const address = typeof conn.address === "string" ? conn.address.trim() : "";
-		const clientType = typeof conn.client_type === "string" ? conn.client_type.trim() : "";
-		if (!adbPath || !address || !clientType) {
+		if (!adbPath || !address) {
 			this.#failWithError({ key: "Web.Peep.BadConfig" }, "connection");
 			return false;
 		}
@@ -177,7 +176,6 @@ class PeepSession {
 		const body: ConnectRequestBody = {
 			adb_path: adbPath,
 			address,
-			client_type: clientType,
 			touch_mode: touchMode,
 			...(extras ? { extras } : {}),
 		};

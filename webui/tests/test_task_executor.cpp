@@ -188,7 +188,7 @@ TEST_CASE("start_task_queue 正常：跳过 disabled、保序 append、Stub 跑�
     load_and_connect(stub, collector);
 
     const nlohmann::json queue = nlohmann::json::array({
-        enabled_entry("StartUp", { { "client_type", "Official" } }),
+        enabled_entry("StartUp", { { "client_type", "Official" }, { "account_name", "x" } }),
         { { "type", "Fight" }, { "enabled", false }, { "params", { { "stage", "1-7" } } } },
         enabled_entry("Award"),
     });
@@ -213,6 +213,7 @@ TEST_CASE("start_task_queue 正常：跳过 disabled、保序 append、Stub 跑�
     REQUIRE(stub.appended.size() == 2);
     CHECK(stub.appended[0].type == "StartUp");
     CHECK(stub.appended[0].params.at("client_type") == "Official");
+    CHECK(stub.appended[0].params.at("account_name") == "x");
     CHECK(stub.appended[1].type == "Award");
 
     REQUIRE(collector.wait_for_msg(AsstMsg::AllTasksCompleted));
@@ -226,6 +227,36 @@ TEST_CASE("start_task_queue 正常：跳过 disabled、保序 append、Stub 跑�
     }
     CHECK(chains == std::vector<std::string> { "StartUp", "Award" });
     CHECK(stub.connected());
+}
+
+TEST_CASE("start_task_queue 按全局客户端注入派生字段：旧残留值不生效")
+{
+    Collector collector;
+    RecordingStub stub(collector.callbacks(), fast_stub());
+    load_and_connect(stub, collector);
+
+    const nlohmann::json queue = nlohmann::json::array({
+        enabled_entry("StartUp", { { "client_type", "Official" } }),
+        enabled_entry("Fight", { { "stage", "1-7" }, { "client_type", "Official" }, { "server", "CN" } }),
+        enabled_entry("Recruit", { { "select", nlohmann::json::array({ 4 }) },
+                                    { "confirm", nlohmann::json::array({ 4 }) },
+                                    { "server", "CN" } }),
+        enabled_entry("CloseDown", { { "client_type", "Official" } }),
+    });
+
+    tasks::TaskRunTracker tracker;
+    const auto result = tasks::start_task_queue(
+        stub, queue, &tracker, tasks::StartSelection { }, "YoStarEN");
+    REQUIRE(result.ok());
+    REQUIRE(stub.appended.size() == 4);
+    CHECK(stub.appended[0].params.at("client_type") == "YoStarEN");
+    CHECK(stub.appended[1].params.at("client_type") == "YoStarEN");
+    CHECK(stub.appended[1].params.at("server") == "US");
+    CHECK(stub.appended[2].params.at("server") == "US");
+    CHECK(stub.appended[3].params.at("client_type") == "YoStarEN");
+
+    REQUIRE(collector.wait_for_msg(AsstMsg::AllTasksCompleted));
+    CHECK(eventually_true([&] { return !stub.running(); }));
 }
 
 TEST_CASE("start_task_queue append 失败：回滚已追加任务并定位原队列下标")

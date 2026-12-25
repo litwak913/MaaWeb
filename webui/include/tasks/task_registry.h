@@ -54,6 +54,20 @@ const TaskTypeSpec* find_task_type(std::string_view type);
 // 名称映射（描述符序列化与测试诊断用）
 const char* field_kind_name(FieldKind kind);
 
+// ---- 全局客户端类型派生参数（013 S1）----
+// 服务器映射对齐 MaaWpfGui SettingsViewModel.ServerType：
+// Official/Bilibili -> CN，YoStarEN -> US，YoStarJP -> JP，YoStarKR -> KR，txwy -> ZH_TW。
+std::string server_for_client_type(std::string_view client_type);
+
+// 从任务参数中移除全局派生字段（StartUp/CloseDown.client_type、
+// Fight.client_type/server、Recruit.server）：旧配置/原始 JSON 中的残留值
+// 一律忽略，规范化后清理，避免与全局设置分裂。
+void strip_derived_task_params(std::string_view type, nlohmann::json& params);
+
+// 派发前注入/覆盖派生字段（不修改其余任务参数；params 须为对象）。
+nlohmann::json with_derived_task_params(std::string_view type, nlohmann::json params,
+    std::string_view client_type);
+
 // 字段级参数校验结果（params 必须是对象；未知字段透传不校验）
 struct ParamFailure {
     bool ok = true;

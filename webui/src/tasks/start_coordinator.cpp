@@ -2,6 +2,7 @@
 
 #include "config/config_store.h"
 #include "tasks/connect_request.h"
+#include "tasks/task_registry.h"
 #include "tasks/task_run_tracker.h"
 
 #include <spdlog/spdlog.h>
@@ -242,8 +243,10 @@ void StartCoordinator::worker_loop()
             clear_pending_locked(job.generation);
             continue;
         }
-        const StartQueueResult start_result
-            = start_task_queue(*core_adapter_, job.queue, &tracker_, job.selection);
+        const std::string client_type
+            = config::doc_client_type(config_store_.document());
+        const StartQueueResult start_result = start_task_queue(
+            *core_adapter_, job.queue, &tracker_, job.selection, client_type);
         if (start_result.ok()) {
             std::string ids;
             for (const AppendedTask& task : start_result.tasks) {

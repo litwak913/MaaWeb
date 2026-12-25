@@ -32,6 +32,7 @@ export const zhCn = {
 	"Copilot.Title": "自动战斗",
 	"Settings.Advanced.Title": "高级设置",
 	"Settings.Connection.Title": "连接设置",
+	"Settings.Game.Title": "运行设置",
 	"Settings.Game.ClientType": "客户端类型",
 	"Settings.Game.ClientType.Bilibili": "Bilibili服",
 	"Settings.Game.ClientType.Official": "官服",
@@ -216,6 +217,14 @@ export const zhCn = {
 	"Web.Auth.Error.Unreachable": "无法连接服务，请确认 daemon 是否在运行",
 
 	// ---- 设置：外观 ----
+	"Web.Settings.Game.Description":
+		"全局客户端类型：连接设置页与所有任务共用同一来源，不再为每个任务单独配置。",
+	"Web.Settings.Game.ClientTypeHint":
+		"切换后若当前空闲已连接会自动断开，下次连接/开始任务时按新客户端生效；任务运行中或自动连接期间不可修改。",
+	"Web.Settings.Game.Save": "保存",
+	"Web.Settings.Game.Saving": "保存中…",
+	"Web.Settings.Game.Saved": "运行设置已保存",
+	"Web.Settings.Game.Loading": "加载中…",
 	"Web.Settings.Appearance.Description": "主题与语言偏好保存在本浏览器。",
 	"Web.Settings.Language.Description": "界面语言，立即生效；保存在本浏览器。",
 	"Web.Settings.Theme.DarkModeDescription": "关闭时跟随浅色主题；切换立即生效。",
@@ -259,7 +268,7 @@ export const zhCn = {
 	"Web.Connection.ExtrasMustBeObject": "extras 必须是 JSON 对象（{…}）",
 	"Web.Connection.ExtrasInvalidJson": "extras 不是合法 JSON：{message}",
 	"Web.Connection.ParseFailed": "解析失败",
-	"Web.Connection.Error.MissingField": "必填字段缺失（adb 路径 / 地址 / 客户端类型）",
+	"Web.Connection.Error.MissingField": "必填字段缺失（adb 路径 / 地址）",
 	"Web.Connection.Error.InvalidTouchMode": "触控模式被 core 拒绝，请换一个",
 	"Web.Connection.Error.InvalidExtras":
 		"extras 对象校验失败（MaaFw 需要 control_unit 字段）",
@@ -299,6 +308,10 @@ export const zhCn = {
 	"Web.Error.ConfigListenMissing": "配置缺少 listen 对象（host/port/token）",
 	"Web.Error.ConfigListenInvalid": "listen 字段无效（host 需非空字符串，port 需 1-65535 整数）",
 	"Web.Error.ConfigTokenInvalid": "listen.token 必须为字符串",
+	"Web.Error.ConfigGameInvalid": "game 字段必须为 JSON 对象",
+	"Web.Error.ConfigClientTypeInvalid":
+		"客户端类型取值无效（Official / Bilibili / YoStarEN / YoStarJP / YoStarKR / txwy）",
+	"Web.Error.ClientTypeLocked": "任务运行中或正在自动连接，无法切换客户端类型",
 	"Web.Error.ConfigWriteFailed": "配置写入失败，请检查写入权限与磁盘空间",
 	"Web.Error.HttpStatus": "请求失败（HTTP {status}）",
 	"Web.Error.Network": "网络错误（daemon 不可达），请检查服务状态",
@@ -366,7 +379,6 @@ export const zhCn = {
 	"Web.Task.Field.report_to_penguin": "上报企鹅物流",
 	"Web.Task.Field.report_to_yituliu": "上报一图流",
 	"Web.Task.Field.yituliu_id": "一图流 ID",
-	"Web.Task.Field.server": "服务器",
 	"Web.Task.Field.formation_index": "编队编号",
 	"Web.Task.Field.award_recruit": "领取公开招募奖励",
 	"Web.Task.Field.select": "自动选择星级",

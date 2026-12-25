@@ -33,6 +33,7 @@ export const enUs = {
 	"Copilot.Title": "Copilot",
 	"Settings.Advanced.Title": "Advanced settings",
 	"Settings.Connection.Title": "Connection",
+	"Settings.Game.Title": "Game Settings",
 	"Settings.Game.ClientType": "Client Type",
 	"Settings.Game.ClientType.Bilibili": "Bilibili",
 	"Settings.Game.ClientType.Official": "Official (CN)",
@@ -218,6 +219,14 @@ export const enUs = {
 		"Cannot reach the service. Make sure the daemon is running.",
 
 	// ---- Settings: appearance ----
+		"Web.Settings.Game.Description":
+		"Global client type: shared by the connection settings and all tasks instead of per-task fields.",
+	"Web.Settings.Game.ClientTypeHint":
+		"Changing it disconnects an idle connection so the next connect/start uses the new client; locked while running or auto-connecting.",
+	"Web.Settings.Game.Save": "Save",
+	"Web.Settings.Game.Saving": "Saving…",
+	"Web.Settings.Game.Saved": "Game settings saved",
+	"Web.Settings.Game.Loading": "Loading…",
 	"Web.Settings.Appearance.Description":
 		"Theme and language preferences are saved in this browser.",
 	"Web.Settings.Language.Description":
@@ -269,7 +278,7 @@ export const enUs = {
 	"Web.Connection.ExtrasInvalidJson": "extras is not valid JSON: {message}",
 	"Web.Connection.ParseFailed": "parse failed",
 	"Web.Connection.Error.MissingField":
-		"Missing required fields (adb path / address / client type)",
+		"Missing required fields (adb path / address)",
 	"Web.Connection.Error.InvalidTouchMode":
 		"Touch mode was rejected by core; choose another one",
 	"Web.Connection.Error.InvalidExtras":
@@ -317,6 +326,11 @@ export const enUs = {
 	"Web.Error.ConfigListenInvalid":
 		"Invalid listen field (host must be a non-empty string, port must be an integer 1-65535)",
 	"Web.Error.ConfigTokenInvalid": "listen.token must be a string",
+	"Web.Error.ConfigGameInvalid": "game must be a JSON object",
+	"Web.Error.ConfigClientTypeInvalid":
+		"Invalid client type (Official / Bilibili / YoStarEN / YoStarJP / YoStarKR / txwy)",
+	"Web.Error.ClientTypeLocked":
+		"Cannot change client type while tasks are running or auto-connecting",
 	"Web.Error.ConfigWriteFailed":
 		"Failed to write config; check write permissions and disk space",
 	"Web.Error.HttpStatus": "Request failed (HTTP {status})",
@@ -388,7 +402,6 @@ export const enUs = {
 	"Web.Task.Field.report_to_penguin": "Report to Penguin",
 	"Web.Task.Field.report_to_yituliu": "Report to Yituliu",
 	"Web.Task.Field.yituliu_id": "Yituliu ID",
-	"Web.Task.Field.server": "Server",
 	"Web.Task.Field.formation_index": "Formation index",
 	"Web.Task.Field.award_recruit": "Collect Recruitment rewards",
 	"Web.Task.Field.select": "Auto-select star levels",

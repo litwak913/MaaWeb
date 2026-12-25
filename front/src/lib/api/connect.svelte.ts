@@ -26,7 +26,6 @@ export interface ConnectLogLine {
 export interface ConnectFormValues {
 	adb_path: string;
 	address: string;
-	client_type: string;
 	touch_mode: string;
 	extras: string;
 }
@@ -46,7 +45,6 @@ class ConnectSession {
 	form = $state<ConnectFormValues>({
 		adb_path: "",
 		address: "",
-		client_type: "",
 		touch_mode: "adb",
 		extras: "",
 	});
@@ -107,7 +105,7 @@ class ConnectSession {
 		});
 	}
 
-	/** 进页面拉配置预填（Q3 裁决：connection 四字段 + extras 对象，只成功一次） */
+	/** 进页面拉配置预填（connection 字段 + extras 对象；client_type 全局设置页维护，只成功一次） */
 	async loadForm(): Promise<void> {
 		if (this.formLoaded) {
 			return;
@@ -120,9 +118,6 @@ class ConnectSession {
 			}
 			if (typeof conn?.address === "string") {
 				this.form.address = conn.address;
-			}
-			if (typeof conn?.client_type === "string" && conn.client_type) {
-				this.form.client_type = conn.client_type;
 			}
 			if (typeof conn?.touch_mode === "string" && conn.touch_mode) {
 				this.form.touch_mode = conn.touch_mode;
@@ -172,7 +167,7 @@ class ConnectSession {
 		if (this.phase === "pending") {
 			return;
 		}
-		if (!this.form.adb_path.trim() || !this.form.address.trim() || !this.form.client_type) {
+		if (!this.form.adb_path.trim() || !this.form.address.trim()) {
 			this.#failNow({ key: "Web.Connection.Error.MissingField" });
 			return;
 		}
@@ -184,7 +179,6 @@ class ConnectSession {
 		const body: ConnectRequestBody = {
 			adb_path: this.form.adb_path.trim(),
 			address: this.form.address.trim(),
-			client_type: this.form.client_type,
 			touch_mode: this.form.touch_mode,
 			...(Object.keys(extras.value).length > 0 ? { extras: extras.value } : {}),
 		};
@@ -241,9 +235,13 @@ class ConnectSession {
 				...(doc.connection ?? {}),
 				adb_path: this.form.adb_path.trim(),
 				address: this.form.address.trim(),
-				client_type: this.form.client_type,
 				touch_mode: this.form.touch_mode,
 			};
+			// 全局客户端类型已落在 game.client_type 时清理旧 connection.client_type；
+			// 旧配置尚无 game 块时保留回退值，避免未迁移用户丢失选择。
+			if (typeof doc.game?.client_type === "string" && doc.game.client_type) {
+				delete conn.client_type;
+			}
 			// extras 序列化为对象入配置（MaaFw 常客路径免重复粘贴）；
 			// 清空即删除键——不留孤儿配置（后端 connection 块整体透传，零改动）
 			const extras = this.parseExtras();

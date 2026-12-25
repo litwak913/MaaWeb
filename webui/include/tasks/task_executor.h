@@ -64,15 +64,18 @@ struct StartQueueResult {
 StartQueueResult validate_start_selection(const nlohmann::json& normalized_queue,
     StartSelection selection);
 
-// 队列编排（002 M3）：校验前置于 app（队列须已经 validate_task_queue 规范化）。
+// 队列编排（002 M3；013 S1 增全局客户端类型派生注入）：校验前置于 app
+// （队列须已经 validate_task_queue 规范化）。
 // 顺序：
 //   未运行 + 已连接 → 至少一个 enabled 条目 → 清空空闲残留队列
 //   → 按序跳过 disabled 并 append_task → start()
+// 每条 params 追加前按 client_type 注入/覆盖派生字段（client_type/server）。
 // append/start 失败时调用 clear_tasks() 回滚，保证 core 侧不残留半套待跑任务。
 // tracker 非空时在 start() 前登记 active 映射（事件可能早于 start 返回），
 // 任一步失败同步清理，避免残留下标映射。
 StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
     const nlohmann::json& normalized_queue, TaskRunTracker* tracker = nullptr,
-    StartSelection selection = {});
+    StartSelection selection = {},
+    std::string_view client_type = "Official");
 
 } // namespace maaweb::webui::tasks

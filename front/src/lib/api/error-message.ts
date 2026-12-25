@@ -16,6 +16,7 @@ const ERROR_KEYS: Record<string, MessageKey> = {
 	invalid_start_request: "Web.Error.InvalidStartRequest",
 	core_not_ready: "Web.Error.CoreNotReady",
 	task_running: "Web.Error.TaskRunning",
+	client_type_locked: "Web.Error.ClientTypeLocked",
 	not_found: "Web.Error.NotFound",
 	unauthorized: "Web.Error.Unauthorized",
 	not_implemented: "Web.Error.NotImplemented",
@@ -28,6 +29,8 @@ const ERROR_KEYS: Record<string, MessageKey> = {
 	config_listen_missing: "Web.Error.ConfigListenMissing",
 	config_listen_invalid: "Web.Error.ConfigListenInvalid",
 	config_token_invalid: "Web.Error.ConfigTokenInvalid",
+	config_game_invalid: "Web.Error.ConfigGameInvalid",
+	config_client_type_invalid: "Web.Error.ConfigClientTypeInvalid",
 	config_write_failed: "Web.Error.ConfigWriteFailed",
 	// 任务队列 / 执行状态机
 	invalid_task_queue: "Web.Error.InvalidTaskQueue",

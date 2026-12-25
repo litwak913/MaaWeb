@@ -66,9 +66,10 @@ namespace {
     {
         // 事实来源：MaaAssistantArknights/src/MaaCore/Assistant.cpp:append_task 的
         // 发布分支白名单（20 型；DebugTask 仅 ASST_DEBUG 构建可见，不登记）。
-        // 字段对齐各 Task/Interface/*Task.cpp 的 set_params（M3 Q1/Q7：MVP 8 型
-        // 提供结构化字段表，其余 12 型 fields 为空 = 原始 JSON 对象编辑器；
-        // 未列出的字段由注册表透传，不做字段级校验）。
+        // 字段对齐各 Task/Interface/*Task.cpp 的 set_params（M3 Q1/Q7：MVP 7 型
+        // 提供结构化字段表，CloseDown 与其余 12 型 fields 为空 = 原始 JSON 对象编辑器；
+        // 未列出的字段由注册表透传，不做字段级校验）。全局派生字段（client_type/server）
+        // 不进入 descriptor，由 daemon 派发前注入（013 S1）。
         return {
             // 运行中能力元数据（Fight/Infrast 等）对齐 core InterfaceTask::set_params：
             // 运行中会被忽略/仅排队期生效的字段保守标 false，由前端据此锁定控件；
@@ -76,15 +77,10 @@ namespace {
             TaskTypeSpec { "StartUp", "TaskQueue.Task.StartUp",
                 {
                     f_str("account_name", "", false, true),
-                    f_str("client_type", "", false, true),
                     f_bool("start_game_enabled", false, false, true),
                 },
                 true },
-            TaskTypeSpec { "CloseDown", "TaskQueue.PostAction.ExitArknights",
-                {
-                    f_str("client_type", "", false, true),
-                },
-                true },
+            TaskTypeSpec { "CloseDown", "TaskQueue.PostAction.ExitArknights", { }, true },
             TaskTypeSpec { "Fight", "TaskQueue.Task.Fight",
                 {
                     f_str("stage"),
@@ -97,8 +93,6 @@ namespace {
                     f_str("penguin_id", "", false, true),
                     f_bool("report_to_yituliu", false, false, true),
                     f_str("yituliu_id", "", false, true),
-                    f_str("server", "CN"),
-                    f_str("client_type"),
                     f_bool("DrGrandet", false, false, true),
                     f_json("drops", nlohmann::json::object(), false, true),
                 },
@@ -169,7 +163,6 @@ namespace {
                     f_str("penguin_id", "", false, true),
                     f_bool("report_to_yituliu", false, false, true),
                     f_str("yituliu_id", "", false, true),
-                    f_str("server", "CN", false, true),
                 },
                 true },
             TaskTypeSpec { "Roguelike", "TaskQueue.Task.Roguelike",
@@ -322,6 +315,68 @@ ParamFailure validate_task_params(const TaskTypeSpec& spec, const nlohmann::json
     }
 
     return { };
+}
+
+std::string server_for_client_type(std::string_view client_type)
+{
+    if (client_type == "Official" || client_type == "Bilibili") {
+        return "CN";
+    }
+    if (client_type == "YoStarEN") {
+        return "US";
+    }
+    if (client_type == "YoStarJP") {
+        return "JP";
+    }
+    if (client_type == "YoStarKR") {
+        return "KR";
+    }
+    if (client_type == "txwy") {
+        return "ZH_TW";
+    }
+    return "CN";
+}
+
+namespace {
+
+    bool has_derived_client_type(std::string_view type)
+    {
+        return type == "StartUp" || type == "CloseDown" || type == "Fight";
+    }
+
+    bool has_derived_server(std::string_view type)
+    {
+        return type == "Fight" || type == "Recruit";
+    }
+
+} // namespace
+
+void strip_derived_task_params(std::string_view type, nlohmann::json& params)
+{
+    if (!params.is_object()) {
+        return;
+    }
+    if (has_derived_client_type(type)) {
+        params.erase("client_type");
+    }
+    if (has_derived_server(type)) {
+        params.erase("server");
+    }
+}
+
+nlohmann::json with_derived_task_params(std::string_view type, nlohmann::json params,
+    std::string_view client_type)
+{
+    if (!params.is_object()) {
+        params = nlohmann::json::object();
+    }
+    if (has_derived_client_type(type)) {
+        params["client_type"] = std::string(client_type);
+    }
+    if (has_derived_server(type)) {
+        params["server"] = server_for_client_type(client_type);
+    }
+    return params;
 }
 
 nlohmann::json describe_task_types()

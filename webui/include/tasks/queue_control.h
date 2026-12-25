@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -42,9 +43,11 @@ std::optional<QueueControlError> normalized_current_queue(
 
 // 运行中改参下发：对已启用且仍活动（pending/running）的条目调用
 // core.set_task_params；disabled/已完成条目跳过（仅落盘，live=false）。
+// 下发前按 client_type 注入/覆盖全局派生字段（client_type/server）。
 // 调用方须已确认两份队列结构一致。
 std::optional<QueueControlError> apply_live_param_changes(core::MaaCoreAdapter* core_adapter,
     TaskRunTracker& tracker, const nlohmann::json& current_queue,
-    const nlohmann::json& incoming_queue, std::vector<std::size_t>& live_indices);
+    const nlohmann::json& incoming_queue, std::vector<std::size_t>& live_indices,
+    std::string_view client_type = "Official");
 
 } // namespace maaweb::webui::tasks

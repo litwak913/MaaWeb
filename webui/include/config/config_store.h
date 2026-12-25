@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include <nlohmann/json.hpp>
 
@@ -20,6 +21,14 @@ inline constexpr int kSchemaVersion = 1;
 // 文档原始字段读取（缺失/无效 → nullopt / 空串；daemon 另用于启动日志的来源标注）
 std::optional<ListenSpec> doc_listen(const nlohmann::json& doc);
 std::string doc_token(const nlohmann::json& doc);
+
+// ---- 全局游戏设置（013 S1：单一客户端类型事实来源）----
+// 合法取值对齐 MaaWpfGui ClientTypeExtension.ToCustomString（core 实例选项/任务参数同款字符串）。
+inline constexpr std::string_view kDefaultClientType = "Official";
+bool is_valid_client_type(std::string_view value);
+// 单一读取口：game.client_type 优先；缺失/非法时兼容读取旧 connection.client_type；
+// 均不可用时回落 kDefaultClientType（不做自动写盘迁移）。
+std::string doc_client_type(const nlohmann::json& doc);
 
 // 有效值合并（001 "三层优先级" 的实现点；Q3：token 首启生成，配置层落缺后永非空）
 ListenSpec resolve_listen(const std::optional<ListenSpec>& cli, const nlohmann::json& doc);
@@ -62,6 +71,9 @@ struct ApplyResult {
     nlohmann::json params = nlohmann::json::object(); // 空对象 = 响应省略 params
     std::string error; // 人读详情（写入日志，不直接返回给客户端）
 };
+
+// game 块校验（HTTP 层在触发断连/热更新前先校验；ConfigStore::apply 内部复用）。
+ApplyResult validate_game_block(const nlohmann::json& body);
 
 // config/maaweb.json 读写（001 配置 schema）。持有完整 JSON 文档——未知字段
 // 原样保留透传（Q7：向前兼容，避免旧版本写坏新版本配置）。

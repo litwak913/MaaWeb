@@ -91,9 +91,34 @@ TEST_CASE("首建：完整骨架 + token 无条件生成（Q14a/Q3）")
     CHECK(is_hex32(doc["listen"]["token"].get<std::string>()));
     CHECK(doc["listen"]["host"] == "127.0.0.1");
     CHECK(doc["listen"]["port"] == 9527);
+    CHECK(doc["game"]["client_type"] == "Official");
     CHECK(doc["connection"]["touch_mode"] == "adb");
+    CHECK_FALSE(doc["connection"].contains("client_type"));
     CHECK(doc["task_queue"].is_array());
     CHECK(doc["gui"].is_object());
+}
+
+TEST_CASE("doc_client_type：game.client_type 单一来源，旧 connection.client_type 仅回退，默认 Official")
+{
+    CHECK(cfg::is_valid_client_type("Official"));
+    CHECK(cfg::is_valid_client_type("YoStarEN"));
+    CHECK_FALSE(cfg::is_valid_client_type(""));
+    CHECK_FALSE(cfg::is_valid_client_type("CN"));
+    CHECK(cfg::doc_client_type(nlohmann::json::object()) == "Official");
+    CHECK(cfg::doc_client_type(nlohmann::json {
+              { "connection", { { "client_type", "YoStarJP" } } } })
+        == "YoStarJP");
+    CHECK(cfg::doc_client_type(nlohmann::json {
+              { "game", { { "client_type", "txwy" } } },
+              { "connection", { { "client_type", "YoStarJP" } } } })
+        == "txwy");
+    CHECK(cfg::doc_client_type(nlohmann::json {
+              { "game", { { "client_type", "Nope" } } },
+              { "connection", { { "client_type", "YoStarKR" } } } })
+        == "YoStarKR");
+    CHECK(cfg::doc_client_type(nlohmann::json {
+              { "game", { { "client_type", "  Bilibili  " } } } })
+        == "Bilibili");
 }
 
 TEST_CASE("listen.token 缺失 → 生成补写且 .bak 滚动（Q3/Q6）")
@@ -246,6 +271,14 @@ TEST_CASE("PUT 校验拒绝：400 且内存不变（Q4a/Q13b）")
         { nlohmann::json { { "version", 1 },
               { "listen", { { "host", "h" }, { "port", 9527 }, { "token", 5 } } } },
             "config_token_invalid" }, // token 非串
+        { nlohmann::json { { "version", 1 },
+              { "listen", { { "host", "h" }, { "port", 9527 } } },
+              { "game", nlohmann::json::array() } },
+            "config_game_invalid" }, // game 非对象
+        { nlohmann::json { { "version", 1 },
+              { "listen", { { "host", "h" }, { "port", 9527 } } },
+              { "game", { { "client_type", "Nope" } } } },
+            "config_client_type_invalid" }, // 客户端类型非法
     };
     for (const auto& bad : bad_cases) {
         const auto result = store.apply(bad.body);

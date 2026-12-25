@@ -27,15 +27,6 @@
 	// ---- 常量（取值域事实来源：core AsstTypes.h / MaaService.AsstTaskType）----
 	// 文案键：客户端类型/触控模式复用 MaaWpfGui 同名键，MaaFw 为 MaaWeb 自有
 
-	const CLIENT_TYPES = [
-		{ value: "Official", labelKey: "Settings.Game.ClientType.Official" },
-		{ value: "Bilibili", labelKey: "Settings.Game.ClientType.Bilibili" },
-		{ value: "YoStarEN", labelKey: "Settings.Game.ClientType.YoStarEN" },
-		{ value: "YoStarJP", labelKey: "Settings.Game.ClientType.YoStarJP" },
-		{ value: "YoStarKR", labelKey: "Settings.Game.ClientType.YoStarKR" },
-		{ value: "txwy", labelKey: "Settings.Game.ClientType.Txwy" },
-	] as const satisfies readonly { value: string; labelKey: MessageKey }[];
-
 	const TOUCH_MODES = [
 		{ value: "adb", labelKey: "Connection.TouchMode.AdbInput" },
 		{ value: "maatouch", labelKey: "Connection.TouchMode.MaaTouch" },
@@ -153,20 +144,6 @@
 							</button>
 						{/each}
 					</div>
-				</Field.Field>
-
-				<Field.Field>
-					<Field.FieldLabel>{t("Settings.Game.ClientType")}</Field.FieldLabel>
-					<Select.Root type="single" bind:value={connectSession.form.client_type}>
-						<Select.Trigger class="w-full">
-							<Select.Value placeholder={t("Web.Connection.SelectClientType")} />
-						</Select.Trigger>
-						<Select.Content>
-							{#each CLIENT_TYPES as ct (ct.value)}
-								<Select.Item value={ct.value} label={t(ct.labelKey)} />
-							{/each}
-						</Select.Content>
-					</Select.Root>
 				</Field.Field>
 
 				<Field.Field>

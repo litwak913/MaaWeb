@@ -1,5 +1,6 @@
 #include "tasks/connect_request.h"
 
+#include "config/config_store.h"
 #include "core/maa_core_adapter.h"
 
 #include <spdlog/spdlog.h>
@@ -84,14 +85,14 @@ std::optional<ConnectRequest> saved_connect_request(const nlohmann::json& config
     const nlohmann::json& conn = *conn_it;
     const auto adb_path = trimmed_string_field(conn, "adb_path");
     const auto address = trimmed_string_field(conn, "address");
-    const auto client_type = trimmed_string_field(conn, "client_type");
-    if (!adb_path || !address || !client_type) {
+    if (!adb_path || !address) {
         return std::nullopt;
     }
     ConnectRequest request;
     request.adb_path = *adb_path;
     request.address = *address;
-    request.client_type = *client_type;
+    // 客户端类型只来自全局游戏设置（旧配置回退读取 connection.client_type）
+    request.client_type = config::doc_client_type(config_doc);
     if (const auto touch = trimmed_string_field(conn, "touch_mode")) {
         request.touch_mode = *touch;
     }

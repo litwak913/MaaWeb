@@ -2,6 +2,7 @@
 	import type { Snippet } from "svelte";
 	import { navigate, route } from "sv-router/generated";
 	import { cn } from "$lib/utils.js";
+	import Gamepad2Icon from "@lucide/svelte/icons/gamepad-2";
 	import PlugIcon from "@lucide/svelte/icons/plug";
 	import PaletteIcon from "@lucide/svelte/icons/palette";
 	import WrenchIcon from "@lucide/svelte/icons/wrench";
@@ -11,6 +12,7 @@
 
 	// 设置页侧栏导航（Q11 裁决：子路由，URL 可直达；M3 配置读写进"高级"）
 	const sections = [
+		{ path: "/settings/game", labelKey: "Settings.Game.Title", icon: Gamepad2Icon },
 		{ path: "/settings/connection", labelKey: "Settings.Connection.Title", icon: PlugIcon },
 		{ path: "/settings/appearance", labelKey: "Settings.Theme", icon: PaletteIcon },
 		{ path: "/settings/advanced", labelKey: "Settings.Advanced.Title", icon: WrenchIcon },

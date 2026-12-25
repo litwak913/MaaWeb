@@ -25,11 +25,16 @@ void bind_config_api(HttpServerConfig& config, const app::DaemonContext& ctx,
         // 外层包装（"config" 键）：避免 restart 提示混入文档、经"GET→PUT 回传"
         // 被未知字段透传策略持久化（Q12/Q7 联动裁决）
         const nlohmann::json before = ctx.config_store.document();
-        const nlohmann::json parsed
+        nlohmann::json parsed
             = nlohmann::json::parse(body, nullptr, /*allow_exceptions=*/false);
         if (parsed.is_discarded()) {
             spdlog::warn("PUT /api/config 请求体不是合法 JSON");
             return error_reply(400, "invalid_json");
+        }
+        if (const config::ApplyResult game_check = config::validate_game_block(parsed);
+            !game_check.ok) {
+            spdlog::warn("PUT /api/config game 设置无效: {}", game_check.error);
+            return error_reply(game_check.status, game_check.code, game_check.params);
         }
         // M3：PUT /api/config 联动校验 task_queue（缺席兼容，存在须为数组）
         nlohmann::json parsed_task_queue;
@@ -51,6 +56,27 @@ void bind_config_api(HttpServerConfig& config, const app::DaemonContext& ctx,
                 }
                 parsed_task_queue = validation.normalized;
                 task_queue_present = true;
+                parsed["task_queue"] = parsed_task_queue;
+            }
+        }
+        const std::string before_client_type = config::doc_client_type(before);
+        const std::string after_client_type = config::doc_client_type(parsed);
+        if (parsed.is_object() && before_client_type != after_client_type) {
+            if (ctx.core_adapter
+                && (ctx.core_adapter->running() || ctx.start_coordinator.pending())) {
+                spdlog::warn("PUT /api/config 拒绝：任务运行中或自动连接启动中不可切换客户端类型 "
+                             "({} -> {})",
+                    before_client_type, after_client_type);
+                return error_reply(409, "client_type_locked");
+            }
+            if (ctx.core_adapter && ctx.core_adapter->connected()) {
+                if (!ctx.core_adapter->disconnect()) {
+                    spdlog::warn("PUT /api/config 切换客户端类型时断开旧连接失败");
+                    return error_reply(502, "disconnect_failed");
+                }
+                spdlog::info("全局客户端类型切换（{} -> {}），已断开当前空闲连接；"
+                             "下次连接/启动按新客户端生效",
+                    before_client_type, after_client_type);
             }
         }
         // 运行中：task_queue 结构变化一律拒绝（与 WPF 相似）；仅 params 变化走热更新
@@ -70,7 +96,7 @@ void bind_config_api(HttpServerConfig& config, const app::DaemonContext& ctx,
             }
             if (const auto live_error = tasks::apply_live_param_changes(
                     ctx.core_adapter.get(), ctx.task_tracker, current_queue, incoming_queue,
-                    live_indices)) {
+                    live_indices, after_client_type)) {
                 return queue_error_reply(409, *live_error);
             }
         }

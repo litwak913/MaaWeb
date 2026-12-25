@@ -5,12 +5,9 @@ import type { MessageKey } from "$lib/i18n/index.svelte.js";
 const FIELD_LABEL_KEYS: Record<string, Record<string, MessageKey>> = {
 	StartUp: {
 		account_name: "Connection.AccountSwitch",
-		client_type: "Settings.Game.ClientType",
 		start_game_enabled: "Connection.LaunchClient",
 	},
-	CloseDown: {
-		client_type: "Settings.Game.ClientType",
-	},
+	CloseDown: {},
 	Fight: {
 		stage: "TaskQueue.Fight.StageSelect",
 		medicine: "TaskQueue.Fight.UseSanityPotion",
@@ -22,8 +19,6 @@ const FIELD_LABEL_KEYS: Record<string, Record<string, MessageKey>> = {
 		penguin_id: "Settings.ThirdParty.PenguinId",
 		report_to_yituliu: "Web.Task.Field.report_to_yituliu",
 		yituliu_id: "Web.Task.Field.yituliu_id",
-		server: "Web.Task.Field.server",
-		client_type: "Settings.Game.ClientType",
 		DrGrandet: "TaskQueue.Fight.DrGrandet",
 		drops: "TaskQueue.Fight.AssignedMaterial",
 	},
@@ -86,7 +81,6 @@ const FIELD_LABEL_KEYS: Record<string, Record<string, MessageKey>> = {
 		penguin_id: "Settings.ThirdParty.PenguinId",
 		report_to_yituliu: "Web.Task.Field.report_to_yituliu",
 		yituliu_id: "Web.Task.Field.yituliu_id",
-		server: "Web.Task.Field.server",
 	},
 	Roguelike: {
 		theme: "Roguelike.Theme",

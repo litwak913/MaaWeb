@@ -3,6 +3,7 @@
 #include "config/config_store.h"
 #include "core/maa_core_adapter.h"
 #include "tasks/task_queue.h"
+#include "tasks/task_registry.h"
 #include "tasks/task_run_tracker.h"
 
 #include <spdlog/spdlog.h>
@@ -42,7 +43,8 @@ std::optional<QueueControlError> normalized_current_queue(
 
 std::optional<QueueControlError> apply_live_param_changes(core::MaaCoreAdapter* core_adapter,
     TaskRunTracker& tracker, const nlohmann::json& current_queue,
-    const nlohmann::json& incoming_queue, std::vector<std::size_t>& live_indices)
+    const nlohmann::json& incoming_queue, std::vector<std::size_t>& live_indices,
+    std::string_view client_type)
 {
     live_indices.clear();
     if (!core_adapter || !core_adapter->running()) {
@@ -68,19 +70,22 @@ std::optional<QueueControlError> apply_live_param_changes(core::MaaCoreAdapter* 
         if (!task_id) {
             continue; // 已完成/无 core 映射：仅保存配置，下次启动生效
         }
-        if (!core_adapter->set_task_params(static_cast<core::TaskId>(*task_id), params)) {
+        const std::string type = incoming.value("type", std::string { });
+        const nlohmann::json live_params
+            = with_derived_task_params(type, params, client_type);
+        if (!core_adapter->set_task_params(static_cast<core::TaskId>(*task_id), live_params)) {
             spdlog::warn("任务参数热更新被 core 拒绝: index={} type={} task_id={}",
-                index, incoming.value("type", std::string { }), *task_id);
+                index, type, *task_id);
             return QueueControlError {
                 QueueControlError::Kind::TaskParamsRejected,
                 index,
                 { },
                 { },
-                incoming.value("type", std::string { }),
+                type,
             };
         }
         spdlog::info("任务参数热更新已下发: index={} type={} task_id={}",
-            index, incoming.value("type", std::string { }), *task_id);
+            index, type, *task_id);
         live_indices.push_back(index);
     }
     return std::nullopt;

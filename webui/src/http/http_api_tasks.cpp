@@ -3,6 +3,7 @@
 #include "config/config_store.h"
 #include "http/http_reply.h"
 #include "tasks/queue_control.h"
+#include "tasks/task_registry.h"
 #include "tasks/task_queue.h"
 #include "tasks/task_registry.h"
 
@@ -77,9 +78,11 @@ void bind_tasks_api(HttpServerConfig& config, const app::DaemonContext& ctx_ref)
                 spdlog::warn("PUT /api/tasks 拒绝：运行中任务队列结构不可变");
                 return error_reply(409, "task_structure_locked");
             }
+            const std::string client_type
+                = config::doc_client_type(ctx.config_store.document());
             if (const auto live_error = tasks::apply_live_param_changes(
                     ctx.core_adapter.get(), ctx.task_tracker, current_queue,
-                    validation.normalized, live_indices)) {
+                    validation.normalized, live_indices, client_type)) {
                 return queue_error_reply(409, *live_error);
             }
         }
@@ -146,8 +149,13 @@ void bind_tasks_api(HttpServerConfig& config, const app::DaemonContext& ctx_ref)
             const std::optional<std::int64_t> task_id
                 = ctx.task_tracker.active_task_id(index);
             if (task_id) {
+                const std::string client_type
+                    = config::doc_client_type(ctx.config_store.document());
+                const nlohmann::json live_params = tasks::with_derived_task_params(
+                    validation.normalized.at("type").get<std::string>(),
+                    validation.normalized.at("params"), client_type);
                 if (!ctx.core_adapter->set_task_params(static_cast<core::TaskId>(*task_id),
-                        validation.normalized.at("params"))) {
+                        live_params)) {
                     spdlog::warn("单条目参数热更新被 core 拒绝: index={} type={} task_id={}",
                         index, validation.normalized.at("type").get<std::string>(), *task_id);
                     return error_reply(409, "task_params_rejected",
