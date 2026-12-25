@@ -370,6 +370,17 @@ void HttpServer::Impl::configure()
         res.set_content(reply.body, "application/json");
     });
 
+    // M4：优雅停机（壳/托盘退出通知 daemon；响应写出后由 app 回调触发停机）
+    server.Post("/api/shutdown", [this](const httplib::Request& req, httplib::Response& res) {
+        if (!config.shutdown) {
+            placeholder(req, res);
+            return;
+        }
+        const ConfigReply reply = config.shutdown();
+        res.status = reply.status;
+        res.set_content(reply.body, "application/json");
+    });
+
     // 占位端点：M3 其余能力落地前统一 501（tasks/start/stop/screenshot/disconnect 已落地，见上）
     server.Post("/api/copilot", placeholder);
     server.Post("/api/copilot/upload", placeholder);

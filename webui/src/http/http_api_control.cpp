@@ -9,9 +9,11 @@
 
 #include <spdlog/spdlog.h>
 
+#include <chrono>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 
 namespace maaweb::webui::http {
@@ -59,6 +61,21 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
         };
         return { 200, body.dump() };
     };
+    // M4：POST /api/shutdown —— 壳/托盘退出通知 daemon 优雅停机。
+    // 先返回 202 并让响应线程写回，再由短延迟异步触发 ShutdownSignal，
+    // 避免 main 线程立即 stop HTTP 服务打断本次响应。
+    config.shutdown = [ctx]() -> ConfigReply {
+        if (ctx.request_shutdown) {
+            auto callback = ctx.request_shutdown;
+            std::thread([callback = std::move(callback)] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(80));
+                callback();
+            }).detach();
+        }
+        spdlog::info("POST /api/shutdown 已受理，daemon 将优雅停机");
+        return json_reply(202, nlohmann::json { { "shutting_down", true } });
+    };
+
     // M2：connect 钩子——字段校验 + "先选项后连接"编排（001 接口节）。
     // 202 + call_id；结果经 WS async_call 帧（async_call_id 关联）回传
     config.connect = [ctx](const std::string& body) -> ConfigReply {

@@ -2,49 +2,21 @@
 
 #include "app/daemon_app.h"
 #include "main/logging.h"
+#include "main/paths.h"
 #include "main/signals.h"
 
 #include <spdlog/spdlog.h>
 
 #include <cstdio>
 #include <filesystem>
-#include <string_view>
-
-#if defined(_WIN32)
-#include <windows.h>
-#else
-#include <unistd.h>
-#endif
 
 namespace maaweb::webui {
 
-namespace {
-
-    // Q6：数据根目录 = 可执行文件同目录（core 装载约定同款；daemon 将来被壳后台
-    // spawn 时 cwd 不可控，不能依赖工作目录）。失败返回空路径。
-    std::filesystem::path exe_path()
-    {
-#if defined(_WIN32)
-        wchar_t buffer[MAX_PATH] = { };
-        const DWORD length = ::GetModuleFileNameW(nullptr, buffer, MAX_PATH);
-        if (length == 0 || length >= MAX_PATH)
-            return { };
-        return std::filesystem::path { std::wstring_view { buffer, length } };
-#else
-        std::string buffer(4096, '\0');
-        const auto length = ::readlink("/proc/self/exe", buffer.data(), buffer.size() - 1);
-        if (length <= 0)
-            return { };
-        buffer.resize(static_cast<std::size_t>(length));
-        return std::filesystem::path { buffer };
-#endif
-    }
-
-} // namespace
-
 int run_daemon(const DaemonOptions& options)
 {
-    const std::filesystem::path data_dir = exe_path().parent_path();
+    // Q6：数据根目录 = 可执行文件同目录（core 装载约定同款；daemon 被壳后台
+    // spawn 时 cwd 不可控，不能依赖工作目录）。
+    const std::filesystem::path data_dir = executable_path().parent_path();
     if (data_dir.empty()) {
         std::fputs("MaaWeb: 无法定位可执行文件路径，退出\n", stderr);
         return 1;
@@ -62,7 +34,8 @@ int run_daemon(const DaemonOptions& options)
     }
 
     // ---- 装配收口（001）：daemon_app 为组合根 / 运行时所有者 ----
-    app::DaemonApp daemon { data_dir, options };
+    // POST /api/shutdown 与信号处理共用同一优雅停机入口。
+    app::DaemonApp daemon { data_dir, options, [&shutdown] { shutdown.request(); } };
     if (!daemon.start()) {
         spdlog::default_logger()->flush();
         spdlog::shutdown();

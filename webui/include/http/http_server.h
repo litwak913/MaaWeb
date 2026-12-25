@@ -61,6 +61,9 @@ struct HttpServerConfig {
     std::function<ConfigReply()> stop;
     std::function<ConfigReply()> disconnect;
 
+    // M4：优雅停机（POST /api/shutdown；未注入保持 501 占位）
+    std::function<ConfigReply()> shutdown;
+
     // M3：tasks 端点钩子（与 config/status 同款注入模式；http 与 tasks 模块零耦合）。
     // 未设置 = 保持 501 占位（测试路径不受影响）。
     std::function<ConfigReply()> get_task_types;

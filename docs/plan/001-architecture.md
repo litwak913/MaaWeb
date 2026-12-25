@@ -1,7 +1,7 @@
 # 001 · 架构
 
 > 架构事实来源。与实现冲突时，先裁决本文，再改其中一侧。
-> 实现进度（M2 完成 / M3 实现与前端落地，native 收尾冒烟进行中）：webui daemon、HTTP/WS、事件总线、配置、Native/Stub Adapter、`app/` 组合根已落地；M3 tasks 注册表、任务队列读写、类型元数据端点、事件归一化（含运行跟踪与 WS 背压分类）、`POST /api/start` / `POST /api/stop` 与 `GET /api/status` 状态机、daemon 错误体 code 化、`GET /api/screenshot`、`/` 长草页（队列编辑/参数表单/日志流/运行态同步）已落地；M4 前 entry 两种模式均直接运行 daemon，desktop 为占位。
+> 实现进度（M2 完成 / M3 实现与前端落地，native 收尾冒烟进行中）：webui daemon、HTTP/WS、事件总线、配置、Native/Stub Adapter、`app/` 组合根已落地；M3 tasks 注册表、任务队列读写、类型元数据端点、事件归一化（含运行跟踪与 WS 背压分类）、`POST /api/start` / `POST /api/stop` 与 `GET /api/status` 状态机、daemon 错误体 code 化、`GET /api/screenshot`、`/` 长草页（队列编辑/参数表单/日志流/运行态同步）已落地；M4 entry 双栈（探测已有 daemon / 后台 spawn `--no-gui` / 等端口就绪 / 开窗 / 仅对自启 daemon 优雅停机）与 `POST /api/shutdown` 已落地，托盘待做。
 
 ## 进程拓扑
 
@@ -31,7 +31,7 @@
 - **单二进制、两套装配栈**：`MaaWeb` 一个可执行文件。双击（默认）→ entry 壳进程后台 spawn `MaaWeb --no-gui` 作为 daemon 子进程（re-exec 自身），等端口就绪后装配 desktop 库开窗；`--no-gui` → 本进程直接装配 webui 库即 daemon，不碰 desktop。两个 SHARED 库按模式各取所需，分发仍是一个文件。
 - **daemon 是唯一的业务持有者**（MaaCore 句柄、任务队列、配置、事件总线）。壳与浏览器是同一 API 的两个客户端，无特权通道。
 - **崩溃隔离回归**：MaaCore 崩溃只带走 daemon，壳存活可报错/引导重启；壳崩溃 daemon 无感，任务继续执行。
-- **生命周期联动**：壳启动时先探测已有 daemon（`GET /api/status`，多开去重，活则直接开窗）；托盘退出 → 通知 daemon 优雅停机；关窗行为可配置为缩托盘常驻（daemon 继续跑）。
+- **生命周期联动**：壳启动时先探测已有 daemon（`GET /api/status`，多开去重，活则直接开窗）；无 daemon 时后台 spawn 自身 `--no-gui` 并等端口就绪；**只对本次壳自启的 daemon** 在壳正常退出/关窗时 `POST /api/shutdown` 优雅停机并等待退出，探测到的已有 daemon（`--no-gui`/其他壳拉起）不受影响；壳被强杀/崩溃时 daemon 独立继续运行。托盘退出复用同一停机端点；关窗缩托盘常驻随托盘轮落地（daemon 继续跑任务）。
 - 远程访问即“浏览器客户端 + 非 loopback 绑定 + token”，无额外代码路径。
 
 ## webui 内部分层
@@ -155,6 +155,7 @@ WS 消息（M1/M2 已落地，前端消费契约；M3 扩展 task_chain/subtask/
 | `GET /api/tasks/types` | M3 已实现 | `{ types: [{ type, label_key, runtime_params_supported, fields: [{ name, kind, default, required?, values?, min?, max?, runtime_editable }] }] }`；登记 20 个 core 发布类型（含 `VideoRecognition`，不含 `Debug`）；`kind` = `string \| int \| number \| bool \| enum \| string_array \| json`；MVP 8 型带字段表，其余 `fields: []` 表示原始 JSON 对象编辑器；`runtime_params_supported` / `runtime_editable` 为保守的运行中热更新能力元数据（未标注字段默认仅下次启动生效，最终以 core `set_params` 返回值为准） |
 | `POST /api/start` | M3 已实现；P1.2 增子集运行 body；M3.5 未连接自动连接 | 生命周期锁内校验 core 就绪 / 未运行且无 auto-start pending → 解析选区并读配置 `task_queue` 按注册表再校验 → 按选区先校验（无 body 或 `{"mode":"all"}` = 跳过 `enabled=false`；`{"mode":"once","index":N}` = 仅运行该条且忽略 `enabled`；`{"mode":"from_here","index":N}` = 从 N 起 `enabled=true` 条目；选区不落盘修改配置；空队列/越界在任何连接尝试之前拒绝）→ **已连接**：`clear_tasks` 清空闲残留 → 按原队列下标顺序 `append_task` → `start`；任一 append/start 失败即 `clear_tasks` 回滚整轮，成功 `202 {"started":true}`（`running` 同步为真，执行异步）；**未连接**：读配置 `connection`（`adb_path`/`address`/`client_type` 必填，`touch_mode` 缺省 `adb`、`config` 缺省 `General`、`extras` 非空对象才透传）→ 与 `/api/connect` 同一提交编排（选项 → extras → `async_connect`）→ 快照队列与选区，置 `status.starting=true`，成功 `202 {"started":false,"connecting":true,"call_id":N}`；daemon 侧 `StartCoordinator` 监听 WS 同源 `async_call(Connect)`：成功后在 `runtime_mutex` 内按同一编排启动快照队列（此时才置 `running`），连接失败或启动失败清 `starting` 并经 WS `start_failed {phase:"connect"\|"start",code,params?,why?}` 通知；`starting` 期间 `/api/connect` / `PUT /api/tasks*` / 再次 start 均按 `409 task_running` 拒绝；`active_tasks` 只登记本轮选中条目且 `index` 仍为配置队列原下标。错误：`409 task_running` / `409 not_connected`（保留给直接调用语义）/ `409 connection_not_configured`（未连接且已保存 `connection` 缺失或不完整/无效）/ `409 no_enabled_tasks` / `404 task_not_found {index}`（once/from_here 下标越界）/ `400 invalid_start_request`（非法 JSON / 未知 mode / 缺 index）/ `502 connect_submit_failed`（自动连接提交 core 失败）/ `502 task_append_failed`（`params:{index,type}`，index 为原队列下标）/ `502 start_failed` / `500 invalid_task_queue`·`invalid_task_entry` / `503 core_not_ready` |
 | `POST /api/stop` | M3 已实现；M3.5 支持取消自动连接启动 | 生命周期锁内：若 auto-start pending 且未运行 → 取消 pending（不启动任务；core 连接请求不可取消，可能稍后自然完成），成功 `202 {"stopping":true,"cancelled":true}`；否则调 `AsstStop`（立即受理、不阻塞等 core 收尾），成功 `202 {"stopping":true}`；`409 not_running`（空闲/自然完成竞态）、`502 stop_failed`（异常拒绝）、`503 core_not_ready`。异步收敛：WS `task_chain(stopped)`（不发 `completed`）→ Tracker 清空 → `status.running=false`、`connected` 保持、`current_chain=null` |
+| `POST /api/shutdown` | M4 已实现 | 请求 daemon 优雅停机（与信号处理共用 `ShutdownSignal` 固定停机顺序）；返回 `202 {"shutting_down":true}`，壳/托盘退出使用；鉴权沿用 `/api` 规则，任意状态可受理（幂等） |
 | `GET /api/screenshot` | M3 已实现 | 同步触发一次新鲜截图（`AsstAsyncScreencap(block=1)` → `AsstGetImage`），成功 `200` 直接返回 PNG 二进制（`Content-Type: image/png`、`Cache-Control: no-store`）；错误统一 JSON：`503 core_not_ready` / `409 not_connected` / `502 screenshot_failed`；任务运行中允许调用。已知限制：core 侧截图失败可能回落为旧帧/黑帧并返回 `200 image/png`（与 MaaWpfGui 一致）。慢截图不持 `runtime_mutex`/adapter 锁，不阻塞 status/stop |
 | `GET /api/config` / `PUT /api/config` | M1 已实现；M3 增 `task_queue` 联动校验、运行中改参与 config 错误码 | 配置读写（含 listen 地址、token）；PUT 整份替换，响应含 `restart_required`、CLI 覆盖 `warning` 与 `live_indices`；若文档含 `task_queue` 则按任务注册表逐条校验（缺席兼容）。运行中 `task_queue` 结构变化（含缺席等价空队列）→ `409 task_structure_locked`；仅 params 变化按 `/api/tasks` 同款热更新（活动条目 `AsstSetTaskParams`，disabled/已完成仅保存；core 拒绝 `409 task_params_rejected` 且不落盘）。错误：`400 invalid_json` / `400 config_not_object` / `400 config_version_invalid {supported}` / `400 config_version_unsupported {version,supported}` / `400 config_listen_missing` / `400 config_listen_invalid` / `400 config_token_invalid` / `400 invalid_task_queue` / `400 invalid_task_entry {index,field,reason}` / `409 task_structure_locked` / `409 task_params_rejected {index,type}` / `500 config_write_failed` |
 | `POST /api/copilot` | 占位 501（M4） | `{ filename }` 指向上传后的作业文件；`POST /api/copilot/upload` 接收粘贴/导入的作业 JSON，校验后落盘 |
@@ -201,7 +202,7 @@ WS 消息（M1/M2 已落地，前端消费契约；M3 扩展 task_chain/subtask/
 
 ## desktop 模块结构
 
-M4 窗口与 DevTools 部分已落地，daemon 探测/spawn 与托盘待接入。WebView 依赖由仓库内 overlay port 固定上游 master commit 并提供 `webview::core_static`（`find_package(webview CONFIG REQUIRED)`，见 000 D22），`desktop` 直接链接该 target；Windows 的 WebView2 头文件来自 vcpkg `webview2-sdk`，禁止 configure 期 FetchContent。临时开发桥接：`MAAWEB_DESKTOP_URL` 非空时默认分支开窗连接手动启动的 `--no-gui` daemon（`--no-gui` 始终优先）；daemon 探测/spawn 落地后移除。
+M4 窗口、DevTools、entry 探测/spawn/退出联动已落地，托盘待接入。WebView 依赖由仓库内 overlay port 固定上游 master commit 并提供 `webview::core_static`（`find_package(webview CONFIG REQUIRED)`，见 000 D22），`desktop` 直接链接该 target；Windows 的 WebView2 头文件来自 vcpkg `webview2-sdk`，禁止 configure 期 FetchContent。壳侧探测/开窗目标解析由 `libMaaWebUI` 导出（`main/shell_target.h`：只读三层配置解析 `resolve_shell_target` + `probe_daemon` + `request_daemon_shutdown`；`main/paths.h`：可执行文件路径），后台进程平台封装在 `entry/src/daemon_process.*`，desktop 库仍只负责窗口不读取配置/token。
 
 ```
 desktop/
@@ -213,7 +214,7 @@ desktop/
     └── notify/             # 规划：WinRT Toast / libnotify / UserNotifications
 ```
 
-当前窗口固定标题 `MaaWeb`、初始 1280×800、单窗口可缩放；不做窗口位置记忆、托盘、自动打开 DevTools 或远程调试端口。关闭窗口只结束壳进程，不联动 daemon。
+当前窗口固定标题 `MaaWeb`、初始 1280×800、单窗口可缩放；不做窗口位置记忆、托盘、自动打开 DevTools 或远程调试端口。关闭窗口结束壳进程：仅当 daemon 为本次壳自启时发送 `POST /api/shutdown` 并等待退出；已有 daemon 不联动。
 
 托盘菜单动作 = 调 webui REST（Start/Stop/显示/退出），desktop 不自持状态。
 

@@ -3,6 +3,7 @@
 #include "main/options.h"
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 
 namespace maaweb::webui::app {
@@ -14,7 +15,9 @@ namespace maaweb::webui::app {
 class DaemonApp {
 public:
     // 构造只保存参数与数据根目录，不做 I/O、不启动组件。
-    DaemonApp(std::filesystem::path data_dir, const DaemonOptions& options);
+    // request_shutdown：POST /api/shutdown 的优雅停机回调（可空）。
+    DaemonApp(std::filesystem::path data_dir, const DaemonOptions& options,
+        std::function<void()> request_shutdown = { });
     ~DaemonApp();
 
     DaemonApp(const DaemonApp&) = delete;

@@ -10,12 +10,15 @@ add_executable(
     test_tasks.cpp
     test_task_executor.cpp
     test_start_coordinator.cpp
+    test_shell_target.cpp
 )
+find_package(httplib CONFIG REQUIRED)
 target_link_libraries(
     maaweb-tests
     PRIVATE doctest::doctest
             spdlog::spdlog
             nlohmann_json::nlohmann_json
+            httplib::httplib
             MaaWebUI
 )
 add_test(NAME maaweb-tests COMMAND maaweb-tests)

@@ -94,6 +94,27 @@ namespace {
         return result;
     }
 
+    std::optional<nlohmann::json> read_json_object_file(
+        const std::filesystem::path& path, std::string& error)
+    {
+        std::ifstream in { path, std::ios::binary };
+        if (!in) {
+            error = "无法打开（" + path.string() + "）";
+            return std::nullopt;
+        }
+        const std::string content { std::istreambuf_iterator<char> { in }, std::istreambuf_iterator<char> { } };
+        nlohmann::json parsed = nlohmann::json::parse(content, nullptr, /*allow_exceptions=*/false);
+        if (parsed.is_discarded()) {
+            error = "JSON 解析失败（" + path.string() + "）";
+            return std::nullopt;
+        }
+        if (!parsed.is_object()) {
+            error = "顶层不是 JSON object（" + path.string() + "）";
+            return std::nullopt;
+        }
+        return std::optional<nlohmann::json> { std::move(parsed) };
+    }
+
     ApplyResult make_apply_error(int status, std::string code, nlohmann::json params,
         std::string detail)
     {
@@ -168,6 +189,58 @@ RestartHint restart_hint(const std::optional<ListenSpec>& cli_listen, const std:
     return hint;
 }
 
+ReadonlyConfig read_config_readonly(const std::filesystem::path& file_path)
+{
+    ReadonlyConfig result;
+    std::error_code ec;
+    if (!std::filesystem::exists(file_path, ec)) {
+        if (ec) {
+            result.error = "无法检查配置文件（" + file_path.string() + "）: " + ec.message();
+            return result;
+        }
+        result.ok = true;
+        result.exists = false;
+        return result;
+    }
+
+    std::string error;
+    auto parsed = read_json_object_file(file_path, error);
+    if (parsed) {
+        const VersionCheck version_check = check_version(*parsed);
+        if (!version_check.ok) {
+            result.error = version_check.detail + "（" + file_path.string() + "）";
+            return result;
+        }
+        result.ok = true;
+        result.exists = true;
+        result.doc = std::move(*parsed);
+        return result;
+    }
+
+    // 主文件损坏 → 与启动同款：采纳有效 .bak（只读，不回写）
+    std::filesystem::path bak = file_path;
+    bak += ".bak";
+    if (!std::filesystem::exists(bak, ec)) {
+        result.error = "配置文件损坏: " + error + "，且不存在备份（" + bak.string() + "）";
+        return result;
+    }
+    std::string bak_error;
+    auto bak_doc = read_json_object_file(bak, bak_error);
+    if (!bak_doc) {
+        result.error = "配置文件损坏: " + error + "；备份不可用: " + bak_error;
+        return result;
+    }
+    const VersionCheck bak_version = check_version(*bak_doc);
+    if (!bak_version.ok) {
+        result.error = "配置文件损坏: " + error + "；备份不可用: " + bak_version.detail;
+        return result;
+    }
+    result.ok = true;
+    result.exists = true;
+    result.doc = std::move(*bak_doc);
+    return result;
+}
+
 // ---- ConfigStore 本体 ----
 
 struct ConfigStore::Impl {
@@ -197,22 +270,7 @@ struct ConfigStore::Impl {
 std::optional<nlohmann::json> ConfigStore::Impl::read_document(
     const std::filesystem::path& path, std::string& error)
 {
-    std::ifstream in { path, std::ios::binary };
-    if (!in) {
-        error = "无法打开（" + path.string() + "）";
-        return std::nullopt;
-    }
-    const std::string content { std::istreambuf_iterator<char> { in }, std::istreambuf_iterator<char> { } };
-    nlohmann::json parsed = nlohmann::json::parse(content, nullptr, /*allow_exceptions=*/false);
-    if (parsed.is_discarded()) {
-        error = "JSON 解析失败（" + path.string() + "）";
-        return std::nullopt;
-    }
-    if (!parsed.is_object()) {
-        error = "顶层不是 JSON object（" + path.string() + "）";
-        return std::nullopt;
-    }
-    return std::optional<nlohmann::json> { std::move(parsed) };
+    return read_json_object_file(path, error);
 }
 
 bool ConfigStore::Impl::write_file(

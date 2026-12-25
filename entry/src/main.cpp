@@ -1,15 +1,22 @@
 #include <CLI/CLI.hpp>
 
-#include <charconv>
-#include <cstdio>
-#include <cstdlib>
-#include <optional>
-#include <set>
-#include <string>
-
+#include "daemon_process.h"
 #include "desktop/shell.h"
 #include "main/daemon.h"
 #include "main/options.h"
+#include "main/paths.h"
+#include "main/shell_target.h"
+
+#include <charconv>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <optional>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
 
 namespace {
 
@@ -65,13 +72,158 @@ maaweb::webui::LogLevel parse_log_level(const std::string& text)
     return maaweb::webui::LogLevel::Info;
 }
 
+void print_error(const std::string& message)
+{
+    std::fprintf(stderr, "MaaWeb: %s\n", message.c_str());
+}
+
+// M4：仅对本次 shell 自启的 daemon 做退出联动（预存 daemon / 浏览器 daemon 不动）。
+struct OwnedDaemon {
+    bool owned = false;
+    maaweb::entry::SpawnedProcess process;
+    maaweb::webui::ShellTarget target;
+
+    ~OwnedDaemon() { shutdown(); }
+
+    void shutdown()
+    {
+        if (!owned)
+            return;
+        owned = false;
+        std::string error;
+        if (!maaweb::webui::request_daemon_shutdown(target, 2000, &error)) {
+            std::fprintf(stderr, "MaaWeb: 通知 daemon 优雅停机失败: %s\n", error.c_str());
+        }
+        int exit_code = 0;
+        if (process.valid() && !maaweb::entry::wait_for_process(process, 5000, exit_code)) {
+            std::fprintf(stderr, "MaaWeb: 等待 daemon 退出超时，daemon 可能仍在运行\n");
+            maaweb::entry::release_process(process);
+        }
+    }
+};
+
+int run_gui_mode(const maaweb::webui::DaemonOptions& options,
+    const std::vector<std::string>& daemon_args)
+{
+    namespace webui = maaweb::webui;
+    namespace entry = maaweb::entry;
+
+    const std::filesystem::path exe = webui::executable_path();
+    if (exe.empty()) {
+        print_error("无法定位可执行文件路径，退出");
+        return 1;
+    }
+    const std::string daemon_log = (exe.parent_path() / "logs" / "maaweb.log").string();
+
+    const webui::ShellTarget target = webui::resolve_shell_target(options);
+    if (!target.ok) {
+        print_error(target.error);
+        return 1;
+    }
+
+    OwnedDaemon daemon;
+    daemon.target = target;
+
+    const webui::DaemonProbeResult probe = webui::probe_daemon(target);
+    if (probe.kind == webui::DaemonProbeKind::Running
+        || probe.kind == webui::DaemonProbeKind::Starting) {
+        // 已有 daemon：直接开窗（多开去重），退出不停止它。
+        if (probe.kind == webui::DaemonProbeKind::Starting) {
+            std::fprintf(stderr, "MaaWeb: %s（core 装载完成后页面自动重连）\n", probe.detail.c_str());
+        }
+    } else if (probe.kind == webui::DaemonProbeKind::Absent) {
+        std::string spawn_error;
+        auto spawned = entry::spawn_daemon(exe, daemon_args, spawn_error);
+        if (!spawned) {
+            print_error("启动后台 daemon 失败: " + spawn_error);
+            return 1;
+        }
+        daemon.process = *spawned;
+
+        // 等端口就绪：轮询 /api/status，同时监测子进程提前退出。
+        constexpr int kReadyTimeoutMs = 15000;
+        constexpr int kPollIntervalMs = 100;
+        const auto deadline = std::chrono::steady_clock::now()
+            + std::chrono::milliseconds(kReadyTimeoutMs);
+        bool ready = false;
+        for (;;) {
+            int exit_code = 0;
+            if (entry::process_has_exited(daemon.process, exit_code)) {
+                // 多开竞态：另一个壳抢先拉起了 daemon → 收敛到已有 daemon。
+                const webui::DaemonProbeResult again = webui::probe_daemon(target);
+                if (again.kind == webui::DaemonProbeKind::Running
+                    || again.kind == webui::DaemonProbeKind::Starting) {
+                    ready = true;
+                    break;
+                }
+                print_error("daemon 子进程提前退出（code " + std::to_string(exit_code)
+                    + "），详见日志 " + daemon_log);
+                return 1;
+            }
+
+            const webui::DaemonProbeResult now = webui::probe_daemon(target);
+            if (now.kind == webui::DaemonProbeKind::Running) {
+                daemon.owned = true;
+                ready = true;
+                break;
+            }
+            if (now.kind == webui::DaemonProbeKind::Unauthorized
+                || now.kind == webui::DaemonProbeKind::Foreign) {
+                print_error(now.detail);
+                // 子进程大概率因 bind 失败即将退出；短等一下回收，否则释放句柄。
+                int code = 0;
+                if (entry::wait_for_process(daemon.process, 1500, code)) {
+                    // 已回收
+                } else {
+                    entry::release_process(daemon.process);
+                }
+                return 1;
+            }
+            if (std::chrono::steady_clock::now() >= deadline)
+                break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(kPollIntervalMs));
+        }
+
+        if (!ready) {
+            // 超时兜底再探一次：若期间有其它 daemon 就绪则接管，否则报错并收尾自启进程。
+            const webui::DaemonProbeResult again = webui::probe_daemon(target);
+            if (again.kind == webui::DaemonProbeKind::Running
+                || again.kind == webui::DaemonProbeKind::Starting) {
+                ready = true;
+                entry::release_process(daemon.process);
+            }
+        }
+        if (!ready) {
+            print_error("等待 daemon 就绪超时（15s），详见日志 " + daemon_log);
+            // 通知可能已被拉到一半的 daemon 停机并等待退出
+            std::string stop_error;
+            (void)webui::request_daemon_shutdown(target, 1000, &stop_error);
+            int code = 0;
+            if (!entry::wait_for_process(daemon.process, 3000, code)) {
+                print_error("daemon 启动失败后未在 3s 内退出，继续后台运行（pid="
+                    + std::to_string(daemon.process.pid) + "）");
+                entry::release_process(daemon.process);
+            }
+            return 1;
+        }
+    } else {
+        print_error(probe.detail);
+        return 1;
+    }
+
+    maaweb::desktop::ShellOptions shell;
+    shell.url = target.window_url;
+    const int shell_code = maaweb::desktop::run_shell(shell);
+    // OwnedDaemon 析构：仅本次自启的 daemon 发送 /api/shutdown 并等待退出。
+    return shell_code;
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
 {
     CLI::App app { "MaaWeb - MAA（明日方舟小助手）的 C++ + Web 跨平台前端" };
 
-    // Q2：M1 阶段无参数 = --no-gui = 直接当 daemon；M4 壳装配落地后切换默认分支
     bool no_gui = false;
     app.add_flag("--no-gui", no_gui, "作为 daemon 运行（不装配 desktop 壳）");
 
@@ -111,16 +263,33 @@ int main(int argc, char* argv[])
     if (!config_path.empty())
         options.config_path = config_path;
 
-    // 临时开发桥接：MAAWEB_DESKTOP_URL 非空时默认分支开窗（连手动启动的 --no-gui daemon）。
-    // daemon 探测/spawn 落地后移除；--no-gui 始终优先。未设置时保持 M1 现状直接运行 daemon。
-    if (!no_gui) {
-        const char* desktop_url = std::getenv("MAAWEB_DESKTOP_URL");
-        if (desktop_url != nullptr && desktop_url[0] != '\0') {
-            maaweb::desktop::ShellOptions shell;
-            shell.url = desktop_url;
-            return maaweb::desktop::run_shell(shell);
-        }
+    // --no-gui 始终优先：本进程直接装配 webui 库作 daemon。
+    if (no_gui) {
+        return maaweb::webui::run_daemon(options);
     }
 
-    return maaweb::webui::run_daemon(options);
+    // 默认 GUI 模式（D3）：后台 spawn 自身 --no-gui + 探测去重 + 装配 desktop 开窗。
+    std::vector<std::string> daemon_args { "--no-gui" };
+    if (!listen.empty()) {
+        daemon_args.push_back("--listen");
+        daemon_args.push_back(listen);
+    }
+    if (!core_dir.empty()) {
+        daemon_args.push_back("--core-dir");
+        daemon_args.push_back(core_dir);
+    }
+    if (skip_core)
+        daemon_args.push_back("--skip-core");
+    if (!token.empty()) {
+        daemon_args.push_back("--token");
+        daemon_args.push_back(token);
+    }
+    if (!config_path.empty()) {
+        daemon_args.push_back("--config");
+        daemon_args.push_back(config_path);
+    }
+    daemon_args.push_back("--log-level");
+    daemon_args.push_back(log_level);
+
+    return run_gui_mode(options, daemon_args);
 }

@@ -41,6 +41,18 @@ struct InitResult {
     std::string error;
 };
 
+// ---- 只读配置探测（M4 壳探测用）----
+// 与 load_and_init 同款解析/版本/备份采纳判定，但绝不写盘、不生成 token：
+// 缺失 ok=true + exists=false；主文件损坏时采纳有效 .bak；双坏/版本不支持 ok=false。
+struct ReadonlyConfig {
+    bool ok = false;
+    bool exists = false;
+    nlohmann::json doc;
+    std::string error;
+};
+
+ReadonlyConfig read_config_readonly(const std::filesystem::path& file_path);
+
 // ---- PUT /api/config 结果（Q4a 整份替换；成功后文档即传入 body 本身）----
 // M3 错误体 code 化：code/params 是 wire 契约，error 仅供日志与测试人读详情。
 struct ApplyResult {

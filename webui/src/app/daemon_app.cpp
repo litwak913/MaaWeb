@@ -25,14 +25,16 @@
 namespace maaweb::webui::app {
 
 struct DaemonApp::Impl {
-    Impl(std::filesystem::path dir, const DaemonOptions& opts)
+    Impl(std::filesystem::path dir, const DaemonOptions& opts, std::function<void()> shutdown_cb)
         : data_dir(std::move(dir))
         , options(opts)
+        , request_shutdown(std::move(shutdown_cb))
     {
     }
 
     std::filesystem::path data_dir;
     DaemonOptions options;
+    std::function<void()> request_shutdown;
 
     // M3 生命周期状态机串行化：保护 start/stop/connect/put_tasks/status 的
     // "检查 → 动作"原子性，避免并发 Start / Start·Stop / Connect·Start 的 TOCTOU。
@@ -106,6 +108,7 @@ struct DaemonApp::Impl {
             *task_tracker,
             *start_coordinator,
             core_mode,
+            request_shutdown,
         };
         http::bind_config_api(http_config, context, options);
         http::bind_tasks_api(http_config, context);
@@ -258,8 +261,9 @@ struct DaemonApp::Impl {
     }
 };
 
-DaemonApp::DaemonApp(std::filesystem::path data_dir, const DaemonOptions& options)
-    : impl_(std::make_unique<Impl>(std::move(data_dir), options))
+DaemonApp::DaemonApp(std::filesystem::path data_dir, const DaemonOptions& options,
+    std::function<void()> request_shutdown)
+    : impl_(std::make_unique<Impl>(std::move(data_dir), options, std::move(request_shutdown)))
 {
 }
 

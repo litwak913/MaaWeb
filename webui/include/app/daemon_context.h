@@ -5,6 +5,7 @@
 #include "tasks/start_coordinator.h"
 #include "tasks/task_run_tracker.h"
 
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -21,6 +22,8 @@ struct DaemonContext {
     tasks::TaskRunTracker& task_tracker;
     tasks::StartCoordinator& start_coordinator;
     std::string& core_mode;
+    // POST /api/shutdown 触发的优雅停机请求（由 run_daemon 注入 ShutdownSignal）
+    std::function<void()> request_shutdown;
 };
 
 } // namespace maaweb::webui::app

@@ -23,6 +23,8 @@ add_library(
     src/main/daemon.cpp
     src/main/heartbeat.cpp
     src/main/logging.cpp
+    src/main/paths.cpp
+    src/main/shell_target.cpp
     src/main/signals.cpp
     src/tasks/connect_request.cpp
     src/tasks/queue_control.cpp
