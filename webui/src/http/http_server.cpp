@@ -64,6 +64,18 @@ namespace {
         return nlohmann::json { { "type", type }, { "data", payload } }.dump();
     }
 
+    // 丢帧告警数量级采样（1、10、100、1000…）：避免慢连接丢帧→日志 I/O→drain 更慢的正反馈
+    bool should_log_drop_count(std::size_t count)
+    {
+        if (count == 0) {
+            return false;
+        }
+        while (count % 10 == 0) {
+            count /= 10;
+        }
+        return count == 1;
+    }
+
     // 读入整个文件；失败或空文件返回 false（out 清空）
     bool read_file(const std::filesystem::path& path, std::string& out)
     {
@@ -637,17 +649,36 @@ void HttpServer::broadcast_event(const std::string& type, const nlohmann::json& 
     // 001 背压原则：日志类（subtask/heartbeat）可丢，状态类必达
     const bool droppable = type == "subtask" || type == "heartbeat";
 
-    std::lock_guard<std::mutex> lock(impl_->sessions_mutex);
-    for (const auto& session : impl_->sessions) {
-        std::lock_guard<std::mutex> queue_lock(session->mutex);
-        const bool was_closing = session->queue.close_requested();
-        const WsFrameQueue::PushResult result = session->queue.push(frame, droppable);
-        if (result.dropped_oldest_droppable) {
-            spdlog::warn("WS #{} 发送队列满，丢弃最旧日志事件（累计 {}）", session->id,
-                session->queue.dropped_count());
+    struct PendingWarning {
+        std::uint64_t session_id;
+        std::size_t dropped_count = 0; // >0 表示丢帧采样告警的累计条数
+        bool close_slow = false; // 状态帧积压触发关闭告警
+    };
+    std::vector<PendingWarning> warnings;
+
+    {
+        std::lock_guard<std::mutex> lock(impl_->sessions_mutex);
+        for (const auto& session : impl_->sessions) {
+            std::lock_guard<std::mutex> queue_lock(session->mutex);
+            const bool was_closing = session->queue.close_requested();
+            const WsFrameQueue::PushResult result = session->queue.push(frame, droppable);
+            if (result.dropped_oldest_droppable
+                && should_log_drop_count(session->queue.dropped_count())) {
+                warnings.push_back({ session->id, session->queue.dropped_count(), false });
+            }
+            if (result.close_requested && !was_closing) {
+                warnings.push_back({ session->id, 0, true });
+            }
         }
-        if (result.close_requested && !was_closing) {
-            spdlog::warn("WS #{} 状态事件积压达上限，关闭慢连接", session->id);
+    }
+
+    // 释放会话锁后再写日志，避免日志 I/O 阻塞 drain 线程与其他会话
+    for (const auto& warning : warnings) {
+        if (warning.close_slow) {
+            spdlog::warn("WS #{} 状态事件积压达上限，关闭慢连接", warning.session_id);
+        } else {
+            spdlog::warn("WS #{} 发送队列满，丢弃最旧日志事件（累计 {}）", warning.session_id,
+                warning.dropped_count);
         }
     }
 }
