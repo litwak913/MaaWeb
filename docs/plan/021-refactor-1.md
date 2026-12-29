@@ -19,19 +19,11 @@
 
 # 一、代码问题清单
 
-> 已完成并归档：[C1–C3](archive/021-refactor-1-c1-c3.md)、[C4–C6](archive/021-refactor-1-c4-c6.md)、[C7 与 T8](archive/021-refactor-1-c7-t8.md)、[C8](archive/021-refactor-1-c8.md)、[C9、C10 与 C14](archive/021-refactor-1-c9-c10-c14.md)、[C11](archive/021-refactor-1-c11.md)、[C12](archive/021-refactor-1-c12.md)、[C13](archive/021-refactor-1-c13.md)、[C15](archive/021-refactor-1-c15.md)、[C16](archive/021-refactor-1-c16.md)、[C17](archive/021-refactor-1-c17.md)、[C20–C26](archive/021-refactor-1-c20-c26.md)。上文实测证据保留审查当时基线，下文编号保留原报告序号以便交叉引用。
+> 已完成并归档：[C1–C3](archive/021-refactor-1-c1-c3.md)、[C4–C6](archive/021-refactor-1-c4-c6.md)、[C7 与 T8](archive/021-refactor-1-c7-t8.md)、[C8](archive/021-refactor-1-c8.md)、[C9、C10 与 C14](archive/021-refactor-1-c9-c10-c14.md)、[C11](archive/021-refactor-1-c11.md)、[C12](archive/021-refactor-1-c12.md)、[C13](archive/021-refactor-1-c13.md)、[C15](archive/021-refactor-1-c15.md)、[C16](archive/021-refactor-1-c16.md)、[C17](archive/021-refactor-1-c17.md)、[C18](archive/021-refactor-1-c18.md)、[C20–C26](archive/021-refactor-1-c20-c26.md)。上文实测证据保留审查当时基线，下文编号保留原报告序号以便交叉引用。
 
 ---
 
 ## 中严重程度
-
-### C18. `bus` 与 `tasks` 双向耦合，`EventNormalizer` 名义纯转换、实则暗改 tracker
-- **严重度：中｜修复风险：中**
-- **位置**：`webui/include/bus/event_normalizer.h:12-14,51-61`；`webui/include/tasks/task_run_tracker.h:12-14,34`；`webui/src/bus/event_normalizer.cpp:3,375,433`；`webui/src/tasks/task_run_tracker.cpp:3`；对照 `docs/plan/001-architecture.md:54`“bus 不感知 tasks”。
-- **证据**：`EventNormalizer` 直接持有并调用 `tasks::TaskRunTracker&`，而 `TaskRunTracker::observe` 又接收 `bus::Event&`，模块级形成 `bus ↔ tasks` 环；tracker 的状态迁移藏在 normalizer 的不同分支里，读者不逐行看实现不知道哪些事件会改 tracker。
-- **减法方案**：
-  - `TaskRunTracker::observe` 改收 `(std::string_view type, nlohmann::json& payload)`，移除 `tasks → bus` 头依赖；`Event` 留在 `bus` 基础事件类型头中。
-  - `EventNormalizer` 不直接绑具体 `TaskRunTracker` 类型，改由 `app` 注入一个观察回调（或在总线前处理管线里显式串接 `normalize` 与 `tracker.observe`），让依赖单向化、副作用显式化。若暂不做此代码重构，`001:54` 必须先按现状如实改写，不能再声称单向。
 
 ### C19. 共享库导出与测试链接模型跨平台不一致，测试目标无条件污染发布构建
 - **严重度：中｜修复风险：中**
@@ -143,11 +135,11 @@
 - **位置与证据**：
   - `docs/plan/001-architecture.md:31` 写“两个 SHARED 库按模式各取所需，`--no-gui` 不碰 desktop”。但 `entry` 同时 `DT_NEEDED` 链接两库，OS loader 在 `main` 前就会把 `MaaWebDesktop` 及 webview 依赖都加载；`005-library-loading-checks.md:74` 自己也承认 `--no-gui` 受 desktop 库牵连。
   - `AGENTS.md:35`、`001:20` 写壳与 daemon“只允许 loopback HTTP/WS”；实际 `webui/src/main/shell_target.cpp:25-32,103-110` 对显式非回环监听 host 直接用该 host 探测与拼窗口 URL，`test_shell_target.cpp:144-157` 专门验证连 `10.0.0.5`。
-  - `001` 写 `bus`“不感知 `http`/`tasks`”，实际 `bus/event_normalizer` 与 `tasks/TaskRunTracker` 双向引用（见 C18）；`001:49` 写 config“防抖落盘、版本号迁移”，实际是同步立即 `tmp+rename`、版本不识别直接拒启。
+  - `001:49` 写 config“防抖落盘、版本号迁移”，实际是同步立即 `tmp+rename`、版本不识别直接拒启。
 - **最小减法**：
   - 对“单二进制同时链接两 SHARED 库但声称按模式加载”需做一个明确裁决：要么修改 `000/001` 决策措辞承认“源码分支不调用 desktop，但 loader 当前同时装载两库（解耦见 library-loading 计划）”；要么真正运行时 `dlopen` desktop 库——不能只在文档里维持假象。
   - loopback 规则改写为真实策略（通配地址映射回环、显式非回环 host 按 host 连接并附 token），同步 `000`/D3 文字。
-  - 分层依赖在 C18 重构前如实写双向耦合；config 改为“同步原子落盘、`.bak` 滚动恢复与 version 校验拒启”。`http_api_*` 使用 `runtime_mutex` 的说明已随 C16 同步。
+  - config 改为“同步原子落盘、`.bak` 滚动恢复与 version 校验拒启”。`http_api_*` 使用 `runtime_mutex` 的说明已随 C16 同步；`bus` 与 `tasks` 的依赖及事件流已随 [C18](archive/021-refactor-1-c18.md) 对齐。
 
 ### D3. `001` 手抄 C++ 接口和 REST 契约已多处失真，继续双源维护只会更漂
 - **严重度：高｜修复风险：低**
@@ -237,8 +229,8 @@
 2. ~~**第二批：精简结构，保持正常接口契约**~~（C7、C8、C11–C13、C15–C17、C20–C26 与 T8）。功能验收通过，生产代码及构建文件净减 659 行；原计划的行数指标按字面未达成，见[第二批验收归档](archive/021-refactor-1-batch-2.md)。
 
 3. **第三批：边界与构建结构调整（风险稍高，单独 PR）**
-   - C18 `bus ↔ tasks` 解耦、C19 内部实现库与导出 `MaaWebUI` 分离 + `BUILD_TESTING`。
-   - 验收：Linux 隐藏内部符号后 `nm -D` 只剩预期入口；重点做一次 **Windows MSVC 构建验证**（确认测试链接与库名用例通过）。
+   - [C18 `bus` 与 `tasks` 解耦](archive/021-refactor-1-c18.md) 已完成。剩余 C19：内部实现库与导出 `MaaWebUI` 分离 + `BUILD_TESTING`。
+   - C19 验收：Linux 隐藏内部符号后 `nm -D` 只剩预期入口；重点做一次 **Windows MSVC 构建验证**（确认测试链接与库名用例通过）。
 
 4. **第四批：测试信噪比整治**
    - 顺序：T1/T2（跨平台与门控假绿）→ T3（补关键缺口）→ T4/T5/T6（删 Stub 剧本锁死、常量镜像、自证时序）→ T7/T9/T10（合并样板到 `tests/test_util.h`）。
