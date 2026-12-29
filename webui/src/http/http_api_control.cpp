@@ -347,6 +347,8 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
             spdlog::warn("POST /api/disconnect 失败：core 未受理断开请求");
             return error_reply(502, "disconnect_failed");
         }
+        // core 实例重建后 TaskId 从 1 重新计数：清空旧实例的运行映射防下轮 id 碰撞
+        ctx.task_tracker.reset();
         spdlog::info("已断开设备连接");
         return json_reply(200, nlohmann::json { { "disconnected", true } });
     };

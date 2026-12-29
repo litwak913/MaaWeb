@@ -74,6 +74,7 @@ void bind_config_api(HttpServerConfig& config, const app::DaemonContext& ctx,
                     spdlog::warn("PUT /api/config 切换客户端类型时断开旧连接失败");
                     return error_reply(502, "disconnect_failed");
                 }
+                ctx.task_tracker.reset(); // 重建实例 TaskId 重新计数，清旧映射防碰撞
                 spdlog::info("全局客户端类型切换（{} -> {}），已断开当前空闲连接；"
                              "下次连接/启动按新客户端生效",
                     before_client_type, after_client_type);

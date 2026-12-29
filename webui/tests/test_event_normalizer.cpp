@@ -433,6 +433,53 @@ TEST_CASE("TaskRunTracker 活动映射：登记、状态迁移、可热更新窗
     CHECK(tracker.active_tasks().empty());
 }
 
+TEST_CASE("TaskRunTracker 轮次隔离：run B 登记后 run A 迟到 stopped/completed 不清 B 且不广播")
+{
+    Harness h;
+
+    // run A 运行中（task_id 1）
+    h.tracker.register_active_tasks({ { 0, "Fight", 1, "pending" } });
+    REQUIRE(h.raw(AsstMsg::TaskChainStart, chain_details("Fight", 1)).kind
+        == bus::NormalizeKind::Event);
+
+    // core 已 running=false（HTTP 随即开启 run B），但 run A 终态尚未被 drain 消费：
+    // register_active_tasks 原子清空上轮链状态并写入 run B 映射（task_id 10）
+    h.tracker.register_active_tasks({
+        { 0, "Fight", 10, "pending" },
+        { 1, "Award", 11, "pending" },
+    });
+    CHECK_FALSE(h.tracker.current_chain().has_value());
+    REQUIRE(h.tracker.active_tasks().size() == 2);
+
+    // run A 的迟到 stopped / AllTasksCompleted / 空 {} stopped 一律 Filtered 且不动 run B
+    CHECK(h.raw(AsstMsg::TaskChainStopped, chain_details("Fight", 1)).kind
+        == bus::NormalizeKind::Filtered);
+    nlohmann::json all = chain_details("Fight", 1);
+    all["finished_tasks"] = nlohmann::json::array({ 1 });
+    CHECK(h.raw(AsstMsg::AllTasksCompleted, all).kind == bus::NormalizeKind::Filtered);
+    CHECK(h.raw(AsstMsg::TaskChainStopped, nlohmann::json::object()).kind
+        == bus::NormalizeKind::Filtered);
+    CHECK(h.tracker.active_tasks().size() == 2);
+    CHECK(h.tracker.active_tasks().at(0).status == "pending");
+    CHECK(h.tracker.active_task_id(0) == 10);
+    CHECK(h.tracker.active_task_id(1) == 11);
+
+    // run B 正常开跑后，非本轮 task_id 的 stopped 不回落篡改当前链
+    REQUIRE(h.raw(AsstMsg::TaskChainStart, chain_details("Fight", 10)).kind
+        == bus::NormalizeKind::Event);
+    CHECK(h.tracker.current_chain() == "Fight");
+    CHECK(h.raw(AsstMsg::TaskChainStopped, chain_details("Fight", 999)).kind
+        == bus::NormalizeKind::Filtered);
+    CHECK(h.tracker.current_chain() == "Fight");
+    CHECK(h.tracker.active_tasks().size() == 2);
+
+    // run B 自身的终态仍正常受理并清理
+    CHECK(h.raw(AsstMsg::TaskChainStopped, chain_details("Fight", 10)).kind
+        == bus::NormalizeKind::Event);
+    CHECK(h.tracker.active_tasks().empty());
+    CHECK_FALSE(h.tracker.current_chain().has_value());
+}
+
 TEST_CASE("connection/async_call 补 ts；unmapped 与 invalid 分派")
 {
     Harness h;

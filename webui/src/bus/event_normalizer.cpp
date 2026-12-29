@@ -372,7 +372,9 @@ NormalizeOutput EventNormalizer::normalize(const RawEvent& raw)
                     : json::array() },
         };
         Event event { "completed", std::move(payload) };
-        tracker_.observe(event);
+        if (!tracker_.observe(event)) {
+            return make_plain(NormalizeKind::Filtered);
+        }
         return make_event(std::move(event));
     }
 
@@ -429,8 +431,9 @@ NormalizeOutput EventNormalizer::normalize(const RawEvent& raw)
             switch_theme_targets_.erase(int_field(parsed, "taskid"));
         }
         Event event { "task_chain", std::move(payload) };
-        if (msg != AsstMsg::TaskChainExtraInfo) {
-            tracker_.observe(event);
+        if (msg != AsstMsg::TaskChainExtraInfo && !tracker_.observe(event)) {
+            // 跨轮残留或陈旧终态：归一化阶段直接 Filtered，不广播到前端触发误停
+            return make_plain(NormalizeKind::Filtered);
         }
         return make_event(std::move(event));
     }

@@ -31,13 +31,14 @@ class TaskRunTracker {
 public:
     // 消费归一化事件并按 tracker 语义就地补全 payload
     // （task_chain 的 duration_ms / 空 stopped 的链补齐；completed 的 duration_ms/chains）。
-    void observe(bus::Event& event);
+    // 返回 false = 跨轮残留或空闲期的陈旧终态/链事件，调用方应直接 Filtered 不再广播。
+    bool observe(bus::Event& event);
 
     // 当前运行中的任务链名；空闲/chain 间等待返回 nullopt。
     std::optional<std::string> current_chain() const;
 
-    // 登记本轮由 start 成功追加的条目的下标 ↔ TaskId 映射（在 core.start() 前调用；
-    // 事件可能与 start 返回竞争，映射先就位）。重复调用覆盖上一轮映射。
+    // 原子开启新一轮（在 core.start() 前调用；事件可能与 start 返回竞争，映射先就位）：
+    // 清空上一轮的链状态/当前链/run 标志并写入新的下标 ↔ TaskId 映射。
     void register_active_tasks(std::vector<ActiveTaskInfo> tasks);
 
     // 清空活动映射（start 失败回滚 / stop / 运行结束）
@@ -63,8 +64,9 @@ private:
         std::optional<std::string> error_kind;
     };
 
-    void observe_task_chain(nlohmann::json& payload);
-    void observe_completed(nlohmann::json& payload);
+    bool observe_task_chain(nlohmann::json& payload);
+    bool observe_completed(nlohmann::json& payload);
+    bool owns_task(std::int64_t task_id) const;
     void update_active_status(std::int64_t task_id, const std::string& status);
     std::optional<std::size_t> find_chain(std::int64_t task_id) const;
 

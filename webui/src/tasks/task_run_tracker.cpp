@@ -39,22 +39,29 @@ namespace {
 
 } // namespace
 
-void TaskRunTracker::observe(bus::Event& event)
+bool TaskRunTracker::observe(bus::Event& event)
 {
     if (!event.payload.is_object()) {
-        return;
+        return false;
     }
     std::lock_guard lock(mutex_);
     if (event.type == "task_chain") {
-        observe_task_chain(event.payload);
-    } else if (event.type == "completed") {
-        observe_completed(event.payload);
+        return observe_task_chain(event.payload);
     }
+    if (event.type == "completed") {
+        return observe_completed(event.payload);
+    }
+    return true;
 }
 
 void TaskRunTracker::register_active_tasks(std::vector<ActiveTaskInfo> tasks)
 {
     std::lock_guard lock(mutex_);
+    // 原子开启新一轮：先丢弃上轮全部链状态，再写入本轮映射，杜绝上轮迟到终态误清本轮
+    run_active_ = false;
+    run_started_ms_ = 0;
+    chains_.clear();
+    current_.reset();
     active_tasks_ = std::move(tasks);
     for (ActiveTaskInfo& task : active_tasks_) {
         if (task.status.empty()) {
@@ -102,6 +109,15 @@ void TaskRunTracker::reset()
     spdlog::debug("运行跟踪器已重置");
 }
 
+bool TaskRunTracker::owns_task(std::int64_t task_id) const
+{
+    if (task_id <= 0) {
+        return false;
+    }
+    return std::any_of(active_tasks_.begin(), active_tasks_.end(),
+        [task_id](const ActiveTaskInfo& task) { return task.task_id == task_id; });
+}
+
 void TaskRunTracker::update_active_status(std::int64_t task_id, const std::string& status)
 {
     if (task_id <= 0) {
@@ -140,11 +156,11 @@ std::optional<std::size_t> TaskRunTracker::find_chain(std::int64_t task_id) cons
     return std::nullopt;
 }
 
-void TaskRunTracker::observe_task_chain(nlohmann::json& payload)
+bool TaskRunTracker::observe_task_chain(nlohmann::json& payload)
 {
     const std::string action = payload.value("action", std::string { });
     if (action != "start" && action != "completed" && action != "error" && action != "stopped") {
-        return;
+        return false;
     }
 
     const std::int64_t now = int_or_zero(payload, "ts");
@@ -153,6 +169,11 @@ void TaskRunTracker::observe_task_chain(nlohmann::json& payload)
     spdlog::debug("任务链状态事件: action={} chain={} task_id={}", action, task_chain, task_id);
 
     if (action == "start") {
+        // 已登记本轮映射时，非本轮 task_id 的 start 属跨轮迟到事件，不得劫持新轮
+        if (!active_tasks_.empty() && task_id > 0 && !owns_task(task_id)) {
+            spdlog::debug("忽略跨轮迟到 start: chain={} task_id={}", task_chain, task_id);
+            return false;
+        }
         if (!run_active_) {
             run_active_ = true;
             run_started_ms_ = now;
@@ -176,11 +197,11 @@ void TaskRunTracker::observe_task_chain(nlohmann::json& payload)
         chain.error_kind.reset();
         current_ = index;
         update_active_status(task_id, "running");
-        return;
+        return true;
     }
 
-    // completed / error / stopped：先按 task_id 找回链，空 payload 的 stopped
-    // （core 异常兜底发送 {}）回落到当前活动链
+    // completed / error / stopped：先按 task_id 找回链；无 task_id 的事件
+    // （如 core 异常兜底 {} 的 stopped）才允许按 task_chain 或当前链兜底
     std::optional<std::size_t> index = find_chain(task_id);
     if (!index && !task_chain.empty() && task_id <= 0) {
         for (std::size_t i = chains_.size(); i > 0; --i) {
@@ -190,31 +211,52 @@ void TaskRunTracker::observe_task_chain(nlohmann::json& payload)
             }
         }
     }
-    if (!index && current_ && *current_ < chains_.size()) {
-        spdlog::debug("任务链事件未按 task_id 命中，回退当前活动链: action={} chain={} task_id={}",
-            action, task_chain, task_id);
-        index = current_;
+
+    const bool has_current = current_.has_value() && *current_ < chains_.size();
+    if (!active_tasks_.empty()) {
+        // 本轮由 start 登记：只对属于本轮映射或链集合的事件生效
+        if (task_id > 0 && !owns_task(task_id)) {
+            spdlog::debug("忽略跨轮迟到终态: action={} chain={} task_id={}", action,
+                task_chain, task_id);
+            return false;
+        }
+        if (!index) {
+            // 无 task_id 兜底事件：仅在本轮确有活动链可停时接受，避免开轮间隙旧 {} stopped 误停新轮
+            if (task_id <= 0 && run_active_ && has_current) {
+                index = current_;
+            } else {
+                spdlog::debug("忽略无匹配目标的任务链终态: action={} task_id={}", action, task_id);
+                return false;
+            }
+        }
+    } else if (!index) {
+        // 被动跟踪（未登记 active 映射）：不回退篡改非匹配 task_id 的当前链
+        if (task_id <= 0 && run_active_ && has_current) {
+            spdlog::debug("任务链事件缺少 task_id，回退当前活动链: action={} chain={}", action,
+                task_chain);
+            index = current_;
+        } else if (action != "stopped" && run_active_ && !task_chain.empty()) {
+            spdlog::warn("任务链事件缺少 start 记录，补建链状态: action={} chain={} task_id={}",
+                action, task_chain, task_id);
+            ChainState chain;
+            chain.task_id = task_id;
+            chain.task_chain = task_chain;
+            chain.started_ms = now;
+            chains_.push_back(std::move(chain));
+            index = chains_.size() - 1;
+        } else {
+            // 空闲期或非当前活动链的陈旧终态：直接过滤，不广播空/误导性 stopped
+            spdlog::debug("忽略陈旧任务链终态: action={} chain={} task_id={}", action,
+                task_chain, task_id);
+            return false;
+        }
     }
 
-    if (!index && action != "stopped" && !task_chain.empty()) {
-        spdlog::warn("任务链事件缺少 start 记录，补建链状态: action={} chain={} task_id={}",
-            action, task_chain, task_id);
-        ChainState chain;
-        chain.task_id = task_id;
-        chain.task_chain = task_chain;
-        chain.started_ms = now;
-        chains_.push_back(std::move(chain));
-        index = chains_.size() - 1;
-    }
+    const std::int64_t resolved_task_id
+        = task_id > 0 ? task_id : chains_[*index].task_id;
+    update_active_status(resolved_task_id, status_for_action(action));
 
-    const std::int64_t resolved_task_id = int_or_zero(payload, "task_id");
-    if (action == "completed" || action == "error") {
-        update_active_status(resolved_task_id, status_for_action(action));
-    } else if (action == "stopped") {
-        update_active_status(resolved_task_id, "stopped");
-    }
-
-    if (index) {
+    {
         ChainState& chain = chains_[*index];
         if (action == "stopped" && task_chain.empty() && payload.value("task_chain", std::string { }).empty()) {
             spdlog::debug("stopped 事件缺少 task_chain，按当前链补全: chain={}", chain.task_chain);
@@ -258,10 +300,27 @@ void TaskRunTracker::observe_task_chain(nlohmann::json& payload)
         chains_.clear();
         active_tasks_.clear();
     }
+    return true;
 }
 
-void TaskRunTracker::observe_completed(nlohmann::json& payload)
+bool TaskRunTracker::observe_completed(nlohmann::json& payload)
 {
+    const std::int64_t task_id = int_or_zero(payload, "task_id");
+    if (!active_tasks_.empty()) {
+        if (task_id > 0 && !owns_task(task_id)) {
+            spdlog::debug("忽略跨轮迟到 AllTasksCompleted: task_id={}", task_id);
+            return false;
+        }
+        if (task_id <= 0 && !run_active_) {
+            spdlog::debug("忽略本轮尚未开链的 AllTasksCompleted");
+            return false;
+        }
+    } else if (!run_active_) {
+        // 被动模式下本轮已收尾（或从未开跑）：迟到的重复汇总不再广播
+        spdlog::debug("忽略空闲期迟到 AllTasksCompleted: task_id={}", task_id);
+        return false;
+    }
+
     const std::int64_t now = int_or_zero(payload, "ts");
     const std::int64_t duration = run_active_ && now >= run_started_ms_ ? now - run_started_ms_ : 0;
     payload["duration_ms"] = duration;
@@ -290,6 +349,7 @@ void TaskRunTracker::observe_completed(nlohmann::json& payload)
     current_.reset();
     chains_.clear();
     active_tasks_.clear();
+    return true;
 }
 
 } // namespace maaweb::webui::tasks
