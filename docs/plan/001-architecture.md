@@ -168,6 +168,8 @@ WS 消息（M1/M2 已落地，前端消费契约；M3 扩展 task_chain/subtask/
 | `POST /api/copilot`、`POST /api/copilot/upload` | 占位 501 `not_implemented` | 计划由 upload 接收并校验作业 JSON，落盘后由 copilot 通过 `{ filename }` 引用。详见 016 |
 | `WS /ws/events` | M1/M2 已实现；M3 扩展事件负载与背压分类 | 上节事件流（`task_chain`/`subtask`/`completed` 语义负载；`subtask`/`heartbeat` 可丢、状态类可靠） |
 
+**运行中改参失败处理**：`PUT /api/tasks`、`PUT /api/tasks/{index}/params` 和 `PUT /api/config` 均先下发、再保存。core 拒绝时停止下发且不写盘（`409 task_params_rejected`）；保存失败时保留原配置（`500 config_write_failed`）。两种情况都按下发的逆序，用原任务 ID 和含派生字段的旧参数恢复本次已受理的条目。补偿尽力执行：任务可能已经结束或拒绝恢复，单项失败只记日志，继续恢复其余项，保留原 HTTP 错误。
+
 鉴权（M1 httplib 装配已实现；M1 前端收尾轮修订）：`set_pre_routing_handler` 单点校验，覆盖 REST（`/api`）与 WS 升级（`/ws`），**静态 SPA 壳放开**——前端产物开源无机密，数据全在 API/WS 鉴权后，远程无凭据冷开由前端门页引导输入 token，而非裸 401；loopback 免验按**请求来源**（`remote_addr` 为回环）而非监听地址；非 loopback 校验 `Authorization: Bearer <token>` **或** `?token=` 查询参数（两者等价——浏览器导航带不了 Authorization 头，desktop 壳与远程页面靠后者）。token 融入三层优先级（CLI `--token` 最高）并首次启动生成写入配置；非回环监听且 token 为空时拒绝启动。
 
 错误体（M3 code 化，全套 REST 端点统一）：`{"error":"<stable_code>","params":{...}}`（无参数时省略 `params`；`params` 只承载下标/类型/版本等动态数据，不承载已渲染文案或 OS 错误详情；人读详情只写 daemon 日志）。尚未落地端点统一 501 占位 `not_implemented`。错误码目录：

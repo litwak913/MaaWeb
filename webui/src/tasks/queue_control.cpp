@@ -1,6 +1,5 @@
 #include "tasks/queue_control.h"
 
-#include "core/maa_core_adapter.h"
 #include "tasks/task_queue.h"
 #include "tasks/task_registry.h"
 #include "tasks/task_run_tracker.h"
@@ -34,11 +33,35 @@ std::optional<QueueControlError> normalized_current_queue(
     return std::nullopt;
 }
 
-std::optional<QueueControlError> apply_live_task_params(core::MaaCoreAdapter& core_adapter,
-    const TaskRunTracker& tracker, std::size_t index, const nlohmann::json& entry,
-    bool& live, std::string_view client_type)
+LiveParamUpdates::~LiveParamUpdates()
 {
-    live = false;
+    for (auto it = snapshots_.rbegin(); it != snapshots_.rend(); ++it) {
+        try {
+            if (it->adapter.set_task_params(it->task_id, it->params)) {
+                continue;
+            }
+        } catch (...) {
+            // 单项异常也不能中断其余补偿或覆盖原始请求错误。
+        }
+        spdlog::error("任务参数回滚失败: index={} task_id={}", it->index, it->task_id);
+    }
+}
+
+std::vector<std::size_t> LiveParamUpdates::commit()
+{
+    const auto applied = std::exchange(snapshots_, { });
+    std::vector<std::size_t> indices;
+    indices.reserve(applied.size());
+    for (const auto& item : applied) {
+        indices.push_back(item.index);
+    }
+    return indices;
+}
+
+std::optional<QueueControlError> LiveParamUpdates::apply_one(core::MaaCoreAdapter& adapter,
+    const TaskRunTracker& tracker, std::size_t index, const nlohmann::json& entry,
+    nlohmann::json old_params, std::string_view client_type)
+{
     if (!entry.at("enabled").get<bool>()) {
         return std::nullopt;
     }
@@ -49,7 +72,11 @@ std::optional<QueueControlError> apply_live_task_params(core::MaaCoreAdapter& co
     const auto& type = entry.at("type").get_ref<const std::string&>();
     auto params = entry.at("params");
     apply_derived_task_params(type, params, client_type);
-    if (!core_adapter.set_task_params(static_cast<core::TaskId>(*task_id), params)) {
+    apply_derived_task_params(type, old_params, client_type);
+    const auto id = static_cast<core::TaskId>(*task_id);
+    snapshots_.push_back({ adapter, index, id, std::move(old_params) });
+    if (!adapter.set_task_params(id, params)) {
+        snapshots_.pop_back();
         spdlog::warn("任务参数热更新被 core 拒绝: index={} type={} task_id={}",
             index, type, *task_id);
         return QueueControlError {
@@ -57,32 +84,30 @@ std::optional<QueueControlError> apply_live_task_params(core::MaaCoreAdapter& co
         };
     }
     spdlog::info("任务参数热更新已下发: index={} type={} task_id={}", index, type, *task_id);
-    live = true;
     return std::nullopt;
 }
 
-std::optional<QueueControlError> apply_live_param_changes(core::MaaCoreAdapter& core_adapter,
-    const TaskRunTracker& tracker, const nlohmann::json& current_queue,
-    const nlohmann::json& incoming_queue, std::vector<std::size_t>& live_indices,
-    std::string_view client_type)
+std::optional<QueueControlError> LiveParamUpdates::apply_changes(core::MaaCoreAdapter& adapter,
+    const TaskRunTracker& tracker, const nlohmann::json& current_doc,
+    const nlohmann::json& incoming_queue, std::string_view client_type)
 {
-    live_indices.clear();
+    nlohmann::json current_queue;
+    if (auto error = normalized_current_queue(current_doc, current_queue)) {
+        return error;
+    }
     if (!same_queue_structure(current_queue, incoming_queue)) {
         spdlog::warn("运行中任务队列结构不可变");
         return QueueControlError { QueueControlError::Kind::StructureLocked };
     }
     for (std::size_t index = 0; index < incoming_queue.size(); ++index) {
         const nlohmann::json& incoming = incoming_queue.at(index);
-        if (incoming.at("params") == current_queue.at(index).at("params")) {
+        auto& old_params = current_queue.at(index).at("params");
+        if (incoming.at("params") == old_params) {
             continue;
         }
-        bool live = false;
-        if (auto error = apply_live_task_params(core_adapter, tracker, index, incoming,
-                live, client_type)) {
+        if (auto error = apply_one(adapter, tracker, index, incoming,
+                std::move(old_params), client_type)) {
             return error;
-        }
-        if (live) {
-            live_indices.push_back(index);
         }
     }
     return std::nullopt;

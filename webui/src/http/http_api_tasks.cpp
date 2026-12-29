@@ -10,7 +10,6 @@
 
 #include <mutex>
 #include <utility>
-#include <vector>
 
 namespace maaweb::webui::http {
 
@@ -54,16 +53,11 @@ void bind_tasks_api(HttpServerConfig& config, app::DaemonContext ctx)
             return invalid_entry_reply(400, validation.index, validation.field,
                 validation.reason);
         }
-        std::vector<std::size_t> live_indices;
+        tasks::LiveParamUpdates updates;
         if (ctx.core_adapter && ctx.core_adapter->running()) {
             const auto doc = ctx.config_store.document();
-            nlohmann::json current_queue;
-            if (const auto error = tasks::normalized_current_queue(doc, current_queue)) {
-                return queue_error_reply(*error);
-            }
-            if (const auto error = tasks::apply_live_param_changes(*ctx.core_adapter,
-                    ctx.task_tracker, current_queue, validation.normalized, live_indices,
-                    config::doc_client_type(doc))) {
+            if (const auto error = updates.apply_changes(*ctx.core_adapter, ctx.task_tracker,
+                    doc, validation.normalized, config::doc_client_type(doc))) {
                 return queue_error_reply(*error);
             }
         }
@@ -73,6 +67,7 @@ void bind_tasks_api(HttpServerConfig& config, app::DaemonContext ctx)
             spdlog::warn("任务队列写入失败: {}", applied.error);
             return error_reply(applied.status, applied.code, applied.params);
         }
+        const auto live_indices = updates.commit();
         spdlog::info("任务队列已保存: {} 条，热更新 {} 条", validation.normalized.size(),
             live_indices.size());
         return json_reply(200,
@@ -117,7 +112,7 @@ void bind_tasks_api(HttpServerConfig& config, app::DaemonContext ctx)
             return error_reply(404, "task_not_found", nlohmann::json { { "index", index } });
         }
         auto& entry = current_queue.at(index);
-        entry["params"] = *params_it;
+        auto old_params = std::exchange(entry.at("params"), *params_it);
         tasks::EntryValidation validation = tasks::validate_task_entry(entry);
         if (!validation.ok) {
             spdlog::warn("PUT /api/tasks/{}/params 参数无效: field={} reason={}", index,
@@ -125,10 +120,10 @@ void bind_tasks_api(HttpServerConfig& config, app::DaemonContext ctx)
             return invalid_entry_reply(400, index, validation.field, validation.reason);
         }
         entry = std::move(validation.normalized);
-        bool live = false;
+        tasks::LiveParamUpdates updates;
         if (ctx.core_adapter && ctx.core_adapter->running()) {
-            if (const auto error = tasks::apply_live_task_params(*ctx.core_adapter,
-                    ctx.task_tracker, index, entry, live, config::doc_client_type(doc))) {
+            if (const auto error = updates.apply_one(*ctx.core_adapter, ctx.task_tracker,
+                    index, entry, std::move(old_params), config::doc_client_type(doc))) {
                 return queue_error_reply(*error);
             }
         }
@@ -137,6 +132,7 @@ void bind_tasks_api(HttpServerConfig& config, app::DaemonContext ctx)
             spdlog::warn("任务参数写入失败: {}", applied.error);
             return error_reply(applied.status, applied.code, applied.params);
         }
+        const bool live = !updates.commit().empty();
         spdlog::info("任务参数已保存: index={} type={} live={}", index,
             entry.at("type").get<std::string>(), live);
         return json_reply(200,

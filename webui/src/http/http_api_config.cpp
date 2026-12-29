@@ -8,7 +8,6 @@
 #include <spdlog/spdlog.h>
 
 #include <mutex>
-#include <vector>
 
 namespace maaweb::webui::http {
 
@@ -65,16 +64,12 @@ void bind_config_api(HttpServerConfig& config, app::DaemonContext ctx,
         }
         // 运行中：task_queue 结构变化一律拒绝（与 WPF 相似）；仅 params 变化走热更新
         // （缺席 task_queue 等价空队列，结构变化同样拒绝）。
-        std::vector<std::size_t> live_indices;
+        tasks::LiveParamUpdates updates;
         if (ctx.core_adapter && ctx.core_adapter->running()) {
-            nlohmann::json current_queue;
-            if (const auto error = tasks::normalized_current_queue(before, current_queue)) {
-                return queue_error_reply(*error);
-            }
             const auto empty_queue = nlohmann::json::array();
             const auto& incoming = task_queue == parsed.end() ? empty_queue : *task_queue;
-            if (const auto error = tasks::apply_live_param_changes(*ctx.core_adapter,
-                    ctx.task_tracker, current_queue, incoming, live_indices, after_client_type)) {
+            if (const auto error = updates.apply_changes(*ctx.core_adapter, ctx.task_tracker,
+                    before, incoming, after_client_type)) {
                 return queue_error_reply(*error);
             }
         }
@@ -84,6 +79,7 @@ void bind_config_api(HttpServerConfig& config, app::DaemonContext ctx,
             spdlog::warn("配置写入失败: {}", applied.error);
             return error_reply(applied.status, applied.code, applied.params);
         }
+        const auto live_indices = updates.commit();
         // Q15 两档语义：有效值变化 → restart_required；CLI 覆盖 → 不生效提示。
         // after = 落盘文档（apply 成功时即传入 body 本身）
         const config::RestartHint hint

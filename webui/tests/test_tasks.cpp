@@ -3,6 +3,7 @@
 // GET /api/tasks/types 描述符结构、ConfigStore::apply_task_queue 持久化语义与热更新。
 #include "config/config_store.h"
 #include "core/core_stub.h"
+#include "http/http_api.h"
 #include "tasks/queue_control.h"
 #include "tasks/task_queue.h"
 #include "tasks/task_registry.h"
@@ -13,11 +14,15 @@
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
+#include <memory>
+#include <mutex>
 #include <random>
 #include <set>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -25,6 +30,7 @@ namespace {
 namespace tasks = maaweb::webui::tasks;
 namespace core = maaweb::webui::core;
 namespace cfg = maaweb::webui::config;
+namespace http = maaweb::webui::http;
 
 std::filesystem::path make_temp_dir()
 {
@@ -697,44 +703,99 @@ TEST_CASE("normalized_current_queue：兼容旧配置，区分队列损坏和条
     CHECK(error->reason == "unknown_type");
 }
 
-TEST_CASE("队列热更新：单条直接下发，批量只下发变化的活动项并定位拒绝项")
+TEST_CASE("队列热更新：下发被拒或写盘失败时补偿已受理的改动")
 {
+    using nlohmann::json;
+    using Calls = std::vector<std::pair<core::TaskId, json>>;
     struct ParamStub : core::CoreStub {
         using CoreStub::CoreStub;
-        std::vector<core::TaskId> ids;
-        nlohmann::json last_params;
-        bool set_task_params(core::TaskId id, const nlohmann::json& params) override
+        Calls calls;
+        bool reject_rollback = false;
+        bool running() const override { return true; }
+        bool set_task_params(core::TaskId id, const json& params) override
         {
-            ids.push_back(id);
-            last_params = params;
-            return id != 23;
+            calls.emplace_back(id, params);
+            return id != 23 && !(reject_rollback && id == 21 && params.at("stage") == "CE-6");
         }
-    } stub(core::CoreCallbacks { });
-    tasks::TaskRunTracker tracker;
-    tracker.register_active_tasks({ { 0, "Fight", 17, "running" },
-        { 1, "Fight", 21 }, { 2, "Fight", 23 }, { 3, "Fight", 25 } });
-    nlohmann::json queue;
-    const nlohmann::json entries(4, { { "type", "Fight" } });
-    REQUIRE_FALSE(tasks::normalized_current_queue({ { "task_queue", entries } }, queue));
-    bool live = false;
-    REQUIRE_FALSE(tasks::apply_live_task_params(stub, tracker, 0, queue[0], live, "YoStarEN"));
-    CHECK(live);
-    CHECK(stub.ids == std::vector<core::TaskId> { 17 });
-    CHECK(stub.last_params.at("server") == "US");
-    CHECK(stub.last_params.at("client_type") == "YoStarEN");
-    CHECK(queue[0].at("params").empty());
+    };
+    TempDir tmp;
+    const auto file = tmp.path / "maaweb.json";
+    cfg::ConfigStore store { file };
+    REQUIRE(store.load_and_init().ok);
+    auto before = store.document();
+    before["game"]["client_type"] = "YoStarEN";
+    auto& queue = before["task_queue"];
+    queue = json(5, { { "type", "Fight" }, { "params", { { "stage", "LS-6" } } } });
+    queue[2]["params"]["stage"] = "CE-6";
+    REQUIRE(store.apply(before).ok);
 
-    auto incoming = queue;
-    for (std::size_t i = 1; i < incoming.size(); ++i) {
-        incoming[i]["params"]["stage"] = "1-7";
+    std::unique_ptr<core::MaaCoreAdapter> adapter = std::make_unique<ParamStub>(core::CoreCallbacks { });
+    auto& stub = static_cast<ParamStub&>(*adapter);
+    std::mutex mutex;
+    tasks::TaskRunTracker tracker;
+    tracker.register_active_tasks({ { 0, "Fight", 11 }, { 1, "Fight", 17, "running" },
+        { 2, "Fight", 21 }, { 3, "Fight", 23 }, { 4, "Fight", 25 } });
+    tasks::StartCoordinator coordinator(store, adapter, tracker, mutex);
+    const std::function<void()> shutdown;
+    const maaweb::webui::app::DaemonContext ctx { mutex, store, adapter, tracker, coordinator, shutdown };
+    http::HttpServerConfig api;
+    http::bind_tasks_api(api, ctx);
+    http::bind_config_api(api, ctx, { });
+
+    auto incoming = before;
+    auto& next = incoming["task_queue"];
+    next[1]["params"] = next[2]["params"] = { { "stage", "1-7" }, { "times", 2 } };
+    const json first_old = { { "stage", "LS-6" }, { "client_type", "YoStarEN" }, { "server", "US" } };
+    auto second_old = first_old;
+    second_old["stage"] = "CE-6";
+    const json new_params = { { "stage", "1-7" }, { "times", 2 },
+        { "client_type", "YoStarEN" }, { "server", "US" } };
+
+    const auto check_unchanged = [&] {
+        CHECK(store.document() == before);
+        CHECK(json::parse(std::ifstream(file)) == before);
+    };
+    SUBCASE("批量中途拒绝：逆序恢复已受理项，回滚失败不覆盖原错误")
+    {
+        stub.reject_rollback = true;
+        next[3]["params"] = next[4]["params"] = next[1]["params"];
+        const auto reply = api.put_tasks(json { { "queue", next } }.dump());
+        CHECK(reply.status == 409);
+        const json expected = { { "error", "task_params_rejected" },
+            { "params", { { "index", 3 }, { "type", "Fight" } } } };
+        CHECK(json::parse(reply.body) == expected);
+        const Calls expected_calls { { 17, new_params }, { 21, new_params }, { 23, new_params },
+            { 21, second_old }, { 17, first_old } };
+        CHECK(stub.calls == expected_calls);
+        check_unchanged();
     }
-    std::vector<std::size_t> indices;
-    const auto error = tasks::apply_live_param_changes(
-        stub, tracker, queue, incoming, indices, "YoStarEN");
-    REQUIRE(error);
-    CHECK(error->kind == tasks::QueueControlError::Kind::TaskParamsRejected);
-    CHECK(error->index == 2);
-    CHECK(error->type == "Fight");
-    CHECK(stub.ids == std::vector<core::TaskId> { 17, 21, 23 });
-    CHECK(indices == std::vector<std::size_t> { 1 });
+    SUBCASE("写盘失败：单条、整队、整份配置均补偿，错误体不含内部详情")
+    {
+        // 让备份写入失败，同时保留可读的原配置。
+        std::filesystem::remove(file.string() + ".bak");
+        REQUIRE(std::filesystem::create_directory(file.string() + ".bak"));
+        const auto check_failure = [&](const http::ApiReply& reply, const Calls& expected) {
+            CHECK(reply.status == 500);
+            CHECK(json::parse(reply.body) == json::parse(R"({"error":"config_write_failed"})"));
+            CHECK(stub.calls == expected);
+            check_unchanged();
+            stub.calls.clear();
+        };
+        check_failure(api.put_task_params(1, json { { "params", next[1]["params"] } }.dump()),
+            { { 17, new_params }, { 17, first_old } });
+        const Calls batch { { 17, new_params }, { 21, new_params }, { 21, second_old }, { 17, first_old } };
+        check_failure(api.put_tasks(json { { "queue", next } }.dump()), batch);
+        check_failure(api.put_config(incoming.dump()), batch);
+    }
+    SUBCASE("单条参数未变也下发，批量仅下发变化项，成功后不回滚")
+    {
+        const auto single = api.put_task_params(1, R"({"params":{"stage":"LS-6"}})");
+        REQUIRE(single.status == 200);
+        CHECK(json::parse(single.body).at("live") == true);
+        const auto batch = api.put_tasks(json { { "queue", next } }.dump());
+        REQUIRE(batch.status == 200);
+        CHECK(json::parse(batch.body).at("live_indices") == json::array({ 1, 2 }));
+        CHECK(stub.calls == Calls { { 17, first_old }, { 17, new_params }, { 21, new_params } });
+        CHECK(store.document().at("task_queue").at(1).at("params") == next[1]["params"]);
+    }
 }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/maa_core_adapter.h"
+
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -7,10 +9,6 @@
 #include <vector>
 
 #include <nlohmann/json.hpp>
-
-namespace maaweb::webui::core {
-class MaaCoreAdapter;
-}
 
 namespace maaweb::webui::tasks {
 
@@ -36,16 +34,32 @@ struct QueueControlError {
 std::optional<QueueControlError> normalized_current_queue(
     const nlohmann::json& doc, nlohmann::json& out);
 
-// 两个热更新入口均要求调用方持有 runtime_mutex、已确认 core 运行中，传入规范化条目。
-// 单条：启用且仍活动的任务即使参数未变也下发，成功时 live=true。
-std::optional<QueueControlError> apply_live_task_params(core::MaaCoreAdapter& core_adapter,
-    const TaskRunTracker& tracker, std::size_t index, const nlohmann::json& entry,
-    bool& live, std::string_view client_type);
+// 单次请求内持有 runtime_mutex。仅在落盘成功后 commit，提前退出时逆序恢复已下发项。
+class LiveParamUpdates {
+public:
+    LiveParamUpdates() = default;
+    ~LiveParamUpdates();
+    LiveParamUpdates(const LiveParamUpdates&) = delete;
+    LiveParamUpdates& operator=(const LiveParamUpdates&) = delete;
 
-// 批量：先拒绝结构变化，再仅对参数变化的条目执行单条热更新。
-std::optional<QueueControlError> apply_live_param_changes(core::MaaCoreAdapter& core_adapter,
-    const TaskRunTracker& tracker, const nlohmann::json& current_queue,
-    const nlohmann::json& incoming_queue, std::vector<std::size_t>& live_indices,
-    std::string_view client_type);
+    // 调用方已确认 core 运行中。单条即使参数未变也下发；批量只下发变化项。
+    std::optional<QueueControlError> apply_one(core::MaaCoreAdapter& adapter,
+        const TaskRunTracker& tracker, std::size_t index, const nlohmann::json& entry,
+        nlohmann::json old_params, std::string_view client_type);
+    std::optional<QueueControlError> apply_changes(core::MaaCoreAdapter& adapter,
+        const TaskRunTracker& tracker, const nlohmann::json& current_doc,
+        const nlohmann::json& incoming_queue, std::string_view client_type);
+
+    std::vector<std::size_t> commit();
+
+private:
+    struct Snapshot {
+        core::MaaCoreAdapter& adapter;
+        std::size_t index;
+        core::TaskId task_id;
+        nlohmann::json params;
+    };
+    std::vector<Snapshot> snapshots_;
+};
 
 } // namespace maaweb::webui::tasks
