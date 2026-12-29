@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/maa_core_adapter.h"
+#include "tasks/connect_request.h"
 #include "tasks/task_executor.h"
 
 #include <condition_variable>
@@ -21,15 +21,6 @@ class ConfigStore;
 namespace maaweb::webui::tasks {
 
 class TaskRunTracker;
-
-// 自动连接 + 启动的一次性编排结果（/api/start 未连接路径）。
-enum class AutoStartError {
-    None,
-    NotConfigured, // 配置 connection 缺失/不完整
-    InvalidTouchMode,
-    InvalidExtras,
-    SubmitFailed,
-};
 
 // 自动连接→启动协调器：/api/start 发现未连接时，用已保存 connection 配置
 // 提交 core 异步连接（202 语义），等 async_call(Connect, ret) 经事件总线回传后，
@@ -61,7 +52,7 @@ public:
 
     // 以下要求调用方已持有 runtime_mutex。
     // 校验已保存连接配置并提交异步连接；成功置 pending 并返回 None + call_id。
-    AutoStartError begin(const nlohmann::json& normalized_queue, StartSelection selection,
+    ConnectSubmitError begin(const nlohmann::json& normalized_queue, StartSelection selection,
         core::AsyncCallId& call_id);
     // 取消进行中的自动连接启动（不启动任务）；返回是否存在 pending
     bool cancel_pending();
@@ -82,7 +73,7 @@ private:
 
     void worker_loop();
     void clear_pending(std::uint64_t generation);
-    void publish_failure(const char* phase, const std::string& code,
+    void publish_failure(const char* phase, const char* code,
         const nlohmann::json& params, const std::string& why) const;
 
     config::ConfigStore& config_store_;

@@ -1,9 +1,6 @@
 #include "tasks/start_coordinator.h"
 
 #include "config/config_store.h"
-#include "tasks/connect_request.h"
-#include "tasks/task_registry.h"
-#include "tasks/task_run_tracker.h"
 
 #include <spdlog/spdlog.h>
 
@@ -58,32 +55,25 @@ void StartCoordinator::stop()
     }
 }
 
-AutoStartError StartCoordinator::begin(const nlohmann::json& normalized_queue,
+ConnectSubmitError StartCoordinator::begin(const nlohmann::json& normalized_queue,
     StartSelection selection, core::AsyncCallId& call_id)
 {
     call_id = core::kInvalidAsyncCallId;
     if (!core_adapter_) {
-        return AutoStartError::SubmitFailed;
+        return ConnectSubmitError::SubmitFailed;
     }
     const std::optional<ConnectRequest> request
         = saved_connect_request(config_store_.document());
     if (!request) {
-        return AutoStartError::NotConfigured;
+        return ConnectSubmitError::NotConfigured;
     }
     nlohmann::json queue = normalized_queue;
     // core 回调只入队；同锁提交并登记 call_id，早到的结果由 drain 线程在解锁后处理。
     std::lock_guard lock(state_mutex_);
     const ConnectSubmitError submit_error
         = submit_connect_request(*core_adapter_, *request, call_id);
-    switch (submit_error) {
-    case ConnectSubmitError::None:
-        break;
-    case ConnectSubmitError::InvalidTouchMode:
-        return AutoStartError::InvalidTouchMode;
-    case ConnectSubmitError::InvalidExtras:
-        return AutoStartError::InvalidExtras;
-    case ConnectSubmitError::SubmitFailed:
-        return AutoStartError::SubmitFailed;
+    if (submit_error != ConnectSubmitError::None) {
+        return submit_error;
     }
     ++generation_;
     pending_ = true;
@@ -92,7 +82,7 @@ AutoStartError StartCoordinator::begin(const nlohmann::json& normalized_queue,
     pending_selection_ = selection;
     pending_why_.clear();
     pending_result_.reset();
-    return AutoStartError::None;
+    return ConnectSubmitError::None;
 }
 
 bool StartCoordinator::cancel_pending()
@@ -121,7 +111,7 @@ void StartCoordinator::clear_pending(std::uint64_t generation)
     }
 }
 
-void StartCoordinator::publish_failure(const char* phase, const std::string& code,
+void StartCoordinator::publish_failure(const char* phase, const char* code,
     const nlohmann::json& params, const std::string& why) const
 {
     EventPublisher publisher;
@@ -227,50 +217,14 @@ void StartCoordinator::worker_loop()
         }
         const std::string client_type
             = config::doc_client_type(config_store_.document());
-        const StartQueueResult start_result = start_task_queue(
-            *core_adapter_, job.queue, &tracker_, job.selection, client_type);
-        if (start_result.ok()) {
-            std::string ids;
-            for (const AppendedTask& task : start_result.tasks) {
-                if (!ids.empty()) {
-                    ids += ", ";
-                }
-                ids += task.type + "#" + std::to_string(task.task_id);
-            }
-            spdlog::info("自动连接成功，任务队列已启动: 启用 {} 条 [{}]", start_result.appended,
-                ids);
-            clear_pending(job.generation);
-            continue;
+        const auto result = start_task_queue(
+            *core_adapter_, job.queue, tracker_, job.selection, client_type);
+        if (!result.ok()) {
+            const auto code = start_queue_error_code(result.error);
+            spdlog::warn("自动连接成功但任务队列启动失败: code={} index={} type={}", code,
+                result.index, result.type);
+            publish_failure("start", code, result.error_params(), { });
         }
-        std::string code;
-        nlohmann::json params = nlohmann::json::object();
-        switch (start_result.error) {
-        case StartQueueError::TaskRunning:
-            code = "task_running";
-            break;
-        case StartQueueError::NotConnected:
-            code = "not_connected";
-            break;
-        case StartQueueError::NoEnabledTasks:
-            code = "no_enabled_tasks";
-            break;
-        case StartQueueError::AppendFailed:
-            code = "task_append_failed";
-            params = { { "index", start_result.index }, { "type", start_result.type } };
-            break;
-        case StartQueueError::StartFailed:
-            code = "start_failed";
-            break;
-        case StartQueueError::IndexOutOfRange:
-            code = "task_not_found";
-            params = { { "index", start_result.index } };
-            break;
-        case StartQueueError::None:
-            break;
-        }
-        spdlog::warn("自动连接成功但任务队列启动失败: code={} index={} type={}", code,
-            start_result.index, start_result.type);
-        publish_failure("start", code, params, { });
         clear_pending(job.generation);
     }
 }

@@ -86,21 +86,23 @@ TEST_CASE("start_task_queue 前置：未连接 / 运行中 / 空队列与全 dis
 {
     Collector collector;
     RecordingStub stub(collector.callbacks(), fast_stub());
+    tasks::TaskRunTracker tracker;
+    const auto start = [&](const nlohmann::json& queue) {
+        return tasks::start_task_queue(stub, queue, tracker, { }, "Official");
+    };
 
     const nlohmann::json queue = nlohmann::json::array({ enabled_entry("StartUp") });
-    CHECK(tasks::start_task_queue(stub, queue).error == tasks::StartQueueError::NotConnected);
+    CHECK(start(queue).error == tasks::StartQueueError::NotConnected);
     CHECK_FALSE(stub.clear_requested);
     CHECK(stub.appended.empty());
 
     load_and_connect(stub, collector);
 
-    CHECK(tasks::start_task_queue(stub, nlohmann::json::array()).error
-        == tasks::StartQueueError::NoEnabledTasks);
+    CHECK(start(nlohmann::json::array()).error == tasks::StartQueueError::NoEnabledTasks);
     const nlohmann::json disabled = nlohmann::json::array({
         { { "type", "StartUp" }, { "enabled", false }, { "params", nlohmann::json::object() } },
     });
-    CHECK(tasks::start_task_queue(stub, disabled).error
-        == tasks::StartQueueError::NoEnabledTasks);
+    CHECK(start(disabled).error == tasks::StartQueueError::NoEnabledTasks);
     CHECK_FALSE(stub.clear_requested); // 无启用任务不触碰 core 队列
     CHECK(stub.appended.empty());
 
@@ -108,8 +110,7 @@ TEST_CASE("start_task_queue 前置：未连接 / 运行中 / 空队列与全 dis
     REQUIRE(stub.append_task("StartUp", nlohmann::json::object()) > 0);
     REQUIRE(stub.start());
     CHECK(stub.running());
-    const auto running_result = tasks::start_task_queue(stub, queue);
-    CHECK(running_result.error == tasks::StartQueueError::TaskRunning);
+    CHECK(start(queue).error == tasks::StartQueueError::TaskRunning);
     CHECK_FALSE(stub.clear_requested); // 拒绝发生在最前，不清理运行中队列
 
     REQUIRE(stub.stop());
@@ -118,8 +119,7 @@ TEST_CASE("start_task_queue 前置：未连接 / 运行中 / 空队列与全 dis
     CHECK(stub.connected());
 
     // Stop 后可再次跑完整轮（无 Tracker/core 队列残留；独立 Start 仅 StartUp）
-    const auto restart = tasks::start_task_queue(stub, queue);
-    REQUIRE(restart.ok());
+    REQUIRE(start(queue).ok());
     REQUIRE(collector.wait_for_msg(AsstMsg::AllTasksCompleted));
     CHECK(eventually_true([&] { return !stub.running(); }));
 }
@@ -139,19 +139,16 @@ TEST_CASE("start_task_queue 正常：跳过 disabled、保序 append、Stub 跑�
     });
 
     tasks::TaskRunTracker tracker;
-    const auto result = tasks::start_task_queue(stub, queue, &tracker);
-    REQUIRE(result.ok());
-    CHECK(result.appended == 2);
-    REQUIRE(result.tasks.size() == 2);
-    CHECK(result.tasks[0].index == 0);
-    CHECK(result.tasks[0].type == "StartUp");
-    CHECK(result.tasks[0].task_id > 0);
-    CHECK(result.tasks[1].index == 2); // 原队列下标（跳过 disabled Fight）
-    CHECK(result.tasks[1].type == "Award");
-    CHECK(result.tasks[1].task_id > result.tasks[0].task_id);
-    CHECK(tracker.active_task_id(0) == result.tasks[0].task_id);
+    REQUIRE(tasks::start_task_queue(stub, queue, tracker, { }, "Official").ok());
+    const auto active = tracker.active_tasks();
+    REQUIRE(active.size() == 2);
+    CHECK(active[0].index == 0);
+    CHECK(active[0].type == "StartUp");
+    CHECK(active[0].task_id > 0);
+    CHECK(active[1].index == 2); // 原队列下标（跳过 disabled Fight）
+    CHECK(active[1].type == "Award");
+    CHECK(active[1].task_id > active[0].task_id);
     CHECK_FALSE(tracker.active_task_id(1).has_value()); // disabled 不追加
-    CHECK(tracker.active_task_id(2) == result.tasks[1].task_id);
     CHECK(stub.running()); // start() 返回即真
 
     REQUIRE(stub.appended.size() == 2);
@@ -163,13 +160,16 @@ TEST_CASE("start_task_queue 正常：跳过 disabled、保序 append、Stub 跑�
     REQUIRE(collector.wait_for_msg(AsstMsg::AllTasksCompleted));
     CHECK(eventually_true([&] { return !stub.running(); }));
 
-    std::vector<std::string> chains;
+    std::size_t started = 0;
     for (const auto& entry : collector.entries()) {
         if (entry.msg == static_cast<core::AsstMsgId>(AsstMsg::TaskChainStart)) {
-            chains.push_back(entry.details.at("taskchain").get<std::string>());
+            REQUIRE(started < active.size());
+            CHECK(entry.details.at("taskchain") == active[started].type);
+            CHECK(entry.details.at("taskid") == active[started].task_id);
+            ++started;
         }
     }
-    CHECK(chains == std::vector<std::string> { "StartUp", "Award" });
+    CHECK(started == active.size());
     CHECK(stub.connected());
 }
 
@@ -189,9 +189,7 @@ TEST_CASE("start_task_queue 按全局客户端注入派生字段：旧残留值�
     });
 
     tasks::TaskRunTracker tracker;
-    const auto result = tasks::start_task_queue(
-        stub, queue, &tracker, tasks::StartSelection { }, "YoStarEN");
-    REQUIRE(result.ok());
+    REQUIRE(tasks::start_task_queue(stub, queue, tracker, { }, "YoStarEN").ok());
     REQUIRE(stub.appended.size() == 4);
     CHECK(stub.appended[0].params.at("client_type") == "YoStarEN");
     CHECK(stub.appended[1].params.at("client_type") == "YoStarEN");
@@ -212,7 +210,7 @@ TEST_CASE("start_task_queue 启动前清空失败：拒绝追加任务")
 
     tasks::TaskRunTracker tracker;
     const auto queue = nlohmann::json::array({ enabled_entry("StartUp") });
-    const auto result = tasks::start_task_queue(stub, queue, &tracker);
+    const auto result = tasks::start_task_queue(stub, queue, tracker, { }, "Official");
     CHECK(result.error == tasks::StartQueueError::StartFailed);
     CHECK(stub.appended.empty());
     CHECK(tracker.active_tasks().empty());
@@ -233,9 +231,8 @@ TEST_CASE("start_task_queue append 失败：回滚已追加任务并定位原队
     });
 
     tasks::TaskRunTracker tracker;
-    const auto result = tasks::start_task_queue(stub, queue, &tracker);
+    const auto result = tasks::start_task_queue(stub, queue, tracker, { }, "Official");
     CHECK(result.error == tasks::StartQueueError::AppendFailed);
-    CHECK(result.tasks.empty());
     CHECK(tracker.active_tasks().empty());
     CHECK(result.index == 2); // 原始队列下标（含 disabled 项）
     CHECK(result.type == "Award");
@@ -260,9 +257,8 @@ TEST_CASE("start_task_queue start 失败：回滚全部已追加任务")
     });
 
     tasks::TaskRunTracker tracker;
-    const auto result = tasks::start_task_queue(stub, queue, &tracker);
+    const auto result = tasks::start_task_queue(stub, queue, tracker, { }, "Official");
     CHECK(result.error == tasks::StartQueueError::StartFailed);
-    CHECK(result.tasks.empty());
     CHECK(tracker.active_tasks().empty());
     CHECK_FALSE(stub.running());
 
@@ -285,19 +281,15 @@ TEST_CASE("start_task_queue Once：仅运行指定条目（忽略 enabled），�
 
     tasks::TaskRunTracker tracker;
     const tasks::StartSelection selection { tasks::StartSelectionKind::Once, 1 };
-    const auto result = tasks::start_task_queue(stub, queue, &tracker, selection);
-    REQUIRE(result.ok());
-    REQUIRE(result.appended == 1);
-    REQUIRE(result.tasks.size() == 1);
-    CHECK(result.tasks[0].index == 1);
-    CHECK(result.tasks[0].type == "Fight");
+    REQUIRE(tasks::start_task_queue(stub, queue, tracker, selection, "Official").ok());
     REQUIRE(stub.appended.size() == 1);
     CHECK(stub.appended[0].type == "Fight");
     CHECK(stub.appended[0].params.at("stage") == "1-7");
     const auto active = tracker.active_tasks();
     REQUIRE(active.size() == 1);
     CHECK(active[0].index == 1);
-    CHECK(active[0].task_id == result.tasks[0].task_id);
+    CHECK(active[0].type == "Fight");
+    CHECK(active[0].task_id > 0);
 
     REQUIRE(collector.wait_for_msg(AsstMsg::AllTasksCompleted));
     CHECK(eventually_true([&] { return !stub.running(); }));
@@ -318,17 +310,15 @@ TEST_CASE("start_task_queue FromHere：跳过前面条目与禁用项，保序�
 
     tasks::TaskRunTracker tracker;
     const tasks::StartSelection selection { tasks::StartSelectionKind::FromHere, 1 };
-    const auto result = tasks::start_task_queue(stub, queue, &tracker, selection);
-    REQUIRE(result.ok());
-    REQUIRE(result.appended == 2);
-    CHECK(result.tasks[0].index == 1);
-    CHECK(result.tasks[0].type == "Fight");
-    CHECK(result.tasks[1].index == 3);
-    CHECK(result.tasks[1].type == "Award");
+    REQUIRE(tasks::start_task_queue(stub, queue, tracker, selection, "Official").ok());
+    const auto active = tracker.active_tasks();
+    REQUIRE(active.size() == 2);
+    CHECK(active[0].index == 1);
+    CHECK(active[0].type == "Fight");
+    CHECK(active[1].index == 3);
+    CHECK(active[1].type == "Award");
     CHECK_FALSE(tracker.active_task_id(0).has_value());
-    CHECK(tracker.active_task_id(1) == result.tasks[0].task_id);
     CHECK_FALSE(tracker.active_task_id(2).has_value());
-    CHECK(tracker.active_task_id(3) == result.tasks[1].task_id);
 
     REQUIRE(collector.wait_for_msg(AsstMsg::AllTasksCompleted));
     CHECK(eventually_true([&] { return !stub.running(); }));
@@ -368,15 +358,16 @@ TEST_CASE("start_task_queue Once/FromHere 边界：越界与无启用项拒绝�
         { { "type", "Fight" }, { "enabled", false }, { "params", nlohmann::json::object() } },
     });
 
+    tasks::TaskRunTracker tracker;
     const auto out_of_range = tasks::start_task_queue(
-        stub, queue, nullptr, tasks::StartSelection { tasks::StartSelectionKind::Once, 5 });
+        stub, queue, tracker, { tasks::StartSelectionKind::Once, 5 }, "Official");
     CHECK(out_of_range.error == tasks::StartQueueError::IndexOutOfRange);
     CHECK(out_of_range.index == 5);
     CHECK_FALSE(stub.clear_requested);
     CHECK(stub.appended.empty());
 
     const auto none_from_here = tasks::start_task_queue(
-        stub, queue, nullptr, tasks::StartSelection { tasks::StartSelectionKind::FromHere, 1 });
+        stub, queue, tracker, { tasks::StartSelectionKind::FromHere, 1 }, "Official");
     CHECK(none_from_here.error == tasks::StartQueueError::NoEnabledTasks);
     CHECK_FALSE(stub.clear_requested);
     CHECK(stub.appended.empty());

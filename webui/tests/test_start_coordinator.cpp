@@ -307,11 +307,46 @@ TEST_CASE("手动与自动连接共用字段校验和默认值")
     CHECK(h.stub->connection_extras.at("MaaFw") == fields["extras"]);
 }
 
+TEST_CASE("POST /api/start：自动连接预检与直接启动的错误响应一致，失败定位保留原下标")
+{
+    Harness h;
+    const std::function<void()> shutdown;
+    http::HttpServerConfig api;
+    http::bind_control_api(api, { h.runtime_mutex, h.store, h.adapter, h.tracker, *h.coordinator, shutdown });
+    auto doc = h.store.document();
+    doc["task_queue"] = enabled_queue();
+    doc["task_queue"][1]["enabled"] = false;
+    REQUIRE(h.store.apply(doc).ok);
+
+    const auto check = [&](const char* body, int status, const nlohmann::json& expected) {
+        CAPTURE(body);
+        const auto reply = api.start(body);
+        CHECK(reply.status == status);
+        CHECK(nlohmann::json::parse(reply.body) == expected);
+        CHECK_FALSE(h.coordinator->pending());
+    };
+    const auto check_selection = [&] {
+        check(R"({"mode":"once","index":2})", 404,
+            { { "error", "task_not_found" }, { "params", { { "index", 2 } } } });
+        check(R"({"mode":"from_here","index":1})", 409, { { "error", "no_enabled_tasks" } });
+    };
+    check_selection();
+    check("", 409, { { "error", "connection_not_configured" } });
+    REQUIRE(h.stub->async_connect({ "adb", "127.0.0.1:5555" }) > 0);
+    REQUIRE(eventually_true([&] { return h.stub->connected(); }));
+    check_selection();
+    h.stub->fault = RecordingStub::Fault::AppendAward;
+    check(R"({"mode":"once","index":1})", 502,
+        { { "error", "task_append_failed" }, { "params", { { "index", 1 }, { "type", "Award" } } } });
+    h.stub->fault = RecordingStub::Fault::Start;
+    check("", 502, { { "error", "start_failed" } });
+}
+
 TEST_CASE("StartCoordinator：未配置或 core 拒绝提交时 begin 同步报错，不进入 pending")
 {
     Harness harness;
     auto connection = connection_doc("127.0.0.1:5555");
-    const auto check_rejected = [&](tasks::AutoStartError expected) {
+    const auto check_rejected = [&](tasks::ConnectSubmitError expected) {
         std::lock_guard lock(harness.runtime_mutex);
         core::AsyncCallId call_id = 42;
         CHECK(harness.coordinator->begin(enabled_queue(), {}, call_id) == expected);
@@ -321,26 +356,26 @@ TEST_CASE("StartCoordinator：未配置或 core 拒绝提交时 begin 同步报�
     };
     SUBCASE("未配置连接")
     {
-        check_rejected(tasks::AutoStartError::NotConfigured);
+        check_rejected(tasks::ConnectSubmitError::NotConfigured);
     }
     SUBCASE("触控模式被拒绝")
     {
         connection["touch_mode"] = "invalid";
         harness.set_connection(connection);
-        check_rejected(tasks::AutoStartError::InvalidTouchMode);
+        check_rejected(tasks::ConnectSubmitError::InvalidTouchMode);
     }
     SUBCASE("非空 extras 被拒绝")
     {
         connection["extras"] = { { "control_unit", "MaaLinuxControlUnit" } };
         harness.stub->fault = RecordingStub::Fault::Extras;
         harness.set_connection(connection);
-        check_rejected(tasks::AutoStartError::InvalidExtras);
+        check_rejected(tasks::ConnectSubmitError::InvalidExtras);
     }
     SUBCASE("异步连接提交失败")
     {
         harness.stub->fault = RecordingStub::Fault::Connect;
         harness.set_connection(connection);
-        check_rejected(tasks::AutoStartError::SubmitFailed);
+        check_rejected(tasks::ConnectSubmitError::SubmitFailed);
     }
 }
 
@@ -355,7 +390,7 @@ TEST_CASE("StartCoordinator：自动连接成功后按队列启动任务")
 
     core::AsyncCallId call_id = 0;
     REQUIRE(harness.coordinator->begin(enabled_queue(), tasks::StartSelection { }, call_id)
-        == tasks::AutoStartError::None);
+        == tasks::ConnectSubmitError::None);
     CHECK(call_id > 0);
     CHECK(harness.coordinator->pending());
 
@@ -382,7 +417,7 @@ TEST_CASE("StartCoordinator：连接失败上报 start_failed(connect) 且不启
 
     core::AsyncCallId call_id = 0;
     REQUIRE(harness.coordinator->begin(enabled_queue(), tasks::StartSelection { }, call_id)
-        == tasks::AutoStartError::None);
+        == tasks::ConnectSubmitError::None);
     REQUIRE(eventually_true([&] {
         return !harness.coordinator->pending() && !harness.log.by_type("start_failed").empty();
     }));
@@ -429,7 +464,8 @@ TEST_CASE("StartCoordinator：连接成功后队列启动失败，广播 start_f
         {
             std::lock_guard lock(harness.runtime_mutex);
             core::AsyncCallId call_id = 0;
-            REQUIRE(harness.coordinator->begin(queue, selection, call_id) == tasks::AutoStartError::None);
+            REQUIRE(harness.coordinator->begin(queue, selection, call_id)
+                == tasks::ConnectSubmitError::None);
             REQUIRE(call_id > 0);
             REQUIRE(harness.coordinator->pending());
         }
@@ -462,8 +498,8 @@ TEST_CASE("StartCoordinator：worker 启动前收到的连接失败不会被后�
     constexpr int unrelated = 12;
     {
         std::lock_guard lock(harness.runtime_mutex);
-        REQUIRE(harness.coordinator->begin(enabled_queue(), {}, call_id)
-            == tasks::AutoStartError::None);
+        REQUIRE(harness.coordinator->begin(enabled_queue(), { }, call_id)
+            == tasks::ConnectSubmitError::None);
         for (int i = 0; i < unrelated; ++i) {
             REQUIRE(harness.adapter->async_connect({ "adb", "127.0.0.1:5555" }) > 0);
         }
@@ -488,8 +524,8 @@ TEST_CASE("StartCoordinator：取消自动启动后，即使连接成功也不�
         // 与 HTTP 处理器一样持有 runtime_mutex，直到取消完成，阻止 worker 提前启动。
         std::lock_guard lock(harness.runtime_mutex);
         core::AsyncCallId call_id = 0;
-        REQUIRE(harness.coordinator->begin(enabled_queue(), {}, call_id)
-            == tasks::AutoStartError::None);
+        REQUIRE(harness.coordinator->begin(enabled_queue(), { }, call_id)
+            == tasks::ConnectSubmitError::None);
         REQUIRE(harness.coordinator->pending());
 
         // 广播先于监听者。排在 on_event 之后，确认协调器已处理本次连接结果。

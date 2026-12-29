@@ -97,6 +97,8 @@ void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
         switch (tasks::submit_connect_request(*ctx.core_adapter, request, call_id)) {
         case tasks::ConnectSubmitError::None:
             break;
+        case tasks::ConnectSubmitError::NotConfigured:
+            return error_reply(400, "missing_field");
         case tasks::ConnectSubmitError::InvalidTouchMode:
             return error_reply(400, "invalid_touch_mode");
         case tasks::ConnectSubmitError::InvalidExtras:
@@ -111,16 +113,33 @@ void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
         return json_reply(202, { { "call_id", call_id } });
     };
 
-    // start 编排：配置队列校验 → tasks 层按序 append / start，
-    // 失败回滚 core 待跑队列；结果码由 app 映射为 REST 错误体。
     config.start = [ctx](const std::string& body) -> ApiReply {
         std::lock_guard lock(ctx.runtime_mutex);
         if (!ctx.core_adapter) {
             return error_reply(503, "core_not_ready");
         }
+        const auto start_reply = [](const tasks::StartQueueResult& result) -> ApiReply {
+            using tasks::StartQueueError;
+            const auto code = tasks::start_queue_error_code(result.error);
+            switch (result.error) {
+            case StartQueueError::None:
+                return json_reply(202, { { "started", true } });
+            case StartQueueError::TaskRunning:
+            case StartQueueError::NotConnected:
+            case StartQueueError::NoEnabledTasks:
+                spdlog::info("POST /api/start 拒绝：{}", code);
+                return error_reply(409, code);
+            case StartQueueError::AppendFailed:
+            case StartQueueError::StartFailed:
+                return error_reply(502, code, result.error_params());
+            case StartQueueError::IndexOutOfRange:
+                spdlog::warn("POST /api/start 拒绝：任务下标越界 index={}", result.index);
+                return error_reply(404, code, result.error_params());
+            }
+            return error_reply(500, "internal");
+        };
         if (ctx.core_adapter->running() || ctx.start_coordinator.pending()) {
-            spdlog::info("POST /api/start 拒绝：已有任务运行中或正在自动连接启动");
-            return error_reply(409, "task_running");
+            return start_reply({ tasks::StartQueueError::TaskRunning });
         }
         // 可选 body：{ mode: "all" | "once" | "from_here", index }。
         // 空 body 等价 all（兼容既有调用方）；once/from_here 必须带非负整数 index。
@@ -162,80 +181,28 @@ void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
         if (const auto error = tasks::normalized_current_queue(doc, queue)) {
             return queue_error_reply(*error);
         }
-        // 选区先校验再决定连接：空队列/越界不白发一次连接
-        const tasks::StartQueueResult selection_check
-            = tasks::validate_start_selection(queue, selection);
-        if (selection_check.error == tasks::StartQueueError::IndexOutOfRange) {
-            spdlog::warn("POST /api/start 拒绝：任务下标越界 index={}",
-                selection_check.index);
-            return error_reply(404, "task_not_found",
-                nlohmann::json { { "index", selection_check.index } });
+        if (ctx.core_adapter->connected()) {
+            return start_reply(tasks::start_task_queue(*ctx.core_adapter, queue,
+                ctx.task_tracker, selection, config::doc_client_type(doc)));
         }
-        if (selection_check.error == tasks::StartQueueError::NoEnabledTasks) {
-            spdlog::info("POST /api/start 拒绝：队列中没有启用的任务");
-            return error_reply(409, "no_enabled_tasks");
+
+        // 自动连接前先排除无任务或越界，成功后由协调器启动同一快照队列。
+        if (const auto check = tasks::validate_start_selection(queue, selection); !check.ok()) {
+            return start_reply(check);
         }
-        if (!ctx.core_adapter->connected()) {
-            // 未连接：按已保存 connection 配置自动连接，成功后由协调器启动同一快照队列
-            core::AsyncCallId call_id = core::kInvalidAsyncCallId;
-            const tasks::AutoStartError auto_error
-                = ctx.start_coordinator.begin(queue, selection, call_id);
-            switch (auto_error) {
-            case tasks::AutoStartError::None:
-                spdlog::info(
-                    "POST /api/start：尚未连接，已用保存的 connection 配置提交自动连接 call_id={}",
-                    call_id);
-                return json_reply(202, nlohmann::json {
-                                           { "started", false },
-                                           { "connecting", true },
-                                           { "call_id", call_id },
-                                       });
-            case tasks::AutoStartError::NotConfigured:
-            case tasks::AutoStartError::InvalidTouchMode:
-            case tasks::AutoStartError::InvalidExtras:
-                spdlog::warn("POST /api/start 拒绝：connection 配置缺失或无效");
-                return error_reply(409, "connection_not_configured");
-            case tasks::AutoStartError::SubmitFailed:
-                spdlog::warn("POST /api/start 失败：自动连接提交 core 失败");
-                return error_reply(502, "connect_submit_failed");
-            }
-            return error_reply(500, "internal");
-        }
-        const std::string client_type = config::doc_client_type(doc);
-        const tasks::StartQueueResult result = tasks::start_task_queue(
-            *ctx.core_adapter, queue, &ctx.task_tracker, selection, client_type);
-        switch (result.error) {
-        case tasks::StartQueueError::None: {
-            std::string ids;
-            for (const tasks::AppendedTask& task : result.tasks) {
-                if (!ids.empty()) {
-                    ids += ", ";
-                }
-                ids += task.type + "#" + std::to_string(task.task_id);
-            }
-            spdlog::info("任务队列已启动: 启用 {} 条 [{}]", result.appended, ids);
-            return json_reply(202, nlohmann::json { { "started", true } });
-        }
-        case tasks::StartQueueError::TaskRunning:
-            spdlog::info("POST /api/start 拒绝：已有任务运行中");
-            return error_reply(409, "task_running");
-        case tasks::StartQueueError::NotConnected:
-            spdlog::warn("POST /api/start 拒绝：尚未连接设备");
-            return error_reply(409, "not_connected");
-        case tasks::StartQueueError::NoEnabledTasks:
-            spdlog::info("POST /api/start 拒绝：队列中没有启用的任务");
-            return error_reply(409, "no_enabled_tasks");
-        case tasks::StartQueueError::AppendFailed:
-            spdlog::warn("POST /api/start 失败：追加任务被 core 拒绝: index={} type={}",
-                result.index, result.type);
-            return error_reply(502, "task_append_failed",
-                nlohmann::json { { "index", result.index }, { "type", result.type } });
-        case tasks::StartQueueError::StartFailed:
-            spdlog::warn("POST /api/start 失败：core 启动失败（已回滚待跑队列）");
-            return error_reply(502, "start_failed");
-        case tasks::StartQueueError::IndexOutOfRange:
-            spdlog::warn("POST /api/start 拒绝：任务下标越界 index={}", result.index);
-            return error_reply(404, "task_not_found", nlohmann::json { { "index", result.index } });
+        core::AsyncCallId call_id = core::kInvalidAsyncCallId;
+        switch (ctx.start_coordinator.begin(queue, selection, call_id)) {
+        case tasks::ConnectSubmitError::None:
+            spdlog::info("POST /api/start：已用保存的 connection 配置提交自动连接 call_id={}", call_id);
+            return json_reply(202, { { "started", false }, { "connecting", true }, { "call_id", call_id } });
+        case tasks::ConnectSubmitError::NotConfigured:
+        case tasks::ConnectSubmitError::InvalidTouchMode:
+        case tasks::ConnectSubmitError::InvalidExtras:
+            spdlog::warn("POST /api/start 拒绝：connection 配置缺失或无效");
+            return error_reply(409, "connection_not_configured");
+        case tasks::ConnectSubmitError::SubmitFailed:
+            spdlog::warn("POST /api/start 失败：自动连接提交 core 失败");
+            return error_reply(502, "connect_submit_failed");
         }
         return error_reply(500, "internal");
     };

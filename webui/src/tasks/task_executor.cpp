@@ -1,12 +1,12 @@
 #include "tasks/task_executor.h"
 
-#include "core/maa_core_adapter.h"
 #include "tasks/task_registry.h"
 #include "tasks/task_run_tracker.h"
 
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
+#include <ranges>
 #include <utility>
 #include <vector>
 
@@ -14,47 +14,65 @@ namespace maaweb::webui::tasks {
 
 namespace {
 
-    struct SelectionPlan {
-        StartQueueResult error;
-        std::vector<std::pair<std::size_t, const nlohmann::json*>> entries;
-    };
-
-    SelectionPlan plan_start_selection(const nlohmann::json& normalized_queue,
-        StartSelection selection)
+    // 调用前已检查下标。按需遍历原下标，预检只需找到第一条。
+    auto selected_indices(const nlohmann::json& queue, StartSelection selection)
     {
-        // 按选区选中条目，保留原顺序与原下标（错误定位用）
-        const std::size_t queue_size = normalized_queue.size();
-        if (selection.kind != StartSelectionKind::AllEnabled && selection.index >= queue_size) {
-            SelectionPlan plan;
-            plan.error.error = StartQueueError::IndexOutOfRange;
-            plan.error.index = selection.index;
-            return plan;
-        }
-        SelectionPlan plan;
         const auto first = selection.kind == StartSelectionKind::AllEnabled ? 0 : selection.index;
-        const auto end = selection.kind == StartSelectionKind::Once ? first + 1 : queue_size;
-        for (std::size_t index = first; index < end; ++index) {
-            const auto& entry = normalized_queue.at(index);
-            if (selection.kind == StartSelectionKind::Once || entry.at("enabled").get<bool>()) {
-                plan.entries.emplace_back(index, &entry);
-            }
-        }
-        if (plan.entries.empty()) {
-            plan.error.error = StartQueueError::NoEnabledTasks;
-        }
-        return plan;
+        const bool once = selection.kind == StartSelectionKind::Once;
+        return std::views::iota(first, once ? first + 1 : queue.size())
+            | std::views::filter([&queue, once](std::size_t index) {
+                  return once || queue.at(index).at("enabled").get<bool>();
+              });
     }
 
 } // namespace
 
+const char* start_queue_error_code(StartQueueError error)
+{
+    switch (error) {
+    case StartQueueError::None:
+        return "";
+    case StartQueueError::TaskRunning:
+        return "task_running";
+    case StartQueueError::NotConnected:
+        return "not_connected";
+    case StartQueueError::NoEnabledTasks:
+        return "no_enabled_tasks";
+    case StartQueueError::AppendFailed:
+        return "task_append_failed";
+    case StartQueueError::StartFailed:
+        return "start_failed";
+    case StartQueueError::IndexOutOfRange:
+        return "task_not_found";
+    }
+    return "internal";
+}
+
+nlohmann::json StartQueueResult::error_params() const
+{
+    if (error == StartQueueError::AppendFailed) {
+        return { { "index", index }, { "type", type } };
+    }
+    if (error == StartQueueError::IndexOutOfRange) {
+        return { { "index", index } };
+    }
+    return nullptr;
+}
+
 StartQueueResult validate_start_selection(const nlohmann::json& normalized_queue,
     StartSelection selection)
 {
-    return plan_start_selection(normalized_queue, selection).error;
+    if (selection.kind != StartSelectionKind::AllEnabled && selection.index >= normalized_queue.size()) {
+        return { StartQueueError::IndexOutOfRange, selection.index };
+    }
+    if (selected_indices(normalized_queue, selection).empty()) {
+        return { StartQueueError::NoEnabledTasks };
+    }
+    return { };
 }
 
 StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
-    const nlohmann::json& normalized_queue, TaskRunTracker* tracker,
+    const nlohmann::json& normalized_queue, TaskRunTracker& tracker,
     StartSelection selection, std::string_view client_type)
 {
     if (core_adapter.running()) {
@@ -64,11 +82,9 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
         return { StartQueueError::NotConnected };
     }
 
-    SelectionPlan plan = plan_start_selection(normalized_queue, selection);
-    if (plan.error.error != StartQueueError::None) {
-        return plan.error;
+    if (const auto check = validate_start_selection(normalized_queue, selection); !check.ok()) {
+        return check;
     }
-    const auto& enabled = plan.entries;
 
     // 防御性清空：正常情况下空闲态队列已空；若上次异常留下残留，
     // 在追加本轮队列前先清掉，保证本轮只执行配置里的条目。
@@ -77,49 +93,39 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
         return { StartQueueError::StartFailed };
     }
 
-    StartQueueResult result;
-    for (const auto& [index, entry] : enabled) {
-        const auto& type = entry->at("type").get_ref<const std::string&>();
-        auto params = entry->at("params");
+    std::vector<ActiveTaskInfo> active;
+    std::string ids;
+    for (const auto index : selected_indices(normalized_queue, selection)) {
+        const auto& entry = normalized_queue.at(index);
+        const auto& type = entry.at("type").get_ref<const std::string&>();
+        auto params = entry.at("params");
         apply_derived_task_params(type, params, client_type);
         const core::TaskId task_id = core_adapter.append_task(type, params);
         if (task_id <= core::kInvalidTaskId) {
             spdlog::warn("追加任务失败，回滚待跑队列: index={} type={}", index, type);
             core_adapter.clear_tasks();
-            result.error = StartQueueError::AppendFailed;
-            result.index = index;
-            result.type = type;
-            result.tasks.clear();
-            return result;
+            return { StartQueueError::AppendFailed, index, type };
         }
         spdlog::debug("任务已加入 core 待跑队列: index={} type={} task_id={}", index, type,
             task_id);
-        result.tasks.push_back(AppendedTask { index, type, task_id });
-        ++result.appended;
-    }
-
-    if (tracker != nullptr) {
-        std::vector<ActiveTaskInfo> active;
-        active.reserve(result.tasks.size());
-        for (const AppendedTask& task : result.tasks) {
-            active.push_back(ActiveTaskInfo { task.index, task.type, task.task_id, "pending" });
+        active.push_back({ index, type, task_id });
+        if (!ids.empty()) {
+            ids += ", ";
         }
-        tracker->register_active_tasks(std::move(active));
+        ids += type + "#" + std::to_string(task_id);
     }
 
+    const auto count = active.size();
+    tracker.register_active_tasks(std::move(active));
     if (!core_adapter.start()) {
         spdlog::warn("core 启动失败，清空本轮任务并重置跟踪状态");
-        if (tracker != nullptr) {
-            tracker->clear_active_tasks();
-        }
+        tracker.clear_active_tasks();
         core_adapter.clear_tasks();
-        result.tasks.clear();
-        result.error = StartQueueError::StartFailed;
-        return result;
+        return { StartQueueError::StartFailed };
     }
 
-    spdlog::debug("任务队列已提交 core 启动: {} 条", result.appended);
-    return result;
+    spdlog::info("任务队列已启动: {} 条 [{}]", count, ids);
+    return { };
 }
 
 } // namespace maaweb::webui::tasks

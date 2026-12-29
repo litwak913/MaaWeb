@@ -37,6 +37,7 @@ std::optional<ConnectRequest> saved_connect_request(const nlohmann::json& config
 
 enum class ConnectSubmitError {
     None,
+    NotConfigured, // 自动连接缺少有效的已保存配置
     InvalidTouchMode,
     InvalidExtras,
     SubmitFailed,
