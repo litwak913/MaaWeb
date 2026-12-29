@@ -122,7 +122,7 @@
 
 > 实施记录：展示/联动元数据放前端 `param-layout.ts`（`(type, field)` 注册表），descriptor 只保留数据形态与校验事实；新增常规设置/高级设置 Tabs 分区（替换原高级折叠区；无高级字段时保留并禁用高级 Tab、条目切换回常规、错误分区自动跳转并在 Tab 上计错）、联动显隐/禁用、tooltip 图标及非空 descriptor 的「高级：编辑原始 JSON」折叠区（复用 `RawParamsEditor`，收进高级 Tab，无高级 Tab 时回退到常规 Tab）。新增 descriptor 字段：`Recruit.preserve_tags`；`Roguelike` 补 `roles`、`core_char`、`use_support`、`core_char_list`、`stop_at_max_level`、`investment_with_more_score`、`investments_count`、`stop_when_investment_full`、`use_nonfriend_support`、`collectible_mode_start_list`、`collectible_mode_roles`、`collectible_mode_core_char_list`、`expected_collapsal_paradigms`、`monthly_squad_auto_iterate`、`monthly_squad_check_comms`、`deep_exploration_auto_iterate`、`start_with_seed`、`blackflow_strategy`、`blackflow_start_animals`、`blackflow_start_rewards`、`blackflow_start_utopia`、`blackflow_start_reward_priority`。核对结论：core 只有 `start_with_seed`（无 `seed` 参数）；`blackflow_cultivation_target` / `blackflow_diagnostics` 等当前 WPF 不发送，仍可经原始 JSON 透传。`Recruit.extra_tags_mode` / `Infrast.drones` / `Roguelike.mode` 严格枚举校验（旧配置非法值会以 `invalid_field` 提示并可在表单中改选，不静默迁移）；`Roguelike.difficulty` 保持 int，由前端按主题静态最大难度表生成 Select；`Roguelike.mode` 前端按主题过滤候选项（保留当前旧值回显）；`Mall.formation_index` 保留数字输入。tooltip 复用 WPF `.Tip`（含 `{key=}` 引用闭环），WPF 无说明的高危字段补 `Web.Task.Help.*`。
 
-> 公招 Tag 词典（2026-12-29）：`GET /api/resources/recruit-tags` 已落地，契约与海外服 `first_tags` 限制见 [001 REST 表](001-architecture.md)。词典只读 `tags`，不要求 `operators`；浏览器按 `i18n.getLocale()` 选择 `labels`，无需传 `lang`。
+> `GET /api/resources/recruit-tags` 已落地，契约与外服 `first_tags` 限制见[公招 Tag 词典](001-architecture.md#公招-tag-词典)。浏览器按 `i18n.getLocale()` 选择 `labels`。
 
 **验收**：主要任务面板不再出现需要用户手记 core 常量的自由文本/裸 JSON；字段有分组、说明与必要联动；descriptor 与 WPF 发送参数清单对齐（差异有文档说明）。
 
