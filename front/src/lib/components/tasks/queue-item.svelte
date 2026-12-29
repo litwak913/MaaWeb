@@ -24,14 +24,14 @@
 		skipped: "Web.Tasks.EntryStatus.Skipped",
 	};
 
-	const STATUS_TONES: Record<EntryRunStatus, string> = {
+	const STATUS_STYLES: Record<EntryRunStatus, string> = {
 		idle: "",
-		pending: "bg-muted/40",
-		running: "bg-blue-500/15",
-		completed: "bg-emerald-500/15",
-		error: "bg-red-500/15",
-		stopped: "bg-amber-500/10",
-		skipped: "bg-muted/30 opacity-60",
+		pending: "border-border bg-muted/40",
+		running: "border-blue-500/50 bg-blue-500/10",
+		completed: "border-emerald-500/40 bg-emerald-500/10",
+		error: "border-red-500/40 bg-red-500/10",
+		stopped: "border-amber-500/40 bg-amber-500/10",
+		skipped: "border-transparent bg-muted/30 opacity-60",
 	};
 
 	const STATUS_BADGES: Record<Exclude<EntryRunStatus, "idle">, string> = {
@@ -95,13 +95,11 @@
 			data-current={isCurrent ? "true" : undefined}
 			class={cn(
 				"group flex items-center gap-1 rounded-md border p-1 transition-colors",
-				isCurrent
-					? "border-blue-500 ring-2 ring-blue-500/60"
-					: selected
-						? "border-primary ring-1 ring-primary/40"
-						: "border-transparent hover:bg-muted/50",
-				selected && status === "idle" && "bg-muted",
-				STATUS_TONES[status],
+				status === "idle" || status === "skipped"
+					? selected
+						? "border-primary/60 bg-muted"
+						: "border-transparent hover:bg-muted/50"
+					: STATUS_STYLES[status],
 			)}
 		>
 			<Checkbox
