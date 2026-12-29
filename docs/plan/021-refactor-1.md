@@ -19,20 +19,11 @@
 
 # 一、代码问题清单
 
-> 已完成并归档：[C1–C3](archive/021-refactor-1-c1-c3.md)、[C4–C6](archive/021-refactor-1-c4-c6.md)、[C7 与 T8](archive/021-refactor-1-c7-t8.md)、[C8](archive/021-refactor-1-c8.md)、[C9、C10 与 C14](archive/021-refactor-1-c9-c10-c14.md)、[C11](archive/021-refactor-1-c11.md)、[C12](archive/021-refactor-1-c12.md)、[C15](archive/021-refactor-1-c15.md)、[C16](archive/021-refactor-1-c16.md)、[C17](archive/021-refactor-1-c17.md)、[C20–C26](archive/021-refactor-1-c20-c26.md)。上文实测证据保留审查当时基线，下文编号保留原报告序号以便交叉引用。
+> 已完成并归档：[C1–C3](archive/021-refactor-1-c1-c3.md)、[C4–C6](archive/021-refactor-1-c4-c6.md)、[C7 与 T8](archive/021-refactor-1-c7-t8.md)、[C8](archive/021-refactor-1-c8.md)、[C9、C10 与 C14](archive/021-refactor-1-c9-c10-c14.md)、[C11](archive/021-refactor-1-c11.md)、[C12](archive/021-refactor-1-c12.md)、[C13](archive/021-refactor-1-c13.md)、[C15](archive/021-refactor-1-c15.md)、[C16](archive/021-refactor-1-c16.md)、[C17](archive/021-refactor-1-c17.md)、[C20–C26](archive/021-refactor-1-c20-c26.md)。上文实测证据保留审查当时基线，下文编号保留原报告序号以便交叉引用。
 
 ---
 
 ## 中严重程度
-
-### C13. `StartCoordinator` 先提交连接再置 pending，逼出一套全局结果缓存和淘汰补丁
-- **严重度：中｜修复风险：中**
-- **位置**：`webui/src/tasks/start_coordinator.cpp:61-97`、`:99-125`、`:151-225`；`webui/include/tasks/start_coordinator.h:77-110`。
-- **证据**：
-  - `begin` 在 `:75` 已 `submit_connect_request`，直到 `:87` 才加锁写 `pending_`/`pending_call_id_`。
-  - 为接住这段窗口内早到的结果，`on_event` 把**所有** `what=="Connect"` 的结果（包括手动 connect）塞进 `results_` map + `result_order_` deque，满 8 条淘汰。若 pending 结果尚未被 worker 取走就被后续 8 个无关 Connect 结果挤出，`cv_.wait` 条件永不成立，`starting` 永久卡住。
-  - `ConnectResult.why` 入缓存时恒为 `{}`，导致 `:217 if (result.why.empty())` 恒真；`cancel_pending`/`clear_pending_locked` 中的 `notify_all()` 对当前 wait 谓词无效；`clear_pending_locked` 名字带 `_locked` 却自己加锁。
-- **减法方案**：把非阻塞的 `submit_connect_request` 与 `pending_`/`pending_call_id_` 的发布放在同一个 `state_mutex_` 临界区（回调经 EventBus 异步投递，drain 线程只短暂等这把锁，无锁反转），直接只保存匹配 `pending_call_id_` 的单个 `std::optional<bool> pending_result_`。删除 `results_`、`result_order_`、`ConnectResult`、8 条淘汰和无效 `notify_all()`，`_locked` 函数改名。锁序仍保持 `state_mutex_` 释放后再取 `runtime_mutex_`。
 
 ### C18. `bus` 与 `tasks` 双向耦合，`EventNormalizer` 名义纯转换、实则暗改 tracker
 - **严重度：中｜修复风险：中**
@@ -248,7 +239,7 @@
    - [C20–C26 低风险清理](archive/021-refactor-1-c20-c26.md) 已完成并归档。
    - [C11 热更新逆序补偿](archive/021-refactor-1-c11.md) 已完成并归档。
    - [C12 手动与自动连接参数统一](archive/021-refactor-1-c12.md) 已完成并归档。
-   - C13 `StartCoordinator` 去缓存动手前先确认边界语义（建议同锁提交，只保留匹配 pending 的结果）。
+   - [C13 `StartCoordinator` 只保留当前自动连接结果](archive/021-refactor-1-c13.md) 已完成并归档。
    - 验收：除明确批准的失败边界变化外 HTTP/WS 输出等价；净删代码行显著大于新增行；curl/wscat 冒烟覆盖鉴权、SPA fallback、队列热更、Start/Stop/Disconnect、Shutdown。
 
 3. **第三批：边界与构建结构调整（风险稍高，单独 PR）**
