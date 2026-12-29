@@ -230,17 +230,11 @@
 
 # 五、建议的重构落地批次（按收益/风险排序）
 
-建议不要一次性大改，按以下批次独立推进，每批坚持净删代码行优先（第一批已完成并归档）：
+按以下批次独立推进，每批优先精简代码。第一、二批的验收记录已归档：
 
-1. ~~**第一批：修已复现的正确性 bug**~~（C1–C6、C9、C10、C14 及 `/api/shutdown` detach 线程补充项全部完成、复核与验收通过，已归档至 `archive/021-refactor-1-batch-1.md`）。
+1. ~~**第一批：修已复现的正确性 bug**~~（C1–C6、C9、C10、C14 及 `/api/shutdown` detach 线程补充项全部完成，见[第一批验收归档](archive/021-refactor-1-batch-1.md)）。
 
-2. **第二批：纯结构性减法，不改外部正常契约**
-   - 已完成并归档：[C7 `EventBus` 异常边界与 T8 去 `drain_once`](archive/021-refactor-1-c7-t8.md)、[C8 `FieldKind::Json` 校验](archive/021-refactor-1-c8.md)、[C15 `queue_control` 复用](archive/021-refactor-1-c15.md)、[C16 `HttpServer` 路由与响应精简](archive/021-refactor-1-c16.md)、[C17 Adapter 参数契约与任务类型统一](archive/021-refactor-1-c17.md)。
-   - [C20–C26 低风险清理](archive/021-refactor-1-c20-c26.md) 已完成并归档。
-   - [C11 热更新逆序补偿](archive/021-refactor-1-c11.md) 已完成并归档。
-   - [C12 手动与自动连接参数统一](archive/021-refactor-1-c12.md) 已完成并归档。
-   - [C13 `StartCoordinator` 只保留当前自动连接结果](archive/021-refactor-1-c13.md) 已完成并归档。
-   - 验收：除明确批准的失败边界变化外 HTTP/WS 输出等价；净删代码行显著大于新增行；curl/wscat 冒烟覆盖鉴权、SPA fallback、队列热更、Start/Stop/Disconnect、Shutdown。
+2. ~~**第二批：精简结构，保持正常接口契约**~~（C7、C8、C11–C13、C15–C17、C20–C26 与 T8）。功能验收通过，生产代码及构建文件净减 659 行；原计划的行数指标按字面未达成，见[第二批验收归档](archive/021-refactor-1-batch-2.md)。
 
 3. **第三批：边界与构建结构调整（风险稍高，单独 PR）**
    - C18 `bus ↔ tasks` 解耦、C19 内部实现库与导出 `MaaWebUI` 分离 + `BUILD_TESTING`。
