@@ -385,7 +385,8 @@ export const enUs = {
 	"Web.Connection.Error.MissingField":
 		"Missing required fields (adb path / address)",
 	"Web.Connection.Error.InvalidTouchMode":
-		"Touch mode was rejected by core; choose another one",
+		"Invalid touch mode. Choose a supported mode.",
+	"Web.Connection.Error.InvalidConfig": "The connection profile name (config) must be a string.",
 	"Web.Connection.Error.InvalidExtras":
 		"extras object validation failed (MaaFw requires the control_unit field)",
 	"Web.Connection.Error.SubmitFailed":

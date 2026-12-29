@@ -62,8 +62,7 @@ void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
         spdlog::info("POST /api/shutdown 已触发优雅停机");
     };
 
-    // M2：connect 钩子——字段校验 + "先选项后连接"编排（001 接口节）。
-    // 202 + call_id；结果经 WS async_call 帧（async_call_id 关联）回传
+    // 连接结果经 WS async_call 帧（async_call_id 关联）回传。
     config.connect = [ctx](const std::string& body) -> ApiReply {
         std::lock_guard lock(ctx.runtime_mutex);
         if (!ctx.core_adapter) {
@@ -75,50 +74,24 @@ void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
             spdlog::warn("POST /api/connect 请求体不是合法 JSON");
             return error_reply(400, "invalid_json");
         }
-        // 必填字段：非空字符串（adb_path/address）；client_type 不再由连接请求决定，
-        // 统一读取全局游戏设置 game.client_type（请求里即使传入也忽略，防止双源分裂）
-        const auto string_field = [&](const char* key) -> std::optional<std::string> {
-            const auto it = parsed.find(key);
-            if (it == parsed.end() || !it->is_string() || it->get_ref<const std::string&>().empty()) {
-                return std::nullopt;
-            }
-            return it->get<std::string>();
-        };
-        const auto adb_path = string_field("adb_path");
-        const auto address = string_field("address");
-        if (!adb_path || !address) {
-            spdlog::warn("POST /api/connect 缺少必填字段（adb_path/address）");
+        tasks::ConnectRequest request;
+        switch (tasks::parse_connect_request(parsed, ctx.config_store.document(), request)) {
+        case tasks::ConnectParseError::None:
+            break;
+        case tasks::ConnectParseError::MissingField:
             return error_reply(400, "missing_field");
+        case tasks::ConnectParseError::InvalidTouchMode:
+            return error_reply(400, "invalid_touch_mode");
+        case tasks::ConnectParseError::InvalidConfig:
+            return error_reply(400, "invalid_config");
+        case tasks::ConnectParseError::InvalidExtras:
+            return error_reply(400, "invalid_extras");
         }
-        const std::string client_type = config::doc_client_type(ctx.config_store.document());
-        // 可选字段缺省（Q13/Q14：config 默认 General、touch_mode 默认 adb——均透传 core）
-        std::string touch_mode = "adb";
-        std::string connect_config = "General";
-        if (const auto it = parsed.find("touch_mode"); it != parsed.end() && it->is_string()) {
-            touch_mode = it->get<std::string>();
-        }
-        if (const auto it = parsed.find("config"); it != parsed.end() && it->is_string()) {
-            connect_config = it->get<std::string>();
-        }
-        // running / 自动连接启动中拒绝重连（重复 Start 由状态机拒绝——
-        // 002 M3 验收同款语义）；已连接（idle）允许重复 connect = 重连语义
+        // 已连接且空闲时允许重连。
         if (ctx.core_adapter->running() || ctx.start_coordinator.pending()) {
             spdlog::info("POST /api/connect 拒绝：任务运行中或自动连接启动中（address={}）",
-                *address);
+                request.address);
             return error_reply(409, "task_running");
-        }
-        // 可选 extras（M2 Native 轮 D-c）：touch mode 对应 control-unit 的附加
-        // 配置对象，透传 AsstSetConnectionExtras（name = touch_mode 取值）——
-        // MaaFw（MaaLinuxControlUnit）与 MumuExtras 等依赖此通道。
-        // 时序：实例选项后、连接前（001 接口节约定）
-        tasks::ConnectRequest request;
-        request.adb_path = *adb_path;
-        request.address = *address;
-        request.client_type = client_type;
-        request.touch_mode = touch_mode;
-        request.config = connect_config;
-        if (const auto it = parsed.find("extras"); it != parsed.end()) {
-            request.extras = *it;
         }
         core::AsyncCallId call_id = core::kInvalidAsyncCallId;
         switch (tasks::submit_connect_request(*ctx.core_adapter, request, call_id)) {
@@ -127,18 +100,15 @@ void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
         case tasks::ConnectSubmitError::InvalidTouchMode:
             return error_reply(400, "invalid_touch_mode");
         case tasks::ConnectSubmitError::InvalidExtras:
-            spdlog::warn("POST /api/connect extras 无效或被 core 拒绝（touch_mode={}）",
-                touch_mode);
             return error_reply(400, "invalid_extras");
         case tasks::ConnectSubmitError::SubmitFailed:
-            spdlog::warn("POST /api/connect 提交 core 失败: address={} adb_path={}", *address,
-                *adb_path);
             return error_reply(502, "connect_submit_failed");
         }
         spdlog::info("连接请求已提交: address={} adb_path={} client_type={} touch_mode={} "
                      "config={} call_id={}",
-            *address, *adb_path, client_type, touch_mode, connect_config, call_id);
-        return { 202, nlohmann::json { { "call_id", call_id } }.dump() };
+            request.address, request.adb_path, request.client_type, request.touch_mode,
+            request.config, call_id);
+        return json_reply(202, { { "call_id", call_id } });
     };
 
     // M3：start 编排（002）：配置队列校验 → tasks 层按序 append / start，
@@ -221,11 +191,9 @@ void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
                                            { "call_id", call_id },
                                        });
             case tasks::AutoStartError::NotConfigured:
-                spdlog::warn("POST /api/start 拒绝：尚未连接且未配置 connection");
-                return error_reply(409, "connection_not_configured");
             case tasks::AutoStartError::InvalidTouchMode:
             case tasks::AutoStartError::InvalidExtras:
-                spdlog::warn("POST /api/start 拒绝：已保存 connection 配置无效");
+                spdlog::warn("POST /api/start 拒绝：connection 配置缺失或无效");
                 return error_reply(409, "connection_not_configured");
             case tasks::AutoStartError::SubmitFailed:
                 spdlog::warn("POST /api/start 失败：自动连接提交 core 失败");

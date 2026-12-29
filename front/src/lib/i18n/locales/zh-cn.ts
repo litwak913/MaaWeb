@@ -373,7 +373,8 @@ export const zhCn = {
 	"Web.Connection.ExtrasInvalidJson": "extras 不是合法 JSON：{message}",
 	"Web.Connection.ParseFailed": "解析失败",
 	"Web.Connection.Error.MissingField": "必填字段缺失（adb 路径 / 地址）",
-	"Web.Connection.Error.InvalidTouchMode": "触控模式被 core 拒绝，请换一个",
+	"Web.Connection.Error.InvalidTouchMode": "触控模式无效，请选择支持的模式",
+	"Web.Connection.Error.InvalidConfig": "连接配置名（config）必须是字符串",
 	"Web.Connection.Error.InvalidExtras":
 		"extras 对象校验失败（MaaFw 需要 control_unit 字段）",
 	"Web.Connection.Error.SubmitFailed": "连接提交失败（core 内部拒绝，详见 daemon 日志）",

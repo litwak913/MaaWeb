@@ -9,6 +9,7 @@ const ERROR_KEYS: Record<string, MessageKey> = {
 	// 连接专属
 	missing_field: "Web.Connection.Error.MissingField",
 	invalid_touch_mode: "Web.Connection.Error.InvalidTouchMode",
+	invalid_config: "Web.Connection.Error.InvalidConfig",
 	invalid_extras: "Web.Connection.Error.InvalidExtras",
 	connect_submit_failed: "Web.Connection.Error.SubmitFailed",
 	// 共享 / HTTP 层

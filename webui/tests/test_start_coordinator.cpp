@@ -5,6 +5,7 @@
 #include "bus/event_normalizer.h"
 #include "config/config_store.h"
 #include "core/core_stub.h"
+#include "http/http_api.h"
 #include "tasks/connect_request.h"
 #include "tasks/start_coordinator.h"
 #include "tasks/task_run_tracker.h"
@@ -30,6 +31,7 @@ namespace core = maaweb::webui::core;
 namespace tasks = maaweb::webui::tasks;
 namespace cfg = maaweb::webui::config;
 namespace bus = maaweb::webui::bus;
+namespace http = maaweb::webui::http;
 
 std::filesystem::path make_temp_dir()
 {
@@ -73,6 +75,13 @@ struct RecordingStub : public core::CoreStub {
     mutable std::mutex mutex;
     std::vector<std::string> appended;
     std::vector<nlohmann::json> appended_params;
+    nlohmann::json connection_extras = nlohmann::json::object();
+
+    bool set_connection_extras(std::string_view name, const nlohmann::json& extras) override
+    {
+        connection_extras[name] = extras;
+        return CoreStub::set_connection_extras(name, extras);
+    }
 
     core::TaskId append_task(std::string_view type, const nlohmann::json& params) override
     {
@@ -225,10 +234,6 @@ TEST_CASE("saved_connect_request：缺失/不完整返回 nullopt，全局客户
     CHECK_FALSE(tasks::saved_connect_request(nlohmann::json::object()).has_value());
     CHECK_FALSE(tasks::saved_connect_request(nlohmann::json { { "connection", { { "adb_path", "adb" } } } })
                     .has_value());
-    CHECK_FALSE(tasks::saved_connect_request(
-        nlohmann::json { { "connection",
-            { { "adb_path", "adb" }, { "address", "   " }, { "client_type", "Official" } } } })
-                    .has_value());
 
     const nlohmann::json doc = {
         { "game", { { "client_type", "YoStarEN" } } },
@@ -261,16 +266,63 @@ TEST_CASE("saved_connect_request：缺失/不完整返回 nullopt，全局客户
         { "connection", { { "adb_path", "adb" }, { "address", "127.0.0.1:5555" } } } });
     REQUIRE(default_client.has_value());
     CHECK(default_client->client_type == "Official");
+}
 
-    const nlohmann::json bad_extras = {
-        { "connection",
-            {
-                { "adb_path", "adb" },
-                { "address", "127.0.0.1:5555" },
-                { "extras", nlohmann::json::array() },
-            } },
+TEST_CASE("手动与自动连接共用字段校验和默认值")
+{
+    Harness h;
+    const std::function<void()> shutdown;
+    http::HttpServerConfig api;
+    http::bind_control_api(api, { h.runtime_mutex, h.store, h.adapter, h.tracker, *h.coordinator, shutdown });
+    const struct {
+        const char* key;
+        nlohmann::json value;
+        std::string error;
+    } cases[] = {
+        { "adb_path", "\t ", "missing_field" },
+        { "address", "   ", "missing_field" },
+        { "touch_mode", 123, "invalid_touch_mode" },
+        { "touch_mode", nullptr, "invalid_touch_mode" },
+        { "config", false, "invalid_config" },
+        { "config", nullptr, "invalid_config" },
+        { "extras", nlohmann::json::array(), "invalid_extras" },
     };
-    CHECK_FALSE(tasks::saved_connect_request(bad_extras).has_value());
+    for (const auto& [key, value, error] : cases) {
+        auto fields = connection_doc("127.0.0.1:5555");
+        fields[key] = value;
+        CAPTURE(fields);
+        CHECK_FALSE(tasks::saved_connect_request({ { "connection", fields } }).has_value());
+        const auto reply = api.connect(fields.dump());
+        CHECK(reply.status == 400);
+        CHECK(nlohmann::json::parse(reply.body).value("error", "") == error);
+    }
+
+    auto fields = connection_doc("127.0.0.1:5555");
+    fields["touch_mode"] = " MaaFw\t";
+    fields["config"] = " Custom ";
+    fields["extras"] = nullptr;
+    auto request = tasks::saved_connect_request({ { "connection", fields } });
+    REQUIRE(request.has_value());
+    CHECK(request->touch_mode == "MaaFw");
+    CHECK(request->config == "Custom");
+    CHECK_FALSE(request->extras.has_value());
+    CHECK(api.connect(fields.dump()).status == 202);
+
+    fields["touch_mode"] = " ";
+    fields["config"] = "\r\n";
+    fields["extras"] = nlohmann::json::object();
+    request = tasks::saved_connect_request({ { "connection", fields } });
+    REQUIRE(request.has_value());
+    CHECK(request->touch_mode == "adb");
+    CHECK(request->config == "General");
+    CHECK_FALSE(request->extras.has_value());
+    CHECK(api.connect(fields.dump()).status == 202);
+    CHECK(h.stub->connection_extras.empty());
+
+    fields["touch_mode"] = " MaaFw ";
+    fields["extras"] = { { "control_unit", "MaaLinuxControlUnit" } };
+    CHECK(api.connect(fields.dump()).status == 202);
+    CHECK(h.stub->connection_extras.at("MaaFw") == fields["extras"]);
 }
 
 TEST_CASE("StartCoordinator：未配置连接拒绝 begin，不进入 pending")

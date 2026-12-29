@@ -68,7 +68,6 @@ AutoStartError StartCoordinator::begin(const nlohmann::json& normalized_queue,
     const std::optional<ConnectRequest> request
         = saved_connect_request(config_store_.document());
     if (!request) {
-        spdlog::warn("自动连接失败：配置 connection 缺失或不完整");
         return AutoStartError::NotConfigured;
     }
     const ConnectSubmitError submit_error

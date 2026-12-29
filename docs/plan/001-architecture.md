@@ -45,7 +45,7 @@ webui/
     │                # （http_api_*：JSON 解析、错误码映射、调用应用操作）；HttpServer 本体仍只消费注入钩子
     ├── bus/         # 事件总线 + 事件归一化：MaaCore 回调 → 归一化事件 → 广播 sink / 落盘 / 监听者
     ├── core/        # MaaCoreAdapter 接口 + Native(dlopen) / Stub 两实现
-    ├── tasks/       # 任务队列模型（类型、参数 schema、编排）+ TaskRunTracker + queue_control（运行中队列共享操作）+ connect_request（/api/connect 与配置自动连接共用提交）+ start_coordinator（未连接 start 的自动连接→启动编排）
+    ├── tasks/       # 任务队列模型（类型、参数 schema、编排）+ TaskRunTracker + queue_control（运行中队列共享操作）+ connect_request（手动与自动连接共用字段解析和提交）+ start_coordinator（未连接 start 的自动连接→启动编排）
     ├── config/      # config/maaweb.json 读写（防抖落盘、.bak 备份、版本号迁移）
     ├── resources/   # 本地资源/数据只读目录服务（P2.0 起：RecruitTagCatalog 公招 Tag 词典；按文件 mtime/size 指纹缓存，不访问 core 运行时、不走网络）
     └── app/         # 组合根 / 运行时所有者：装载配置与 core、持有全部组件、安装端点、固定启动/停机顺序
@@ -154,7 +154,7 @@ WS 消息（M1/M2 已落地，前端消费契约；M3 扩展 task_chain/subtask/
 | 方法/路径 | 状态 | 用途 |
 | --- | --- | --- |
 | `GET /api/status` | 已实现 | core 装载期间返回 503 `core_not_ready`。就绪后返回 200 `{ webui_version, core_mode, core_version, core_loaded, connected, running, starting, current_chain, active_tasks }`；`core_mode = "stub" \| "native"`。`starting=true` 表示正在自动连接并启动任务；`active_tasks` 仅运行中非空，元素 `{ index, type, task_id, status }`（`status = pending \| running \| completed \| error \| stopped`，对应配置队列原下标与 core TaskId 的活动映射，供进度与运行中改参定位）；`current_chain` 由 `TaskRunTracker` 填当前运行链名（空闲为 `null`）。状态推导：`running` → running，否则 `starting` → connecting，否则 `connected` → connected，否则 idle。查询与 start/stop/connect/put_tasks 共用 app 生命周期锁；停止异步完成，受理后 `running` 可能仍为 true |
-| `POST /api/connect` | M2 已实现；013 S1 收敛客户端类型来源 | `{ adb_path*, address*, touch_mode?, config?, extras? }`（`touch_mode` 缺省 `"adb"`、`config` 缺省 `"General"`，均透传 core；`extras` 可选对象（M2 Native 轮），透传 `AsstSetConnectionExtras`，name = `touch_mode` 取值——MaaFw 的 MaaLinuxControlUnit / MumuExtras 等依赖此通道，须为 JSON 对象否则 400；请求体中的 `client_type` 若存在一律忽略，daemon 统一读取全局 `game.client_type` 并下发 core 实例选项）→ `202 + {call_id}`，结果走 WS `async_call` 帧（`async_call_id` 关联）；错误：`400` 字段缺失/非法、`409` running 中、`502` 提交失败、`503` core 未装配；已连接时允许重复 connect（重连语义） |
+| `POST /api/connect` | 已实现 | `{ adb_path*, address*, touch_mode?, config?, extras? }`（见下方连接参数规则）→ `202 {call_id}`，结果走 WS `async_call` 帧（`async_call_id` 关联）。空闲时允许重连。错误：`400` JSON 或字段非法、`409 task_running`（运行中或自动连接启动中）、`502 connect_submit_failed`、`503 core_not_ready` |
 | `POST /api/disconnect` | M3.5 已实现 | 空闲态断开当前设备连接：生命周期锁内校验 core 就绪 / 未运行且无 auto-start pending / 已连接 → `adapter.disconnect()`（Native：`AsstDestroy` + `AsstCreateEx` 重建实例，已装载资源保留；Stub：清 `connected_` 与待跑队列）→ `200 {"disconnected":true}`；错误：`409 task_running`（运行中或自动连接启动中）/ `409 not_connected` / `502 disconnect_failed` / `503 core_not_ready`。断开后 `status.connected=false`，下次 `/api/start` 按保存配置自动重连，或由连接页显式重连 |
 | `GET /api/tasks` / `PUT /api/tasks` | M3 已实现（注册表/队列读写；运行中参数热更新；P1.1 增可选 `name`；013 S1 派生字段清理/注入） | `GET` → `{ queue: [{ type, enabled, params, name? }] }`（读配置 `task_queue`，缺席按 `[]`）；`PUT` 同形整份替换，经任务类型注册表校验并规范化（`enabled` 缺省 `true`、`params` 缺省 `{}`，条目仅允许 `type/enabled/params/name`，`name` 须为字符串，去 `\r`/`\n` 并 trim 后非空才写入、空名省略；未知 params 字段透传；全局派生字段按类型忽略并从规范化 params 中清理；允许空队列、重复 type、保序；`StartUp` 至多一个为前端编排约束，后端不强制拒绝以兼容历史配置）后原子落盘到配置 `task_queue`，响应 `{ queue, live_indices }`。运行中：结构与当前队列不一致（长度/type/enabled/name）→ `409 task_structure_locked`；仅 params 变化时，对启用且仍活动（pending/running）的条目调用 `AsstSetTaskParams` 整份替换参数（下发前注入全局派生字段）并记入 `live_indices`，disabled/已完成条目仅落盘（不记入）；core 拒绝 → `409 task_params_rejected {index,type}` 且不落盘 |
 | `PUT /api/tasks/{index}/params` | M3 已实现（运行中改参；013 S1 派生字段清理/注入） | body `{ params: { ... } }`（整份替换 params，非增量 patch；缺失字段由 core 按任务默认值处理）；校验注册表并清理全局派生字段后，运行中对启用且活动（pending/running）条目注入派生字段并调用 `AsstSetTaskParams`，成功响 `{ index, entry, live: true }`；disabled/已完成/无映射条目仅写配置，响应 `live: false`（下次启动生效）；core 返回 false → `409 task_params_rejected` 且不落盘；错误：`400 invalid_task_params` / `400 invalid_task_entry {index,field,reason}` / `404 task_not_found {index}` / `409 task_params_rejected {index,type}` / `500 config_write_failed` |
@@ -168,13 +168,20 @@ WS 消息（M1/M2 已落地，前端消费契约；M3 扩展 task_chain/subtask/
 | `POST /api/copilot`、`POST /api/copilot/upload` | 占位 501 `not_implemented` | 计划由 upload 接收并校验作业 JSON，落盘后由 copilot 通过 `{ filename }` 引用。详见 016 |
 | `WS /ws/events` | M1/M2 已实现；M3 扩展事件负载与背压分类 | 上节事件流（`task_chain`/`subtask`/`completed` 语义负载；`subtask`/`heartbeat` 可丢、状态类可靠） |
 
+**连接参数规则**：`POST /api/connect` 的请求体与 `POST /api/start` 自动连接读取的 `connection` 块共用以下规则。手动连接字段非法返回 `400` 和下列错误码；自动连接遇到缺失或无效的配置返回 `409 connection_not_configured`。解析不改写已保存的配置。
+
+- `adb_path`、`address` 必须是去除首尾空白后非空的字符串，否则返回 `missing_field`。
+- `touch_mode`、`config` 去除首尾空白后透传 core；缺席或空串分别使用 `adb`、`General`。非字符串（含 `null`）分别返回 `invalid_touch_mode`、`invalid_config`。core 拒绝触控模式也返回 `invalid_touch_mode`。
+- `extras` 缺席、`null` 或 `{}` 时跳过。仅非空对象在设置实例选项之后、`async_connect` 之前传给 `AsstSetConnectionExtras`，名称取 `touch_mode`。其他类型或适配器拒绝时返回 `invalid_extras`。
+- 忽略请求体中的 `client_type`，两条路径均从配置读取全局客户端类型，旧配置回退规则见下方配置 schema。
+
 **运行中改参失败处理**：`PUT /api/tasks`、`PUT /api/tasks/{index}/params` 和 `PUT /api/config` 均先下发、再保存。core 拒绝时停止下发且不写盘（`409 task_params_rejected`）；保存失败时保留原配置（`500 config_write_failed`）。两种情况都按下发的逆序，用原任务 ID 和含派生字段的旧参数恢复本次已受理的条目。补偿尽力执行：任务可能已经结束或拒绝恢复，单项失败只记日志，继续恢复其余项，保留原 HTTP 错误。
 
 鉴权（M1 httplib 装配已实现；M1 前端收尾轮修订）：`set_pre_routing_handler` 单点校验，覆盖 REST（`/api`）与 WS 升级（`/ws`），**静态 SPA 壳放开**——前端产物开源无机密，数据全在 API/WS 鉴权后，远程无凭据冷开由前端门页引导输入 token，而非裸 401；loopback 免验按**请求来源**（`remote_addr` 为回环）而非监听地址；非 loopback 校验 `Authorization: Bearer <token>` **或** `?token=` 查询参数（两者等价——浏览器导航带不了 Authorization 头，desktop 壳与远程页面靠后者）。token 融入三层优先级（CLI `--token` 最高）并首次启动生成写入配置；非回环监听且 token 为空时拒绝启动。
 
 错误体（M3 code 化，全套 REST 端点统一）：`{"error":"<stable_code>","params":{...}}`（无参数时省略 `params`；`params` 只承载下标/类型/版本等动态数据，不承载已渲染文案或 OS 错误详情；人读详情只写 daemon 日志）。尚未落地端点统一 501 占位 `not_implemented`。错误码目录：
 - 通用 / HTTP：`invalid_json` / `invalid_start_request` / `unauthorized` / `not_found` / `not_implemented` / `invalid_task_index` / `internal` / `core_not_ready`
-- 连接：`missing_field` / `invalid_touch_mode` / `invalid_extras` / `connect_submit_failed` / `connection_not_configured`；`task_running` 共用 409
+- 连接：`missing_field` / `invalid_touch_mode` / `invalid_config` / `invalid_extras` / `connect_submit_failed` / `connection_not_configured`；`task_running` 共用 409
 - 配置：`config_not_object` / `config_version_invalid {supported}` / `config_version_unsupported {version,supported}` / `config_listen_missing` / `config_listen_invalid` / `config_token_invalid` / `config_game_invalid` / `config_client_type_invalid` / `config_write_failed` / `invalid_task_queue` / `invalid_task_entry {index,field,reason}`
 - 任务队列 / 状态机：`not_connected` / `task_running` / `not_running` / `no_enabled_tasks` / `task_append_failed {index,type}` / `start_failed` / `stop_failed` / `disconnect_failed` / `invalid_task_params` / `task_not_found {index}` / `task_structure_locked` / `task_params_rejected {index,type}` / `client_type_locked` / `screenshot_failed`
 
@@ -195,7 +202,7 @@ WS 消息（M1/M2 已落地，前端消费契约；M3 扩展 task_chain/subtask/
 }
 ```
 
-- `connection.extras`（M2 连接页轮加入）：连接附加配置对象，透传 `AsstSetConnectionExtras`（name = `touch_mode` 取值）——MaaFw 的 `control_unit` / wlr socket 等依赖此通道；可缺席，前端清空 extras 即从配置删除该键。
+- `connection`：自动连接时按上方连接参数规则解析。MaaFw 的 `control_unit` / wlr socket 等依赖 `extras`；前端清空 extras 时删除该键。
 - `game.client_type`（013 S1）：全局游戏客户端类型，单一事实来源；合法取值 `Official` / `Bilibili` / `YoStarEN` / `YoStarJP` / `YoStarKR` / `txwy`（对齐 MaaWpfGui `ClientTypeExtension.ToCustomString`）。服务器映射：`Official`/`Bilibili -> CN`、`YoStarEN -> US`、`YoStarJP -> JP`、`YoStarKR -> KR`、`txwy -> ZH_TW`。连接实例选项、`/api/connect`、自动连接与任务参数派生（`StartUp/CloseDown.client_type`、`Fight.client_type/server`、`Recruit.server`）统一经 `config::doc_client_type` 读取。
 - 旧 `connection.client_type`：**不自动迁移**（暂不加配置迁移/版本变更）；仅当 `game.client_type` 缺失/非法时作只读兼容回退，`game.client_type` 存在时被忽略；设置页保存 `game` 或连接表单在已有 `game` 时会清理该旧键。任务 params 中旧的 `client_type`/`server` 在注册表校验时忽略并清理，daemon 在启动/追加/热更新前按全局值覆盖注入。
 - 客户端类型切换运行时策略：任务运行中或自动连接启动中拒绝修改（`409 client_type_locked`）；空闲已连接时变更会断开当前连接，下次连接/启动按新客户端生效；当前资源装载尚未按客户端分组加载 global 资源，后续引入客户端专属资源加载时需在同一策略下补资源重载或重启提示。只读词典接口 `GET /api/resources/recruit-tags` 直接按配置读取对应文件，不等待 core 资源重载即可切换词条；而外服 `first_tags` 在 core 内匹配 `get_tag_name` 仍依赖上述 global 资源叠加落地（见 003「多客户端类型资源切换」与 011 P2.1 说明）。
