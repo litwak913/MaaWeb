@@ -89,13 +89,13 @@ TEST_CASE("task_types：20 个 core 发布类型，唯一、含 VideoRecognition
     CHECK(tasks::find_task_type("") == nullptr);
 }
 
-TEST_CASE("MVP 7 型带字段表，CloseDown 与其余 12 型 fields 为空（原始 JSON 对象编辑器）")
+TEST_CASE("8 型带字段表，CloseDown 与其余 11 型 fields 为空（原始 JSON 对象编辑器）")
 {
-    const std::set<std::string> mvp = {
-        "StartUp", "Fight", "Award", "Mall", "Infrast", "Recruit", "Roguelike"
+    const std::set<std::string> structured = {
+        "StartUp", "Fight", "Award", "Mall", "Infrast", "Recruit", "Roguelike", "SwitchTheme"
     };
     for (const auto& spec : tasks::task_types()) {
-        if (mvp.contains(std::string(spec.type))) {
+        if (structured.contains(std::string(spec.type))) {
             CHECK_FALSE(spec.fields.empty());
         } else {
             CHECK(spec.fields.empty());
@@ -166,6 +166,13 @@ TEST_CASE("describe_task_types：结构 / label_key / kind / default / enum / re
     CHECK(blackflow_rewards->at("min") == 0);
     CHECK(blackflow_rewards->at("max") == 4095);
 
+    const auto* switch_themes = find_field_in_desc(desc, "SwitchTheme", "themes");
+    REQUIRE(switch_themes != nullptr);
+    CHECK(switch_themes->at("kind") == "string_array");
+    CHECK(switch_themes->at("default") == nlohmann::json::array());
+    CHECK_FALSE(switch_themes->value("required", false));
+    CHECK(switch_themes->at("runtime_editable") == false);
+
     const auto* pastage = find_field_in_desc(desc, "Fight", "stage");
     REQUIRE(pastage != nullptr);
     CHECK(pastage->at("runtime_editable") == false);
@@ -186,7 +193,7 @@ TEST_CASE("describe_task_types：结构 / label_key / kind / default / enum / re
             CHECK(item.at("runtime_params_supported") == false);
             found_sss_empty = true;
         }
-        if (item.at("type") == "Roguelike") {
+        if (item.at("type") == "Roguelike" || item.at("type") == "SwitchTheme") {
             CHECK(item.at("runtime_params_supported") == false);
         }
     }
@@ -284,6 +291,36 @@ TEST_CASE("条目结构错误：缺 type / 未知类型 / enabled 非布尔 / pa
         CHECK_FALSE(r.ok);
         CHECK(r.field == "extra");
         CHECK(r.reason == "invalid_field");
+    }
+}
+
+TEST_CASE("SwitchTheme.themes：非必填数组，缺省规范化为 []（core set_params 要求键存在）")
+{
+    {
+        const auto r = tasks::validate_task_entry(nlohmann::json { { "type", "SwitchTheme" } });
+        REQUIRE(r.ok);
+        CHECK(r.normalized.at("params").at("themes") == nlohmann::json::array());
+    }
+    {
+        const auto r = tasks::validate_task_entry(nlohmann::json {
+            { "type", "SwitchTheme" }, { "params", { { "themes", nlohmann::json::array() } } } });
+        REQUIRE(r.ok);
+        CHECK(r.normalized.at("params").at("themes") == nlohmann::json::array());
+    }
+    {
+        const auto r = tasks::validate_task_entry(nlohmann::json {
+            { "type", "SwitchTheme" },
+            { "params", { { "themes", { "蚀雨", "蚀雨", "NightTheme" } } } } });
+        REQUIRE(r.ok);
+        CHECK(r.normalized.at("params").at("themes")
+            == nlohmann::json({ "蚀雨", "蚀雨", "NightTheme" }));
+    }
+    for (const auto& bad : { nlohmann::json("x"), nlohmann::json::array({ 1 }) }) {
+        const auto r = tasks::validate_task_entry(
+            nlohmann::json { { "type", "SwitchTheme" }, { "params", { { "themes", bad } } } });
+        CHECK_FALSE(r.ok);
+        CHECK(r.field == "params.themes");
+        CHECK(r.reason == "invalid_type");
     }
 }
 

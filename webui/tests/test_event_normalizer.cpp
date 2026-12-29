@@ -219,6 +219,86 @@ TEST_CASE("SubTaskError：精选错误与 subtask_error 通用兜底")
     CHECK(out.event.payload.at("details").at("code") == 9);
 }
 
+TEST_CASE("SubTaskError：ProcessTask 非 UnknownTask 探测失败过滤，Mall VisitBegin 例外告警")
+{
+    Harness h;
+
+    // 对齐真实 SwitchTheme 翻页回调：what 缺省、details 为 {}、子任务名在外层 details.task
+    nlohmann::json probe_error = process_details(
+        "SwitchTheme", 2, "SwitchThemeByNameSelectTheme");
+    probe_error["first"] = nlohmann::json::array({ "SwitchThemeByNameSelectTheme" });
+    CHECK(h.raw(AsstMsg::SubTaskError, probe_error).kind == bus::NormalizeKind::Filtered);
+
+    auto visit_error = process_details("Mall", 3, "VisitFriend");
+    visit_error["first"] = nlohmann::json::array({ "VisitBegin" });
+    auto out = h.raw(AsstMsg::SubTaskError, visit_error);
+    REQUIRE(out.kind == bus::NormalizeKind::Event);
+    CHECK(out.event.payload.at("kind") == "mall_visit_ignored");
+    CHECK(out.event.payload.at("level") == "warning");
+
+    auto mall_other = process_details("Mall", 3, "Shopping");
+    mall_other["first"] = nlohmann::json::array({ "MallBegin" });
+    CHECK(h.raw(AsstMsg::SubTaskError, mall_other).kind == bus::NormalizeKind::Filtered);
+
+    // UnknownTask 仍保留精选错误（不被 ProcessTask 过滤误伤）
+    auto unknown = subtask_details("Fight", 4, "ProcessTask", "UnknownTask",
+        { { "tasks", nlohmann::json::array({ "MissingTask" }) } });
+    out = h.raw(AsstMsg::SubTaskError, unknown);
+    REQUIRE(out.kind == bus::NormalizeKind::Event);
+    CHECK(out.event.payload.at("kind") == "unknown_task");
+}
+
+TEST_CASE("SwitchTheme：记录 SelectTheme 目标主题并输出结果日志，链结束清理缓存")
+{
+    Harness h;
+
+    auto select_done = process_details("SwitchTheme", 7, "SwitchThemeByNameSelectTheme");
+    select_done["details"]["result"] = { { "text", "梦乡" } };
+    CHECK(h.raw(AsstMsg::SubTaskCompleted, select_done).kind == bus::NormalizeKind::Filtered);
+
+    auto out = h.raw(AsstMsg::SubTaskCompleted,
+        process_details("SwitchTheme", 7, "SwitchThemeByNameConfirmTheme"));
+    REQUIRE(out.kind == bus::NormalizeKind::Event);
+    CHECK(out.event.payload.at("kind") == "switch_theme_succeeded");
+    CHECK(out.event.payload.at("level") == "success");
+    CHECK(out.event.payload.at("params").at("theme") == "梦乡");
+
+    auto select2 = process_details("SwitchTheme", 8, "SwitchThemeByNameSelectTheme");
+    select2["details"]["result"] = { { "text", "远山" } };
+    h.raw(AsstMsg::SubTaskCompleted, select2);
+    out = h.raw(AsstMsg::SubTaskCompleted,
+        process_details("SwitchTheme", 8, "SwitchThemeByNameAlreadySet"));
+    CHECK(out.event.payload.at("kind") == "switch_theme_already_set");
+    CHECK(out.event.payload.at("level") == "success");
+    CHECK(out.event.payload.at("params").at("theme") == "远山");
+
+    out = h.raw(AsstMsg::SubTaskCompleted,
+        process_details("SwitchTheme", 8, "SwitchThemeByNameLockedTheme"));
+    CHECK(out.event.payload.at("kind") == "switch_theme_locked");
+    CHECK(out.event.payload.at("level") == "error");
+    CHECK(out.event.payload.at("params").at("theme") == "远山");
+
+    h.raw(AsstMsg::TaskChainCompleted, chain_details("SwitchTheme", 7));
+    out = h.raw(AsstMsg::SubTaskCompleted,
+        process_details("SwitchTheme", 7, "SwitchThemeByNameConfirmTheme"));
+    CHECK(out.event.payload.at("params").at("theme") == "");
+
+    nlohmann::json skipped = subtask_details(
+        "SwitchTheme", 9, "SwitchThemeTask", "SwitchThemeSkipped", nlohmann::json::object());
+    out = h.raw(AsstMsg::SubTaskExtraInfo, skipped);
+    REQUIRE(out.kind == bus::NormalizeKind::Event);
+    CHECK(out.event.payload.at("kind") == "switch_theme_skipped");
+    CHECK(out.event.payload.at("level") == "info");
+
+    nlohmann::json not_found = subtask_details(
+        "SwitchTheme", 9, "SwitchThemeTask", "SwitchThemeNotFound", { { "theme", "不存在" } });
+    out = h.raw(AsstMsg::SubTaskExtraInfo, not_found);
+    REQUIRE(out.kind == bus::NormalizeKind::Event);
+    CHECK(out.event.payload.at("kind") == "switch_theme_not_found");
+    CHECK(out.event.payload.at("level") == "error");
+    CHECK(out.event.payload.at("params").at("theme") == "不存在");
+}
+
 TEST_CASE("ProcessTask 精选节点出日志，高频/未命中步骤过滤")
 {
     Harness h;

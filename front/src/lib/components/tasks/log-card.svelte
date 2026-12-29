@@ -30,6 +30,10 @@
 	const isRawSubtask = $derived(
 		!isChain && (entry.kind === "core_event" || subtaskKindKey(entry.kind) === null),
 	);
+	/** 文案本身已内嵌关键参数，不再重复输出 key: value 摘要行 */
+	const inlineParamsInMessage = $derived(
+		entry.kind.startsWith("switch_theme_") || entry.kind === "mall_visit_ignored",
+	);
 
 	function isRecord(value: unknown): value is Record<string, unknown> {
 		return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -322,7 +326,7 @@
 			<div class={cn("text-sm break-words", LEVEL_TEXT[entry.level])}>
 				{tm(entry.message)}
 			</div>
-			{#if paramsSummary}
+			{#if paramsSummary && !inlineParamsInMessage}
 				<div class="text-muted-foreground mt-0.5 text-xs break-words">{paramsSummary}</div>
 			{/if}
 		</div>

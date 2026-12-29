@@ -8,6 +8,9 @@ const FIELD_LABEL_KEYS: Record<string, Record<string, MessageKey>> = {
 		start_game_enabled: "Connection.LaunchClient",
 	},
 	CloseDown: {},
+	SwitchTheme: {
+		themes: "Web.Task.Field.SwitchThemes",
+	},
 	Fight: {
 		stage: "TaskQueue.Fight.StageSelect",
 		medicine: "TaskQueue.Fight.UseSanityPotion",

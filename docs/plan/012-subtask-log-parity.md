@@ -63,6 +63,7 @@
 
 - [ ] `task_chain_*` 与 `completed` 汇总卡保留现有结构；仅统一文案语气与参数展示（耗时、错误码保持徽标）
 - [ ] `subtask_error` 通用兜底：展示 `subtask`、`what`、`why` 的可读信息；已知 `why` 走本地化映射，未知原样兜底（Q7）
+  > 2026-12-29 部分落地（native SwitchTheme 实测驱动）：`ProcessTask` 非 `UnknownTask` 的 `SubTaskError` 不再落入红色 `subtask_error`（对齐 WPF 过滤 core 探测/翻页未命中；`Mall` `VisitBegin` 例外发 `mall_visit_ignored` warning），非 `ProcessTask` 仍走 `subtask_error` 兜底；同时补 `SwitchTheme` 精选结果日志 `switch_theme_succeeded` / `switch_theme_already_set` / `switch_theme_locked` / `switch_theme_skipped` / `switch_theme_not_found`（复用 WPF `TaskQueue.SwitchTheme.*` 文案与插值，不裸显 `theme:` 键值摘要）。其余非 ProcessTask `why` 本地化映射仍待做。
 - [ ] 错误类 `why` 映射表：把 WPF `GetLocalizedWhy` 已覆盖的值（如 `recognition error`、`refresh count reached the limit`、`UnknownStage`、`NotThreeStars` 等）落成前端 i18n 映射，未收录值原样返回
 
 ### P2 · 交互增强（可选，不阻塞）

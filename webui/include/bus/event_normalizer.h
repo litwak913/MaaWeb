@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <unordered_map>
 
 #include <nlohmann/json.hpp>
 
@@ -56,6 +57,8 @@ public:
 private:
     tasks::TaskRunTracker& tracker_;
     NormalizerClock clock_;
+    // SwitchTheme 按 taskid 暂存本次 OCR 选中的目标主题名（drain 线程单线程访问，链结束时清理）
+    std::unordered_map<std::int64_t, std::string> switch_theme_targets_;
 };
 
 } // namespace maaweb::webui::bus

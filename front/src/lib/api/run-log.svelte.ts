@@ -57,6 +57,12 @@ export const SUBTASK_KIND_KEYS = {
 	check_stage_invalid: "Web.Log.Kind.check_stage_invalid",
 	penguin_upload_skipped: "Web.Log.Kind.penguin_upload_skipped",
 	subtask_error: "Web.Log.Kind.subtask_error",
+	switch_theme_succeeded: "TaskQueue.SwitchTheme.Succeeded",
+	switch_theme_already_set: "TaskQueue.SwitchTheme.AlreadySet",
+	switch_theme_locked: "TaskQueue.SwitchTheme.Locked",
+	switch_theme_skipped: "TaskQueue.SwitchTheme.Skipped",
+	switch_theme_not_found: "TaskQueue.SwitchTheme.NotFound",
+	mall_visit_ignored: "Web.Log.Kind.mall_visit_ignored",
 	game_drop: "Web.Log.Kind.game_drop",
 	mission_started: "Web.Log.Kind.mission_started",
 	stone_used: "Web.Log.Kind.stone_used",
@@ -210,12 +216,19 @@ class RunLogStore {
 		const key = subtaskKindKey(kind);
 		// core_event / 未知 kind：直显 what（+why）原文（Q7）
 		const raw = key === null || kind === "core_event";
+		const themeInSentence =
+			kind === "switch_theme_succeeded" ||
+			kind === "switch_theme_already_set" ||
+			kind === "switch_theme_locked" ||
+			kind === "switch_theme_not_found";
 		const message: Message = raw
 			? {
 					key: "Web.Log.Kind.core_event",
 					params: { what: what ?? kind, ...(why ? { why } : {}) },
 				}
-			: { key };
+			: themeInSentence
+				? { key, params: [asString(params.theme)] }
+				: { key };
 
 		const taskChain = asString(payload.task_chain) || undefined;
 		const taskId = asNumber(payload.task_id);

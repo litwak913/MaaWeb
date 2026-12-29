@@ -379,6 +379,9 @@ export function isFieldDisabled(
 
 /** 字段帮助文案键（WPF .Tip 优先，WPF 无对应说明时用 Web.Task.Help.*） */
 const FIELD_TIP_KEYS: Record<string, Record<string, MessageKey>> = {
+	SwitchTheme: {
+		themes: "TaskQueue.SwitchTheme.ThemeName.Tip",
+	},
 	Award: {
 		signinevent: "TaskQueue.Award.ReceiveSignInEvent.Tip",
 	},

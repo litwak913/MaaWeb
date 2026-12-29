@@ -212,7 +212,8 @@ WPF 任务对象同时承载两类数据，MaaWeb 当前只有 `task_queue[].par
 ### P3.4 其余任务类型
 
 - [ ] **OperProgress 干员培养**：从原始 JSON 升级为计划编辑器——在线编辑器链接、清空/折叠/从剪贴板解析、干员搜索与添加、目标列表（精英化/技能）、排序与删除；依赖干员资源接口与结构化 params。
-- [ ] **SwitchTheme 更换主题**：主题名列表编辑（增删/占位提示）替代原始 JSON。
+- [x] **SwitchTheme 更换主题**：主题名列表编辑（增删/占位提示）替代原始 JSON。
+  > 实施记录：descriptor 补 `SwitchTheme.themes`（`string_array`，非必填，默认 `[]`，运行中不支持热更），`validate_task_entry` 为缺失 `themes` 的旧配置/新条目补 `[]` 以兼容 core `set_params` 强制要求；前端新增 `param-themes-field.svelte` 特化渲染器（`SPECIALIZED_RENDERERS["SwitchTheme.themes"]`），复用 WPF 键 `TaskQueue.SwitchTheme.Add` / `Placeholder` / `ThemeName.Tip` 与 label tooltip；本地保留空白草稿行，对外 `onchange` 只同步 trim 后非空字符串（不去重，重复项保留随机权重）；空列表不拦截保存/启动，由 core 跳过并回调 `SwitchThemeSkipped`（而非 WPF GUI 层跳过入队），常规 Tab 底部保留原始 JSON 逃生口，删除按钮常驻以适配触屏。
 - [ ] **UserDataUpdate 更新数据**：后端注册任务类型；干员识别/仓库识别开关、上次同步时间显示、触发间隔下拉；依赖 018 一图流 OpenAPI/第三方设置。
 - [ ] **DepotMaintain 仓库补给**：后端注册任务类型（同步 001 任务注册表，当前 MaaWeb 尚未注册）；按当前 WPF 字段补全——补给计划列表（`PlanList`、预算/缺口、使用药剂/石头）、预设（当前活动/永久）、`UpdateDepot`、`IsStageManually`、活动/资源全开放跳过（`SkipDuringActivity`/`SkipDuringResourceCollection`）、`OnlyFirstInsufficientPlan`、`SortByProgress`、`CountDualChipAsChipPack`、`UseAutoSeries`、`UseMedicine`/`UseStone`、`UseExpiringMedicine`、`UseExpireMedicineForActivity`（48h/当周语义）等；阶段/掉落/库存依赖 014 资源接口；与 019 日报采集联动。
 - [ ] **Custom 自定任务**：仅 debug 模式展示（按需，非默认缺口）；注意最新 core `CustomTask` 支持 `task_names` + `sequential` 顺序执行（017 牛杂/小游戏复用该语义），注册表透传/校验规则需同步 001 并考虑与普通队列的差异。

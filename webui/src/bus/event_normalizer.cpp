@@ -4,6 +4,7 @@
 
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <chrono>
 #include <optional>
 #include <string_view>
@@ -205,6 +206,12 @@ namespace {
         }
         if (what == "CreditFullOnlyBuyDiscount") {
             return KindLevel { "credit_full_only_buy_discount", "info" };
+        }
+        if (what == "SwitchThemeSkipped") {
+            return KindLevel { "switch_theme_skipped", "info" };
+        }
+        if (what == "SwitchThemeNotFound") {
+            return KindLevel { "switch_theme_not_found", "error" };
         }
         return std::nullopt;
     }
@@ -417,6 +424,10 @@ NormalizeOutput EventNormalizer::normalize(const RawEvent& raw)
             }
             payload["params"] = std::move(params);
         }
+        if (msg == AsstMsg::TaskChainCompleted || msg == AsstMsg::TaskChainError
+            || msg == AsstMsg::TaskChainStopped) {
+            switch_theme_targets_.erase(int_field(parsed, "taskid"));
+        }
         Event event { "task_chain", std::move(payload) };
         if (msg != AsstMsg::TaskChainExtraInfo) {
             tracker_.observe(event);
@@ -427,6 +438,26 @@ NormalizeOutput EventNormalizer::normalize(const RawEvent& raw)
     case AsstMsg::SubTaskError: {
         const std::string subtask = string_field(parsed, "subtask");
         const std::string what = string_field(parsed, "what");
+        if (subtask == "ProcessTask" && what != "UnknownTask") {
+            // 对齐 WPF ProcSubTaskError：ProcessTask 探测/分支未命中属 core 正常流程（如 SwitchTheme
+            // 翻页找主题），不打错误日志；仅 Mall 最外层 VisitBegin 失败按 WPF 补一条 warning。
+            bool mall_visit_begin = false;
+            if (string_field(parsed, "taskchain") == "Mall") {
+                const auto first_it = parsed.find("first");
+                if (first_it != parsed.end() && first_it->is_array()) {
+                    mall_visit_begin = std::any_of(first_it->begin(), first_it->end(),
+                        [](const json& item) {
+                            return item.is_string() && item.get<std::string>() == "VisitBegin";
+                        });
+                }
+            }
+            if (!mall_visit_begin) {
+                return make_plain(NormalizeKind::Filtered);
+            }
+            json payload = make_subtask_payload(
+                raw, parsed, ts, "mall_visit_ignored", "warning", json::object());
+            return make_event(Event { "subtask", std::move(payload) });
+        }
         const ErrorClassification classification = classify_error(subtask, what);
         json payload
             = make_subtask_payload(raw, parsed, ts, classification.kind, classification.level, json::object());
@@ -491,6 +522,37 @@ NormalizeOutput EventNormalizer::normalize(const RawEvent& raw)
         const json details = details_object(parsed);
         const std::string chain = string_field(parsed, "taskchain");
         const std::string task = string_field(details, "task");
+        if (msg == AsstMsg::SubTaskCompleted && chain == "SwitchTheme") {
+            const std::int64_t task_id = int_field(parsed, "taskid");
+            if (task == "SwitchThemeByNameSelectTheme") {
+                const auto result_it = details.find("result");
+                switch_theme_targets_[task_id]
+                    = (result_it != details.end() && result_it->is_object())
+                    ? string_field(*result_it, "text")
+                    : std::string();
+                return make_plain(NormalizeKind::Filtered);
+            }
+            std::string theme;
+            if (const auto it = switch_theme_targets_.find(task_id);
+                it != switch_theme_targets_.end()) {
+                theme = it->second;
+            }
+            const char* kind = nullptr;
+            const char* level = "success";
+            if (task == "SwitchThemeByNameConfirmTheme") {
+                kind = "switch_theme_succeeded";
+            } else if (task == "SwitchThemeByNameAlreadySet") {
+                kind = "switch_theme_already_set";
+            } else if (task == "SwitchThemeByNameLockedTheme") {
+                kind = "switch_theme_locked";
+                level = "error";
+            }
+            if (kind != nullptr) {
+                json payload = make_subtask_payload(
+                    raw, parsed, ts, kind, level, json { { "theme", std::move(theme) } });
+                return make_event(Event { "subtask", std::move(payload) });
+            }
+        }
         const auto curated = classify_process_task(msg == AsstMsg::SubTaskStart, chain, task);
         if (!curated) {
             return make_plain(NormalizeKind::Filtered);

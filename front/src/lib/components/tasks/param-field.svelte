@@ -26,6 +26,7 @@
 	import ParamStageField from "./param-stage-field.svelte";
 	import ParamStarsField from "./param-stars-field.svelte";
 	import ParamStringArrayField from "./param-string-array-field.svelte";
+	import ParamThemesField from "./param-themes-field.svelte";
 
 	interface SpecializedProps {
 		value: unknown;
@@ -41,6 +42,7 @@
 		"Infrast.facility": ParamFacilityField,
 		"Recruit.select": ParamStarsField,
 		"Recruit.confirm": ParamStarsField,
+		"SwitchTheme.themes": ParamThemesField,
 	};
 
 	let {
@@ -89,7 +91,8 @@
 		(field.kind === "string_array" && !Specialized) ||
 			specializedKey === "Infrast.facility" ||
 			specializedKey === "Recruit.select" ||
-			specializedKey === "Recruit.confirm",
+			specializedKey === "Recruit.confirm" ||
+			specializedKey === "SwitchTheme.themes",
 	);
 	const labelFor = $derived(isGroupControl ? undefined : inputId);
 	const isBool = $derived(!Specialized && field.kind === "bool");
@@ -103,6 +106,9 @@
 		}
 		if (specializedKey === "Recruit.select" || specializedKey === "Recruit.confirm") {
 			return t("Web.Task.Field.StarHint");
+		}
+		if (specializedKey === "SwitchTheme.themes") {
+			return t("Web.Task.Field.SwitchThemesHint");
 		}
 		if (field.kind === "json") {
 			return t("Web.Task.Field.JsonHint");

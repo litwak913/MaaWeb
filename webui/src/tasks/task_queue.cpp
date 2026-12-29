@@ -85,6 +85,10 @@ EntryValidation validate_task_entry(const nlohmann::json& entry)
     }
     // 全局派生字段不作为任务配置保存（旧配置/原始 JSON 残留忽略并下次保存清理）
     strip_derived_task_params(type, params);
+    // core SwitchThemeTask::set_params 强制要求 themes 键存在；空数组合法（core 跳过任务）
+    if (type == "SwitchTheme" && !params.contains("themes")) {
+        params["themes"] = nlohmann::json::array();
+    }
 
     std::string name;
     if (const auto name_it = entry.find("name"); name_it != entry.end()) {

@@ -66,8 +66,8 @@ namespace {
     {
         // 事实来源：MaaAssistantArknights/src/MaaCore/Assistant.cpp:append_task 的
         // 发布分支白名单（20 型；DebugTask 仅 ASST_DEBUG 构建可见，不登记）。
-        // 字段对齐各 Task/Interface/*Task.cpp 的 set_params（M3 Q1/Q7：MVP 7 型
-        // 提供结构化字段表，CloseDown 与其余 12 型 fields 为空 = 原始 JSON 对象编辑器；
+        // 字段对齐各 Task/Interface/*Task.cpp 的 set_params（M3 Q1/Q7 + 011 P3.4：8 型
+        // 提供结构化字段表，CloseDown 与其余 11 型 fields 为空 = 原始 JSON 对象编辑器；
         // 未列出的字段由注册表透传，不做字段级校验）。全局派生字段（client_type/server）
         // 不进入 descriptor，由 daemon 派发前注入（013 S1）。
         return {
@@ -220,7 +220,8 @@ namespace {
             TaskTypeSpec { "OperBox", "TaskQueue.Task.OperBox", { } },
             TaskTypeSpec { "Reclamation", "TaskQueue.Task.Reclamation", { } },
             TaskTypeSpec { "StrongholdProtocol", "TaskQueue.Task.StrongholdProtocol", { } },
-            TaskTypeSpec { "SwitchTheme", "TaskQueue.Task.SwitchTheme", { } },
+            TaskTypeSpec { "SwitchTheme", "TaskQueue.Task.SwitchTheme",
+                { f_str_array("themes") } },
             TaskTypeSpec { "Custom", "TaskQueue.Task.Custom", { } },
             TaskTypeSpec { "OperProgress", "TaskQueue.Task.OperProgress", { } },
         };
