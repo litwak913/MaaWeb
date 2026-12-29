@@ -379,14 +379,9 @@
 
 # 五、建议的重构落地批次（按收益/风险排序）
 
-建议不要一次性大改，按以下 5 个独立可验收批次推进，每批坚持净删代码行优先：
+建议不要一次性大改，按以下批次独立推进，每批坚持净删代码行优先（第一批已完成并归档）：
 
-1. **第一批：修已复现的正确性 bug（每项独立 commit，先补回归测试）**
-   - ~~C1 配置 `listen` 崩溃、C2 截图/断连句柄 UAF、C3 Tracker 跨轮清理~~（已完成并归档至 `archive/021-refactor-1-c1-c3.md`）。
-   - ~~C4 `token_equal`、C5 Stub 队列覆盖、C6 Stub `connected_` 时序~~（已完成并归档至 `archive/021-refactor-1-c4-c6.md`）；~~C9 纯校验前置、C10 WS 告警风暴、C14 WS 关闭顺序~~（已完成并归档至 `archive/021-refactor-1-c9-c10-c14.md`）。
-   - 验收：新回归测试在修复前红、修复后绿；`build` 与 `build-embed` 双构建 `ctest` 通过；`/tmp` 隔离 Stub 下跑并发截图+断连、并发重复 `/api/shutdown`（对应 C 列表中的 shutdown 修复，若不在首批需先临时避免并发连发）和非法 PUT 不断连冒烟。
-
-> 补充提醒：`POST /api/shutdown` 的 detached 80ms 线程问题（位置 `http_api_control.cpp:68-75` + `main/daemon.cpp:29,38`）在上文按严重度未单列编号，但证据充分：每次请求 spawn 一个 detach 线程睡 80ms 后调用捕获自栈上 `ShutdownSignal` 的 `std::function`，多请求叠加时后续线程可能在 daemon 快速停机、`ShutdownSignal` 析构后醒来调用（Linux 向已关闭甚至复用的 fd write，Windows 锁已析构 mutex）。它与 C11 同属中严重度、中风险修复：用 `HttpServer` 持有的一次性可 join 任务/单 worker + `atomic_flag` 去重替代无限 detach 线程，并保留“先写出 202 再触发停机”的时序。建议放入第一批一并修。
+1. ~~**第一批：修已复现的正确性 bug**~~（C1–C6、C9、C10、C14 及 `/api/shutdown` detach 线程补充项全部完成、复核与验收通过，已归档至 `archive/021-refactor-1-batch-1.md`）。
 
 2. **第二批：纯结构性减法，不改外部正常契约**
    - C7 `EventBus` 异常边界（连带 T8 去 `drain_once`）、C8 `FieldKind::Json` 校验、C15 `queue_control` 复用、C16 `HttpServer` 路由样板与死钩子清理、C17 的 Stub 单槽与参数校验统一部分、C20–C26 低风险清理。
