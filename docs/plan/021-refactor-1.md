@@ -19,7 +19,7 @@
 
 # 一、代码问题清单
 
-> 原高严重度项 C1–C3 与中严重度 C4–C6 已于 2026-12-29 修复并归档至 `docs/plan/archive/021-refactor-1-c1-c3.md`、`docs/plan/archive/021-refactor-1-c4-c6.md`（上文实测证据保留审查当时基线）；下文编号保留原报告序号以便交叉引用。
+> 原高严重度项 C1–C3、中严重度 C4–C6 与 C9/C10/C14 已于 2026-12-29 修复并归档至 `docs/plan/archive/021-refactor-1-c1-c3.md`、`docs/plan/archive/021-refactor-1-c4-c6.md`、`docs/plan/archive/021-refactor-1-c9-c10-c14.md`（上文实测证据保留审查当时基线）；下文编号保留原报告序号以便交叉引用。
 
 ---
 
@@ -36,19 +36,6 @@
 - **位置**：`webui/src/tasks/task_registry.cpp:152-153`、`:277-330`。
 - **证据**：`Recruit.select/confirm` 标了 `required=true` 且默认值为数组，但 `FieldKind::Json` 分支不校验类型，因此 `select:null`、`confirm:"x"` 能通过 400 前校验，直到 `append_task` 才变成 `502` 或热更 `409`。同类还有 `Fight.drops` 等共 7 个字段。
 - **减法方案**：保持 wire 上的 `"kind":"json"` 不变，按现有 `field.default_value` 容器类型校验 `value.is_array()` 或 `value.is_object()`，无需新增字段 schema。顺手把上方单独处理的 Enum 并入 switch，删除不可达的 `case Enum` 和恒初值 `type_ok`。
-
-### C9. `PUT /api/config` 在完整配置校验与写盘前执行断连/热更新副作用
-- **严重度：中｜修复风险：低（仅前置纯校验部分）**
-- **位置**：`webui/src/http/http_api_config.cpp:34-108`；`webui/src/config/config_store.cpp:212-238`、`:518-570`。
-- **证据**：HTTP 预检只调 `validate_game_block` 和手写队列检查；`validate_game_block` 对非 object 还返回 `ok=true`，且与 `apply` 内部重复调用。真正的 `version`/`listen`/`token` 校验直到 `:103` 才运行，而 `disconnect()` 在 `:73` 已经发生——开头的实测 `400` 断连即由此产生。
-- **减法方案**：把 `apply` 的完整校验抽成 `config::validate_config(const json&) -> ApplyResult`（吸收 `validate_game_block`，不再导出半个校验器；顺带统一非数组 `task_queue` 拒绝规则）。HTTP 在一切 `disconnect` / 热更新前调用它，`apply` 复用它。保持现有校验顺序以免多错误字段请求的首个错误码漂移。
-- **逻辑说明**：所有原本会被 `apply` 拒绝的请求，行为严格变为“无副作用拒绝”。写盘失败后的补偿见 C11。
-
-### C10. WS 队列每丢一帧就在双锁内 `spdlog::warn`，慢连接形成正反馈日志风暴
-- **严重度：中｜修复风险：低**
-- **位置**：`webui/src/http/http_server.cpp:646-664`。
-- **证据**：`broadcast_event` 在 bus drain 线程同步执行，持 `sessions_mutex` 和 `session->mutex` 写 stdout + 文件日志。慢连接丢帧越多→日志 I/O 越多→drain 越慢→所有 WS 会话队列更容易满。相邻的关闭告警已经有 `!was_closing` 边沿触发，丢帧告警却没有。
-- **减法方案**：改为边沿或数量级采样（如 1、100、1000…）记录，并先收集告警、释放锁后再输出；淘汰顺序、`close_requested` 和队列上限完全不动。
 
 ### C11. 运行中热更新非原子：部分下发失败或落盘失败会留下“core 已改、配置没改”
 - **严重度：中｜修复风险：中**
@@ -76,15 +63,6 @@
   - 为接住这段窗口内早到的结果，`on_event` 把**所有** `what=="Connect"` 的结果（包括手动 connect）塞进 `results_` map + `result_order_` deque，满 8 条淘汰。若 pending 结果尚未被 worker 取走就被后续 8 个无关 Connect 结果挤出，`cv_.wait` 条件永不成立，`starting` 永久卡住。
   - `ConnectResult.why` 入缓存时恒为 `{}`，导致 `:217 if (result.why.empty())` 恒真；`cancel_pending`/`clear_pending_locked` 中的 `notify_all()` 对当前 wait 谓词无效；`clear_pending_locked` 名字带 `_locked` 却自己加锁。
 - **减法方案**：把非阻塞的 `submit_connect_request` 与 `pending_`/`pending_call_id_` 的发布放在同一个 `state_mutex_` 临界区（回调经 EventBus 异步投递，drain 线程只短暂等这把锁，无锁反转），直接只保存匹配 `pending_call_id_` 的单个 `std::optional<bool> pending_result_`。删除 `results_`、`result_order_`、`ConnectResult`、8 条淘汰和无效 `notify_all()`，`_locked` 函数改名。锁序仍保持 `state_mutex_` 释放后再取 `runtime_mutex_`。
-
-### C14. WS 关闭顺序与背压目标相反，且停机时在全局会话锁内阻塞 `ws.close()`
-- **严重度：中｜修复风险：中**
-- **位置**：`webui/src/http/http_server.cpp:532-586`、`:623-638`。
-- **证据**：
-  - `handle_ws` 每轮先 `drain(*session)`，之后检查 `close_requested`。慢连接因状态帧积压 256 条被判关闭后，还要先尝试把积压逐条发给这个慢连接（单帧写超时上限 10s）才走到 `ws.close()`；关闭后又执行一次 `drain`（`:583`）。
-  - `HttpServer::stop` 持 `sessions_mutex` 逐个调用可能阻塞数秒的 `ws.close()`，而同锁保护的其他会话注册/注销被一并拖住。
-- **减法方案**：循环内先检查 `close_requested` 再决定是否 `drain`，主动关闭后直接退出且不再对 closed socket 收尾 `drain`；`stop()` 在锁内只拷贝 `shared_ptr<WsSession>` 列表，锁外逐个 close。
-- **逻辑说明**：只改变已判定慢连接/已关闭连接的清理时序，正常活跃 WS 的帧序不变；需用慢读客户端冒烟确认停机时间缩短。
 
 ### C15. 热更与队列读取已有共享层，HTTP 又平行手抄了一遍
 - **严重度：中｜修复风险：中**
@@ -238,8 +216,8 @@
 - **位置与缺口**：
   - `webui/src/tasks/queue_control.cpp:16-91`：`normalized_current_queue` 和 `apply_live_param_changes` 无任何直接测试；部分下发后第 N 条被拒的行为完全没锁定。纯函数无需 HTTP，不违反 `AGENTS.md`“HTTP 靠冒烟、不立覆盖率 KPI”。
   - `webui/src/tasks/start_coordinator.cpp:263-292`：自动连接成功后 `start_task_queue` 失败 → WS `start_failed {phase:"start", ...}` 这一 001 明确契约完全没测；现有 `test_start_coordinator.cpp` 只测了成功、`phase:"connect"` 失败、取消、未配置。`begin` 的三个提交失败枚举分支也无断言。
-  - 本报告 C1–C6、C9、C12 都已给出确定的最小复现（其中 C1、C3–C6 修复时已补回归测试，其余现有测试未抓）。
-- **减法方案**：不铺 HTTP 测试大网，只补约 8–10 个高信噪比用例：复用 `test_task_executor.cpp:85-121` 已有的注错 Stub 模式直接测 `queue_control` 和 `StartCoordinator`；为 C9 补最小回归测试（C1、C3–C5 已在修复提交中补齐）。
+  - 本报告 C1–C6、C9、C12 都已给出确定的最小复现（其中 C1、C3–C6、C9 修复时已补回归测试，其余现有测试未抓）。
+- **减法方案**：不铺 HTTP 测试大网，只补约 8–10 个高信噪比用例：复用 `test_task_executor.cpp:85-121` 已有的注错 Stub 模式直接测 `queue_control` 和 `StartCoordinator`（C1、C3–C6、C9 的回归测试已在修复提交中补齐）。
 
 ### T4. 把 `CoreStub` 私有行为和演示脚本当成“公共 Adapter 契约”，且注释与上游事实相反
 - **严重度：中｜修复风险：低**
@@ -405,7 +383,7 @@
 
 1. **第一批：修已复现的正确性 bug（每项独立 commit，先补回归测试）**
    - ~~C1 配置 `listen` 崩溃、C2 截图/断连句柄 UAF、C3 Tracker 跨轮清理~~（已完成并归档至 `archive/021-refactor-1-c1-c3.md`）。
-   - 剩余：C4 `token_equal`、C5 Stub 队列覆盖、C6 Stub `connected_` 时序、C9 纯校验前置、C10 WS 告警风暴、C14 WS 关闭顺序。
+   - ~~C4 `token_equal`、C5 Stub 队列覆盖、C6 Stub `connected_` 时序~~（已完成并归档至 `archive/021-refactor-1-c4-c6.md`）；~~C9 纯校验前置、C10 WS 告警风暴、C14 WS 关闭顺序~~（已完成并归档至 `archive/021-refactor-1-c9-c10-c14.md`）。
    - 验收：新回归测试在修复前红、修复后绿；`build` 与 `build-embed` 双构建 `ctest` 通过；`/tmp` 隔离 Stub 下跑并发截图+断连、并发重复 `/api/shutdown`（对应 C 列表中的 shutdown 修复，若不在首批需先临时避免并发连发）和非法 PUT 不断连冒烟。
 
 > 补充提醒：`POST /api/shutdown` 的 detached 80ms 线程问题（位置 `http_api_control.cpp:68-75` + `main/daemon.cpp:29,38`）在上文按严重度未单列编号，但证据充分：每次请求 spawn 一个 detach 线程睡 80ms 后调用捕获自栈上 `ShutdownSignal` 的 `std::function`，多请求叠加时后续线程可能在 daemon 快速停机、`ShutdownSignal` 析构后醒来调用（Linux 向已关闭甚至复用的 fd write，Windows 锁已析构 mutex）。它与 C11 同属中严重度、中风险修复：用 `HttpServer` 持有的一次性可 join 任务/单 worker + `atomic_flag` 去重替代无限 detach 线程，并保留“先写出 202 再触发停机”的时序。建议放入第一批一并修。
