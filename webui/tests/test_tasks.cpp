@@ -4,8 +4,10 @@
 // 以及注册表 20 型与 CoreStub 白名单的一致性。
 #include "config/config_store.h"
 #include "core/core_stub.h"
+#include "tasks/queue_control.h"
 #include "tasks/task_queue.h"
 #include "tasks/task_registry.h"
+#include "tasks/task_run_tracker.h"
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
@@ -18,6 +20,7 @@
 #include <set>
 #include <string>
 #include <system_error>
+#include <vector>
 
 namespace {
 
@@ -678,6 +681,69 @@ TEST_CASE("same_queue_structure：比较长度/type/enabled/name，不比较 par
     shorter.erase(1);
     CHECK_FALSE(tasks::same_queue_structure(a, shorter));
     CHECK_FALSE(tasks::same_queue_structure(a, nlohmann::json::object()));
+}
+
+TEST_CASE("normalized_current_queue：兼容旧配置，区分队列损坏和条目错误")
+{
+    nlohmann::json queue;
+    nlohmann::json doc = { { "task_queue", nullptr } };
+    REQUIRE_FALSE(tasks::normalized_current_queue(doc, queue));
+    CHECK(queue == nlohmann::json::array());
+
+    doc["task_queue"] = "bad";
+    auto error = tasks::normalized_current_queue(doc, queue);
+    REQUIRE(error);
+    CHECK(error->kind == tasks::QueueControlError::Kind::InvalidQueue);
+
+    doc["task_queue"] = nlohmann::json::array({ { { "type", "Award" } }, { { "type", "Bad" } } });
+    error = tasks::normalized_current_queue(doc, queue);
+    REQUIRE(error);
+    CHECK(error->kind == tasks::QueueControlError::Kind::InvalidEntry);
+    CHECK(error->index == 1);
+    CHECK(error->field == "type");
+    CHECK(error->reason == "unknown_type");
+}
+
+TEST_CASE("队列热更新：单条直接下发，批量只下发变化的活动项并定位拒绝项")
+{
+    struct ParamStub : core::CoreStub {
+        using CoreStub::CoreStub;
+        std::vector<core::TaskId> ids;
+        nlohmann::json last_params;
+        bool set_task_params(core::TaskId id, const nlohmann::json& params) override
+        {
+            ids.push_back(id);
+            last_params = params;
+            return id != 23;
+        }
+    } stub(core::CoreCallbacks { });
+    tasks::TaskRunTracker tracker;
+    tracker.register_active_tasks({ { 0, "Fight", 17, "running" },
+        { 1, "Fight", 21 }, { 2, "Fight", 23 }, { 3, "Fight", 25 } });
+    nlohmann::json queue;
+    const nlohmann::json entries(4, { { "type", "Fight" } });
+    REQUIRE_FALSE(tasks::normalized_current_queue({ { "task_queue", entries } }, queue));
+    bool live = false;
+    REQUIRE_FALSE(tasks::apply_live_task_params(stub, tracker, 0, queue[0], live, "YoStarEN"));
+    CHECK(live);
+    CHECK(stub.ids == std::vector<core::TaskId> { 17 });
+    CHECK(stub.last_params.at("server") == "US");
+    CHECK(stub.last_params.at("client_type") == "YoStarEN");
+    CHECK(queue[0].at("params").empty());
+
+    auto incoming = queue;
+    for (std::size_t i = 1; i < incoming.size(); ++i) {
+        incoming[i]["params"]["stage"] = "1-7";
+    }
+    std::vector<std::size_t> indices;
+    const auto error = tasks::apply_live_param_changes(
+        stub, tracker, queue, incoming, indices, "YoStarEN");
+    REQUIRE(error);
+    CHECK(error->kind == tasks::QueueControlError::Kind::TaskParamsRejected);
+    CHECK(error->index == 2);
+    CHECK(error->type == "Fight");
+    CHECK(stub.ids == std::vector<core::TaskId> { 17, 21, 23 });
+    CHECK(indices == std::vector<std::size_t> { 1 });
 }
 
 // ---- 注册表与 CoreStub 白名单一致性 ----

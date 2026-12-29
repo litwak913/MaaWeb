@@ -20,7 +20,7 @@ ConfigReply error_reply(int status, std::string_view code,
 ConfigReply invalid_entry_reply(int status, std::size_t index,
     const std::string& field, const std::string& reason);
 
-// 运行中队列控制错误 → 稳定错误码响应
-ConfigReply queue_error_reply(int status, const tasks::QueueControlError& error);
+// 已存队列损坏 → 500，运行中更新冲突 → 409。
+ConfigReply queue_error_reply(const tasks::QueueControlError& error);
 
 } // namespace maaweb::webui::http

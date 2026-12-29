@@ -8,10 +8,6 @@
 
 #include <nlohmann/json.hpp>
 
-namespace maaweb::webui::config {
-class ConfigStore;
-}
-
 namespace maaweb::webui::core {
 class MaaCoreAdapter;
 }
@@ -20,11 +16,12 @@ namespace maaweb::webui::tasks {
 
 class TaskRunTracker;
 
-// 运行中队列控制的领域错误；由 HTTP 层映射为稳定错误码与状态码。
+// 已存队列读取和运行中改参的领域错误；由 HTTP 层映射为稳定错误码与状态码。
 struct QueueControlError {
     enum class Kind {
         InvalidQueue, // task_queue 非数组（当前配置损坏）
-        InvalidEntry, // 队列条目校验失败
+        InvalidEntry, // 当前配置的队列条目校验失败
+        StructureLocked, // 运行中不可修改队列结构
         TaskParamsRejected, // core 拒绝参数热更新
     };
 
@@ -35,19 +32,20 @@ struct QueueControlError {
     std::string type;
 };
 
-// 以下操作均要求调用方已持有 runtime_mutex。
-
-// 读取当前配置 task_queue 并规范化；损坏时返回错误
+// 从配置快照读取并规范化 task_queue；缺席或 null 视为空队列。
 std::optional<QueueControlError> normalized_current_queue(
-    const config::ConfigStore& config_store, nlohmann::json& out);
+    const nlohmann::json& doc, nlohmann::json& out);
 
-// 运行中改参下发：对已启用且仍活动（pending/running）的条目调用
-// core.set_task_params；disabled/已完成条目跳过（仅落盘，live=false）。
-// 下发前按 client_type 注入/覆盖全局派生字段（client_type/server）。
-// 调用方须已确认两份队列结构一致。
-std::optional<QueueControlError> apply_live_param_changes(core::MaaCoreAdapter* core_adapter,
-    TaskRunTracker& tracker, const nlohmann::json& current_queue,
+// 两个热更新入口均要求调用方持有 runtime_mutex、已确认 core 运行中，传入规范化条目。
+// 单条：启用且仍活动的任务即使参数未变也下发，成功时 live=true。
+std::optional<QueueControlError> apply_live_task_params(core::MaaCoreAdapter& core_adapter,
+    const TaskRunTracker& tracker, std::size_t index, const nlohmann::json& entry,
+    bool& live, std::string_view client_type);
+
+// 批量：先拒绝结构变化，再仅对参数变化的条目执行单条热更新。
+std::optional<QueueControlError> apply_live_param_changes(core::MaaCoreAdapter& core_adapter,
+    const TaskRunTracker& tracker, const nlohmann::json& current_queue,
     const nlohmann::json& incoming_queue, std::vector<std::size_t>& live_indices,
-    std::string_view client_type = "Official");
+    std::string_view client_type);
 
 } // namespace maaweb::webui::tasks

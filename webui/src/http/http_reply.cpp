@@ -27,15 +27,17 @@ ConfigReply invalid_entry_reply(int status, std::size_t index,
         });
 }
 
-ConfigReply queue_error_reply(int status, const tasks::QueueControlError& error)
+ConfigReply queue_error_reply(const tasks::QueueControlError& error)
 {
     switch (error.kind) {
     case tasks::QueueControlError::Kind::InvalidQueue:
-        return error_reply(status, "invalid_task_queue");
+        return error_reply(500, "invalid_task_queue");
     case tasks::QueueControlError::Kind::InvalidEntry:
-        return invalid_entry_reply(status, error.index, error.field, error.reason);
+        return invalid_entry_reply(500, error.index, error.field, error.reason);
+    case tasks::QueueControlError::Kind::StructureLocked:
+        return error_reply(409, "task_structure_locked");
     case tasks::QueueControlError::Kind::TaskParamsRejected:
-        return error_reply(status, "task_params_rejected",
+        return error_reply(409, "task_params_rejected",
             nlohmann::json {
                 { "index", error.index },
                 { "type", error.type },

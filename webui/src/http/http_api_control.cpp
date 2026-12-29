@@ -5,8 +5,8 @@
 #include "http/http_reply.h"
 #include "main/version.h"
 #include "tasks/connect_request.h"
+#include "tasks/queue_control.h"
 #include "tasks/task_executor.h"
-#include "tasks/task_queue.h"
 
 #include <spdlog/spdlog.h>
 
@@ -196,25 +196,14 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
                 return error_reply(400, "invalid_start_request");
             }
         }
-        nlohmann::json queue = nlohmann::json::array();
         const nlohmann::json doc = ctx.config_store.document();
-        if (const auto it = doc.find("task_queue"); it != doc.end() && !it->is_null()) {
-            if (!it->is_array()) {
-                spdlog::warn("POST /api/start 失败：配置 task_queue 不是数组");
-                return error_reply(500, "invalid_task_queue");
-            }
-            queue = *it;
-        }
-        const tasks::QueueValidation validation = tasks::validate_task_queue(queue);
-        if (!validation.ok) {
-            spdlog::warn("POST /api/start 失败：任务队列条目无效: index={} field={} reason={}",
-                validation.index, validation.field, validation.reason);
-            return invalid_entry_reply(500, validation.index, validation.field,
-                validation.reason);
+        nlohmann::json queue;
+        if (const auto error = tasks::normalized_current_queue(doc, queue)) {
+            return queue_error_reply(*error);
         }
         // 选区先校验再决定连接：空队列/越界不白发一次连接
         const tasks::StartQueueResult selection_check
-            = tasks::validate_start_selection(validation.normalized, selection);
+            = tasks::validate_start_selection(queue, selection);
         if (selection_check.error == tasks::StartQueueError::IndexOutOfRange) {
             spdlog::warn("POST /api/start 拒绝：任务下标越界 index={}",
                 selection_check.index);
@@ -228,8 +217,8 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
         if (!ctx.core_adapter->connected()) {
             // 未连接：按已保存 connection 配置自动连接，成功后由协调器启动同一快照队列
             core::AsyncCallId call_id = core::kInvalidAsyncCallId;
-            const tasks::AutoStartError auto_error = ctx.start_coordinator.begin(
-                validation.normalized, selection, call_id);
+            const tasks::AutoStartError auto_error
+                = ctx.start_coordinator.begin(queue, selection, call_id);
             switch (auto_error) {
             case tasks::AutoStartError::None:
                 spdlog::info(
@@ -254,9 +243,8 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
             return error_reply(500, "internal");
         }
         const std::string client_type = config::doc_client_type(doc);
-        const tasks::StartQueueResult result
-            = tasks::start_task_queue(*ctx.core_adapter, validation.normalized,
-                &ctx.task_tracker, selection, client_type);
+        const tasks::StartQueueResult result = tasks::start_task_queue(
+            *ctx.core_adapter, queue, &ctx.task_tracker, selection, client_type);
         switch (result.error) {
         case tasks::StartQueueError::None: {
             std::string ids;

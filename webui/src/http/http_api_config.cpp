@@ -8,7 +8,6 @@
 #include <spdlog/spdlog.h>
 
 #include <mutex>
-#include <utility>
 #include <vector>
 
 namespace maaweb::webui::http {
@@ -39,12 +38,9 @@ void bind_config_api(HttpServerConfig& config, const app::DaemonContext& ctx,
             return error_reply(validation.status, validation.code, validation.params);
         }
         // validate_config 已保证 task_queue 合法；此处取规范化结果供运行中比对与落盘
-        nlohmann::json parsed_task_queue;
-        bool task_queue_present = false;
-        if (const auto task_queue = parsed.find("task_queue"); task_queue != parsed.end()) {
-            parsed_task_queue = tasks::validate_task_queue(*task_queue).normalized;
-            task_queue_present = true;
-            parsed["task_queue"] = parsed_task_queue;
+        const auto task_queue = parsed.find("task_queue");
+        if (task_queue != parsed.end()) {
+            *task_queue = tasks::validate_task_queue(*task_queue).normalized;
         }
         const std::string before_client_type = config::doc_client_type(before);
         const std::string after_client_type = config::doc_client_type(parsed);
@@ -72,20 +68,14 @@ void bind_config_api(HttpServerConfig& config, const app::DaemonContext& ctx,
         std::vector<std::size_t> live_indices;
         if (ctx.core_adapter && ctx.core_adapter->running()) {
             nlohmann::json current_queue;
-            if (const auto queue_error
-                = tasks::normalized_current_queue(ctx.config_store, current_queue)) {
-                return queue_error_reply(500, *queue_error);
+            if (const auto error = tasks::normalized_current_queue(before, current_queue)) {
+                return queue_error_reply(*error);
             }
-            const nlohmann::json incoming_queue
-                = task_queue_present ? parsed_task_queue : nlohmann::json::array();
-            if (!tasks::same_queue_structure(current_queue, incoming_queue)) {
-                spdlog::warn("PUT /api/config 拒绝：运行中任务队列结构不可变");
-                return error_reply(409, "task_structure_locked");
-            }
-            if (const auto live_error = tasks::apply_live_param_changes(
-                    ctx.core_adapter.get(), ctx.task_tracker, current_queue, incoming_queue,
-                    live_indices, after_client_type)) {
-                return queue_error_reply(409, *live_error);
+            const auto empty_queue = nlohmann::json::array();
+            const auto& incoming = task_queue == parsed.end() ? empty_queue : *task_queue;
+            if (const auto error = tasks::apply_live_param_changes(*ctx.core_adapter,
+                    ctx.task_tracker, current_queue, incoming, live_indices, after_client_type)) {
+                return queue_error_reply(*error);
             }
         }
         const config::ApplyResult applied = ctx.config_store.apply(parsed);
