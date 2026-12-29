@@ -7,8 +7,9 @@
 		type LogEntry,
 		type LogLevel,
 	} from "$lib/api/run-log.svelte.js";
-	import { formatDuration } from "$lib/tasks/log-format.js";
+	import { formatChainName } from "$lib/tasks/log-format.js";
 	import { formatSubtask, recruitLogTags } from "$lib/tasks/subtask-log.js";
+	import ChainBadges from "./chain-badges.svelte";
 
 	let { entry }: { entry: LogEntry } = $props();
 
@@ -26,8 +27,14 @@
 		error: "text-destructive",
 	};
 
-	const isChain = $derived(entry.action !== undefined);
-	const isChainExtra = $derived(entry.action === "extra");
+	const chainTitle = $derived(
+		entry.task_chain
+			? t("Web.Log.TaskAction", {
+					action: tm(entry.message),
+					name: formatChainName(entry.task_chain),
+				})
+			: tm(entry.message),
+	);
 	const isRawSubtask = $derived(entry.message.key === "Web.Log.Kind.core_event");
 
 	function isRecord(value: unknown): value is Record<string, unknown> {
@@ -55,7 +62,7 @@
 	}
 
 	const paramsSummary = $derived.by(() => {
-		if (!isChainExtra && !usesParamsSummary(entry.kind)) {
+		if (!usesParamsSummary(entry.kind)) {
 			return "";
 		}
 		const parts: string[] = [];
@@ -145,30 +152,20 @@
 	{/each}
 {/snippet}
 
-{#if isChain}
-	{#if isChainExtra}
+{#if entry.action}
+	{#if entry.action === "extra"}
 		<div class="flex items-start gap-2 px-2 py-1 text-xs">
 			<span class="text-muted-foreground shrink-0 font-mono tabular-nums">
 				{formatClock(entry.at)}
 			</span>
 			<span class={cn("mt-1.5 size-1.5 shrink-0 rounded-full", LEVEL_DOT[entry.level])}></span>
 			<div class="min-w-0 flex-1">
-				<div class="text-muted-foreground flex flex-wrap items-center gap-x-1.5">
-					<span>{tm(entry.message)}</span>
-					{#if entry.task_chain}
-						<span class="font-mono">{entry.task_chain}</span>
-					{/if}
-				</div>
+				<div class="text-muted-foreground wrap-anywhere">{chainTitle}</div>
 				{#if entry.what}
 					<div class="mt-0.5 break-words text-foreground">{entry.what}</div>
 				{/if}
 				{#if entry.why}
 					<div class="text-muted-foreground break-words">{entry.why}</div>
-				{/if}
-				{#if paramsSummary}
-					<div class="text-muted-foreground mt-0.5 break-words opacity-80">
-						{paramsSummary}
-					</div>
 				{/if}
 			</div>
 		</div>
@@ -178,21 +175,14 @@
 				{formatClock(entry.at)}
 			</span>
 			<div class="bg-border h-px min-w-2 flex-1"></div>
-			<div class={cn("flex shrink-0 items-center gap-1.5 font-medium", LEVEL_TEXT[entry.level])}>
-				{#if entry.task_chain}
-					<span class="font-mono">{entry.task_chain}</span>
-				{/if}
-				<span>{tm(entry.message)}</span>
-				{#if entry.duration_ms !== undefined}
-					<span class="text-muted-foreground font-normal tabular-nums">
-						{formatDuration(entry.duration_ms)}
-					</span>
-				{/if}
-				{#if entry.error_kind}
-					<Badge variant="destructive" class="h-4 px-1.5 text-[10px]">
-						{entry.error_kind}
-					</Badge>
-				{/if}
+			<div
+				class={cn(
+					"flex min-w-0 flex-wrap items-center justify-center gap-1.5 font-medium",
+					LEVEL_TEXT[entry.level],
+				)}
+			>
+				<span class="wrap-anywhere">{chainTitle}</span>
+				<ChainBadges duration={entry.duration_ms} error={entry.error_kind} />
 			</div>
 			<div class="bg-border h-px min-w-2 flex-1"></div>
 		</div>

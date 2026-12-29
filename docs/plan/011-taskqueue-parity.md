@@ -34,7 +34,7 @@
 - [x] 日志渲染：时间戳 + 按 `kind` 格式化的双语文案；待迁移条目保留参数摘要，`core_event`/未知 kind 回退 `what`/`why` 原文。
 - [x] 两处特化：`stage_drops` 掉落统计卡、`recruit_result` 公招标签组合卡（`level>=5` 高亮）。
 - [x] 链分节（start / completed / error / stopped + `duration_ms` / `error_kind` / extra 的 `what`、`why`）与 `completed` 汇总卡（`finished_tasks` / `duration_ms` / `chains[]`）。
-- [ ] WPF 对照补充：按[日志展示计划](012-subtask-log-parity.md)推进核心六链文案可读性对齐。P1 Fight / StartUp / Recruit 已完成，剩余 Infrast / Award / Mall 与通用错误等；文本/卡片样式切换、下载日志区等属于该计划的非目标。
+- [ ] WPF 对照补充：按[日志展示计划](012-subtask-log-parity.md)推进核心六链文案可读性对齐。P1 Fight / StartUp / Recruit、TaskChain 与通用错误已完成，剩余 Infrast / Award / Mall（含 `unknown_task`）；文本/卡片样式切换、下载日志区等属于该计划的非目标。
 
 **验收**：Stub 六链回放日志实时滚动无卡顿；native 真跑 `StartUp → Fight` 能看到掉落卡与链分节；断线重连日志清空重记、会话进度态不跳变。
 

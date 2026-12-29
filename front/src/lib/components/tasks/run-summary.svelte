@@ -5,7 +5,8 @@
 	import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
 	import { formatClock, t } from "$lib/i18n/index.svelte.js";
 	import { cn } from "$lib/utils.js";
-	import { formatDuration } from "$lib/tasks/log-format.js";
+	import { formatChainName } from "$lib/tasks/log-format.js";
+	import ChainBadges from "./chain-badges.svelte";
 
 	interface RunSummaryChain {
 		task_id: number;
@@ -33,7 +34,11 @@
 	const chains = $derived(summary.chains ?? []);
 	const finishedTasks = $derived(summary.finished_tasks ?? []);
 	const hasErrors = $derived(chains.some((chain) => chain.status === "error"));
-	const title = $derived(live ? t("Web.Tasks.RunProgress") : t("Web.Log.Kind.completed"));
+	const title = $derived(
+		live
+			? t("Web.Tasks.RunProgress")
+			: t(hasErrors ? "Web.Log.Summary.CompletedWithErrors" : "Web.Log.Kind.completed"),
+	);
 	const clock = $derived(
 		typeof summary.ts === "number" && summary.ts > 0
 			? formatClock(new Date(summary.ts))
@@ -95,19 +100,17 @@
 
 	{#if !live}
 		<div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-			<span>
+			<span class="inline-flex items-center gap-1">
 				<span class="text-muted-foreground">{t("Web.Log.Summary.TotalDuration")}</span>
-				<span class="ml-1 font-medium tabular-nums">
-					{formatDuration(summary.duration_ms ?? 0)}
-				</span>
+				<ChainBadges duration={summary.duration_ms ?? 0} />
 			</span>
-			<span>
+			<span class="inline-flex flex-wrap items-center gap-1">
 				<span class="text-muted-foreground">{t("Web.Log.Summary.FinishedTasks")}</span>
-				<span class="ml-1 font-medium">
-					{finishedTasks.length > 0
-						? finishedTasks.map((id) => `#${id}`).join(", ")
-						: "—"}
-				</span>
+				{#each finishedTasks as id}
+					<span class="font-mono">#{id}</span>
+				{:else}
+					—
+				{/each}
 			</span>
 		</div>
 	{/if}
@@ -119,7 +122,7 @@
 				{#each chains as chain, index (index)}
 					<li class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
 						<span class="text-muted-foreground font-mono">#{chain.task_id}</span>
-						<span class="font-medium">{chain.task_chain || "—"}</span>
+						<span class="font-medium wrap-anywhere">{formatChainName(chain.task_chain) || "—"}</span>
 						<Badge
 							variant={chain.status === "error" ? "destructive" : "secondary"}
 							class={cn(
@@ -134,14 +137,7 @@
 						>
 							{statusLabel(chain.status)}
 						</Badge>
-						{#if (chain.duration_ms ?? 0) > 0}
-							<span class="text-muted-foreground tabular-nums">
-								{formatDuration(chain.duration_ms ?? 0)}
-							</span>
-						{/if}
-						{#if chain.error_kind}
-							<span class="text-destructive font-mono">{chain.error_kind}</span>
-						{/if}
+						<ChainBadges duration={chain.duration_ms} error={chain.error_kind} />
 					</li>
 				{/each}
 			</ul>

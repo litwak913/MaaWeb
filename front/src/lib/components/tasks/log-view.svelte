@@ -28,6 +28,8 @@
 		getScrollElement: () => scrollEl,
 		count: 0,
 		estimateSize: () => 44,
+		// 下一帧再校正行高，避免批量追加日志或快速滚动时在 ResizeObserver 内反复触发布局。
+		useAnimationFrameWithResizeObserver: true,
 		overscan: 8,
 		getItemKey: (index) => runLog.entries[index]?.id ?? index,
 	});

@@ -61,10 +61,10 @@
 
 **TaskChain / 错误通用**
 
-- [ ] `task_chain_*` 与 `completed` 汇总卡保留现有结构；仅统一文案语气与参数展示（耗时、错误码保持徽标）
-- [ ] `subtask_error` 通用兜底：展示 `subtask`、`what`、`why` 的可读信息；已知 `why` 走本地化映射，未知原样兜底
-  > 2026-12-29 部分落地（native SwitchTheme 实测驱动）：`ProcessTask` 非 `UnknownTask` 的 `SubTaskError` 不再落入红色 `subtask_error`（对齐 WPF 过滤 core 探测/翻页未命中；`Mall` `VisitBegin` 例外发 `mall_visit_ignored` warning），非 `ProcessTask` 仍走 `subtask_error` 兜底；同时补 `SwitchTheme` 精选结果日志 `switch_theme_succeeded` / `switch_theme_already_set` / `switch_theme_locked` / `switch_theme_skipped` / `switch_theme_not_found`（复用 WPF `TaskQueue.SwitchTheme.*` 文案与插值，不裸显 `theme:` 键值摘要）。其余非 ProcessTask `why` 本地化映射仍待做。
-- [ ] 错误类 `why` 映射表：`front/src/lib/tasks/subtask-log.ts` 已覆盖 WPF `GetLocalizedWhy`，未收录值原样返回。Fight / StartUp / Recruit 已接入，待通用 `subtask_error` 复用。
+- [x] `task_chain_*` 分节与 `completed` 汇总卡沿用原结构，按任务类型描述符本地化链名，未知链保留原名。耗时和错误码用徽标展示，`OutOfMemory` / `GpuDeviceRemoved` 附简短说明。`extra` 保留 `what` / `why` 原文，隐藏参数摘要。`finished_tasks` 可能含失败项，显示为「已执行任务」；按 `chains[].status` 提示本轮是否有任务出错。
+- [x] `subtask_error` 通用兜底：按实际提供的 `subtask`、`what`、`why` 组合错误文案，省略重复信息；缺少上下文时仍显示「子任务出错」。
+  > 保留 native SwitchTheme 实测后的过滤规则：`ProcessTask` 非 `UnknownTask` 的探测/翻页未命中过滤，`Mall` 的 `VisitBegin` 例外发 `mall_visit_ignored` 警告。`SwitchTheme` 精选结果沿用 WPF `TaskQueue.SwitchTheme.*` 文案与插值。
+- [x] 错误类 `why` 映射表：Fight / StartUp / Recruit 与通用 `subtask_error` 共用 `front/src/lib/tasks/subtask-log.ts` 的 WPF `GetLocalizedWhy` 映射，未收录值原样返回。
 
 ### P2 · 交互增强（可选，不阻塞）
 

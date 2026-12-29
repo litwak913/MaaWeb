@@ -71,18 +71,26 @@ function formatFightTimes(params: LogEntry["params"]): string {
 	return parts.length ? parts.join(" · ") : t("Web.Log.Fight.CountUnavailable");
 }
 
-function formatError({ kind, message, why }: LogEntry): string {
-	if (!why || (kind === "drops_recognition_error" && why === "recognition error")) {
-		return tm(message);
+function subtaskErrorLabel({ message, params, what, why }: LogEntry): string {
+	const name = typeof params.subtask === "string" ? params.subtask.trim() : "";
+	const label = name ? t("Web.Log.SubtaskFailed", { name }) : tm(message);
+	return what?.trim() && what !== name && what !== why ? `${label} · ${what}` : label;
+}
+
+function formatError(entry: LogEntry): string {
+	const { kind, message, why } = entry;
+	const label = kind === "subtask_error" ? subtaskErrorLabel(entry) : tm(message);
+	if (!why?.trim() || (kind === "drops_recognition_error" && why === "recognition error")) {
+		return label;
 	}
 	const key = WHY_KEYS.get(why);
 	if (key === message.key) {
-		return tm(message);
+		return label;
 	}
 	if (kind === "check_stage_invalid" && key === "Asst.Fight.TheEx") {
 		return t(key);
 	}
-	return t("Web.Log.WithReason", { message: tm(message), reason: key ? t(key) : why });
+	return t("Web.Log.WithReason", { message: label, reason: key ? t(key) : why });
 }
 
 /** 只在渲染时翻译；每条日志独立使用自身的参数，允许 WS 丢帧或中途加入。 */
@@ -136,6 +144,7 @@ export function formatSubtask(entry: LogEntry): string {
 			return [formatFacility(params), tm(message)].filter(Boolean).join(" · ");
 		case "penguin_upload_skipped":
 			return [stage, formatError(entry)].filter(Boolean).join(" · ");
+		case "subtask_error":
 		case "recruit_error":
 		case "drops_recognition_error":
 		case "check_stage_invalid":

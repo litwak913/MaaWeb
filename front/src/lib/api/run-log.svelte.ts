@@ -29,7 +29,6 @@ const LEGACY_SUMMARY_KEYS = {
 	infrast_rooms_not_configured: "Web.Log.Kind.infrast_rooms_not_configured",
 	credit_full_only_buy_discount: "Web.Log.Kind.credit_full_only_buy_discount",
 	unknown_task: "Web.Log.Kind.unknown_task",
-	subtask_error: "Web.Log.Kind.subtask_error",
 	dorm_double_confirmed: "Web.Log.Kind.dorm_double_confirmed",
 	credit_fight_completed: "Web.Log.Kind.credit_fight_completed",
 	visit_completed: "Web.Log.Kind.visit_completed",
@@ -43,6 +42,7 @@ export function usesParamsSummary(kind: string): boolean {
 /** 后端 EventNormalizer 精选的 subtask kind → 文案键。 */
 export const SUBTASK_KIND_KEYS = {
 	...LEGACY_SUMMARY_KEYS,
+	subtask_error: "Web.Log.Kind.subtask_error",
 	recruit_tags_detected: "Web.Log.Kind.recruit_tags_detected",
 	recruit_special_tag: "Web.Log.Kind.recruit_special_tag",
 	recruit_preserved_tag: "Web.Log.Kind.recruit_preserved_tag",
