@@ -7,7 +7,7 @@
 
 namespace maaweb::webui::core {
 
-// Stub 装配参数（M2 轮 Q4a 裁决）：步进间隔可注入——
+// Stub 装配参数：步进间隔可注入——
 // daemon 装配用真实节奏（默认 150ms/事件，前端日志滚动），
 // 契约测试注 1ms 快速跑完。
 struct StubConfig {
@@ -21,7 +21,7 @@ struct StubConfig {
 // 公共方法可从任意线程并发调用（mutex 保护）；screencap(force_refresh=true)
 // 的 AsyncCallInfo 在调用线程锁外投递（仍走规则 3 的无锁投递路径）。
 // 回放序列的事实来源：Assistant.cpp / AdbController.cpp / AbstractTask.cpp
-// （见 M2 计划：AsyncCallInfo / ConnectionInfo / TaskChain* / SubTask* 结构）。
+// （AsyncCallInfo / ConnectionInfo / TaskChain* / SubTask* 结构）。
 class CoreStub : public MaaCoreAdapter {
 public:
     // callbacks.on_message 在回放线程触发；config 见 StubConfig

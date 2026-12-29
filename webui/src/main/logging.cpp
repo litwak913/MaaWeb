@@ -44,7 +44,7 @@ bool init_logging(const std::filesystem::path& data_dir, LogLevel level)
         return false;
     }
 
-    // Q7：stdout sink（前台人类可读）+ 轮转文件 sink（5MB x 5）
+    // stdout sink（前台人类可读）+ 轮转文件 sink（5MB x 5）
     constexpr std::size_t kMaxSize = 5 * 1024 * 1024;
     constexpr std::size_t kMaxFiles = 5;
 
@@ -58,7 +58,7 @@ bool init_logging(const std::filesystem::path& data_dir, LogLevel level)
 
         auto logger = std::make_shared<spdlog::logger>("maaweb", spdlog::sinks_init_list { console, file });
         logger->set_level(log_level);
-        // error 立即落盘；其余依赖停机时的显式 flush（Q12 停机骨架最后一步）
+        // error 立即落盘；其余依赖停机时的显式 flush
         logger->flush_on(spdlog::level::err);
         spdlog::set_default_logger(std::move(logger));
     } catch (const spdlog::spdlog_ex& e) {
@@ -84,7 +84,7 @@ std::shared_ptr<spdlog::logger> init_events_log(const std::filesystem::path& dat
         return nullptr;
     }
 
-    // 与主 logger 同款轮转参数（Q7）；pattern 仅 %v：文件即纯 JSONL 流
+    // 与主 logger 同款轮转参数；pattern 仅 %v：文件即纯 JSONL 流
     constexpr std::size_t kMaxSize = 5 * 1024 * 1024;
     constexpr std::size_t kMaxFiles = 5;
 

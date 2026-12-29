@@ -36,7 +36,7 @@
 		{ value: "MaaFw", labelKey: "Web.Connection.TouchMode.MaaFw" },
 	] as const satisfies readonly { value: string; labelKey: MessageKey }[];
 
-	// Q8 裁决：静态预设 chips，不做模拟器自动探测（P1 backlog）
+	// 静态预设 chips，不做模拟器自动探测（P1 backlog）
 	const ADDRESS_PRESETS = [
 		{ labelKey: "Web.Connection.Preset.GenericAdb", value: "127.0.0.1:5555" },
 		{ labelKey: "Connection.Config.MuMu", value: "127.0.0.1:16384" },
@@ -45,7 +45,7 @@
 
 	const EXTRAS_PLACEHOLDER = '{"control_unit":"MaaLinuxControlUnit"}';
 
-	// ---- 演示模式 banner（Q4 裁决：仅 stub 出现；Q10：session 内关闭，重载复现）----
+	// ---- 演示模式 banner（仅 Stub 显示，关闭状态保存在 sessionStorage）----
 
 	const BANNER_KEY = "maaweb.stub-banner-dismissed";
 	let bannerDismissed = $state(sessionStorage.getItem(BANNER_KEY) === "1");
@@ -64,7 +64,7 @@
 	const phase = $derived(connectSession.phase);
 	const showResult = $derived(phase !== "idle");
 
-	// 配置预填（Q3：connection 四字段，loadForm 自带一次性守卫）
+	// 配置预填（loadForm 只执行一次）
 	$effect(() => {
 		void connectSession.loadForm();
 	});
@@ -230,7 +230,7 @@
 						{tm(connectSession.persistWarning)}
 					</p>
 				{/if}
-				<!-- Q7 裁决：本次连接过程日志（失败原因 why 直接可见） -->
+				<!-- 本次连接过程日志（失败原因 why 直接可见） -->
 				<div
 					bind:this={logEl}
 					class="bg-card max-h-56 overflow-y-auto rounded-lg border font-mono text-xs"

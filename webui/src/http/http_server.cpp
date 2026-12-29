@@ -27,10 +27,10 @@ namespace maaweb::webui::http {
 
 namespace {
 
-    // 每连接有界发送队列深度（Q19a）
+    // 每连接有界发送队列深度
     constexpr std::size_t kWsQueueLimit = 256;
 
-    // WS read 超时 = 连接线程自排空的节奏上界（Q17a）
+    // WS read 超时 = 连接线程自排空的节奏上界
     constexpr time_t kWsDrainIntervalSec = 0;
     constexpr time_t kWsDrainIntervalUsec = 100 * 1000;
 
@@ -52,7 +52,7 @@ namespace {
         };
     }
 
-    // loopback 判定（Q6a）：按请求来源，不按监听地址
+    // loopback 判定：按请求来源，不按监听地址
     bool is_loopback_peer(const std::string& remote_addr)
     {
         return remote_addr == "127.0.0.1" || remote_addr == "::1"
@@ -74,7 +74,7 @@ namespace {
 } // namespace
 
 struct HttpServer::Impl {
-    // ---- WS 会话：连接线程即排空线程（Q17a），有界队列按可丢性背压（M3）----
+    // ---- WS 会话：连接线程即排空线程，有界队列按可丢性背压 ----
     struct WsSession {
         explicit WsSession(httplib::ws::WebSocket& socket)
             : ws(socket)
@@ -106,9 +106,9 @@ struct HttpServer::Impl {
     std::thread accept_thread;
     std::atomic<bool> running { false };
 
-    // 第一个命中的静态目录；空 = 全部未命中，仅 API 降级（Q3b）
+    // 第一个命中的静态目录；空 = 全部未命中，仅 API 降级
     std::filesystem::path static_root;
-    // SPA fallback 素材（Q4a/Q22a）：空 = fallback 关闭；每次请求重读，
+    // SPA fallback 素材：空 = fallback 关闭；每次请求重读，
     // 避免 MAAWEB_FRONT_DIR 运行期替换前端后与根路径现读 index.html 版本错位
     std::filesystem::path index_path;
 
@@ -176,12 +176,12 @@ struct HttpServer::Impl {
 
 void HttpServer::Impl::configure()
 {
-    // Q15a：防护默认值（httplib 默认无超时，挂起连接会永久占用线程）
+    // 防护默认值（httplib 默认无超时，挂起连接会永久占用线程）
     server.set_read_timeout(5);
     server.set_write_timeout(10);
     server.set_payload_max_length(8 * 1024 * 1024);
 
-    // 静态挂载（Q3b，Directory 模式）：搜索序第一个命中者。
+    // 静态挂载（Directory 模式）：搜索序第一个命中者。
     // Embedded 模式不做目录挂载（httplib mount 只认文件系统，读不了 cmrc
     // 内存 FS），改由 configure 尾部的 catch-all 处理器服务（D19）
     if (config.static_source == StaticSource::Directory) {
@@ -197,7 +197,7 @@ void HttpServer::Impl::configure()
         } else {
             server.set_mount_point("/", static_root.string());
 
-            // SPA fallback 素材（Q4a）：dist 缺 index.html 属于残缺构建，只禁 fallback 不禁挂载
+            // SPA fallback 素材：dist 缺 index.html 属于残缺构建，只禁 fallback 不禁挂载
             std::error_code ec;
             const auto candidate = static_root / "index.html";
             const auto size = std::filesystem::file_size(candidate, ec);
@@ -210,15 +210,15 @@ void HttpServer::Impl::configure()
         }
     }
 
-    // 鉴权（Q6a/Q16a）：pre-routing 单点，覆盖 REST 与 WS 升级
+    // 鉴权：pre-routing 单点，覆盖 REST 与 WS 升级
     // （v0.71：routing() 先 pre_routing 后文件匹配；WS 升级前亦先过 pre_routing；
-    //   M1 前端收尾裁决：静态 SPA 壳放开，见 auth_filter）
+    //   静态 SPA 壳放开，见 auth_filter）
     server.set_pre_routing_handler(
         [this](const httplib::Request& req, httplib::Response& res) {
             return auth_filter(req, res);
         });
 
-    // 错误兜底（Q12a/Q22a）：status >= 400 时触发（含占位 501）
+    // 错误兜底：status >= 400 时触发（含占位 501）
     server.set_error_handler(
         [this](const httplib::Request& req, httplib::Response& res) -> httplib::Server::HandlerResponse {
             // 未知 API 路由 → 统一 JSON 404（已带体的 401/501 原样放行）
@@ -228,9 +228,7 @@ void HttpServer::Impl::configure()
                 }
                 return httplib::Server::HandlerResponse::Unhandled;
             }
-            // SPA fallback（Q4a/Q22a）：仅限静态族 GET 的 404；API/WS 404 已在上一分支
-            // 归为 JSON。401 原样穿透——鉴权只覆盖 /api 与 /ws（见 auth_filter），
-            // 401 只会出现在这两个前缀，不能被 fallback 吞掉。
+            // SPA fallback：仅处理静态 GET 的 404，排除 /api、/ws 和鉴权失败响应。
             // 带扩展名的未命中资源（.js/.css 等）不 fallback，返回原 404——
             // 否则缺失 JS 会以 text/html 200 返回，触发浏览器模块 MIME 拒绝
             if (req.method == "GET" && res.status == httplib::StatusCode::NotFound_404
@@ -252,7 +250,7 @@ void HttpServer::Impl::configure()
             return httplib::Server::HandlerResponse::Unhandled;
         });
 
-    // 异常兜底（Q12a）：人读详情仅进日志，wire 返回稳定 code
+    // 异常兜底：人读详情仅进日志，wire 返回稳定 code
     server.set_exception_handler(
         [](const httplib::Request& req, httplib::Response& res, std::exception_ptr ep) {
             std::string detail = "unknown exception";
@@ -323,7 +321,7 @@ void HttpServer::Impl::configure()
         if (!embedded_available()) {
             spdlog::warn("嵌入资源构建缺失，仅 API 模式（不应到达：daemon 侧来源判定错位）");
         } else {
-            // SPA fallback 素材检查（Q4a 同语义）：缺 index.html 只禁 fallback
+            // SPA fallback 素材检查：缺 index.html 只禁 fallback
             // 不禁其余文件服务（CMake 侧已 fail-fast，此处为防御性兜底）
             if (!embedded_open("index.html")) {
                 spdlog::warn("嵌入资源缺 index.html，SPA fallback 关闭（前端构建残缺？）");
@@ -341,19 +339,19 @@ void HttpServer::Impl::configure()
 httplib::Server::HandlerResponse HttpServer::Impl::auth_filter(
     const httplib::Request& req, httplib::Response& res)
 {
-    // Q6a：回环来源免验
+    // 回环来源免验
     if (is_loopback_peer(req.remote_addr)) {
         return httplib::Server::HandlerResponse::Unhandled;
     }
 
-    // M1 前端收尾裁决：鉴权只覆盖 REST（/api）与 WS 升级（/ws），静态 SPA 壳放开
+    // 鉴权只覆盖 REST（/api）与 WS 升级（/ws），静态 SPA 壳放开
     // ——前端产物开源无机密，数据全在 API/WS 鉴权后；远程无凭据冷开由前端
-    // 门页引导输入 token，而非裸 401（001 鉴权段已同步修订）
+    // 门页引导输入 token，而非裸 401
     if (req.path.rfind("/api", 0) != 0 && req.path.rfind("/ws", 0) != 0) {
         return httplib::Server::HandlerResponse::Unhandled;
     }
 
-    // Q13a 的守卫在 daemon 侧；此处防御性兜底：非回环且无 token 一律拒绝
+    // 即使 daemon 启动检查通过，非回环且无 token 一律拒绝
     if (config.token.empty()) {
         spdlog::warn("拒绝访问 {} {}：来源 {} 非回环且服务端 token 为空",
             req.method, req.path, req.remote_addr);
@@ -361,7 +359,7 @@ httplib::Server::HandlerResponse HttpServer::Impl::auth_filter(
         return httplib::Server::HandlerResponse::Handled;
     }
 
-    // Q16a：Bearer 头或 ?token= 查询参数，两者等价（浏览器导航与 WS 升级依赖后者）
+    // Bearer 头或 ?token= 查询参数，两者等价（浏览器导航与 WS 升级依赖后者）
     bool authorized = false;
     const std::string auth = req.get_header_value("Authorization");
     if (auth.rfind("Bearer ", 0) == 0) {
@@ -389,7 +387,7 @@ void HttpServer::Impl::serve_embedded(const httplib::Request& req, httplib::Resp
         respond(res, error_reply(404, "not_found"));
         return;
     }
-    // SPA fallback 判定收敛于 provider（embedded_resolve，Q4a 同语义）
+    // SPA fallback 判定收敛于 provider（embedded_resolve）
     const auto file = embedded_resolve(req.path);
     if (!file) {
         res.status = httplib::StatusCode::NotFound_404;
@@ -444,7 +442,7 @@ void HttpServer::Impl::drain(WsSession& session)
 void HttpServer::Impl::handle_ws(httplib::ws::WebSocket& ws)
 {
     auto session = register_session(ws);
-    // Q17a：read 超时既是最长等待也是排空节奏上界
+    // read 超时既是最长等待也是排空节奏上界
     ws.set_read_timeout(kWsDrainIntervalSec, kWsDrainIntervalUsec);
     spdlog::debug("WS #{} 连接建立", session->id);
 
@@ -468,7 +466,7 @@ void HttpServer::Impl::handle_ws(httplib::ws::WebSocket& ws)
             break;
         }
         if (result == httplib::ws::ReadResult::Text) {
-            // M1 契约：客户端 → 服务端无消息语义（Q11a），仅观测记录
+            // 客户端 → 服务端无消息语义，仅观测记录
             spdlog::debug("WS #{} 收到客户端消息 {} 字节", session->id, msg.size());
         }
         // Binary / Timeout：无语义，继续循环
@@ -506,7 +504,7 @@ bool HttpServer::start()
         return true;
     }
 
-    // Q7a：bind 同步（绑定失败结构化报错），accept 循环入专用线程
+    // bind 同步（绑定失败结构化报错），accept 循环入专用线程
     if (!impl_->server.bind_to_port(
             impl_->config.listen.host, impl_->config.listen.port)) {
         impl_->running = false;
@@ -529,7 +527,7 @@ void HttpServer::stop()
         return;
     }
 
-    // Q7a：先逐个礼貌关闭 WS，再 stop() 打断 accept 与阻塞 read（v0.71 修复已含）
+    // 先逐个礼貌关闭 WS，再 stop() 打断 accept 与阻塞 read（v0.71 修复已含）
     std::vector<std::shared_ptr<Impl::WsSession>> active_sessions;
     {
         std::lock_guard<std::mutex> lock(impl_->sessions_mutex);
@@ -555,7 +553,7 @@ void HttpServer::stop()
 void HttpServer::broadcast_event(const std::string& type, const nlohmann::json& payload)
 {
     const std::string frame = nlohmann::json { { "type", type }, { "data", payload } }.dump();
-    // 001 背压原则：日志类（subtask/heartbeat）可丢，状态类必达
+    // 背压原则：日志类（subtask/heartbeat）可丢，状态类必达
     const bool droppable = type == "subtask" || type == "heartbeat";
 
     struct PendingWarning {

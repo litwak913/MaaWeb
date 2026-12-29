@@ -83,7 +83,7 @@ std::optional<EmbeddedFile> embedded_resolve(std::string_view request_path)
 
 } // namespace maaweb::webui::http
 
-#else // 未嵌入构建：恒空实现，daemon 据此走目录搜索链（Q3b/Q14a）
+#else // 未嵌入构建：恒空实现，daemon 据此走目录搜索链
 
 namespace maaweb::webui::http {
 

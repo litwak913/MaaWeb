@@ -4,7 +4,7 @@
 	import { cn } from "$lib/utils.js";
 	import { t } from "$lib/i18n/index.svelte.js";
 
-	// 顶栏连接状态点（Q6）：绿=在线、黄=重连中、灰=离线/未授权；点击跳 Debug 页
+	// 顶栏连接状态点：绿=在线、黄=重连中、灰=离线/未授权；点击跳 Debug 页
 	const meta = $derived.by(() => {
 		switch (ws.connection) {
 			case "online":

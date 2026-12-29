@@ -42,7 +42,7 @@ enum class ConnectSubmitError {
     SubmitFailed,
 };
 
-// "先选项后连接"编排（001 接口节）：TouchMode / ClientType 实例选项 → 可选 extras
+// "先选项后连接"编排：TouchMode / ClientType 实例选项 → 可选 extras
 // → async_connect。client_type 设置被 core 拒绝仅告警不中止（沿用 /api/connect 语义）。
 ConnectSubmitError submit_connect_request(core::MaaCoreAdapter& core_adapter,
     const ConnectRequest& request, core::AsyncCallId& call_id);

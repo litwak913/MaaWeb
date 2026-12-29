@@ -15,9 +15,7 @@ namespace maaweb::webui::app {
 std::optional<ConfigBootstrap> load_config_bootstrap(
     const std::filesystem::path& data_dir, const DaemonOptions& options)
 {
-    // ---- [M1 · 配置装载]（Q2c：exe 同目录默认，--config 覆盖）----
-    // 拒启类失败（version 不识别 / 主备双坏）结构化报错退出
-    // （001 迁移策略：不做静默猜测）
+    // --config 覆盖默认路径；版本不支持或主备文件均损坏时拒启。
     const std::filesystem::path config_file
         = options.config_path.value_or(data_dir / "config" / "maaweb.json");
     auto store = std::make_unique<config::ConfigStore>(config_file);
@@ -27,7 +25,7 @@ std::optional<ConfigBootstrap> load_config_bootstrap(
         return std::nullopt;
     }
 
-    // ---- Q4 三层优先级落地：显式 CLI > 配置文件 > 内置默认 ----
+    // ---- 配置优先级：显式 CLI > 配置文件 > 内置默认 ----
     const nlohmann::json config_doc = store->document();
     const ListenSpec listen = config::resolve_listen(options.listen, config_doc);
     const std::string token = config::resolve_token(options.token, config_doc);
@@ -52,10 +50,7 @@ std::optional<ConfigBootstrap> load_config_bootstrap(
 std::optional<CoreProbeBootstrap> probe_core_bootstrap(const DaemonOptions& options,
     const std::filesystem::path& data_dir)
 {
-    // ---- [M2 · core 装配探测]（001 core 装载约定；Native 轮 D-a）----
-    // 候选链三层优先级（001）：--core-dir（CLI 显式）> MAA_CORE_DIR > exe 同目录。
-    // 显式 --core-dir 独占候选链（CLI 显式即整体覆盖，与配置三层优先级同款），
-    // 探测/装载失败一律拒启——显式意图不容静默回落（D-a）
+    // 指定 --core-dir 时只探测该目录；否则依次探测 MAA_CORE_DIR 和可执行文件目录。
     std::vector<std::filesystem::path> core_candidates;
     const bool core_dir_explicit = options.core_dir.has_value();
     if (core_dir_explicit) {
@@ -113,7 +108,7 @@ bool configure_static_assets(http::HttpServerConfig& config,
         config.static_source = http::StaticSource::Embedded;
         spdlog::info("静态资源来源: 嵌入资源（{} 个文件）", http::embedded_file_count());
     } else {
-        // 目录搜索链（Q3b/Q14a）：exe 同目录优先，开发回落源码树
+        // 目录搜索链：exe 同目录优先，开发回落源码树
         config.static_dirs.push_back(data_dir / "front" / "dist");
 #if defined(MAAWEB_SOURCE_DIR)
         config.static_dirs.push_back(std::filesystem::path { MAAWEB_SOURCE_DIR } / "front" / "dist");

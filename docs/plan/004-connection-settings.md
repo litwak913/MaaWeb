@@ -2,12 +2,12 @@
 
 > 基准：`MaaWpfGui/Views/UserControl/Settings/ConnectSettingsUserControl.xaml` + `ConnectSettingsUserControlModel.cs`。
 > 现状：`front/src/routes/settings/connection.svelte` + `front/src/lib/api/connect.svelte.ts`；`POST /api/connect` 由 [http::bind_control_api](../../webui/src/http/http_api_control.cpp) 绑定，连接参数解析与提交由 `tasks::parse_connect_request` / `submit_connect_request` 负责。
-> 原则：只移植与 MaaWeb「跨平台 + Web + 远程访问」架构契合的部分；不追求全功能对齐（D1）。改动涉及配置 schema / 决策的条目先同步 001。
+> 原则：只移植与 MaaWeb「跨平台 + Web + 远程访问」架构契合的部分；不追求全功能对齐（D1）。改动涉及配置 schema / 决策的条目先同步 [001](001-architecture.md)。
 > 任务配置与设置页的边界（开始唤醒不内嵌连接表单、全局客户端类型、派生任务字段）见 `013-task-settings-linkage.md`。
 
 ## 现状差异速览
 
-MaaWeb 目前是「显式连接的最小表单」：adb 路径 / 地址 / 触控模式 / extras JSON → 连接 → 结果与过程日志。客户端类型已按 013 S1 收敛为全局 `game.client_type`（运行设置页持有，连接与所有任务共用），连接表单不再保存该字段。相对 WPF 连接页主要缺：
+MaaWeb 目前是「显式连接的最小表单」：adb 路径 / 地址 / 触控模式 / extras JSON → 连接 → 结果与过程日志。客户端类型已按 [013](013-task-settings-linkage.md) S1 收敛为全局 `game.client_type`（运行设置页持有，连接与所有任务共用），连接表单不再保存该字段。相对 WPF 连接页主要缺：
 
 - 连接配置 `ConnectConfig` 选择（后端已接受 `config` 字段，前端写死 `General`）
 - 地址历史与地址规范化、自动探测
@@ -69,9 +69,9 @@ MaaWeb 目前是「显式连接的最小表单」：adb 路径 / 地址 / 触控
 ## C3 · 探测、PC 模式与重连
 
 - [ ] **基础自动探测**：后端探测层（`adb devices` + 常见模拟器默认地址 + 可选的进程/配置文件探测，参考 `MaaWpfGui/Helper/EmulatorHelper.cs`），前端展示候选地址供点选；不做 `AlwaysAutoDetectConnection` 强制自动连接。
-- [ ] **PC / Win32 附加窗口配置**：`config == "PC"` 时隐藏 adb/地址区，展示截图/鼠标/键盘方式与运行时静音（序列化进 extras / 连接参数）；仅 Windows 生效，其他平台给出不可用提示。原 003「Win32 窗口连接」条目已并入本计划，003 不再重复。
-- [ ] **重连状态机**：在 daemon 侧实现 `RetryOnDisconnected` 与 adb 重启策略（`AllowAdbRestart` / `AllowAdbHardRestart`），连接状态与事件经现有 WS 暴露；需先补 001 的连接生命周期说明。任务启动自动连接的最小单次尝试已随 M3.5 落地（见 001 `/api/start`），后续在此接入重试策略。启动模拟器/PC 客户端（路径、附加命令、等待、失败重启开关）归 `018` 启动设置，连接页只负责连接参数与重连。
-- [ ] **PC 连接资源差异**：PC 连接模式下客户端资源加载包含 `platform_diff/PC/resource`，外服再叠加 `platform_diff/PC/global/<client>/resource`（最新 WPF 行为，见 013 S4）；需与 core 资源装载/重载策略同步。
+- [ ] **PC / Win32 附加窗口配置**：`config == "PC"` 时隐藏 adb/地址区，展示截图/鼠标/键盘方式与运行时静音（序列化进 extras / 连接参数）；仅 Windows 生效，其他平台给出不可用提示。原 [003](003-backlog.md)「Win32 窗口连接」条目已并入本计划，[003](003-backlog.md) 不再重复。
+- [ ] **重连状态机**：在 daemon 侧实现 `RetryOnDisconnected` 与 adb 重启策略（`AllowAdbRestart` / `AllowAdbHardRestart`），连接状态与事件经现有 WS 暴露；需先补 [001](001-architecture.md) 的连接生命周期说明。任务启动自动连接的最小单次尝试已随 M3.5 落地（见 [001](001-architecture.md) `/api/start`），后续在此接入重试策略。启动模拟器/PC 客户端（路径、附加命令、等待、失败重启开关）归 [018](018-global-settings-parity.md) 启动设置，连接页只负责连接参数与重连。
+- [ ] **PC 连接资源差异**：PC 连接模式下客户端资源加载包含 `platform_diff/PC/resource`，外服再叠加 `platform_diff/PC/global/<client>/resource`（最新 WPF 行为，见 [013](013-task-settings-linkage.md) S4）；需与 core 资源装载/重载策略同步。
 - [ ] **窗口恢复 / 最小化**：依赖 PC 模式与 core Win32 能力，仅 Windows。
 
 **验收**：无设备时探测候选列表可用；PC 配置在 Windows 可连接附加窗口（Linux 提示不可用）；断连后按配置自动重试且状态可见。
@@ -84,9 +84,9 @@ MaaWeb 目前是「显式连接的最小表单」：adb 路径 / 地址 / 触控
 - 触控模式演示视频（静态资源）
 - 文件选择器：浏览器无法直接选本机文件；如需对齐，走 desktop 壳桥接或服务端目录浏览（后者需单独评估远程访问安全面），暂以文本输入 + 校验替代
 
-## 决策与约束（需同步 001）
+## 决策与约束（需同步 [001](001-architecture.md)）
 
-1. **不移植即时保存模型**：保持「提交连接 → 成功后持久化」；避免多客户端并发写配置冲突。高级选项等表单字段随连接成功一起保存。全局客户端类型另由运行设置页持有（`game.client_type`，见 013 S1），不属于连接表单。
+1. **不移植即时保存模型**：保持「提交连接 → 成功后持久化」；避免多客户端并发写配置冲突。高级选项等表单字段随连接成功一起保存。全局客户端类型另由运行设置页持有（`game.client_type`，见 [013](013-task-settings-linkage.md) S1），不属于连接表单。
 2. **不移植强制自动探测；连接页保持显式连接**：连接页仍由用户显式触发；**M3.5 已单开决策并落地「开始时自动连接」**——`POST /api/start` 未连接时按已保存 `connection` 配置提交一次连接（与 `/api/connect` 共用 `connect_request`），成功后 daemon 侧 `StartCoordinator` 自动启动原队列；首版仅单次尝试 + 明确失败，不包含 `RetryOnDisconnected` / adb 重启等 C3 策略。连接页按钮、截图测试、牛牛监控仍走显式 `/api/connect`。
 3. **`config` 字段解禁**：前端允许选择并持久化，`General` 不再是唯一值。
 4. **extras 仍是唯一透传通道**：结构化表单只是前端到 `extras` JSON 的转换，不新增后端字段。
@@ -94,4 +94,4 @@ MaaWeb 目前是「显式连接的最小表单」：adb 路径 / 地址 / 触控
 
 ## 与其它计划的关系
 
-本计划覆盖连接页对齐、结构化 extras（MuMu / 雷电 / ModAVD / WSA / ARPS / Win32 / BlueStacks）、模拟器自动探测与重连策略、Win32/PC 连接；连接页之外的启动模拟器/PC 客户端路径与等待、性能/通知/全局设置见 `018-global-settings-parity.md`，任务侧 StartUp 联动见 `013`，资源/更新见 `013` S4 与 `020`。003 不再重复列连接相关条目。
+本计划覆盖连接页对齐、结构化 extras（MuMu / 雷电 / ModAVD / WSA / ARPS / Win32 / BlueStacks）、模拟器自动探测与重连策略、Win32/PC 连接；连接页之外的启动模拟器/PC 客户端路径与等待、性能/通知/全局设置见 `018-global-settings-parity.md`，任务侧 StartUp 联动见 [013](013-task-settings-linkage.md)，资源/更新见 [013](013-task-settings-linkage.md) S4 与 [020](020-update-parity.md)。[003](003-backlog.md) 不再重复列连接相关条目。

@@ -7,7 +7,7 @@
 
 namespace maaweb::entry {
 
-// M4 shell 后台 daemon 子进程句柄（平台薄封装）。
+// shell 后台 daemon 子进程句柄（平台薄封装）。
 struct SpawnedProcess {
 #if defined(_WIN32)
     void* handle = nullptr; // HANDLE

@@ -28,7 +28,7 @@ namespace {
 
     // ---- 平台动态库装载（Windows / POSIX 双态，规则 2：运行时加载）----
 
-    // 句柄类型。装载成功后永不关闭（D-b，见头文件类注释）
+    // 句柄类型。装载成功后永不关闭（见 CoreNative 类注释）
 #if defined(_WIN32)
     using LibHandle = HMODULE;
 #else
@@ -135,7 +135,7 @@ struct CoreNative::Impl {
     mutable std::mutex mutex; // 只保护 handle / loaded / version
 
     // ---- 锁内状态 ----
-    LibHandle lib = nullptr; // 装载即泄漏（D-b），仅记录供诊断
+    LibHandle lib = nullptr; // 由进程持有至退出，仅记录供诊断
     Api api { };
     AsstHandle handle = nullptr;
     bool loaded = false;
@@ -166,7 +166,7 @@ CoreNative::~CoreNative()
 {
     std::unique_lock handle_lock(impl_->handle_mutex);
     std::lock_guard lock(impl_->mutex);
-    // 卸载序列（D-b）：先停再销毁实例；lib 句柄不关闭（类注释）
+    // 卸载序列：先停再销毁实例；lib 句柄不关闭（类注释）
     if (impl_->handle != nullptr) {
         if (impl_->api.running(impl_->handle)) {
             impl_->api.stop(impl_->handle);
@@ -269,7 +269,7 @@ CoreLoadResult CoreNative::load(const CorePaths& paths)
                   "core 侧诊断见用户目录下 debug/asst.log" };
     }
 
-    // ⑥ 实例建立 + 回关注入（一次完成，001 Native 实现要点）
+    // ⑥ 创建实例并注入回调
     impl_->handle = impl_->api.create_ex(&Impl::trampoline, &impl_->callbacks);
     if (impl_->handle == nullptr) {
         return { false, "create_failed",
@@ -333,7 +333,7 @@ bool CoreNative::disconnect()
         return false;
     }
     // C API 无断开接口：AsstDestroy 销毁实例（析构停线程并释放控制器）后以同一回调
-    // 重建新实例；已装载资源为进程级单例，保留可用（001 M3.5 决策）。
+    // 重建新实例；已装载资源为进程级单例，保留可用。
     impl_->api.destroy(impl_->handle);
     impl_->handle = impl_->api.create_ex(&Impl::trampoline, &impl_->callbacks);
     if (impl_->handle == nullptr) {
@@ -417,7 +417,7 @@ bool CoreNative::start()
         return false;
     }
     // 透传 AsstStart：core 侧仅校验 thread_idle（Assistant.cpp:532-548），
-    // 连接/队列前置归 daemon 状态机（M3，002 条目）
+    // 连接/队列前置归 daemon 状态机
     const bool ok = impl_->api.start(impl_->handle);
     if (!ok) {
         spdlog::warn("CoreNative AsstStart 返回失败");
@@ -450,7 +450,7 @@ bool CoreNative::clear_tasks()
     if (!impl_->loaded || impl_->handle == nullptr) {
         return false;
     }
-    // M3 Start 失败收尾：仅允许空闲态清队列。core 的 AsstStop 在 idle 下
+    // Start 失败收尾：仅允许空闲态清队列。core 的 AsstStop 在 idle 下
     // 同样清空 m_tasks_list（Assistant.cpp stop:551-564）且无任务链事件。
     if (impl_->api.running(impl_->handle)) {
         spdlog::debug("CoreNative clear_tasks 拒绝：任务运行中，不允许清空队列");

@@ -9,14 +9,14 @@ import type {
 	TaskChainPayload,
 } from "./types.js";
 
-/** 环形缓冲上限（009）：Stub 六链/长跑下受控，虚拟列表只渲染视口附近条目 */
+/** 环形缓冲上限：Stub 六链/长跑下受控，虚拟列表只渲染视口附近条目 */
 const BUFFER_LIMIT = 1000;
 
 export type LogLevel = "info" | "success" | "warning" | "error";
 
 /**
  * 后端 EventNormalizer 精选的 subtask kind → 文案键。
- * 未知 kind / core_event 不走此表，由日志卡片直显 what/why 原文（Q7）。
+ * 未知 kind / core_event 不走此表，由日志卡片直显 what/why 原文。
  */
 export const SUBTASK_KIND_KEYS = {
 	stage_drops: "Web.Log.Kind.stage_drops",
@@ -158,7 +158,7 @@ function sanitizeChains(value: unknown): CompletedChainSummary[] {
 }
 
 /**
- * 运行日志 store（009）：App 启动即收集，页面切换不丢历史。
+ * 运行日志 store：App 启动即收集，页面切换不丢历史。
  * 订阅 subtask / task_chain / completed；WS 真正从非 online 进入 online（重连）
  * 时清空重记——重连无快照重放，subtask 可丢，缺口属预期不试图补齐。
  */
@@ -214,7 +214,7 @@ class RunLogStore {
 		const what = asString(params.what) || undefined;
 		const why = asString(params.why) || undefined;
 		const key = subtaskKindKey(kind);
-		// core_event / 未知 kind：直显 what（+why）原文（Q7）
+		// core_event / 未知 kind：直显 what（+why）原文
 		const raw = key === null || kind === "core_event";
 		const themeInSentence =
 			kind === "switch_theme_succeeded" ||

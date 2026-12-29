@@ -21,7 +21,7 @@ struct ActiveTaskInfo {
     std::string status = "pending";
 };
 
-// M3 运行跟踪者：在 drain 线程串行消费归一化事件，维护当前链、各链起止时间/
+// 运行跟踪者：在 drain 线程串行消费归一化事件，维护当前链、各链起止时间/
 // 状态/错误与 completed 汇总；current_chain() 线程安全供 /api/status 读取。
 // 后续 Start/Stop 状态机复用本读模型。
 class TaskRunTracker {

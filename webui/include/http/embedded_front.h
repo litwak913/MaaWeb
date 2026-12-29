@@ -27,7 +27,7 @@ std::size_t embedded_file_count();
 // 未命中返回 nullopt，不承担 SPA fallback。
 std::optional<EmbeddedFile> embedded_open(std::string_view path);
 
-// 请求路径解析（含 SPA fallback，Q4a 同语义）：无扩展名的未命中视为前端
+// 请求路径解析（含 SPA fallback）：无扩展名的未命中视为前端
 // 路由回 index.html；带扩展名的未命中是真实资源缺失，返回 nullopt（404）。
 std::optional<EmbeddedFile> embedded_resolve(std::string_view request_path);
 

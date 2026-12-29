@@ -1,6 +1,6 @@
 # 003 · Backlog（P1 / P2）、独立计划索引与显式非目标
 
-> MVP（见 002）之外的一切。入列不承诺排期；动工前先把条目移入 002 立验收标准。
+> MVP（见 [002](002-mvp.md)）之外的一切。入列不承诺排期；动工前先把条目移入 [002](002-mvp.md) 立验收标准。
 >
 > 已拆出的独立计划（不在此重复立项，按对应文档推进）：
 > - `004-connection-settings.md`：连接设置页对齐（C1–C4，含 Win32/PC 连接、结构化 extras、模拟器探测、重连策略）
@@ -20,35 +20,35 @@
 
 ### 平台与分发
 
-- **Linux 桌面达标**：WebKitGTK 托盘（AppIndicator/SNI）、libnotify 通知、XDG autostart；降级链参考 MAAUnified `Platform/`。与 018 的启动设置/通知模块对接，不自建第二套平台抽象。
+- **Linux 桌面达标**：WebKitGTK 托盘（AppIndicator/SNI）、libnotify 通知、XDG autostart；降级链参考 MAAUnified `Platform/`。与 [018](018-global-settings-parity.md) 的启动设置/通知模块对接，不自建第二套平台抽象。
 - **macOS 支持**：WKWebView、NSStatusItem（注意 MAAUnified 需 `MAA_PLATFORM_ENABLE_MAC_STATUS_ITEM` 的先例）。
 
 ### 功能补齐
 
-- **全局热键**（ShowGui / LinkStart 两动作即可起步；WPF 当前也只有这两个动作，快捷键设置与 018 设置页壳层一起挂载）。
+- **全局热键**（ShowGui / LinkStart 两动作即可起步；WPF 当前也只有这两个动作，快捷键设置与 [018](018-global-settings-parity.md) 设置页壳层一起挂载）。
 - **移动端 Web 体验**：窄屏布局、常驻刷新策略（远程访问场景的主用端）。
-- **多客户端类型资源切换**：CN / 全球服资源重载（`AsstLoadResource` 切换路径；与 013 S4、020 资源更新器及 PC `platform_diff/global/<client>/resource` 加载规则对齐）。
+- **多客户端类型资源切换**：CN / 全球服资源重载（`AsstLoadResource` 切换路径；与 [013](013-task-settings-linkage.md) S4、[020](020-update-parity.md) 资源更新器及 PC `platform_diff/global/<client>/resource` 加载规则对齐）。
 
 ### 工程质量
 
-- **日志回放**：WS 断线重连时按事件 id 补发（现为快照覆盖 + M3 日志流重连清空重记；本条目保持单列，见 009/010 说明）。
-- **仓库整体许可证决策**：vendor 的 MAA 头文件为 AGPL-3.0 文本（`webui/include/core/asst/`），发布形态（含嵌入前端产物）前需定 MaaWeb 自身许可证并补 LICENSE 文件（M2 轮 Q11a：归属标注先行，决策单开）。
+- **日志回放**：WS 断线重连时按事件 id 补发。当前重连后拉取状态快照，日志清空重记，见[事件流与前端同步](001-architecture.md)。
+- **仓库整体许可证决策**：vendor 的 MAA 头文件已标注 AGPL-3.0 归属（`webui/include/core/asst/`），发布前需确定 MaaWeb 自身许可证并补 LICENSE 文件。
 
-> 连接设置页对齐、结构化 extras、模拟器探测、Win32 连接等见 `004`；长草页缺口见 `011`；资源接口见 `014`；工具箱见 `017`；设置域见 `018`；日报见 `019`；资源更新器见 `020`。
+> 连接设置页对齐、结构化 extras、模拟器探测、Win32 连接等见 [004](004-connection-settings.md)；长草页缺口见 [011](011-taskqueue-parity.md)；资源接口见 [014](014-resource-data-api.md)；工具箱见 [017](017-toolbox-parity.md)；设置域见 [018](018-global-settings-parity.md)；日报见 [019](019-daily-report.md)；资源更新器见 [020](020-update-parity.md)。
 
 ## P2
 
 - **Overlay 悬浮窗**：Windows 置顶小窗，走独立轻页面 + click-through。
 - **多用户/多实例**：多个 MaaCore 实例的会话模型（当前架构单实例单 owner）。
 - **前端测试**（组件层，Svelte testing library）。
-- **平台专属彩蛋/界面长尾**：若 018 P3 中未移植的界面个性化/彩蛋能力经评估后仍想保留，单独在此登记，不散落在代码注释里。
+- **平台专属彩蛋/界面长尾**：若 [018](018-global-settings-parity.md) P3 中未移植的界面个性化/彩蛋能力经评估后仍想保留，单独在此登记，不散落在代码注释里。
 
-> webui 自更新（020 P2）、外部通知渠道/远程控制/防睡眠/成就/反馈等已归 `018` 或 `020`，不在此重复。
+> webui 自更新（[020](020-update-parity.md) P2）、外部通知渠道/远程控制/防睡眠/成就/反馈等已归 [018](018-global-settings-parity.md) 或 [020](020-update-parity.md)，不在此重复。
 
 ## 显式非目标（不做，除非决策记录重开）
 
 - **SSR / 服务端渲染 HTML**（D4）。
-- **与 MaaWpfGui 配置双向同步**（只做单向导入，D10；导入器归 018）。
+- **与 MaaWpfGui 配置双向同步**（只做单向导入，D10；导入器归 [018](018-global-settings-parity.md)）。
 - **MaaFramework（通用框架）支持**：本项目绑定 `Asst*` API，不做 `Maa*` 抽象。
 - **MaaCore 源码纳入构建树**（D11/D13：预编译产物 + 运行时加载）。
 - **用户账号体系 / HTTPS**：token + 局域网明文即为设计水位（D15）。

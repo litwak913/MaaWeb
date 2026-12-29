@@ -57,21 +57,21 @@
 ### D7. 核心文档出现 1,200–1,800 字符的单行表格单元格
 - **严重度：中｜修复风险：低**
 - **位置与证据**：
-  - `001:156` 单行约 1846 字符，把 `Roguelike` 24 个字段名和枚举候选从 `task_registry.cpp` 又抄一遍（前端 `param-layout.ts` 还有第三份展示信息）；`001:157`（约 1661）、`:162`（约 1677）、`:161`（约 1195）同样把全部流程和错误码塞进一个表格格子。
-  - 公招 Tag 词典的重复描述已随 [C16](archive/021-refactor-1-c16.md) 精简，`002/011/014` 指向 `001` 的接口契约。
-  - `001:139`（约 1136 字符单段）、`:253`（约 1200 字符单段）、`:54` 同样主题混杂、切片代号（`013 S1`、`P2.0`）与现行契约交织。
+  - 审查时的 `001-architecture.md:156` 单行约 1846 字符，把 `Roguelike` 24 个字段名和枚举候选从 `task_registry.cpp` 又抄一遍（前端 `param-layout.ts` 还有第三份展示信息）；`:157`（约 1661）、`:162`（约 1677）、`:161`（约 1195）同样把全部流程和错误码塞进一个表格格子。
+  - 公招 Tag 词典的重复描述已随 [C16](archive/021-refactor-1-c16.md) 精简，[里程碑](002-mvp.md)、[任务队列](011-taskqueue-parity.md)与[资源接口](014-resource-data-api.md)指向[架构说明](001-architecture.md)的接口契约。
+  - `001-architecture.md:139`（约 1136 字符单段）、`:253`（约 1200 字符单段）、`:54` 同样主题混杂、切片代号（[任务设置联动](013-task-settings-linkage.md)的 `S1`、[任务队列](011-taskqueue-parity.md)的 `P2.0`）与现行契约交织。
 - **最小减法**：
   - REST 表格单元格只保留“JSON 骨架 + 关键不变量 + 错误码”，删掉 `Roguelike` 字段/枚举抄写并指向 `task_registry`（或前端 descriptor 事实源），正文中的 `P2.0`/`S1` 批次代号去掉。
   - `:139` 按“负载结构 / ExtraInfo 与 Error / ProcessTask 过滤 / SwitchTheme”拆成 4 条短 bullet；`:253` 按“表单与布局 / 队列交互 / 保存与同步 / 自动连接与断开”拆短。
-  - 精简公招词典契约时补入 `011` 的两点说明：只解析 `tags`，不要求 `operators`；`labels` 为多语言表，无需传 `lang`。
+  - 精简公招词典契约时补入[任务队列计划](011-taskqueue-parity.md)的两点说明：只解析 `tags`，不要求 `operators`；`labels` 为多语言表，无需传 `lang`。
 
-### D8. 上游精确行号引用、个人机器冒烟流水账、`005-library` 用 `[x]` 冒充已完成与 `.NET` 无关细节
+### D8. 上游精确行号引用、个人机器冒烟流水账、[共享库装载检查](022-library-loading-checks.md)用 `[x]` 冒充已完成与 `.NET` 无关细节
 - **严重度：中｜修复风险：低**
 - **位置与减法**：
-  - 上游行号引用：`Assistant.cpp:707-744`、`:330`、`:176-259`、`AdbController.cpp:1338` 等（分布在 `001:104`、`002:44-45`、多个 core 源码注释与测试注释中），上游一同步就漂。统一改为“`Assistant` 停止逻辑 / `Assistant::append_task`”这类文件+符号引用。
-  - `docs/plan/010-m3-frontend-wrapup.md:5-12` 堆积个人机器细节（`/run/user/1000/wayland-1`、理智 `148→142`、精确到 0.1s 的耗时、具体掉落材料）和 5 行已完成的“改了哪个文档哪句话” checklist。压缩为 3–4 行结论：已验哪些链、因 `MaaFw` 限制使用 `start_game_enabled=false`、尚待验证哪几项及日期；剩余验收项归入 `002` 一处跟踪。
-  - `002-mvp.md:6` 一句约 717 字符的“追加……原追加：……”补丁套娃，拆成两条事实或直接删（`001` REST 表已有完整契约）。
-  - `docs/plan/005-library-loading-checks.md`：`:5` 写“尚未实现”，`:14-56` 原版 WPF 调研事实却几乎全用 `- [x]`，极易误读成 MaaWeb 已完成。上游事实改普通 `-`；E 节（`:43-56`）关于 `.NET Host`、`hostfxr_main` 参数污染和 `app.manifest` 的细节对无 .NET 运行时的本项目信息比极低，压成 2–3 句可借鉴要点（取舍已在下文 `:107-127` 写过）。
+  - 上游行号引用：`Assistant.cpp:707-744`、`:330`、`:176-259`、`AdbController.cpp:1338` 等（分布在 `001-architecture.md:104`、`002-mvp.md:44-45`、多个 core 源码注释与测试注释中），上游一同步就漂。统一改为“`Assistant` 停止逻辑 / `Assistant::append_task`”这类文件+符号引用。
+  - `docs/plan/010-m3-frontend-wrapup.md:5-12` 堆积个人机器细节（`/run/user/1000/wayland-1`、理智 `148→142`、精确到 0.1s 的耗时、具体掉落材料）和 5 行已完成的“改了哪个文档哪句话” checklist。压缩为 3–4 行结论：已验哪些链、因 `MaaFw` 限制使用 `start_game_enabled=false`、尚待验证哪几项及日期；剩余验收项归入[里程碑](002-mvp.md)一处跟踪。
+  - `002-mvp.md:6` 一句约 717 字符的“追加……原追加：……”补丁套娃，拆成两条事实或直接删（[架构说明](001-architecture.md) REST 表已有完整契约）。
+  - `docs/plan/022-library-loading-checks.md`：`:5` 写“尚未实现”，`:14-56` 原版 WPF 调研事实却几乎全用 `- [x]`，极易误读成 MaaWeb 已完成。上游事实改普通 `-`；E 节（`:43-56`）关于 `.NET Host`、`hostfxr_main` 参数污染和 `app.manifest` 的细节对无 .NET 运行时的本项目信息比极低，压成 2–3 句可借鉴要点（取舍已在下文 `:107-127` 写过）。
 
 ### D9. vendored 头 README 一处概念错误与缺同步基线
 - **严重度：低｜修复风险：低**
@@ -85,7 +85,7 @@
 
 这次审查有几处**看起来像多余防御，实则承担明确契约**，重构时务必保留：
 
-1. **HTTP 先于 core 装载启动 + 启动窗口 `/api/status` 返回 503 `core_not_ready` 及对应的 `core_adapter == nullptr` 检查**（`daemon_app.cpp:131-219`、`http_api_control.cpp`）。这是为了在 Native 装载数秒窗口内先占住监听端口，让第二个壳探测到 `Starting` 并复用该 daemon，而不是再 spawn 一个注定 bind 冲突的进程（`shell_target.cpp:163-170`）。不要为了删空指针检查把 core 装载挪到 HTTP bind 之前；只需修正 `daemon_app.h:26` 的过期顺序注释。
+1. **HTTP 先于 core 装载启动 + 启动窗口 `/api/status` 返回 503 `core_not_ready` 及对应的 `core_adapter == nullptr` 检查**（`daemon_app.cpp:131-219`、`http_api_control.cpp`）。这是为了在 Native 装载数秒窗口内先占住监听端口，让第二个壳探测到 `Starting` 并复用该 daemon，而不是再 spawn 一个注定 bind 冲突的进程（`shell_target.cpp:163-170`）。不要为了删空指针检查把 core 装载挪到 HTTP bind 之前；启动顺序已在 `daemon_app.h` 中校正。
 2. **规则 2 与规则 3 核心红线已合规，别在清理时破坏**：
    - Native 仅运行时 `dlopen/LoadLibrary`，无构建期链接 MaaCore，析构不 `dlclose`，`disconnect` 重建实例不需重新 `LoadResource`。
    - 回调 trampoline 只把字符串交给 `EventBus::publish_raw` 拷贝入队，无 JSON 解析、无业务锁链、无 HTTP/IO。

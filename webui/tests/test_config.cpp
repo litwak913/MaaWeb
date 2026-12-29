@@ -1,6 +1,3 @@
-// M1 配置模块契约测试：首建骨架（Q14a）、token 无条件生成（Q3）、version 拒启
-// （001 迁移策略）、损坏恢复与 .bak 滚动（Q5a/Q6）、PUT 整份替换/透传/校验
-// （Q4a/Q7）、写失败内存不变（Q13b）、三层优先级与重启提示纯逻辑（Q2/Q15）。
 // 磁盘用例一律走临时目录注入，不碰真实 config/。
 #include "config/config_store.h"
 
@@ -34,7 +31,7 @@ bool is_hex32(const std::string& token)
 
 // ---- 首建与 token 生成 ----
 
-TEST_CASE("首建：完整骨架 + token 无条件生成（Q14a/Q3）")
+TEST_CASE("首建：完整骨架 + token 无条件生成")
 {
     TempDir tmp;
     const auto file = tmp.path / "config" / "maaweb.json"; // 父目录一并创建
@@ -81,7 +78,7 @@ TEST_CASE("doc_client_type：game.client_type 单一来源，旧 connection.clie
         == "Bilibili");
 }
 
-TEST_CASE("listen.token 缺失 → 生成补写且 .bak 滚动（Q3/Q6）")
+TEST_CASE("listen.token 缺失 → 生成补写且 .bak 滚动")
 {
     TempDir tmp;
     const auto file = tmp.path / "maaweb.json";
@@ -95,13 +92,13 @@ TEST_CASE("listen.token 缺失 → 生成补写且 .bak 滚动（Q3/Q6）")
     // 磁盘已同步（GET 与磁盘一致）
     const auto disk = nlohmann::json::parse(read_text(file));
     CHECK(disk["listen"]["token"] == token);
-    // .bak = 补写前的原文（主文件存在时先滚动，Q6）
+    // .bak = 补写前的原文（主文件存在时先滚动）
     const auto bak = nlohmann::json::parse(read_text(file.string() + ".bak"));
     CHECK(bak["listen"]["host"] == "0.0.0.0");
     CHECK_FALSE(bak["listen"].contains("token"));
 }
 
-// ---- version 拒启（001 迁移策略：不识别即拒绝，不做静默猜测）----
+// ---- version 拒启（不识别即拒绝，不做静默猜测）----
 
 TEST_CASE("version 缺失/非整数/不识别 → 拒启")
 {
@@ -177,7 +174,7 @@ TEST_CASE("version 不识别时不采纳 .bak（静默猜测比拒绝更危险�
     CHECK_FALSE(store.load_and_init().ok);
 }
 
-// ---- 损坏恢复（Q5a）----
+// ---- 损坏恢复 ----
 
 TEST_CASE("主文件损坏 → .bak 采纳回写；token 保留不重生成")
 {
@@ -197,7 +194,7 @@ TEST_CASE("主文件损坏 → .bak 采纳回写；token 保留不重生成")
     CHECK(disk["listen"]["token"] == "keepme");
 }
 
-TEST_CASE("主文件损坏且无备份 / 备份同坏 → 拒启（Q5a）")
+TEST_CASE("主文件损坏且无备份 / 备份同坏 → 拒启")
 {
     {
         TempDir tmp;
@@ -216,9 +213,9 @@ TEST_CASE("主文件损坏且无备份 / 备份同坏 → 拒启（Q5a）")
     }
 }
 
-// ---- PUT：整份替换 / 透传 / 校验（Q4a/Q7）----
+// ---- PUT：整份替换 / 透传 / 校验 ----
 
-TEST_CASE("PUT 整份替换：未知字段透传且重启仍在（Q7/Q4a）")
+TEST_CASE("PUT 整份替换：未知字段透传且重启仍在")
 {
     TempDir tmp;
     const auto file = tmp.path / "maaweb.json";
@@ -239,7 +236,7 @@ TEST_CASE("PUT 整份替换：未知字段透传且重启仍在（Q7/Q4a）")
     CHECK(reloaded.document()["future_field"]["nested"] == 7);
 }
 
-TEST_CASE("PUT 校验拒绝：400 且内存不变（Q4a/Q13b）")
+TEST_CASE("PUT 校验拒绝：400 且内存不变")
 {
     TempDir tmp;
     const auto file = tmp.path / "maaweb.json";
@@ -364,7 +361,7 @@ TEST_CASE("validate_config：完整纯校验与 apply 一致，覆盖 task_queue
     CHECK(cfg::validate_config(multi).code == "config_listen_invalid");
 }
 
-TEST_CASE(".bak 每次落盘前滚动（Q6）")
+TEST_CASE(".bak 每次落盘前滚动")
 {
     TempDir tmp;
     const auto file = tmp.path / "maaweb.json";
@@ -381,7 +378,7 @@ TEST_CASE(".bak 每次落盘前滚动（Q6）")
     CHECK(bak == first);
 }
 
-TEST_CASE("写盘失败：启动不拒启、PUT 500 且内存不变（Q13a/Q13b）")
+TEST_CASE("写盘失败：启动不拒启、PUT 500 且内存不变")
 {
     TempDir tmp;
     // 占位普通文件作父路径 → 目录创建必然失败（写盘故障注入）
@@ -390,7 +387,7 @@ TEST_CASE("写盘失败：启动不拒启、PUT 500 且内存不变（Q13a/Q13b�
     const auto file = tmp.path / "blocker" / "maaweb.json";
 
     cfg::ConfigStore store { file };
-    REQUIRE(store.load_and_init().ok); // Q13a：写失败不拒启
+    REQUIRE(store.load_and_init().ok); // 写失败不拒启
     const auto before = store.document();
     CHECK(is_hex32(before["listen"]["token"].get<std::string>())); // token 留内存
 
@@ -400,12 +397,12 @@ TEST_CASE("写盘失败：启动不拒启、PUT 500 且内存不变（Q13a/Q13b�
     CHECK(applied.code == "config_write_failed");
     CHECK(applied.params.empty());
     CHECK_FALSE(applied.error.empty());
-    CHECK(store.document() == before); // Q13b：内存不接受未落盘的修改
+    CHECK(store.document() == before); // 内存不接受未落盘的修改
 }
 
 // ---- 纯逻辑：三层优先级与重启提示 ----
 
-TEST_CASE("三层优先级：CLI > 配置文件 > 内置默认（Q2）")
+TEST_CASE("三层优先级：CLI > 配置文件 > 内置默认")
 {
     const auto conf = make_doc("10.0.0.5", 7777, "cfg-token");
     const ListenSpec cli { "1.1.1.1", 80 };
@@ -423,7 +420,7 @@ TEST_CASE("三层优先级：CLI > 配置文件 > 内置默认（Q2）")
     CHECK(cfg::resolve_token("", nlohmann::json::object()).empty());
 }
 
-TEST_CASE("restart_hint：无 CLI 时按有效值变化判定（Q15）")
+TEST_CASE("restart_hint：无 CLI 时按有效值变化判定")
 {
     const auto before = make_doc("127.0.0.1", 9527, "aaa");
 
@@ -437,7 +434,7 @@ TEST_CASE("restart_hint：无 CLI 时按有效值变化判定（Q15）")
     CHECK(unchanged.warning.empty());
 }
 
-TEST_CASE("restart_hint：CLI 覆盖 → 不生效提示（Q15）")
+TEST_CASE("restart_hint：CLI 覆盖 → 不生效提示")
 {
     const auto before = make_doc("127.0.0.1", 9527, "aaa");
     const auto after = make_doc("0.0.0.0", 80, "bbb");

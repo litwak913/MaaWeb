@@ -2,7 +2,7 @@ import { untrack } from "svelte";
 import { ws } from "./ws.svelte.js";
 import type { WsEventType, WsFrame } from "./types.js";
 
-/** 环形缓冲上限（Q8）：1s 心跳下足够；虚拟滚动留 M3 日志页 */
+/** 环形缓冲上限，限制调试页保留的事件数 */
 const BUFFER_LIMIT = 200;
 
 export interface DebugEvent {

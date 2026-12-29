@@ -379,7 +379,7 @@ export const zhCn = {
 		"extras 对象校验失败（MaaFw 需要 control_unit 字段）",
 	"Web.Connection.Error.SubmitFailed": "连接提交失败（core 内部拒绝，详见 daemon 日志）",
 
-	// ---- daemon API 错误（M3 错误体 code 化）----
+	// ---- daemon API 错误 ----
 	"Web.Error.InvalidJson": "请求体不是合法的 JSON",
 	"TaskQueue.RunOnce": "单次运行",
 	"TaskQueue.RunFromHere": "从此处运行",
@@ -430,7 +430,7 @@ export const zhCn = {
 	"Web.Error.TaskReason.InvalidField": "字段无效或取值不在允许范围内",
 	"Web.Error.TaskReason.InvalidRange": "数值超出允许范围",
 
-	// ---- 任务队列 / 运行状态（M3）----
+	// ---- 任务队列 / 运行状态 ----
 	"Web.Tasks.Status.Idle": "空闲",
 	"Web.Tasks.Status.Connected": "已连接",
 	"Web.Tasks.Status.Running": "运行中",
@@ -476,7 +476,7 @@ export const zhCn = {
 	"Web.Tasks.ParamsJsonInvalid": "JSON 格式无效",
 	"Web.Tasks.ParamsJsonObject": "参数必须是 JSON 对象",
 
-	// ---- 任务参数表单（M3 · 008）----
+	// ---- 任务参数表单 ----
 	"Web.Tasks.RuntimeLockedTitle": "运行中已锁定",
 	"Web.Tasks.RuntimeUnsupportedHint":
 		"该任务类型不支持运行中热更新参数；运行期间整份表单只读，修改将在下次启动生效。",
@@ -553,7 +553,7 @@ export const zhCn = {
 	"Web.Tasks.LogTitle": "运行日志",
 	"Web.Tasks.LogPlaceholder": "暂无运行日志，开始任务后将实时显示。",
 
-	// ---- 运行日志（M3 · 009）----
+	// ---- 运行日志 ----
 	"Web.Log.Kind.stage_drops": "掉落统计",
 	"Web.Log.Kind.sanity_before_stage": "出击前理智",
 	"Web.Log.Kind.fight_times": "战斗次数",

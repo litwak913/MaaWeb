@@ -25,8 +25,7 @@ struct CoreDirProbe {
 
 // 候选链内逐目录检查：MaaCore 动态库（MaaCore.dll / libMaaCore.so / libMaaCore.dylib）
 // + resource/ 目录，二者齐备才算命中。纯函数（可测），daemon 侧组装候选链：
-// --core-dir（CLI 显式）> MAA_CORE_DIR > exe 同目录（001 core 装载约定，
-// 与配置三层优先级原则一致）。
+// 显式 --core-dir 独占候选链，否则按 MAA_CORE_DIR、exe 同目录的顺序探测。
 CoreDirProbe probe_core_dir(const std::vector<std::filesystem::path>& candidates);
 
 } // namespace maaweb::webui::core

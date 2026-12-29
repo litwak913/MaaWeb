@@ -40,7 +40,7 @@
 		});
 	}
 
-	// Q3 可选强化：dirty 时离开路由提示（可确认放行，不硬卡）
+	// dirty 时离开路由提示（可确认放行，不硬卡）
 	$effect(() => blockNavigation(() => confirmLeave()));
 </script>
 

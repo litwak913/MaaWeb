@@ -34,7 +34,7 @@ EntryValidation validate_task_entry(const nlohmann::json& entry)
         return { false, "", "invalid_type", nlohmann::json() };
     }
 
-    // 条目仅允许 type / enabled / params / name：未知键拒绝（M3 Q4，P1.1 增 name）
+    // 条目仅允许 type / enabled / params / name：未知键拒绝
     for (const auto& [key, value] : entry.items()) {
         if (key != "type" && key != "enabled" && key != "params" && key != "name") {
             return { false, key, "invalid_field", nlohmann::json() };

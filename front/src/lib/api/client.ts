@@ -71,7 +71,7 @@ export async function apiFetchBlob(path: string, init?: RequestInit): Promise<Bl
 export type ProbeResult = "ok" | "unauthorized" | "offline";
 
 /**
- * 探针（M1 前端收尾 Q11）：浏览器 WS 拿不到 HTTP 状态码，用当前凭据打一次
+ * 探针：浏览器 WS 拿不到 HTTP 状态码，用当前凭据打一次
  * `/api/status` 归因——401 = 凭据被拒（进门页、停重连），其余失败视为离线
  * （退避继续）。App 冷启动也用它决定初始态。
  */

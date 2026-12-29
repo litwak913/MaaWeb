@@ -1,4 +1,4 @@
-// 自动连接→启动协调器契约测试（M3.5）：
+// 自动连接→启动协调器契约测试：
 // 保存配置解析、同步提交拒绝、连接成功后续跑队列、分阶段上报 start_failed、连接中取消。
 #include "bus/event_bus.h"
 #include "bus/event_normalizer.h"

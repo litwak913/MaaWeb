@@ -34,7 +34,7 @@
 		async_call: true,
 		completed: true,
 		start_failed: true,
-		heartbeat: false, // Q8：默认折叠，只显计数
+		heartbeat: false, // 默认折叠，只显计数
 	});
 	let scrollEl: HTMLDivElement | null = $state(null);
 

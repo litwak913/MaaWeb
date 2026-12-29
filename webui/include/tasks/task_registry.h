@@ -9,7 +9,7 @@
 
 namespace maaweb::webui::tasks {
 
-// 字段描述符种类（001 / M3 tasks 注册表）：覆盖前端表单与字段级校验需要的
+// 字段描述符种类：覆盖前端表单与字段级校验需要的
 // 全部形态；嵌套结构统一走 Json（前端用原始 JSON 编辑器）。
 enum class FieldKind {
     String,

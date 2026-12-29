@@ -16,7 +16,7 @@ namespace maaweb::webui::http {
 
 ApiReply json_reply(int status, nlohmann::json body);
 
-// M3 统一错误体（Q10）：{"error":"<code>","params":{...}}，无参数时省略 params
+// 统一错误体：{"error":"<code>","params":{...}}，无参数时省略 params
 ApiReply error_reply(int status, std::string_view code,
     nlohmann::json params = nlohmann::json::object());
 

@@ -11,9 +11,9 @@ namespace maaweb::webui::core {
 // （本仓库统一以 core::AsstMsgId 引用，避免裸全局名）
 using ::AsstMsgId;
 
-// AsstMsg 数值常量副本（001：接口事实来源为 core 内部 src/MaaCore/Common/AsstMsg.h，
+// AsstMsg 数值常量副本（来源为 core 内部 src/MaaCore/Common/AsstMsg.h，
 // 不随公开 AsstCaller.h 分发——MaaWpfGui / MaaMacGui 等前端均自带同款副本）。
-// 段位稳定：0 起全局、10'000 起任务链、20'000 赞原子任务、30'000 起上报。
+// 段位稳定：0 起全局、10'000 起任务链、20'000 起原子任务、30'000 起上报。
 enum class AsstMsg : AsstMsgId {
     /* Global Info */
     InternalError = 0,

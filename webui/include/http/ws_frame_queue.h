@@ -7,7 +7,7 @@
 
 namespace maaweb::webui::http {
 
-// WS 每连接有界发送队列（M3 背压策略）：日志类（subtask/heartbeat）可丢，
+// WS 每连接有界发送队列：日志类（subtask/heartbeat）可丢，
 // 状态类（connection/async_call/task_chain/completed）可靠。
 // - 满队列优先淘汰最旧的可丢帧（保持剩余帧顺序）
 // - 无可丢帧且仍满 → 标记 close_requested（不静默丢状态帧），连接线程负责关闭

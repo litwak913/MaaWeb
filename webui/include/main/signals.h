@@ -9,7 +9,7 @@
 namespace maaweb::webui {
 
 // 停机信号：请求方只投递，等待方阻塞消费。
-// 与 AGENTS.md 规则 3（回调只投递）同一哲学：信号 handler 内禁止做任何别的事（Q12）。
+// 与 AGENTS.md 规则 3（回调只投递）同一哲学：信号 handler 内禁止做任何别的事。
 class ShutdownSignal {
 public:
     ShutdownSignal();

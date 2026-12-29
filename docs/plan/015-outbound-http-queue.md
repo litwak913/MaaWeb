@@ -11,10 +11,10 @@
 - 出站 HTTP 分两层，职责不混：
   1. **`net::HttpClient`（传输层）**：同步一次请求，统一 UA、超时、TLS 校验、代理、响应大小限制、日志脱敏。**需要立即拿到响应**的调用（更新检查、MAA API、一图流 OpenAPI、作业拉取/评分等）直接用它，**不进队列**。
   2. **`net::HttpQueue`（副作用投递层）**：只服务“发出即不关心调用栈、允许失败重试”的请求：`ReportRequest` 上报、外部通知、远程控制状态上报。调用方 `enqueue` 立即返回，结果经回调/事件/日志反馈。
-- **传输后端选定 libcurl**（见下），不使用 `cpp-httplib` client / OpenSSL：证书库、代理、重定向、超时、取消、跨平台行为都由 libcurl 统一，后续资源更新与网络接口复用同一传输层。`014` 中「`cpp-httplib[openssl]`」的待决选项被本决策取代；`014` 的联网拉取实现改经 `net::HttpClient`。
+- **传输后端选定 libcurl**（见下），不使用 `cpp-httplib` client / OpenSSL：证书库、代理、重定向、超时、取消、跨平台行为都由 libcurl 统一，后续资源更新与网络接口复用同一传输层。[014](014-resource-data-api.md) 中「`cpp-httplib[openssl]`」的待决选项被本决策取代；[014](014-resource-data-api.md) 的联网拉取实现改经 `net::HttpClient`。
 - 队列做**有界、内存态、尽力投递**；不做持久化、重放、优先级队列、限速调度。上报与通知丢一条可接受（与 WPF 行为一致），崩溃/停机丢失待发项是显式接受的非目标。
 - 队列**不承载业务策略**：是否上报、跳过条件、回退域名列表、响应头回写都由调用方（report adapter / 通知模块）决定；队列只执行 `{方法, 目标列表, 头, 体, 重试策略}` 并回报结果。
-- 所有出站 HTTP 必须经 `net/` 模块（写入 001 规则），禁止业务模块直接调 `curl_*` 或自带 HTTP 客户端。**entry 壳的 daemon 探测/停机请求也在此列**：`shell_target.cpp` 的 `probe_daemon` / `request_daemon_shutdown` 从 `httplib::Client` 迁到 `net::HttpClient`（libcurl）；`httplib` 仅保留入站服务端与测试用假服务端角色。
+- 所有出站 HTTP 必须经 `net/` 模块（写入 [001](001-architecture.md) 规则），禁止业务模块直接调 `curl_*` 或自带 HTTP 客户端。**entry 壳的 daemon 探测/停机请求也在此列**：`shell_target.cpp` 的 `probe_daemon` / `request_daemon_shutdown` 从 `httplib::Client` 迁到 `net::HttpClient`（libcurl）；`httplib` 仅保留入站服务端与测试用假服务端角色。
 
 ## 事实与 MaaWpfGui 对照
 
@@ -25,7 +25,7 @@
   - `ReportToPenguinStats`：关卡掉落（`StageDropsTaskPlugin`、`StageQueueMissionCompletedTaskPlugin`）、公招结果（`AutoRecruitTask`）。请求头含 `User-Agent`、`X-Penguin-Idempotency-Key`。
   - `ReportToYituliu`：关卡掉落、公招结果。一图流 body 内含 `uuid`（yituliu id）。
 - URL 来自 MaaCore 读取的 `resource/config/general.json`（`penguin_report.url`、`yituliu_report.url`），MaaWeb 不改写，仅按域名规则追加备用目标。
-- 是否产生上报由 core 任务参数 `report_to_penguin / report_to_yituliu` 决定；MaaWeb 目前把这两个开关与 id 作为逐任务 params 暴露（过渡态，`013` 已规划收敛到全局第三方设置）。
+- 是否产生上报由 core 任务参数 `report_to_penguin / report_to_yituliu` 决定；MaaWeb 目前把这两个开关与 id 作为逐任务 params 暴露（过渡态，[013](013-task-settings-linkage.md) 已规划收敛到全局第三方设置）。
 
 ### MaaWpfGui 的处理语义（`AsstProxy.ProcReportRequest` + `GameDataReportService`）
 
@@ -43,10 +43,10 @@
 
 | 场景 | 位置 | 接入方式 |
 | --- | --- | --- |
-| 外部通知（ServerChan / Telegram / Discord / DingTalk / Bark / Qmsg / Gotify / SMTP / 自定义 Webhook） | `Services/ExternalNotification/*` | 走 `HttpQueue`（计划见 `018` G3；SMTP 传输按需单独评估） |
-| 远程控制状态上报 / 拉任务 | `Services/RemoteControl/RemoteControlService.cs` | 状态上报走队列；拉任务/WS 推送后续见 `018` G5 |
-| 作业评分 / prts.plus 作业拉取 | `Helper/CopilotHelper.cs` | 评分/短请求 `HttpClient` 同步或按 `016` 设计；详见 016 |
-| MAA API / 更新检查 / 资源下载 / 一图流 OpenAPI / prts.plus 作业拉取 | `MaaApiService`、`MirrorChyanUpdateHelper`、`ResourceUpdater`、`YituliuApiService`、`CopilotHelper` | `HttpClient` 同步 / 下载（含 ETag 缓存由调用方处理）；更新/资源下载见 `020`、工具箱/干员数据见 `017/018` |
+| 外部通知（ServerChan / Telegram / Discord / DingTalk / Bark / Qmsg / Gotify / SMTP / 自定义 Webhook） | `Services/ExternalNotification/*` | 走 `HttpQueue`（计划见 [018](018-global-settings-parity.md) G3；SMTP 传输按需单独评估） |
+| 远程控制状态上报 / 拉任务 | `Services/RemoteControl/RemoteControlService.cs` | 状态上报走队列；拉任务/WS 推送后续见 [018](018-global-settings-parity.md) G5 |
+| 作业评分 / prts.plus 作业拉取 | `Helper/CopilotHelper.cs` | 评分/短请求 `HttpClient` 同步或按 [016](016-copilot-parity.md) 设计；详见 [016](016-copilot-parity.md) |
+| MAA API / 更新检查 / 资源下载 / 一图流 OpenAPI / prts.plus 作业拉取 | `MaaApiService`、`MirrorChyanUpdateHelper`、`ResourceUpdater`、`YituliuApiService`、`CopilotHelper` | `HttpClient` 同步 / 下载（含 ETag 缓存由调用方处理）；更新/资源下载见 [020](020-update-parity.md)、工具箱/干员数据见 [017](017-toolbox-parity.md)/[018](018-global-settings-parity.md) |
 
 ### MaaWeb 当前状态
 
@@ -129,7 +129,7 @@ class CurlHttpClient final : public HttpTransport {
 - **libcurl 接入决策**：
   - `vcpkg.json` 增 `curl`；`webui/CMakeLists.txt` 用 `find_package(CURL CONFIG REQUIRED)` + `target_link_libraries(MaaWebUI PRIVATE CURL::libcurl)`（vcpkg 端口提供 `CURL::libcurl`），`webui/tests/CMakeLists.txt` 同步链接需要的目标。
   - TLS 后端用 vcpkg 各平台默认（Windows Schannel、Linux OpenSSL、macOS SecureTransport/LibreSSL 以 vcpkg 端口默认特性为准）；证书走系统库，不随包带 CA bundle。差异只在构建层，代码只依赖 libcurl API。
-  - 新增依赖需在实施时同步 `000` 决策记录与 `001` 依赖说明。发布体积增加属预期代价（替代原计划中的 OpenSSL 方案，且未来下载/更新复用）。
+  - 新增依赖需在实施时同步 [000](000-overview.md) 决策记录与 [001](001-architecture.md) 依赖说明。发布体积增加属预期代价（替代原计划中的 OpenSSL 方案，且未来下载/更新复用）。
   - 不把 `curl_*` 暴露到 `net/` 之外；业务代码只见 `HttpRequest/HttpResponse`。
 
 ### 3. `HttpQueue`（副作用投递队列）
@@ -226,9 +226,9 @@ public:
   ```
 
   实现可抽成通用 `mutate(std::function<void(nlohmann::json&)>)` + 专用封装；`PUT /api/config` 并发语义不变（同一 mutex 串行）。写回失败不影响上报成功结果。
-- **失败事件**：`report_failed` 为新增 WS 事件类型（`{ts, subtask, host, attempts, status?, error?}`，可靠帧但非状态类；前端暂不渲染，后续日志卡片/提示按 `Web.Report.*` 文案接入）。写入 `001` 事件清单；若实施时不想扩 WS 契约，可退化为仅 daemon 日志（待决事项 4）。
+- **失败事件**：`report_failed` 为新增 WS 事件类型（`{ts, subtask, host, attempts, status?, error?}`，可靠帧但非状态类；前端暂不渲染，后续日志卡片/提示按 `Web.Report.*` 文案接入）。写入 [001](001-architecture.md) 事件清单；若实施时不想扩 WS 契约，可退化为仅 daemon 日志（待决事项 4）。
 
-### 6. 配置 schema 增补（最小集，衔接 013）
+### 6. 配置 schema 增补（最小集，衔接 [013](013-task-settings-linkage.md)）
 
 `config/maaweb.json` 新增可选块（缺失时按默认值读，不强制写盘迁移）：
 
@@ -241,7 +241,7 @@ public:
 }
 ```
 
-- 本切片只使用 `penguin_id` 写回；`report_to_*` 与 `yituliu_id` 的读取/注入任务参数（Fight/Recruit）与设置页 UI 归 `013` S3 后续，落地前任务逐任务 `report_*` 字段保留为过渡真相源。
+- 本切片只使用 `penguin_id` 写回；`report_to_*` 与 `yituliu_id` 的读取/注入任务参数（Fight/Recruit）与设置页 UI 归 [013](013-task-settings-linkage.md) S3 后续，落地前任务逐任务 `report_*` 字段保留为过渡真相源。
 - 读取辅助函数放 `config/config_store`：`doc_third_party_penguin_id(doc)`、`doc_third_party_bool(doc, key, default)`；`PUT /api/config` 校验：`third_party` 若存在须为对象，各字段类型错误拒绝（`400 config_third_party_invalid`），未知字段透传；`make_skeleton()` 加入默认块。
 - ID 不得进日志。
 
@@ -255,7 +255,7 @@ public:
   - 不做重试/回退：探测是短超时同步调用，由 entry 的等待循环负责重试；停机请求保持单次。
   - `shell_target.cpp` 成为 `net::HttpClient` 的另一消费者，删除其 `httplib.h` 引用；`MaaWebUI` 仍 `PRIVATE` 链接 `CURL::libcurl`，entry 无需改链接，也不需要导出 `net/` 头文件给 entry。
 - 测试：[test_shell_target.cpp](../../webui/tests/test_shell_target.cpp) 已覆盖端口关闭时探测为 `Absent`、停机请求失败。迁移时保留 `httplib::Server` 假 daemon，客户端换成 libcurl 后复跑现有断言。
-- 迁移完成后仓库内 `httplib::Client` 使用清零；`cpp-httplib` 继续作为入站服务端与测试服务端依赖保留（用途写入 `001` 依赖说明）。
+- 迁移完成后仓库内 `httplib::Client` 使用清零；`cpp-httplib` 继续作为入站服务端与测试服务端依赖保留（用途写入 [001](001-architecture.md) 依赖说明）。
 
 ### 8. 构建与装配
 
@@ -267,17 +267,17 @@ public:
 ## 待决事项（动工前确认）
 
 1. **`third_party` 配置块是否本切片落**：
-   - **A（推荐）**：落最小字段（上表）+ 字段级写回接口；任务参数注入与设置页留给 013 S3。
-   - **B**：先不写配置，收到的 penguin id 只记日志（回写能力延迟到 013，功能缺口仍在）。
+   - **A（推荐）**：落最小字段（上表）+ 字段级写回接口；任务参数注入与设置页留给 [013](013-task-settings-linkage.md) S3。
+   - **B**：先不写配置，收到的 penguin id 只记日志（回写能力延迟到 [013](013-task-settings-linkage.md)，功能缺口仍在）。
 2. **`ReportRequest` 事件路由**：
    - **A（推荐）**：`NormalizeKind::Internal` + 内部事件 `report.request`（仅监听者，不广播 WS），旧 unmapped 测试改用其它 msg。
    - **B**：`EventBus` 增 raw msg 级监听钩子（不进归一化）；改动小但绕过归一化层约定。
 3. **失败可见性**：WS 新增 `report_failed` 事件（A，推荐，前端后续消费）还是仅 daemon 日志（B）。
-4. **libcurl 链接形态**：沿用仓库现有 vcpkg 动态/静态 triplet 配置即可，不单独选型；若发布构建出现体积或 DLL 分发问题，实施时记录到 001 依赖说明。
+4. **libcurl 链接形态**：沿用仓库现有 vcpkg 动态/静态 triplet 配置即可，不单独选型；若发布构建出现体积或 DLL 分发问题，实施时记录到 [001](001-architecture.md) 依赖说明。
 
 ## 实施步骤
 
-- [ ] 确认待决事项 1–3；同步 `000-overview.md`（D23：出站 HTTP 统一走 `net/`，传输用 libcurl；同步替代 014 的 httplib OpenSSL 选项）与 `001-architecture.md`（模块、事件、配置、依赖）。
+- [ ] 确认待决事项 1–3；同步 `000-overview.md`（D23：出站 HTTP 统一走 `net/`，传输用 libcurl；同步替代 [014](014-resource-data-api.md) 的 httplib OpenSSL 选项）与 `001-architecture.md`（模块、事件、配置、依赖）。
 - [ ] `vcpkg.json` 增 `curl`，CMake 接线；`curl_global_init` 生命周期封装在 `CurlHttpClient`。
 - [ ] 实现 `net/http_client`：请求/响应结构、超时、响应截断、TLS 校验、取消回调、脱敏日志；可注入 `HttpTransport`。
 - [ ] 迁移 `shell_target.cpp` 的 `probe_daemon` / `request_daemon_shutdown` 到 `net::HttpClient`（entry 探测/停机走 libcurl），保持错误分类与文案；`test_shell_target.cpp` 通过。
@@ -287,7 +287,7 @@ public:
 - [ ] 实现 `tasks/report_handler`：前置策略、目标列表、回调里的 penguin id 回写、失败日志与 `report_failed` 事件。
 - [ ] `DaemonApp` 装配与停机顺序；错误路径降级（curl 初始化失败禁上报不拒启）。
 - [ ] 测试与冒烟：doctest + 本机 `httplib::Server` 临时端口做真实传输集成测试（重试/回退/超时/取消/响应截断），不访问外网；Stub core 下手工验证一次假上报（可临时注入）或仅靠集成测试覆盖。
-- [ ] 文档收尾：`001`（模块/依赖/事件/配置）、`003`（外部通知/远程控制条目注明复用 HttpQueue）、`013`（第三方设置落地边界）、`014`（联网实现改经 `HttpClient`）。
+- [ ] 文档收尾：[001](001-architecture.md)（模块/依赖/事件/配置）、[003](003-backlog.md)（外部通知/远程控制条目注明复用 HttpQueue）、[013](013-task-settings-linkage.md)（第三方设置落地边界）、[014](014-resource-data-api.md)（联网实现改经 `HttpClient`）。
 
 ## 测试清单
 
@@ -305,5 +305,5 @@ public:
 
 - 外部通知渠道实现、远程控制上报/WS 推送、作业评分、更新器/资源下载（复用 `HttpClient`/`HttpQueue`，不在本切片）。
 - 队列持久化、断点续传、优先级/限速调度、多 worker 调优、代理配置页（`network.proxy`）。
-- 第三方设置页 UI、`report_to_*`/id 注入任务参数的收敛（归 `013` S3）、前端 `report_failed` 渲染与 i18n 文案（后续前端切片）。
+- 第三方设置页 UI、`report_to_*`/id 注入任务参数的收敛（归 [013](013-task-settings-linkage.md) S3）、前端 `report_failed` 渲染与 i18n 文案（后续前端切片）。
 - 对上报 URL 做 host 白名单/隐私开关（当前信任本地 MaaCore 资源；需要时单独立项）。

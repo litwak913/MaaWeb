@@ -38,7 +38,7 @@ CoreDirProbe probe_core_dir(const std::vector<std::filesystem::path>& candidates
         }
     }
 
-    // 人读修复指引（001 core 装载约定：哪个路径、缺什么、怎么修）
+    // 人读修复指引：哪个路径、缺什么、怎么修。
     probe.detail = "已探测 " + std::to_string(candidates.size()) + " 处候选均未命中（" + reasons
         + "）。修复：将 MAA 官方包的 MaaCore 动态库与 resource/ 目录放入可执行文件同目录，"
           "或以 --core-dir / MAA_CORE_DIR 指定其所在目录";

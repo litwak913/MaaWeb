@@ -39,7 +39,7 @@ struct DaemonApp::Impl {
     DaemonOptions options;
     std::function<void()> request_shutdown;
 
-    // M3 生命周期状态机串行化：保护 start/stop/connect/put_tasks/status 的
+    // 生命周期状态机串行化：保护 start/stop/connect/put_tasks/status 的
     // "检查 → 动作"原子性，避免并发 Start / Start·Stop / Connect·Start 的 TOCTOU。
     // 仅 app 组合根持有；core 回调线程只 publish_raw，不触碰此锁（无锁链反转）。
     std::mutex runtime_mutex;
@@ -79,8 +79,8 @@ struct DaemonApp::Impl {
         const core::CoreDirProbe& core_probe = core_bootstrap->probe;
         const bool core_dir_explicit = core_bootstrap->explicit_dir;
 
-        // Q13a：非回环监听强制 token。三层合并后正常流程恒非空
-        // （Q3 首启无条件生成），此处为防御性兜底（http 层另有同款拦截）
+        // 非回环监听强制 token。三层合并后正常流程恒非空
+        // （首次启动自动生成），此处为防御性兜底（http 层另有同款拦截）
         const bool loopback_listen = listen.host == "127.0.0.1" || listen.host == "::1"
             || listen.host == "localhost";
         if (!loopback_listen && token.empty()) {
@@ -97,7 +97,7 @@ struct DaemonApp::Impl {
         http_config.listen = listen;
         http_config.token = token;
 
-        // 只读资源数据目录（014 同规则）：core 探测命中（含 --skip-core）即可用；
+        // 只读资源数据目录：core 探测命中（含 --skip-core）即可用；
         // 与 core 进程内实际加载哪份资源解耦，不触发任何 core 资源重载。
         const std::filesystem::path resource_dir = core_probe.found
             ? (core_probe.dir / "resource")
@@ -107,7 +107,7 @@ struct DaemonApp::Impl {
                 return config::doc_client_type(store->document());
             });
 
-        // M3：运行跟踪与事件归一化（drain 线程更新 tracker；status 只读当前链）
+        // 运行跟踪与事件归一化（drain 线程更新 tracker；status 只读当前链）
         task_tracker = std::make_unique<tasks::TaskRunTracker>();
         start_coordinator = std::make_unique<tasks::StartCoordinator>(
             *config_store, core_adapter, *task_tracker, runtime_mutex);
@@ -133,7 +133,7 @@ struct DaemonApp::Impl {
             return fail();
         }
 
-        // ---- [M1 · 事件总线装配]（001 事件流；Q7a 固定扇出直连两落点）----
+        // ---- 事件总线装配 ----
         // events_log 可空（目录创建失败降级为仅广播，不拒启）；
         // WS 广播以 sink 注入，总线不感知 http 模块。
         http::HttpServer* const http_ptr = http_server.get();
@@ -145,7 +145,7 @@ struct DaemonApp::Impl {
             bus::EventNormalizer {
                 std::bind_front(&tasks::TaskRunTracker::observe, task_tracker.get()) });
         // 自动连接→启动协调器：drain 线程只喂状态机（非阻塞），发布走总线无锁入队；
-        // 监听者须在 bus.start() 前注册（001 事件流约定）。
+        // 监听者须在 bus.start() 前注册。
         bus::EventBus* const bus_ptr = event_bus.get();
         tasks::StartCoordinator* const coordinator_ptr = start_coordinator.get();
         event_bus->add_listener(
@@ -158,9 +158,9 @@ struct DaemonApp::Impl {
             });
         event_bus->start();
 
-        // ---- [M2 · core 装配：Native 优先，失败按来源分派（D-a）]----
+        // ---- core 装配：优先 Native，按目录来源决定失败处理方式 ----
         // 回调只投递（规则 3）：on_message = publish_raw（拷贝 + 无锁入队，零解析零阻塞）。
-        // Native 装载消费探测命中结果（002 条目②）：lib_path/resource_root 来自
+        // Native 装载消费探测命中结果：lib_path/resource_root 来自
         // CoreDirProbe，user_dir = 数据根目录（debug/asst.log 与 events.log 同住
         // debug/，cache/ 落数据根目录）。装载需数秒（全量资源）——装载窗口内
         // core_adapter 未发布，/api/status 由空指针检查 503 兜底
@@ -181,13 +181,13 @@ struct DaemonApp::Impl {
                 spdlog::info("core 就绪: MaaCore v{}（模式: native，事件经总线归一化至 WS）",
                     core_adapter->version());
             } else if (core_dir_explicit) {
-                // 显式来源拒启（D-a）：--core-dir 指明路径仍装载失败，
+                // 显式来源拒启：--core-dir 指明路径仍装载失败，
                 // 降级 Stub 会违背显式意图，结构化报错退出
                 spdlog::error("Native core 装载失败（--core-dir 显式），拒绝启动: [{}] {}",
                     native_load.code, native_load.detail);
                 return fail();
             } else {
-                // 自动来源（env / exe 同目录探测命中）降级 Stub（001 降级链）
+                // 自动来源（env / exe 同目录探测命中）降级 Stub
                 spdlog::warn("Native core 装载失败，自动降级 Stub（连接/任务行为均为回放假体）"
                              ": [{}] {}",
                     native_load.code, native_load.detail);
@@ -211,8 +211,7 @@ struct DaemonApp::Impl {
             spdlog::info("core 就绪: 版本 {}（模式: stub，事件经总线归一化至 WS）", stub_version);
         }
 
-        // Q8b：心跳生产者是独立组件（与 M2 真回调生产者同形态），组合根持有线程。
-        // Q3a：永久保留，1s 一发，兼作 WS 应用层存活探测。
+        // 每秒发送一次心跳，供客户端探测 WS 存活状态。
         heartbeat = start_heartbeat_producer(*event_bus);
         start_coordinator->start();
         spdlog::info("事件总线就绪：心跳间隔 1s，事件落盘 debug/events.log");
@@ -226,8 +225,7 @@ struct DaemonApp::Impl {
         }
         stopped = true;
 
-        // ---- 停机顺序骨架（Q12）：对外服务 -> 内部组件 -> 总线 ----
-        // [插槽 1] http stop：先礼貌关闭 WS，再打断 accept（Q7a）
+        // 先礼貌关闭 WS，再打断 accept
         if (http_server) {
             http_server->stop();
         }
@@ -237,8 +235,7 @@ struct DaemonApp::Impl {
             start_coordinator->stop();
         }
 
-        // [插槽 2] 生产者停止：心跳 → core adapter。adapter 先 stop（运行中则触发
-        // 回放停止）再析构 join 回放线程——此后无新事件入队（M2 修订）
+        // 先停心跳再销毁 core，确保排空总线前不再有新事件入队。
         if (heartbeat.joinable()) {
             heartbeat.request_stop();
             heartbeat.join();
@@ -248,9 +245,7 @@ struct DaemonApp::Impl {
             core_adapter.reset();
         }
 
-        // [插槽 3] bus drain（Q5a）：生产者全停后残余有界排空
-        // （≤200ms，写盘留痕；广播侧 http 已停，落空无害——状态类当前值由客户端
-        // 重连后 REST 快照补发，见 001）
+        // 限时排空残余事件以写入日志。HTTP 已停止，客户端重连后通过 REST 获取状态。
         if (event_bus) {
             event_bus->request_stop_and_drain();
             spdlog::info("事件总线已停止");

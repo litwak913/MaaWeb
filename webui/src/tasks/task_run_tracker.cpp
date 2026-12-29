@@ -248,7 +248,7 @@ bool TaskRunTracker::observe_task_chain(nlohmann::json& payload)
             payload["task_id"] = chain.task_id;
         }
 
-        // Stop 路径不发 AllTasksCompleted（001 语义）：结束本轮 run，避免残留到下一轮
+        // Stop 路径不发 AllTasksCompleted，在此结束本轮 run，避免残留到下一轮。
         run_active_ = false;
         run_started_ms_ = 0;
         current_.reset();

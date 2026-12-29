@@ -5,7 +5,7 @@
 	import { probeAuth } from "$lib/api/client.js";
 	import { t, tm, type Message } from "$lib/i18n/index.svelte.js";
 
-	// 门页自持探针闭环（Q10）：提交 → 存储 → 重探 → ok 才放行；
+	// 门页自持探针闭环：提交 → 存储 → 重探 → ok 才放行；
 	// App 收到 resolved 后启动/恢复 WS
 	let { onresolved }: { onresolved: () => void } = $props();
 

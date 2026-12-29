@@ -1,6 +1,7 @@
 # 005 · M3 前端分步总览（任务队列编辑 / 日志流 / 开始停止）
 
-> M3 前端已完成：会话层、队列编辑、参数表单和日志流的步骤文档见 [archive/](archive/)，冒烟记录见 [010](010-m3-frontend-wrapup.md)。当前 API 契约见 [001](001-architecture.md)。
+> M3 前端已完成。当前 API 与同步规则见[架构说明](001-architecture.md)，验收见[冒烟记录](010-m3-frontend-wrapup.md)。
+> 历史快照：[会话层](archive/006-m3-frontend-session.md)、[队列编辑](archive/007-m3-frontend-queue-editor.md)、[参数表单](archive/008-m3-frontend-param-form.md)、[日志流](archive/009-m3-frontend-log-stream.md)。后续变更只更新现行文档。
 > 决策定稿于 2026-12-23 讨论；实现中发现推翻项时，先回本文件改决策记录再动代码（AGENTS 规则）。
 
 ## 范围与非范围
@@ -11,27 +12,27 @@
 
 - 一键长草页相对 WpfGui 的其余缺口（队列交互、表单细化、后处理等）见 `011-taskqueue-parity.md` 分级盘点
 - 截图预览 / 截图测试按钮——已归属 `004-connection-settings.md` C2，不重复立项
-- Copilot 页（M4）；`Roguelike.squad` 分队下拉（Q12：MVP 文本输入 + placeholder）
-- 关卡清单随资源热更（`Fight.stage` 特化清单硬编码前端，漂移列 003）
-- 模拟器自动探测（P1，见 004 C3）
+- Copilot 页（M4）；`Roguelike.squad` 分队下拉（MVP 使用带占位提示的文本输入框）
+- 关卡清单随资源热更（`Fight.stage` 特化清单硬编码前端，漂移列 [003](003-backlog.md)）
+- 模拟器自动探测（P1，见 [004](004-connection-settings.md) C3）
 
-## 已定决策（Q1–Q13）
+## 已定决策
 
-| # | 决策 |
+| 主题 | 决策 |
 | --- | --- |
-| Q1 | 任务队列 + 日志同屏单页 `/`，不新增路由（`/debug` 保留工程向事件流） |
-| Q2 | 表单 descriptor 驱动 + `(type, field)` 特化渲染器注册表；MVP 特化仅 `Fight.stage` / `Infrast.facility` / `Recruit.select·confirm` |
-| Q3 | 显式保存（dirty 标记 + 保存按钮），不做自动保存 |
-| Q4 | WS `task_chain`/`completed` 帧驱动链级进度与 `running` 翻转；running 期间 3s 轮询 `GET /api/status` 补 `active_tasks`，`running` 翻 false 即停轮询 |
-| Q5 | 日志长列表用已装 `@tanstack/svelte-virtual` 虚拟滚动 |
-| Q6 | 截图预览不纳入（归 004 C2） |
-| Q7 | 未知 subtask kind 直显 `what`/`why` 原文（core 输出即人读，WPF 同款），不藏进 Debug |
-| Q8 | 添加任务列表对齐原版 WPF `TaskQueueViewModel.TaskTypeList`（发布可见项 ∩ 后端注册表支持：StartUp / Fight / Infrast / Recruit / Mall / Award / OperProgress / Roguelike / SwitchTheme，按 WPF 顺序平铺）；卫戍协议 / 生息演算 / 仓库识别 / 干员识别 / 自动战斗等工具箱或其它页面任务不进入添加菜单（已在配置中的条目仍可展示与编辑）；`fields: []` 的型带「JSON 高级」标识 |
-| Q9 | dirty 时 Start 自动先 `PUT /api/tasks` 再 `POST /api/start`；保存失败 toast 并中止 Start |
-| Q10 | 空闲与运行中统一走 `PUT /api/tasks`（params-only 变化热更，读响应 `live_indices` 出反馈）；`PUT /api/tasks/{index}/params` 留给 API 消费者（M4 托盘等） |
-| Q11 | 日志统一渲染兜底；仅 `stage_drops` / `recruit_result` 特化小渲染器 |
-| Q12 | `squad` 走文本输入，分队下拉列 backlog |
-| Q13 | 桌面三栏对齐 WPF `TaskQueueView.xaml:45-50`（左队列 + Start/Stop ｜ 中选中任务表单 ｜ 右日志），移动端上下堆叠 |
+| 页面 | 任务队列 + 日志同屏单页 `/`，不新增路由（`/debug` 保留工程向事件流） |
+| 参数表单 | 表单 descriptor 驱动 + `(type, field)` 特化渲染器注册表；MVP 特化仅 `Fight.stage` / `Infrast.facility` / `Recruit.select·confirm` |
+| 显式保存 | 显式保存（dirty 标记 + 保存按钮），不做自动保存 |
+| 运行进度 | WS `task_chain`/`completed` 帧驱动链级进度与 `running` 翻转；running 期间 3s 轮询 `GET /api/status` 补 `active_tasks`，`running` 翻 false 即停轮询 |
+| 长日志 | 日志长列表用已装 `@tanstack/svelte-virtual` 虚拟滚动 |
+| 截图 | 截图预览不纳入（归 [004](004-connection-settings.md) C2） |
+| 未知事件 | 未知 subtask kind 直显 `what`/`why` 原文（core 输出即人读，WPF 同款），不藏进 Debug |
+| 添加菜单 | 添加任务列表对齐原版 WPF `TaskQueueViewModel.TaskTypeList`（发布可见项 ∩ 后端注册表支持：StartUp / Fight / Infrast / Recruit / Mall / Award / OperProgress / Roguelike / SwitchTheme，按 WPF 顺序平铺）；卫戍协议 / 生息演算 / 仓库识别 / 干员识别 / 自动战斗等工具箱或其它页面任务不进入添加菜单（已在配置中的条目仍可展示与编辑）；`fields: []` 的型带「JSON 高级」标识 |
+| 启动前保存 | dirty 时 Start 自动先 `PUT /api/tasks` 再 `POST /api/start`；保存失败 toast 并中止 Start |
+| 保存接口 | 空闲与运行中统一走 `PUT /api/tasks`（params-only 变化热更，读响应 `live_indices` 出反馈）；`PUT /api/tasks/{index}/params` 留给 API 消费者（M4 托盘等） |
+| 日志渲染 | 日志统一渲染兜底；仅 `stage_drops` / `recruit_result` 特化小渲染器 |
+| 分队 | `squad` 走文本输入，分队下拉列 backlog |
+| 布局 | 桌面三栏对齐 WPF `TaskQueueView.xaml:45-50`（左队列 + Start/Stop ｜ 中选中任务表单 ｜ 右日志），移动端上下堆叠 |
 
 ## 页面形态
 

@@ -1,4 +1,4 @@
-// M4 shell 目标解析与 daemon 探测契约测试：
+// shell 目标解析与 daemon 探测契约测试：
 // 只读三层解析（不写盘/不生配置）、备份只读采纳、目标 URL/token 规则、
 // GET /api/status 分类、POST /api/shutdown 调用。
 #include "main/options.h"

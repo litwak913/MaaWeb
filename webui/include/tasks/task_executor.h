@@ -12,7 +12,7 @@ namespace maaweb::webui::tasks {
 
 class TaskRunTracker;
 
-// POST /api/start 的队列编排结果（M3）：纯逻辑层不感知 HTTP 状态码，
+// POST /api/start 的队列编排结果：纯逻辑层不感知 HTTP 状态码，
 // 由 app 组合根映射为稳定错误码。
 enum class StartQueueError {
     None,
@@ -64,8 +64,7 @@ struct StartQueueResult {
 StartQueueResult validate_start_selection(const nlohmann::json& normalized_queue,
     StartSelection selection);
 
-// 队列编排（002 M3；013 S1 增全局客户端类型派生注入）：校验前置于 app
-// （队列须已经 validate_task_queue 规范化）。
+// 队列编排：调用方须先用 validate_task_queue 规范化队列。
 // 顺序：
 //   未运行 + 已连接 → 至少一个 enabled 条目 → 清空空闲残留队列
 //   → 按序跳过 disabled 并 append_task → start()

@@ -246,7 +246,7 @@ export function enumValueLabel(
 	return typeof value === "string" ? value : JSON.stringify(value);
 }
 
-/** Fight.stage 特化：前端内置常用关卡集（不随资源热更，漂移见 003 backlog） */
+/** Fight.stage 特化：前端内置常用关卡集（不随资源热更） */
 export interface StageOption {
 	value: string;
 	labelKey?: MessageKey;

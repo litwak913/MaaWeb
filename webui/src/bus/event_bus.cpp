@@ -19,7 +19,7 @@ namespace {
     // drain 线程空闲阻塞等待粒度 = 停机感知延迟上界
     constexpr std::int64_t kIdleTickUs = 100 * 1000;
 
-    // 停机残余排空预算（Q5a：超时丢弃，不拖长停机）
+    // 停机残余排空预算（超时丢弃，不拖长停机）
     constexpr auto kDrainBudget = std::chrono::milliseconds(200);
 
 } // namespace
@@ -44,22 +44,22 @@ struct EventBus::Impl {
     std::thread drain_thread;
     std::atomic<bool> stop_requested { false };
 
-    // 固定扇出（Q7a）：广播 + 结构化落盘 + 监听者；sink 由组合根注入，
+    // 固定扇出：广播 + 结构化落盘 + 监听者；sink 由组合根注入，
     // 总线本身不依赖 http 模块。
     void dispatch(const Event& event)
     {
-        // 落点 1：WS 广播（帧序列化收敛于 http 层，Q9a）
+        // 落点 1：WS 广播（帧序列化收敛于 http 层）
         if (broadcast) {
             broadcast(event.type, event.payload);
         }
 
-        // 落点 2：一行 JSON，与 WS 外帧同构（001：结构化落盘）
+        // 落点 2：一行 JSON，与 WS 外帧同构
         if (events_log) {
             events_log->info("{}",
                 nlohmann::json { { "type", event.type }, { "data", event.payload } }.dump());
         }
 
-        // 落点 3：运行时监听者（M3 状态机等；非阻塞约定）
+        // 落点 3：运行时监听者（状态机等；非阻塞约定）
         for (const auto& listener : listeners) {
             if (!listener) {
                 continue;
@@ -160,12 +160,12 @@ struct EventBus::Impl {
             if (stop_requested.load()) {
                 break;
             }
-            // 空闲阻塞消费（001：wait_dequeue_timed），停机位置起后最长 kIdleTick 内感知
+            // 空闲阻塞消费，停机位置起后最长 kIdleTick 内感知
             if (queue.wait_dequeue_timed(item, kIdleTickUs)) {
                 process(item);
             }
         }
-        // 残余写盘留痕；广播侧 http 已停，落空无害（Q5a）
+        // 残余写盘留痕；广播侧 http 已停，落空无害
         bounded_drain();
     }
 };

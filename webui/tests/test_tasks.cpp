@@ -77,7 +77,7 @@ TEST_CASE("describe_task_types：类型唯一，数字枚举保留 JSON 类型�
         CHECK(value.is_number_integer());
     }
 
-    // 全局派生字段不进入 descriptor（013 S1）
+    // 全局派生字段不进入 descriptor
     CHECK(find_field_in_desc(desc, "StartUp", "client_type") == nullptr);
     CHECK(find_field_in_desc(desc, "CloseDown", "client_type") == nullptr);
     CHECK(find_field_in_desc(desc, "Fight", "client_type") == nullptr);

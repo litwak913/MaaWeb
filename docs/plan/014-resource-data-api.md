@@ -3,7 +3,7 @@
 > 基准：`MaaWpfGui/Services/StageManager.cs`、`Models/StageInfo.cs`、`Models/StageActivityInfo.cs`、`Models/MaaApi/SideStoryActivity.cs`、`Extensions/DateTimeExtension.cs`、`Services/Web/MaaApiService.cs`、`ViewModels/UserControl/TaskQueue/FightTaskUserControlModel.cs`；本地资源样本 `resource/stages.json`、`resource/item_index.json`。
 > 现状：`front/src/lib/tasks/param-schema.ts`（硬编码 `STAGE_GROUPS`）、`front/src/lib/components/tasks/param-stage-field.svelte`、`webui/src/app/daemon_boot.cpp`（`core_probe.dir` 可定位 `resource/`）、`webui/include/config/config_store.h`（`doc_client_type` 单一客户端类型读取口）。
 > 关联：`011-taskqueue-parity.md`（P2.0 资源/数据接口、P2.3 Fight 关卡选择器）、`017-toolbox-parity.md`（工具箱/小游戏资源依赖）、`003-backlog.md`（Fight.stage 随资源热更）、`001-architecture.md`（REST API / core 装载 / front 结构）、`013-task-settings-linkage.md`（全局客户端类型）。
-> 性质：资源/数据接口系列第一片（关卡 + 活动）。**本切片只做 daemon 数据接口、测试与文档**；前端接入（替换 `STAGE_GROUPS`、隐藏不可用开关、今日开放 Tip 等）归 P2.3。动工前先确认「待决事项」，落地时同步 001 契约。
+> 性质：资源/数据接口系列第一片（关卡 + 活动）。**本切片只做 daemon 数据接口、测试与文档**；前端接入（替换 `STAGE_GROUPS`、隐藏不可用开关、今日开放 Tip 等）归 P2.3。动工前先确认「待决事项」，落地时同步 [001](001-architecture.md) 契约。
 
 ## 范围与非目标
 
@@ -21,7 +21,7 @@
 
 - 不重写前端关卡选择器与 Tip 区（P2.3，后续消费本 API）；
 - 不做材料清单/图标、仓库库存、公招 Tag、干员列表、编队/基建方案/主题列表（P2.0 后续切片）；
-- 不做资源更新器（002/003 已有决策），不实现自动下载/解压资源包；
+- 不做资源更新器（[002](002-mvp.md)/[003](003-backlog.md) 已有决策），不实现自动下载/解压资源包；
 - 不移植 `StageActivityV2.json` 里的 `miniGame` 条目——本切片不实现，但由 `017-toolbox-parity.md` 作为后续切片消费：需复用本切片的 `StageActivityV2` 解析/缓存/`MinimumRequired` 字段能力，新增 `GET /api/resources/minigames`（或等价接口），不得另建第二套下载与缓存实现；
 - 不移植 WPF `MinimumRequired` 低版本提示文案的完整逻辑（首版按客户端返回全部活动阶段；若 core 版本解析能力就绪再补）；
 - 不做 `HideUnavailableStage` / 备选关卡 / 每周排班 / 临期药等 UI 与任务参数行为（属 P2.3）。
@@ -65,7 +65,7 @@
 ## 待决事项（动工前确认）
 
 1. **活动数据是否联网拉取？**
-   - **A（推荐，对齐 WPF）**：daemon 主动拉取 `StageActivityV2.json`，ETag + 磁盘缓存 + 主备域名；出站传输统一走 `015-outbound-http-queue.md` 的 `net::HttpClient`（libcurl，已取代本文早先的 `cpp-httplib[openssl]` 选项），并实测各平台 HTTPS 证书链。引入出站依赖需在 001/003 记录数据源事实。
+   - **A（推荐，对齐 WPF）**：daemon 主动拉取 `StageActivityV2.json`，ETag + 磁盘缓存 + 主备域名；出站传输统一走 `015-outbound-http-queue.md` 的 `net::HttpClient`（libcurl，已取代本文早先的 `cpp-httplib[openssl]` 选项），并实测各平台 HTTPS 证书链。引入出站依赖需在 [001](001-architecture.md)/[003](003-backlog.md) 记录数据源事实。
    - **B**：首版不引入联网与 OpenSSL，只读取本地已有的 `cache/gui/StageActivityV2.json`（缺文件时活动数据不可用，仅返回常驻关卡）；联网刷新另行立项。
    - **C**：前端直接 fetch MAA API（不推荐：破坏 daemon 单一数据源，远程/手机客户端各自联网且无共享缓存）。
 2. **关卡列表范围**
@@ -168,10 +168,10 @@
   - `stages.json` 读取与 mtime 缓存（`stage_id/ap_cost` 补全，可选 drop 透传）；
   - 活动数据解析与 `StageActivityV2` 结构；
   - `build_stage_snapshot(now_ms, client_type, ...)` 纯逻辑；解析后数据与时间可注入，便于单测。
-- 新增 `webui/src/resources/activity_source.cpp`（若选 A）：HTTPS 拉取、ETag、主备切换、原子缓存写盘、TTL/跨日刷新线程；不依赖 `http` 模块（经 `015` 的 `net::HttpClient`/libcurl，GLIBC 等由 vcpkg 提供）。
+- 新增 `webui/src/resources/activity_source.cpp`（若选 A）：HTTPS 拉取、ETag、主备切换、原子缓存写盘、TTL/跨日刷新线程；不依赖 `http` 模块（经 [015](015-outbound-http-queue.md) 的 `net::HttpClient`/libcurl，GLIBC 等由 vcpkg 提供）。
 - 在 `HttpServerConfig` 增加 `get_resource_stages` 钩子，注册 `GET /api/resources/stages`；若需要独立的资源适配层，将公招词典与关卡接口一起绑定。
 - `webui/include/app/daemon_context.h` / `daemon_app.cpp`：`DaemonApp` 持有 `resources::StageCatalog`（及刷新器），构造时注入 `resource_dir = core_probe.found ? core_probe.dir / "resource" : empty` 与 `cache_dir = data_dir / "cache" / "gui"`，读取当前 `game.client_type`（请求时读取配置，客户端类型切换后下一次请求生效）；停机顺序加入刷新器停止。
-- `webui/CMakeLists.txt` 加入新源文件；若选 A，出站依赖按 `015` 加 `curl`（不再给 `cpp-httplib` 启 `openssl`）。
+- `webui/CMakeLists.txt` 加入新源文件；若选 A，出站依赖按 [015](015-outbound-http-queue.md) 加 `curl`（不再给 `cpp-httplib` 启 `openssl`）。
 - 前端不在本切片改动；后续 P2.3 新增 `front/src/lib/api/resources.svelte.ts`（或并入 tasks store）消费本端点。
 
 ## 实施步骤
@@ -182,7 +182,7 @@
 - [ ] 按选定方案实现活动数据源：本地缓存读取，或 HTTPS 拉取 + ETag + 原子写盘 + 后台刷新。
 - [ ] 由 `DaemonApp` 装配 `HttpServerConfig::get_resource_stages`，暴露 `GET /api/resources/stages`。
 - [ ] 补 doctest 并本地 `ctest` + HTTP 冒烟（Stub/无资源目录、有真实 resource 目录、有缓存/无缓存）。
-- [ ] 同步文档：`001-architecture.md`（模块、端点、数据源/缓存、依赖变更）、`011-taskqueue-parity.md` P2.0（勾选/标注接口已落地）、`003-backlog.md`（必要说明）；若选 A 在 001/003 记录出站数据源。
+- [ ] 同步文档：`001-architecture.md`（模块、端点、数据源/缓存、依赖变更）、`011-taskqueue-parity.md` P2.0（勾选/标注接口已落地）、`003-backlog.md`（必要说明）；若选 A 在 [001](001-architecture.md)/[003](003-backlog.md) 记录出站数据源。
 
 ## 测试清单
 
@@ -198,7 +198,7 @@
 - `GET /api/resources/items`（材料清单/图标/仓库库存，P2.3 掉落目标、P3 仓库维护依赖）；
 - [已落地] `GET /api/resources/recruit-tags`（公招 Tag 词典，2026-12-29）：`DaemonApp` 持有 `RecruitTagCatalog`，直接将词典快照绑定到 `HttpServerConfig::get_resource_recruit_tags`。契约见 [001 REST 表](001-architecture.md)。
 - `GET /api/resources/operators`（干员列表/头像，P2.2 Fiammetta / P3 Roguelike/OperProgress 依赖）；
-- `GET /api/resources/minigames`（`StageActivityV2.miniGame` 动态条目 + 内置常驻条目，017 工具箱/牛杂依赖；需含分类/开放过期/`MinimumRequired`）；
+- `GET /api/resources/minigames`（`StageActivityV2.miniGame` 动态条目 + 内置常驻条目，[017](017-toolbox-parity.md) 工具箱/牛杂依赖；需含分类/开放过期/`MinimumRequired`）；
 - 编队、基建方案文件、主题列表等（P2.2/P2.4/P3）。
 
-以上共用 `/api/resources/*` 命名空间与 `resources/` 模块，后续切片分别补 001 契约与数据来源说明。`StageActivityV2` 的解析、缓存与失败回落应保持单一实现，供 `stages` 与 `minigames` 共用（见 017）。复用 `DaemonApp` 已为公招词典计算的 `resource_dir`（`core_probe.found ? core_probe.dir / "resource" : 空`）。
+以上共用 `/api/resources/*` 命名空间与 `resources/` 模块，后续切片分别补 [001](001-architecture.md) 契约与数据来源说明。`StageActivityV2` 的解析、缓存与失败回落应保持单一实现，供 `stages` 与 `minigames` 共用（见 [017](017-toolbox-parity.md)）。复用 `DaemonApp` 已为公招词典计算的 `resource_dir`（`core_probe.found ? core_probe.dir / "resource" : 空`）。

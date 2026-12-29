@@ -8,10 +8,7 @@ export function getStatus(): StatusSnapshot | null {
 	return snapshot;
 }
 
-/**
- * REST 快照补发（001 事件流：状态类事件当前值靠客户端重连后自拉）。WS 每次
- * 连上都会调；M2 加 connection 状态时在此扩展，不另起框架。
- */
+/** 每次 WS 连接建立后通过 REST 刷新状态快照。 */
 export async function refreshStatus(): Promise<StatusSnapshot | null> {
 	try {
 		snapshot = await apiFetch<StatusSnapshot>("/api/status");

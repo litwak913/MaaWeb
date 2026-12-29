@@ -9,7 +9,7 @@
 
 namespace maaweb::webui::tasks {
 
-// 单条队列条目校验 + 规范化结果（M3 Q4/Q11，P1.1 增可选 name）。
+// 单条队列条目校验 + 规范化结果。
 // 规范化输出为 {type, enabled, params}，可选 name 仅在规范化后非空时输出；
 // params 移除全局派生字段，仅为缺失的 SwitchTheme.themes 补默认值。
 struct EntryValidation {

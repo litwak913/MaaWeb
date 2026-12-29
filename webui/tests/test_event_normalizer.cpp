@@ -1,4 +1,4 @@
-// M3 事件归一化契约测试：TaskChain*/SubTask*/AllTasksCompleted → 稳定语义负载、
+// 事件归一化契约测试：TaskChain*/SubTask*/AllTasksCompleted → 稳定语义负载、
 // 精选 kind / 兜底 / 高频过滤、TaskRunTracker 状态与汇总、EventBus 集成、
 // 以及 CoreStub 六链回放经归一化后的端到端事件序列。
 #include "bus/event_bus.h"

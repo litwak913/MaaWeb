@@ -58,7 +58,7 @@ export const ADDABLE_TASK_TYPES = [
 	"SwitchTheme",
 ] as const;
 
-/** 运行中状态轮询间隔（Q4：running 期间 3s 拉 status 补 active_tasks/current_chain） */
+/** 运行中状态轮询间隔（running 期间 3s 拉 status 补 active_tasks/current_chain） */
 const STATUS_POLL_MS = 3_000;
 
 function cloneJson<T>(value: T): T {
@@ -139,7 +139,7 @@ function isTerminalEntryStatus(status: EntryRunStatus | undefined): boolean {
 }
 
 /**
- * 任务队列会话单例（M3）：描述符缓存、队列读写、显式保存、开始/停止、
+ * 任务队列会话单例：描述符缓存、队列读写、显式保存、开始/停止、
  * WS 运行态（task_chain/completed）与 running 期间 status 轮询。
  * 模块级常驻 WS 订阅——页面切换不丢运行态；重连后按 REST 快照自拉对齐。
  */
@@ -187,7 +187,7 @@ class TasksSession {
 	#statusSyncPromise: Promise<void> | null = null;
 	/** 当前轮 task_id ↔ 配置队列原下标（来自 active_tasks，含顺序兜底） */
 	#taskIdToIndex = new Map<number, number>();
-	/** 当前轮选区（null = 全部启用条目；子集运行见 011 P1.2） */
+	/** 当前轮选区（null = 全部启用条目） */
 	#runIndices: Set<number> | null = null;
 	/** start_failed 早于 POST /api/start 响应到达（极快失败）时避免误置 linking */
 	#startFailedBeforeAccepted = false;
@@ -749,7 +749,7 @@ class TasksSession {
 		return null;
 	}
 
-	/** PUT /api/tasks（Q10 唯一保存通道）：成功清 dirty；错误 toast + 必要时重拉对齐 */
+	/** PUT /api/tasks 是队列页唯一保存通道：成功清 dirty；错误 toast + 必要时重拉对齐 */
 	async save(): Promise<boolean> {
 		if (this.saving) {
 			return false;
@@ -803,7 +803,7 @@ class TasksSession {
 				this.structureConflict = true;
 				await this.loadQueue();
 			} else if (error instanceof ApiError && error.code === "invalid_task_entry") {
-				// 400 服务端兜底校验失败：重拉服务端真值对齐（006 约定）
+				// 400 服务端兜底校验失败：重拉服务端真值对齐
 				await this.loadQueue();
 			}
 			// 409 task_params_rejected 不落盘：保持 dirty（本地值即重试值）
@@ -813,7 +813,7 @@ class TasksSession {
 		}
 	}
 
-	/** Q9：dirty 先 save（失败中止）；POST /api/start 202 即受理并进入轮询 */
+	/** dirty 先 save（失败中止）；POST /api/start 202 即受理并进入轮询 */
 	async start(): Promise<boolean> {
 		return this.#startWith("all");
 	}
@@ -1129,7 +1129,7 @@ class TasksSession {
 			return;
 		}
 		if (action === "extra") {
-			// extra 仅透传信息（009 日志流消费），不改变运行态/链状态
+			// extra 仅透传信息（由日志流消费），不改变运行态/链状态
 			return;
 		}
 		const taskId = typeof payload.task_id === "number" ? payload.task_id : 0;

@@ -1,4 +1,4 @@
-# 005 · 共享库装载检查事项（对标 MaaWpfGui / MaaAppHostStub）
+# 022 · 共享库装载检查事项（对标 MaaWpfGui / MaaAppHostStub）
 
 > 基准：`MaaAssistantArknights/src/MaaWpfGui/Main/Bootstrapper.cs`、`Main/AsstProxy.cs`、`Views/Dialogs/ErrorDialogView.xaml.cs`、`Utilities/BadModules.cs`、`src/MaaAppHostStub/MaaAppHostStub.cpp`。
 > 现状：`probe_core_dir` 探测目录，`CoreNative::load` 装载动态库；`DaemonApp` 负责选择 Adapter，`entry` 选择启动模式。

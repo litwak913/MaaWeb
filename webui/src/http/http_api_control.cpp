@@ -28,7 +28,7 @@ void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
         const bool running = ctx.core_adapter->running();
         const bool starting = ctx.start_coordinator.pending();
         // 空闲语义优先于 Tracker 短暂滞后：core 已停但停止事件仍在 bus
-        // 队列中时，current_chain 也必须为 null（001 status 契约）。
+        // 队列中时，current_chain 也必须为 null。
         const std::optional<std::string> current_chain
             = running ? ctx.task_tracker.current_chain() : std::nullopt;
         nlohmann::json active_tasks = nlohmann::json::array();
@@ -111,7 +111,7 @@ void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
         return json_reply(202, { { "call_id", call_id } });
     };
 
-    // M3：start 编排（002）：配置队列校验 → tasks 层按序 append / start，
+    // start 编排：配置队列校验 → tasks 层按序 append / start，
     // 失败回滚 core 待跑队列；结果码由 app 映射为 REST 错误体。
     config.start = [ctx](const std::string& body) -> ApiReply {
         std::lock_guard lock(ctx.runtime_mutex);
@@ -240,7 +240,7 @@ void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
         return error_reply(500, "internal");
     };
 
-    // M3：stop（002）：立即受理 AsstStop（只发停止标记，不阻塞等 core 线程收尾）；
+    // stop：立即受理 AsstStop（只发停止标记，不阻塞等 core 线程收尾）；
     // 异步收敛以 WS task_chain(stopped) 与 status.running 翻 false 为准。
     config.stop = [ctx]() -> ApiReply {
         std::lock_guard lock(ctx.runtime_mutex);
@@ -269,7 +269,7 @@ void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
         return json_reply(202, nlohmann::json { { "stopping", true } });
     };
 
-    // M3.5：disconnect——空闲态断开当前设备连接（运行中/自动连接启动中拒绝）；
+    // disconnect——空闲态断开当前设备连接（运行中/自动连接启动中拒绝）；
     // 断开后下次 start 按保存配置自动重连，或由连接页显式重连。
     config.disconnect = [ctx]() -> ApiReply {
         std::lock_guard lock(ctx.runtime_mutex);
@@ -294,7 +294,7 @@ void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
         return json_reply(200, nlohmann::json { { "disconnected", true } });
     };
 
-    // M3：截图（001 接口表）：强制刷新后返回二进制 PNG（成功 image/png，
+    // 截图：强制刷新后返回二进制 PNG（成功 image/png，
     // 错误统一 JSON 错误体）。慢截图不持 runtime_mutex——仅在锁内快照
     // adapter 指针，避免拖住 status/start/stop；adapter 生命周期由停机序保证
     // （HTTP 停止并 join handler 后才析构）。

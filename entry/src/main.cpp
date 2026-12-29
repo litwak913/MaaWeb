@@ -31,8 +31,8 @@ std::optional<int> parse_port(const std::string& text)
     return value;
 }
 
-// --listen 语法（Q3）：host:port；纯数字 = 端口（host 默认 127.0.0.1）；纯 host = 端口默认 9527。
-// IPv6 字面量（多冒号）暂不支持，M1 验收场景不涉及，远程访问需求落地时再议。
+// --listen 语法：host:port；纯数字 = 端口（host 默认 127.0.0.1）；纯 host = 端口默认 9527。
+// 按最后一个冒号拆分，不支持省略端口的 IPv6 字面量。
 std::optional<maaweb::webui::ListenSpec> parse_listen(const std::string& text)
 {
     using maaweb::webui::ListenSpec;
@@ -55,7 +55,7 @@ std::optional<maaweb::webui::ListenSpec> parse_listen(const std::string& text)
     return ListenSpec { text, 9527 };
 }
 
-// 经 CLI11 校验路径统一报错与退出码（Q13：解析错误走 CLI11 惯例，不占 0/1）
+// 经 CLI11 校验路径统一报错与退出码（解析错误走 CLI11 惯例，不占 0/1）
 const CLI::Validator kListenFormat {
     [](const std::string& value) { return parse_listen(value) ? std::string { } : std::string { "格式应为 host:port / 端口号 / host" }; },
     "LISTEN"
@@ -77,7 +77,7 @@ void print_error(const std::string& message)
     std::fprintf(stderr, "MaaWeb: %s\n", message.c_str());
 }
 
-// M4：仅对本次 shell 自启的 daemon 做退出联动（预存 daemon / 浏览器 daemon 不动）。
+// 仅对本次 shell 自启的 daemon 做退出联动（预存 daemon / 浏览器 daemon 不动）。
 struct OwnedDaemon {
     bool owned = false;
     maaweb::entry::SpawnedProcess process;
@@ -232,10 +232,10 @@ int main(int argc, char* argv[])
         ->check(kListenFormat);
 
     std::string core_dir;
-    app.add_option("--core-dir", core_dir, "MaaCore 与 resource/ 所在目录（M2 生效）");
+    app.add_option("--core-dir", core_dir, "MaaCore 与 resource/ 所在目录（指定后只探测此目录）");
 
     bool skip_core = false;
-    app.add_flag("--skip-core", skip_core, "跳过 MaaCore 装载（M2 生效）");
+    app.add_flag("--skip-core", skip_core, "跳过 MaaCore 装载，使用 Stub");
 
     std::string token;
     app.add_option("--token", token,

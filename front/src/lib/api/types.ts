@@ -1,4 +1,4 @@
-/** WS 事件帧外层统一契约（001 事件流）：{"type":"<type>","data":<payload>} */
+/** WS 事件帧外层统一契约：{"type":"<type>","data":<payload>} */
 
 export type WsEventType =
 	| "connection" // AsstMsg::ConnectionInfo 展开
@@ -7,7 +7,7 @@ export type WsEventType =
 	| "async_call" // 异步连接/截图结果
 	| "completed" // AllTasksCompleted
 	| "start_failed" // 自动连接→启动失败（phase = connect | start）
-	| "heartbeat"; // M1 联调心跳（1s 一发，兼作 WS 应用层存活探测）
+	| "heartbeat"; // 联调心跳（1s 一发，兼作 WS 应用层存活探测）
 
 export interface WsFrame {
 	type: WsEventType;
@@ -33,10 +33,10 @@ export interface ActiveTaskStatus {
 	status: "pending" | "running" | "completed" | "error" | "stopped";
 }
 
-/** GET /api/status 响应（001 REST 草案字段全集，未落地能力如实上报 null/false） */
+/** GET /api/status 响应 */
 export interface StatusSnapshot {
 	webui_version: string;
-	/** M2 新增：前端据此显示演示模式标记（001 REST 草案） */
+	/** 前端据此显示演示模式标记 */
 	core_mode: "stub" | "native" | "none";
 	core_version: string | null;
 	core_loaded: boolean;
@@ -45,7 +45,7 @@ export interface StatusSnapshot {
 	/** 自动连接→启动进行中（/api/start 未连接路径的 202 connecting 阶段） */
 	starting?: boolean;
 	current_chain: string | null;
-	/** M3 运行中改参/进度：仅 running 时非空 */
+	/** 运行中改参/进度：仅 running 时非空 */
 	active_tasks: ActiveTaskStatus[];
 }
 
@@ -132,7 +132,7 @@ export interface SubtaskSource {
 	what?: string;
 }
 
-/** WS subtask 帧负载（009 日志流）：七键 + 未知/未精选 kind 附 details */
+/** WS subtask 帧负载：七键 + 未知/未精选 kind 附 details */
 export interface SubtaskPayload {
 	ts: number;
 	task_chain: string;
@@ -176,7 +176,7 @@ export interface CompletedPayload {
 	chains: CompletedChainSummary[];
 }
 
-/** POST /api/connect 请求体（001；client_type 由 daemon 从全局 game.client_type 注入） */
+/** POST /api/connect 请求体（client_type 由 daemon 从全局 game.client_type 注入） */
 export interface ConnectRequestBody {
 	adb_path: string;
 	address: string;
@@ -243,7 +243,7 @@ export interface HeartbeatPayload {
 	ts: number;
 }
 
-/** 服务端统一错误体（Q12a / M3 Q10）：{"error":"code","params":{...}}，params 可缺席 */
+/** 服务端统一错误体：{"error":"code","params":{...}}，params 可缺席 */
 export interface ApiErrorBody {
 	error: string;
 	params?: Record<string, unknown>;

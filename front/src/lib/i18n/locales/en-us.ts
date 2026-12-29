@@ -392,7 +392,7 @@ export const enUs = {
 	"Web.Connection.Error.SubmitFailed":
 		"Connection submit failed (rejected internally by core; see daemon logs)",
 
-	// ---- daemon API errors (M3 error body codes) ----
+	// ---- daemon API errors ----
 	"Web.Error.InvalidJson": "Request body is not valid JSON",
 	"TaskQueue.RunOnce": "Run Once",
 	"TaskQueue.RunFromHere": "Run from Here",
@@ -451,7 +451,7 @@ export const enUs = {
 	"Web.Error.TaskReason.InvalidField": "invalid field or value out of allowed set",
 	"Web.Error.TaskReason.InvalidRange": "value out of allowed range",
 
-	// ---- Task queue / run status (M3) ----
+	// ---- Task queue / run status ----
 	"Web.Tasks.Status.Idle": "Idle",
 	"Web.Tasks.Status.Connected": "Connected",
 	"Web.Tasks.Status.Running": "Running",
@@ -500,7 +500,7 @@ export const enUs = {
 	"Web.Tasks.ParamsJsonInvalid": "Invalid JSON",
 	"Web.Tasks.ParamsJsonObject": "Parameters must be a JSON object",
 
-	// ---- Task parameter form (M3 · 008) ----
+	// ---- Task parameter form ----
 	"Web.Tasks.RuntimeLockedTitle": "Locked while running",
 	"Web.Tasks.RuntimeUnsupportedHint":
 		"This task type does not support live parameter updates while running; the whole form is read-only and changes take effect on the next run.",
@@ -579,7 +579,7 @@ export const enUs = {
 	"Web.Tasks.LogTitle": "Run log",
 	"Web.Tasks.LogPlaceholder": "No run log yet. Logs appear here while tasks run.",
 
-	// ---- Run log (M3 · 009) ----
+	// ---- Run log ----
 	"Web.Log.Kind.stage_drops": "Drop summary",
 	"Web.Log.Kind.sanity_before_stage": "Sanity before stage",
 	"Web.Log.Kind.fight_times": "Battle count",

@@ -1,4 +1,4 @@
-// M3 POST /api/start 编排契约测试（002）：
+// POST /api/start 编排契约测试：
 // tasks::start_task_queue 的前置拒绝、跳过 disabled、保序 append、
 // append/start 失败回滚（clear_tasks），以及 Stub 端到端跑完队列。
 #include "core/core_stub.h"

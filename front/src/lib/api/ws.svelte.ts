@@ -13,13 +13,13 @@ export type ConnectionState =
 type TypeHandler = (data: unknown) => void;
 type AnyHandler = (frame: WsFrame) => void;
 
-/** 退避参数（M1 前端收尾 Q4）：1s 起步 ×2、cap 15s、连上即重置、无抖动 */
+/** 退避参数：1s 起步 ×2、cap 15s、连上即重置、无抖动 */
 const BACKOFF_BASE_MS = 1_000;
 const BACKOFF_CAP_MS = 15_000;
 
 /**
- * 应用级 WS 单例（M1 前端收尾 Q3）：模块级 runes class，页面直接 import。
- * 失败归因靠探针（Q11）：浏览器 WS 拿不到 HTTP 状态码，onclose 后打一次
+ * 应用级 WS 单例：模块级 runes class，页面直接 import。
+ * 失败归因靠探针：浏览器 WS 拿不到 HTTP 状态码，onclose 后打一次
  * `/api/status`——401 转 unauthorized（停重连），否则按可达性进退避。
  */
 class WsClient {
@@ -53,7 +53,7 @@ class WsClient {
 		}
 	}
 
-	/** 按 type 订阅（M2 页面用）；返回退订函数 */
+	/** 按 type 订阅；返回退订函数 */
 	on(type: WsEventType, handler: TypeHandler): () => void {
 		let set = this.#typeHandlers.get(type);
 		if (!set) {
@@ -96,7 +96,7 @@ class WsClient {
 		socket.onopen = () => {
 			this.#attempts = 0;
 			this.connection = "online";
-			// 快照补发（001：连接建立服务端不主动发初始帧，前端自拉 REST）
+			// 快照补发（连接建立服务端不主动发初始帧，前端自拉 REST）
 			void refreshStatus();
 		};
 		socket.onmessage = (event: MessageEvent) => {

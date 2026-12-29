@@ -10,7 +10,7 @@
 
 	let { children }: { children: Snippet } = $props();
 
-	// 设置页侧栏导航（Q11 裁决：子路由，URL 可直达；M3 配置读写进"高级"）
+	// 设置页侧栏导航（子路由支持 URL 直达）
 	const sections = [
 		{ path: "/settings/game", labelKey: "Settings.Game.Title", icon: Gamepad2Icon },
 		{ path: "/settings/connection", labelKey: "Settings.Connection.Title", icon: PlugIcon },

@@ -7,7 +7,7 @@
 
 namespace maaweb::webui::core {
 
-// MaaCoreAdapter 的 Native 实现（002 条目③）：运行时 dlopen / LoadLibrary
+// MaaCoreAdapter 的 Native 实现：运行时 dlopen / LoadLibrary
 // 加载 MaaCore 动态库 + 函数指针表直转，构建期零链接（D9）。
 //
 // 装载序列（每步失败即返回结构化结果，不留半初始化）：
@@ -21,7 +21,7 @@ namespace maaweb::webui::core {
 // 规则 3 的"回调零阻塞"由调用方保证 on_message 轻量（daemon 侧 = bus publish_raw，
 // 拷贝 + 无锁入队）。
 //
-// 卸载策略（M2 裁决 D-b）：析构只 AsstStop + AsstDestroy，不 dlclose——
+// 卸载策略（D20）：析构只 AsstStop + AsstDestroy，不 dlclose——
 // MaaCore 全局静态状态多、teardown 顺序不可控，GUI 先例（MaaWpfGui /
 // MAAUnified）均为加载后永不卸载；句柄泄漏量恒定（daemon 生命周期 =
 // 进程生命周期）。装载失败的半程句柄同理泄漏，进程内不重试 load。

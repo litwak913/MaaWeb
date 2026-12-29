@@ -2,7 +2,7 @@ import { ApiError } from "./client.js";
 import { t, tm, type Message, type MessageKey } from "$lib/i18n/index.svelte.js";
 
 /**
- * 服务端稳定错误码 → 本地化文案键（M3 错误体 code 化）。
+ * 服务端稳定错误码 → 本地化文案键。
  * 连接专属码沿用既有 Web.Connection.Error.* 键；共享/配置/任务/HTTP 错误走 Web.Error.*。
  */
 const ERROR_KEYS: Record<string, MessageKey> = {

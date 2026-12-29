@@ -266,7 +266,7 @@ TEST_CASE("set_instance_option 值域：TouchMode 白名单、ClientType 任意�
     CHECK_FALSE(stub.set_instance_option(static_cast<core::InstanceOptionKey>(99), "x"));
 }
 
-// ---- 连接附加配置（M2 Native 轮 D-c）----
+// ---- 连接附加配置 ----
 
 TEST_CASE("set_connection_extras 契约：非空 name + 对象 extras 受理；空名/非对象拦截")
 {
@@ -567,7 +567,7 @@ TEST_CASE("screencap 契约：未连接 nullopt；refresh 语义与 AsyncCallInf
     CHECK(event.details["async_call_id"].get<core::AsyncCallId>() > 0);
 }
 
-// ---- core 目录探测（002 条目③前半，Native 轮复用）----
+// ---- core 目录探测 ----
 
 TEST_CASE("core 目录探测：齐备命中 / 缺件清单 / 人读修复指引")
 {

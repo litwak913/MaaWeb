@@ -1,4 +1,4 @@
-// 公招 Tag 词典纯构建与缓存契约测试（011 P2.0 公招 Tag 字典切片）。
+// 公招 Tag 词典纯构建与缓存契约测试。
 #include "resources/recruit_tag_catalog.h"
 #include "test_util.h"
 

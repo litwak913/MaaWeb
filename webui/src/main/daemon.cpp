@@ -14,7 +14,7 @@ namespace maaweb::webui {
 
 int run_daemon(const DaemonOptions& options)
 {
-    // Q6：数据根目录 = 可执行文件同目录（core 装载约定同款；daemon 被壳后台
+    // 数据根目录 = 可执行文件同目录（core 装载约定同款；daemon 被壳后台
     // spawn 时 cwd 不可控，不能依赖工作目录）。
     const std::filesystem::path data_dir = executable_path().parent_path();
     if (data_dir.empty()) {
@@ -23,7 +23,7 @@ int run_daemon(const DaemonOptions& options)
     }
 
     if (!init_logging(data_dir, options.log_level)) {
-        return 1; // init_logging 已向 stderr 输出结构化原因（Q13：启动失败）
+        return 1; // init_logging 已向 stderr 输出结构化原因（启动失败）
     }
 
     ShutdownSignal shutdown;
@@ -33,7 +33,7 @@ int run_daemon(const DaemonOptions& options)
         return 1;
     }
 
-    // ---- 装配收口（001）：daemon_app 为组合根 / 运行时所有者 ----
+    // DaemonApp 负责装配并持有运行时组件。
     // POST /api/shutdown 与信号处理共用同一优雅停机入口。
     app::DaemonApp daemon { data_dir, options, [&shutdown] { shutdown.request(); } };
     if (!daemon.start()) {

@@ -31,7 +31,7 @@ enum class AutoStartError {
     SubmitFailed,
 };
 
-// 自动连接→启动协调器（M3.5）：/api/start 发现未连接时，用已保存 connection 配置
+// 自动连接→启动协调器：/api/start 发现未连接时，用已保存 connection 配置
 // 提交 core 异步连接（202 语义），等 async_call(Connect, ret) 经事件总线回传后，
 // 在 runtime_mutex 内完成原队列启动；连接期间可被 /api/stop 取消（不启动任务，
 // core 侧连接请求不可取消，可能稍后自然完成）。

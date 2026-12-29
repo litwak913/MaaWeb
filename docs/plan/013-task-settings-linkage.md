@@ -21,7 +21,7 @@ WPF 一键长草与设置页的联动分三类，MaaWeb 不能按「任务页上
 - **不在任务页复制连接表单**：MaaWeb 继续走「连接设置页保存 → Start 自动连接」路径（M3.5 已落地）。
 - **MaaWeb 未注册的 WPF 任务不纳入本轮**：`DepotMaintain` / `UserDataUpdate` 等只记录影响，不提前实现。
 
-非目标：本文不移植 WPF 界面个性化设置（卡片日志、悬浮按钮、引导、Overlay 等；分级规划见 018 P3，Overlay 仍按 003 P2）；不为客户端类型引入逐任务覆盖；不因本次收敛重写第三方服务能力（一图流 OpenAPI/干员辅助归 018 G4）。
+非目标：本文不移植 WPF 界面个性化设置（卡片日志、悬浮按钮、引导、Overlay 等；分级规划见 [018](018-global-settings-parity.md) P3，Overlay 仍按 [003](003-backlog.md) P2）；不为客户端类型引入逐任务覆盖；不因本次收敛重写第三方服务能力（一图流 OpenAPI/干员辅助归 [018](018-global-settings-parity.md) G4）。
 
 ## WPF 联动清单
 
@@ -68,9 +68,9 @@ WPF 一键长草与设置页的联动分三类，MaaWeb 不能按「任务页上
 
 ### 仅界面/队列行为联动（不作为任务参数）
 
-- 任务禁用三态 `IsEnable = null` 与 `MainTasksInvertNullFunction`：WPF 全局开关决定未显式勾选任务的执行语义；MaaWeb 已决定不采用三态（见 011 P1.3），不迁移。
+- 任务禁用三态 `IsEnable = null` 与 `MainTasksInvertNullFunction`：WPF 全局开关决定未显式勾选任务的执行语义；MaaWeb 已决定不采用三态（见 [011](011-taskqueue-parity.md) P1.3），不迁移。
 - `HideHoverActionButtons`、卡片日志样式、日志缩略图数量、引导、成就弹窗等：WPF 界面偏好，不属于任务执行配置。
-- 外部通知、定时任务、后处理、脚本钩子、连接重试等：各有独立计划或属队列/连接执行策略，不塞进开始唤醒参数（定时/后处理见 011 P3，外部通知/脚本/运行时见 018，连接见 004）。
+- 外部通知、定时任务、后处理、脚本钩子、连接重试等：各有独立计划或属队列/连接执行策略，不塞进开始唤醒参数（定时/后处理见 [011](011-taskqueue-parity.md) P3，外部通知/脚本/运行时见 [018](018-global-settings-parity.md)，连接见 [004](004-connection-settings.md)）。
 
 ## 剩余差异
 
@@ -103,18 +103,18 @@ WPF 一键长草与设置页的联动分三类，MaaWeb 不能按「任务页上
 ### S1 · 单一全局客户端类型 + 派发时注入（高优先，正确性问题）— 已落地
 
 - [x] `game.client_type` 是唯一来源；缺失或非法时只读回退到旧 `connection.client_type`，不自动迁移。`/api/connect` 忽略请求体中的 `client_type`。
-- [x] daemon 侧建立单一读取口（`config::doc_client_type`）；连接/自动连接读取全局值并下发 core；客户端类型切换策略：运行中/自动连接启动中拒绝（`409 client_type_locked`），空闲已连接自动断开，下次连接/启动生效（资源按客户端分组加载的后续处理记录在 001）。
+- [x] daemon 侧建立单一读取口（`config::doc_client_type`）；连接/自动连接读取全局值并下发 core；客户端类型切换策略：运行中/自动连接启动中拒绝（`409 client_type_locked`），空闲已连接自动断开，下次连接/启动生效（资源按客户端分组加载的后续处理记录在 [001](001-architecture.md)）。
 - [x] 从结构化参数表单与 descriptor 移除派生字段：`StartUp.client_type`、`CloseDown.client_type`、`Fight.client_type`/`Fight.server`、`Recruit.server`；相关前端标签不再生成这些可编辑项。
 - [x] 后端在构造任务参数时统一注入覆盖值（启动、自动连接启动、运行中热更新），保证即使旧配置或原始 JSON 里带旧值也不会与全局值冲突；旧值策略为「校验时忽略并清理，下次保存落盘」。
 - [x] 补测试：全局客户端映射、`StartUp/Fight/Recruit/CloseDown` 参数注入、旧队列残留值不生效、自动连接取全局客户端、配置校验与读取回退。
-- [x] 涉及文件面：`webui/src/tasks/task_registry.cpp`、`webui/src/config/config_store.cpp`、`webui/src/tasks/connect_request.cpp`、队列启动/热更新编排、`front/src/lib/tasks/param-schema.ts`、连接/运行设置/任务表单及 i18n；同步 `001`。
+- [x] 涉及文件面：`webui/src/tasks/task_registry.cpp`、`webui/src/config/config_store.cpp`、`webui/src/tasks/connect_request.cpp`、队列启动/热更新编排、`front/src/lib/tasks/param-schema.ts`、连接/运行设置/任务表单及 i18n；同步 [001](001-architecture.md)。
 
 **验收**：界面上不存在逐任务的客户端类型/服务器字段；同一时刻连接与所有任务使用同一客户端类型；修改全局客户端后重启/重连得到的参数一致；旧配置和原始 API 传入冲突值不会产生分裂状态。
 
 ### S2 · 开始唤醒表单收敛
 
 - [ ] 保持长草页不内嵌连接表单；连接未配置或失效时引导去 `/settings/connection`，Start 仍走自动连接。
-- [ ] 补齐 `AccountSwitchEnabled`（或等价状态）与 `account_name` 的联动校验；按全局连接模式/客户端类型显隐禁用。注意它只是 WPF 侧是否发送账号名的开关，**不得透传给 core**：MaaWeb 可采用「账号名非空即启用」的简化语义，或复用 011 P2.5 的条目级 GUI 状态字段并在 append/hot-update 前剥离；选定后同步 `001` 的任务 params/状态契约。
+- [ ] 补齐 `AccountSwitchEnabled`（或等价状态）与 `account_name` 的联动校验；按全局连接模式/客户端类型显隐禁用。注意它只是 WPF 侧是否发送账号名的开关，**不得透传给 core**：MaaWeb 可采用「账号名非空即启用」的简化语义，或复用 [011](011-taskqueue-parity.md) P2.5 的条目级 GUI 状态字段并在 append/hot-update 前剥离；选定后同步 [001](001-architecture.md) 的任务 params/状态契约。
 - [ ] `start_game_enabled` 默认 false，PC 模式禁用/置 false；运行中热更规则以 core 受理为准。
 - [ ] 账号切换手动执行只作为可选动作，不引入新的配置存储。
 
@@ -122,11 +122,11 @@ WPF 一键长草与设置页的联动分三类，MaaWeb 不能按「任务页上
 
 ### S3 · 第三方上报全局化
 
-- [ ] 新增全局第三方设置（企鹅物流/一图流开关与 ID，以及 018 G4 的 OpenAPI/干员辅助扩展）或明确暂不支持，写入 `001`/`018` 或 003。
+- [ ] 新增全局第三方设置（企鹅物流/一图流开关与 ID，以及 [018](018-global-settings-parity.md) G4 的 OpenAPI/干员辅助扩展）或明确暂不支持，写入 [001](001-architecture.md)/[018](018-global-settings-parity.md) 或 [003](003-backlog.md)。
 - [ ] daemon 构造 `Fight` / `Recruit`（及未来 `DepotMaintain`）参数时注入上报项；`UserDataUpdate` 的一图流 token 也归第三方设置。
 - [ ] 过渡期：全局设置落地前，现有逐任务 `report_*` 字段是唯一可用入口，可暂时保留但标注为过渡；全局设置落地后逐任务字段降级/移除，并明确以全局值为准，避免双源。
 - [ ] 前端设置页补对应表单与 i18n；更新 `Fight/Recruit` descriptor、表单标签与测试。
-- [ ] 最新 WPF 第三方设置扩展（一图流 OpenAPI token/校验、`OperBoxUseYituliuApi`、`EnableOperBoxAssist`、干员数据可用性）归 `018-global-settings-parity.md` G4，与 015/016/017 共用配置域与出站层；本步骤只负责上报开关/ID 的全局化。
+- [ ] 最新 WPF 第三方设置扩展（一图流 OpenAPI token/校验、`OperBoxUseYituliuApi`、`EnableOperBoxAssist`、干员数据可用性）归 `018-global-settings-parity.md` G4，与 [015](015-outbound-http-queue.md)/[016](016-copilot-parity.md)/[017](017-toolbox-parity.md) 共用配置域与出站层；本步骤只负责上报开关/ID 的全局化。
 
 **验收**：上报配置只需设置一次，对该任务类型全部生效；任务表单不再要求逐任务填写上报开关/ID；旧配置迁移后行为一致。
 
@@ -135,15 +135,15 @@ WPF 一键长草与设置页的联动分三类，MaaWeb 不能按「任务页上
 - [ ] `Mall`：按全局客户端类型追加对应语言的默认黑名单（对齐 WPF 三人映射），不显示为可编辑项。
 - [ ] `Roguelike`：干员候选按全局客户端过滤，主题按客户端显示「未适配」；名称本地化跟随界面偏好。
 - [ ] `Fight` / 关卡与活动数据：开放状态、时区、资源版本跟随全局客户端；不在任务 params 存派生状态。
-- [ ] `OperProgress` 等名称本地化跟随界面语言，不进入任务参数（语言/OperNameLanguage 扩展归 018 G9）。
-- [ ] **客户端资源加载规则**：当前 MaaWeb 尚未按客户端分组加载 global 资源；最新 WPF 在 PC 模式额外加载 `platform_diff/PC/resource`，外服再加载 `platform_diff/PC/global/<client>/resource`。需与 001 core 装载、020 资源更新器及 004 PC 连接联动，明确资源重载/重启策略。
-- [ ] 依赖后续资源接口的项与 011 P2 资源接口（014/017）合并评估，不单独造数据通道。
+- [ ] `OperProgress` 等名称本地化跟随界面语言，不进入任务参数（语言/OperNameLanguage 扩展归 [018](018-global-settings-parity.md) G9）。
+- [ ] **客户端资源加载规则**：当前 MaaWeb 尚未按客户端分组加载 global 资源；最新 WPF 在 PC 模式额外加载 `platform_diff/PC/resource`，外服再加载 `platform_diff/PC/global/<client>/resource`。需与 [001](001-architecture.md) core 装载、[020](020-update-parity.md) 资源更新器及 [004](004-connection-settings.md) PC 连接联动，明确资源重载/重启策略。
+- [ ] 依赖后续资源接口的项与 [011](011-taskqueue-parity.md) P2 资源接口（[014](014-resource-data-api.md)/[017](017-toolbox-parity.md)）合并评估，不单独造数据通道。
 
 ## S2–S4 文档同步清单
 
 - `001-architecture.md`：账号切换状态、第三方设置与旧 `report_*` 字段兼容策略，以及客户端资源加载规则。
 - `004-connection-settings.md`：连接页继续作为唯一连接配置入口；任务页不复制连接表单；连接与游戏客户端设置的分工。
 - `011-taskqueue-parity.md`：StartUp 表单跟踪 P2.4，条目级 GUI 状态按 P2.5 处理。
-- `003-backlog.md`：若第三方全局设置或客户端派生行为暂缓，记入 backlog 或非目标；第三方扩展细节见 018。
+- `003-backlog.md`：若第三方全局设置或客户端派生行为暂缓，记入 backlog 或非目标；第三方扩展细节见 [018](018-global-settings-parity.md)。
 - `018-global-settings-parity.md`：第三方 OpenAPI/干员辅助、配置档案（`custom_config` 联动）与界面语言扩展。
 - i18n：新增的账号切换/客户端/第三方说明文案进 `front/src/lib/i18n/locales/`，双 locale 同步。

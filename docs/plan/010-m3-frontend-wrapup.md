@@ -8,5 +8,5 @@
 - [x] **文档同步**：
   - [x] `001-architecture.md` front 模块结构：`lib/api/` 增 `tasks.svelte.ts` / `run-log.svelte.ts`，`components/tasks/` 与 `lib/tasks/`，`/` 页三栏形态与运行态同步机制一句话；`active_tasks.status` 枚举补 `stopped`；虚拟滚动条目标注 M3 已落地
   - [x] `002-mvp.md`：勾选 M3 前端条目，附实现要点与分阶段验证记录（Stub 全通过 / native 部分通过）
-  - [x] `003-backlog.md` 增补：Roguelike 分队下拉（squad 取值随 theme 联动）、`Fight.stage` 关卡清单随资源热更；「日志按事件 id 回放」已有条目对齐不重复立项；截图测试/预览归属 004 C2、003 不重复立项
+  - [x] `003-backlog.md` 增补：Roguelike 分队下拉（squad 取值随 theme 联动）、`Fight.stage` 关卡清单随资源热更；「日志按事件 id 回放」已有条目对齐不重复立项；截图测试/预览归属 [004](004-connection-settings.md) C2、[003](003-backlog.md) 不重复立项
   - [x] 队列交互：已同步复制、重命名、删除、拖拽重排与运行中结构锁定规则。

@@ -30,14 +30,14 @@ export interface ConnectFormValues {
 	extras: string;
 }
 
-/** 悬挂兜底（Q9 裁决）：无取消/查询 API，到点转"结果未确认"并自拉快照 */
+/** 悬挂兜底：无取消/查询 API，到点转"结果未确认"并自拉快照 */
 const SOFT_TIMEOUT_MS = 60_000;
 
 /** 过程日志上限：单次连接远用不到，防真 core 事件洪峰 */
 const LOG_LIMIT = 50;
 
 /**
- * 连接会话单例（M2 连接页）：表单值、提交状态机、过程日志、持久化。
+ * 连接会话单例：表单值、提交状态机、过程日志、持久化。
  * 模块级常驻订阅两条 WS 帧——离开页面再回来，pending 会话不丢。
  */
 class ConnectSession {
@@ -68,7 +68,7 @@ class ConnectSession {
 
 	constructor() {
 		ws.on("connection", (data) => {
-			// 只记录本次提交后的过程（Q7：pending 会话日志；其他客户端的连接事件不入列）
+			// 仅在本次连接等待结果期间记录过程日志。
 			if (this.phase !== "pending") {
 				return;
 			}
@@ -227,7 +227,7 @@ class ConnectSession {
 		void refreshStatus();
 	}
 
-	/** 连接成功后 merge-PUT 持久化（Q3：best-effort，失败不回滚连接） */
+	/** 连接成功后 merge-PUT 持久化（best-effort，失败不回滚连接） */
 	async #persist(): Promise<void> {
 		try {
 			const doc = await apiFetch<ConfigDocument>("/api/config");

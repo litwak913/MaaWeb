@@ -14,8 +14,7 @@
 		type Locale,
 	} from "$lib/i18n/index.svelte.js";
 
-	// 外观分区（Q5 裁决）：亮暗切换走 mode-watcher（自带 localStorage 持久化，
-	// 不动 config 的 gui 块，M3 与配置读写一起做）；语言偏好同样存本浏览器。
+	// 主题由 mode-watcher 持久化，语言偏好也只保存在本浏览器。
 </script>
 
 <Card.Root>

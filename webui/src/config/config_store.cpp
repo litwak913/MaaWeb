@@ -25,7 +25,7 @@ namespace maaweb::webui::config {
 
 namespace {
 
-    // Q3：访问 token = 32 位十六进制（16 字节 CSPRNG）。std::random_device 在
+    // 访问 token = 32 位十六进制（16 字节 CSPRNG）。std::random_device 在
     // Linux(libstdc++) 读 /dev/urandom、MSVC 走 BCryptGenRandom，目标平台均为 CSPRNG。
     std::string generate_token()
     {
@@ -42,7 +42,7 @@ namespace {
         return token;
     }
 
-    // Q14a：首建完整骨架——字段即 001 schema 草案，文件自文档
+    // 首次创建时写入完整配置骨架。
     nlohmann::json make_skeleton(const std::string& token)
     {
         return nlohmann::json {
@@ -103,7 +103,7 @@ namespace {
         return ListenSpec { host->get_ref<const std::string&>(), static_cast<int>(value) };
     }
 
-    // version 校验（001 迁移策略）：不识别即拒启。校验失败信息自足（含实际值与支持值），
+    // version 校验：不识别即拒启。校验失败信息自足（含实际值与支持值），
     // 启动拒启与 PUT 400 共用；unsupported 区分"缺字段/非整数"与"整数但不支持"。
     struct VersionCheck {
         bool ok = true;
@@ -231,7 +231,7 @@ std::string doc_client_type(const nlohmann::json& doc)
 
 ApplyResult validate_config(const nlohmann::json& body)
 {
-    // ---- 校验（Q4a 严格 schema；未知字段放行透传，Q7）----
+    // ---- 校验（严格校验已知字段，透传未知字段）----
     // 校验顺序固定：object → version → listen → token → game → task_queue。
     if (!body.is_object()) {
         return make_apply_error(400, "config_not_object", nlohmann::json::object(),
@@ -321,7 +321,7 @@ std::string resolve_token(const std::string& cli, const nlohmann::json& doc)
 RestartHint restart_hint(const std::optional<ListenSpec>& cli_listen, const std::string& cli_token,
     const nlohmann::json& before, const nlohmann::json& after)
 {
-    // 有效值变化 → 需重启。CLI 覆盖时新旧有效值相同，该部分天然为 false（Q15）
+    // 有效值变化 → 需重启。CLI 覆盖时新旧有效值相同，该部分天然为 false
     RestartHint hint;
     hint.restart_required = resolve_listen(cli_listen, before) != resolve_listen(cli_listen, after)
         || resolve_token(cli_token, before) != resolve_token(cli_token, after);
@@ -416,7 +416,7 @@ struct ConfigStore::Impl {
     nlohmann::json doc;
     mutable std::mutex mutex;
 
-    // 落盘：make_bak = 先滚动 .bak（Q6）；tmp + rename 原子替换；POSIX 0600
+    // 落盘：make_bak = 先滚动 .bak；tmp + rename 原子替换；POSIX 0600
     bool write_file(const nlohmann::json& content, bool make_bak, std::string& error);
 };
 
@@ -435,7 +435,7 @@ bool ConfigStore::Impl::write_file(
         }
     }
 
-    // Q6：主文件存在才滚动 .bak（首建/恢复回写路径不碰备份——恢复源即 .bak 本身）
+    // 主文件存在才滚动 .bak（首建/恢复回写路径不碰备份——恢复源即 .bak 本身）
     if (make_bak && std::filesystem::exists(file, ec)) {
         std::filesystem::copy_file(file, backup_path(file),
             std::filesystem::copy_options::overwrite_existing, ec);
@@ -513,14 +513,14 @@ InitResult ConfigStore::load_and_init()
         return result;
     }
     if (!loaded.exists) {
-        // Q14a：首建完整骨架；Q3：token 无条件生成（与监听地址无关，
+        // 首建完整骨架；token 无条件生成（与监听地址无关，
         // 保证"先回环跑、后切 0.0.0.0"零二次干预）
         impl_->doc = make_skeleton(generate_token());
         std::string error;
         if (impl_->write_file(impl_->doc, /*make_bak=*/false, error)) {
             spdlog::info("配置文件不存在，已创建默认配置: {}", impl_->file.string());
         } else {
-            // Q13a：启动写盘失败不拒启——token 留内存继续跑，重启后重新生成
+            // 启动写盘失败不拒启——token 留内存继续跑，重启后重新生成
             spdlog::error("默认配置写盘失败（{}）：token 仅存于内存，重启后将重新生成", error);
         }
         result.ok = true;
@@ -549,7 +549,7 @@ InitResult ConfigStore::load_and_init()
         };
     }
 
-    // Q3：token 缺失/为空 → 无条件生成补写。
+    // token 缺失/为空 → 无条件生成补写。
     // .bak 仅在主文件可信时滚动——避免用未知状态的主文件覆盖好备份
     if (doc_token(impl_->doc).empty()) {
         impl_->doc["listen"]["token"] = generate_token();
@@ -581,7 +581,7 @@ ApplyResult ConfigStore::apply(const nlohmann::json& body)
         return validation;
     }
 
-    // ---- 落盘：.bak 滚动（Q6）→ tmp+rename 原子写；失败则内存不变（Q13b）----
+    // ---- 落盘：.bak 滚动 → tmp+rename 原子写；失败则内存不变 ----
     std::string write_error;
     if (!impl_->write_file(body, /*make_bak=*/true, write_error)) {
         return make_apply_error(500, "config_write_failed", nlohmann::json::object(),

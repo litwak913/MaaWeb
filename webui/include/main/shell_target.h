@@ -7,7 +7,7 @@
 
 namespace maaweb::webui {
 
-// M4 desktop 壳探测/开窗目标（只读解析 CLI > 配置文件 > 默认，不写盘/不生成 token）。
+// desktop 壳探测/开窗目标（只读解析 CLI > 配置文件 > 默认，不写盘/不生成 token）。
 struct ShellTarget {
     bool ok = false;
     std::string error; // ok=false 时的人读原因（entry 写 stderr）
