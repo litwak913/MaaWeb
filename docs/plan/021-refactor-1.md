@@ -19,21 +19,7 @@
 
 # 一、代码问题清单
 
-> 已完成并归档：[C1–C3](archive/021-refactor-1-c1-c3.md)、[C4–C6](archive/021-refactor-1-c4-c6.md)、[C7 与 T8](archive/021-refactor-1-c7-t8.md)、[C8](archive/021-refactor-1-c8.md)、[C9、C10 与 C14](archive/021-refactor-1-c9-c10-c14.md)、[C11](archive/021-refactor-1-c11.md)、[C12](archive/021-refactor-1-c12.md)、[C13](archive/021-refactor-1-c13.md)、[C15](archive/021-refactor-1-c15.md)、[C16](archive/021-refactor-1-c16.md)、[C17](archive/021-refactor-1-c17.md)、[C18](archive/021-refactor-1-c18.md)、[C20–C26](archive/021-refactor-1-c20-c26.md)。上文实测证据保留审查当时基线，下文编号保留原报告序号以便交叉引用。
-
----
-
-## 中严重程度
-
-### C19. 共享库导出与测试链接模型跨平台不一致，测试目标无条件污染发布构建
-- **严重度：中｜修复风险：中**
-- **位置**：`webui/include/main/export.h`；`webui/CMakeLists.txt:40-44`、`:61-62`；`webui/src/resources/recruit_tag_catalog.h:39,48,53`；`webui/tests/CMakeLists.txt:15-23`。
-- **证据**：
-  - `entry` 在 Windows 只需 5 个导出符号（`run_daemon`、`executable_path`、`resolve_shell_target`、`probe_daemon`、`request_daemon_shutdown`），但测试直接链接 `MaaWebUI` 共享库并调用 `ConfigStore`、`StartCoordinator`、`WsFrameQueue` 等**未标导出宏**的类。Linux 因默认全符号可见掩盖了问题；MSVC 下默认构建（含 tests）大概率链接失败（静态推断，未在 Windows 实测）。
-  - `RecruitTagCatalog` 单独被加上 `MAAWEB_UI_API` 暴露出“为了让测试链接，逐个往内部类贴导出宏”的补丁模式，而它根本不是 `entry` 的外部依赖。
-  - Linux 下未设 hidden visibility，连 `libMaaWebUI.so` 内部静态链接的 Brotli 等符号也全部外泄到动态符号表。
-  - `find_package(doctest)` 和 `add_subdirectory(tests)` 无条件执行，`MAAWEB_EMBED_FRONT=ON` 发布构建也强制编译测试。
-- **减法方案**：把内部实现放进 PIC 的内部 STATIC/OBJECT 库，`MaaWebUI` 只导出 `entry` 需要的共享库入口；`maaweb-tests` 链接内部实现目标，测试消费类不再贴 `MAAWEB_UI_API`。CMake 引入 `include(CTest)` / `BUILD_TESTING` 开关（默认 ON 保持现有开发体验）。**不要只开 `-fvisibility=hidden`**，必须先处理测试链接目标。
+> 已完成并归档：[C1–C3](archive/021-refactor-1-c1-c3.md)、[C4–C6](archive/021-refactor-1-c4-c6.md)、[C7 与 T8](archive/021-refactor-1-c7-t8.md)、[C8](archive/021-refactor-1-c8.md)、[C9、C10 与 C14](archive/021-refactor-1-c9-c10-c14.md)、[C11](archive/021-refactor-1-c11.md)、[C12](archive/021-refactor-1-c12.md)、[C13](archive/021-refactor-1-c13.md)、[C15](archive/021-refactor-1-c15.md)、[C16](archive/021-refactor-1-c16.md)、[C17](archive/021-refactor-1-c17.md)、[C18](archive/021-refactor-1-c18.md)、[C19](archive/021-refactor-1-c19.md)、[C20–C26](archive/021-refactor-1-c20-c26.md)。上文实测证据保留审查当时基线，下文编号保留原报告序号以便交叉引用。
 
 ---
 
@@ -228,9 +214,9 @@
 
 2. ~~**第二批：精简结构，保持正常接口契约**~~（C7、C8、C11–C13、C15–C17、C20–C26 与 T8）。功能验收通过，生产代码及构建文件净减 659 行；原计划的行数指标按字面未达成，见[第二批验收归档](archive/021-refactor-1-batch-2.md)。
 
-3. **第三批：边界与构建结构调整（风险稍高，单独 PR）**
-   - [C18 `bus` 与 `tasks` 解耦](archive/021-refactor-1-c18.md) 已完成。剩余 C19：内部实现库与导出 `MaaWebUI` 分离 + `BUILD_TESTING`。
-   - C19 验收：Linux 隐藏内部符号后 `nm -D` 只剩预期入口；重点做一次 **Windows MSVC 构建验证**（确认测试链接与库名用例通过）。
+3. **第三批：边界与构建结构调整**
+   - [C18 `bus` 与 `tasks` 解耦](archive/021-refactor-1-c18.md)、[C19 共享库导出与测试构建分离](archive/021-refactor-1-c19.md) 已完成，Linux 验收通过。
+   - [ ] C19 Windows MSVC 验收：确认默认构建可链接测试，平台库名用例通过。
 
 4. **第四批：测试信噪比整治**
    - 顺序：T1/T2（跨平台与门控假绿）→ T3（补关键缺口）→ T4/T5/T6（删 Stub 剧本锁死、常量镜像、自证时序）→ T7/T9/T10（合并样板到 `tests/test_util.h`）。
