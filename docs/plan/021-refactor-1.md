@@ -37,18 +37,7 @@
 
 # 二、测试问题清单（与代码分开）
 
-### T1. 目录探测与 Native 测试使用固定临时目录
-- **严重度：高｜修复风险：低**
-- **减法方案**：`test_core_adapter.cpp` 的平台库名已随 C23 统一。探测目录和 Native 的 `user_dir` 仍应改用随机唯一、RAII 自动清理的 `TempDir`，避免并发测试共享 core `cache/`、`debug/`。
-
-### T2. 环境门控“跳过即 PASS”，连环境变量给错路径也静默 PASS，制造假绿
-- **严重度：高｜修复风险：低**
-- **位置**：`webui/tests/test_core_adapter.cpp:565-571`；`webui/tests/test_recruit_tags.cpp:462-472`。
-- **证据**：未设 env 时 `return`（recruit 连 `[SKIP]` 打印都没有），doctest 计为 passed、报告 `0 skipped`；recruit 测试在 env 已设但 `recruitment.json` 不存在时同样直接 `return` 通过。默认 CI 下 `CoreNative` 几乎从未实例化。
-- **减法方案**：
-  - env 一旦显式给出，`REQUIRE(probe.found)`、`REQUIRE(is_regular_file(recruitment.json))`，配置错必须失败。
-  - 未设 env 的 Native 契约用例若希望 CTest 如实显示跳过，可拆一个独立的 `maaweb-native-tests` 小可执行文件配 CTest `SKIP_RETURN_CODE`；不必为此把全部 doctest 拆成多进程（避免 Native 全局状态被多进程反复装载）。
-  - 给默认测试补 2 个**不需要真 MaaCore** 的 `CoreNative::load` 负向测试：不存在的库路径 → `code=="lib_missing"`，临时文本假动态库 → `code=="dlopen_failed"`。这让 `CoreLoadResult.code` 的契约真正被测到。
+> 已完成并归档：[T1–T2 临时目录隔离与 Native 测试门控](archive/021-refactor-1-t1-t2.md)、[T8](archive/021-refactor-1-c7-t8.md)。
 
 ### T3. 真正容易出 bug 的纯逻辑反而零单测，线上缺陷在 1270 条断言全绿下存在
 - **严重度：中｜修复风险：低**
@@ -69,7 +58,7 @@
 ### T5. 显然测试与常量镜像断言占比高，维护时只增“改表必红”噪声
 - **严重度：中｜修复风险：低**
 - **位置与减法**：
-  - `webui/tests/test_smoke.cpp:4-7`：`CHECK(true)`。删除该用例；把全局唯一的 `DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN` 移到 `test_main.cpp`（或测试 target 编译定义），不要连 main 一起误删。
+  - 测试入口已随 [T2](archive/021-refactor-1-t1-t2.md) 移至 `test_main.cpp`，同时删除了 `CHECK(true)` 冒烟用例。
   - `webui/tests/test_tasks.cpp:70-209`：约 100 多行把 `task_registry.cpp` 静态表的 20 数量、8 个结构化类型名单、`default/enum/min` 原样抄进断言。保留 `describe_task_types` 1 个代表类型/字段验证 JSON 键与类型序列化，以及 `:327-458` 真正测校验分支的用例。
   - `test_tasks.cpp:656-658`：由同一个 `b` 构造两份完全相同对象再断言 `same_queue_structure` 为真，纯自反恒真测试，删。
   - Stub 与注册表的类型名单对照测试已随 [C17](archive/021-refactor-1-c17.md) 删除。
@@ -98,8 +87,8 @@
 ### T10. 测试辅助设施五份复制、用例块复制粘贴，淹没真正的业务断言
 - **严重度：低｜修复风险：低**
 - **位置与减法**：
-  - `TempDir`/`make_temp_dir` 重复 5 份（`test_config.cpp`、`test_shell_target.cpp`、`test_recruit_tags.cpp`、`test_tasks.cpp`、`test_start_coordinator.cpp`）；`Collector` 在 `test_core_adapter.cpp:38-83` 与 `test_task_executor.cpp:33-70` 近乎逐字重复；`eventually_true` 三份、`fast_stub` 两份、`write_text/make_doc` 两份。
-  - 新建 `webui/tests/test_util.h` 统一存放（符合“禁在 `src/` 建头文件”的规则），预计净删 200+ 行样板。注意 C6 修复后可删掉 Stub 连接成功路径上的 `eventually_true(connected)`，但 `running()` 异步收敛仍保留 condvar 等待。
+  - `test_config.cpp`、`test_shell_target.cpp`、`test_tasks.cpp`、`test_start_coordinator.cpp` 仍各自定义 `TempDir`/`make_temp_dir`，可复用 [T1](archive/021-refactor-1-t1-t2.md) 提取的 `webui/tests/test_util.h`。
+  - `Collector` 在 `test_core_adapter.cpp` 与 `test_task_executor.cpp` 近乎逐字重复；`eventually_true` 三份、`fast_stub` 两份、`write_text/make_doc` 两份。共用辅助函数也收进 `test_util.h`。C6 修复后可删掉 Stub 连接成功路径上的 `eventually_true(connected)`，但 `running()` 异步收敛仍保留 condvar 等待。
   - `test_tasks.cpp:254-295`、`:327-458` 十几个手抄 `{}` 块压成 `{type, params, field, reason}` 表驱动循环（`test_config.cpp:250-297` 已有现成范式）。
   - 单可执行文件保留即可（避免 Native 全局状态被多进程反复装载），无需为了 `ctest -R` 盲目接 `doctest_discover_tests`。
 
@@ -219,7 +208,8 @@
    - [ ] C19 Windows MSVC 验收：确认默认构建可链接测试，平台库名用例通过。
 
 4. **第四批：测试信噪比整治**
-   - 顺序：T1/T2（跨平台与门控假绿）→ T3（补关键缺口）→ T4/T5/T6（删 Stub 剧本锁死、常量镜像、自证时序）→ T7/T9/T10（合并样板到 `tests/test_util.h`）。
+   - [T1/T2（临时目录隔离与 Native 测试门控）](archive/021-refactor-1-t1-t2.md) 已完成。
+   - 剩余顺序：T3（补关键缺口）→ T4/T5/T6（删 Stub 剧本锁死、常量镜像、自证时序）→ T7/T9/T10（合并样板到 `tests/test_util.h`）。
 
 5. **第五批：文档与注释一次性对齐**
    - D1–D5 先修会误导行为的错事实与过期清单（其中 D2 的 SHARED 库加载、D4 的 M3 关闭口径需你拍板后再落笔）；D6 做文件改名消歧和全代码/CMake/测试的 `Q*` 编号清洗；D7–D9 做长段拆分、去四份重复和上游符号名替换。
