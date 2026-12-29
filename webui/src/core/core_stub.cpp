@@ -19,8 +19,7 @@ namespace maaweb::webui::core {
 
 namespace {
 
-    // TouchMode 值域（core Assistant.cpp:176-259 实测：白名单外 Log.error + false；
-    // 与 Stub 首轮副本的差异补齐——MacPlayTools / MaaFwAdb(弃用，core 回落 maatouch)）
+    // 参考 Assistant::set_instance_option；Stub 不区分平台和构建选项。
     bool is_valid_touch_mode(std::string_view value)
     {
         return value == "minitouch" || value == "maatouch" || value == "adb" || value == "MumuExtras"
@@ -355,7 +354,7 @@ struct CoreStub::Impl {
             { "address", job.connect_params.address },
             { "config", job.connect_params.config },
         };
-        // UuidGot/Connected 的 details 内补 uuid（AdbController.cpp:1338/:1454 同款）
+        // 对齐 AdbController::connect：UuidGot 和 Connected 的 details 都带 uuid。
         nlohmann::json details_with_uuid = details;
         details_with_uuid["uuid"] = "STUB-DEVICE";
 
@@ -392,7 +391,7 @@ struct CoreStub::Impl {
         if (wait_step() == WaitResult::Stopped) {
             return;
         }
-        // AsyncCallInfo（Assistant.cpp:854：what=调用类型，async_call_id 关联，details.ret 判定）
+        // 对齐 Assistant::call_proc：按 async_call_id 关联，用 details.ret 判断成败。
         // connected_ 须先于回调更新（与 Native 回调前已建立连接一致），且发事件时不持锁
         const auto cost = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - begin);
@@ -410,10 +409,7 @@ struct CoreStub::Impl {
             job.connect_params.address, !fail, cost.count());
     }
 
-    // 任务回放：逐链 TaskChainStart → 脚本事件序列 → TaskChainCompleted，
-    // 全链毕 AllTasksCompleted(finished_tasks)；stop → SubTaskStopped + TaskChainStopped，
-    // 不发 AllTasksCompleted（Assistant.cpp:707-744 语义）。
-    // 逐链从队列取任务（锁内快取）——运行中 append 的任务自然排在后续执行。
+    // 对齐 Assistant::working_proc：逐链出队，只有自然完成才发 AllTasksCompleted。
     void replay_tasks()
     {
         std::vector<TaskId> finished;
@@ -481,8 +477,7 @@ struct CoreStub::Impl {
             last_type = task.type;
             last_id = task.id;
 
-            // 队列已空 → AllTasksCompleted（core :731 的检查先于 :738 链间等待，
-            // 对齐此顺序：末链完成即判定收尾，不再进入链间等待）
+            // 末链完成后直接收尾，跳过链间等待。
             {
                 std::lock_guard lock(mutex);
                 all_done = tasks.empty();
@@ -491,7 +486,7 @@ struct CoreStub::Impl {
                 break;
             }
 
-            // 链间等待：stop 在此处到达 → 刚完成的链补发 TaskChainStopped（core :742-744 同款）
+            // 链间等待时收到 stop，给刚完成的链补发 TaskChainStopped。
             const WaitResult wait = wait_step();
             if (wait == WaitResult::Stopped) {
                 shutdown = true;
@@ -509,7 +504,6 @@ struct CoreStub::Impl {
         }
 
         if (all_done && !shutdown && !user_stopped) {
-            // 自然完成：AllTasksCompleted（Assistant.cpp:731：末链名 + finished_tasks）
             emit(AsstMsg::AllTasksCompleted, {
                                                  { "taskchain", last_type },
                                                  { "taskid", last_id },

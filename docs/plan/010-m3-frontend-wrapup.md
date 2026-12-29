@@ -1,12 +1,6 @@
-# 010 · M3 前端 · 冒烟收尾与文档同步
+# 010 · M3 前端冒烟记录
 
-> M3 已关闭。以下记录区分 Stub 全流程与 Native 已验证范围。
-
-- [x] **Stub 全流程冒烟**（`--skip-core`）：2026-12-23 通过——API/WS 脚本与无头 Chromium 页面双路验证：连接 → 编排六链（StartUp/Fight/Award/Mall/Infrast/Recruit）→ Start 日志实时滚动（含 `stage_drops`/`recruit_result` 卡与链分节）→ 运行中热改参返回 `live_indices: [1]` → Stop → 重复 Start `409 task_running` → 再 Start 无残留；页面无 console/exception 错误。
-- **Native 部分验证**：MaaFw / MaaLinuxControlUnit 路径已验连接、截图、`StartUp`、`Award`、`Fight 1-7`。`MaaFwController::start_game` 为空实现，测试时手动启动游戏并使用 `start_game_enabled=false`。其余真机验证见 [002](002-mvp.md)。
-- [x] **构建与检查**：`pnpm check`（含双语词典检查）、`pnpm build` 和普通、嵌入构建的 CTest 通过。2026-12-24 队列交互补齐后复跑前端检查和构建通过。
-- [x] **文档同步**：
-  - [x] `001-architecture.md` front 模块结构：`lib/api/` 增 `tasks.svelte.ts` / `run-log.svelte.ts`，`components/tasks/` 与 `lib/tasks/`，`/` 页三栏形态与运行态同步机制一句话；`active_tasks.status` 枚举补 `stopped`；虚拟滚动条目标注 M3 已落地
-  - [x] `002-mvp.md`：勾选 M3 前端条目，附实现要点与分阶段验证记录（Stub 全通过 / native 部分通过）
-  - [x] `003-backlog.md` 增补：Roguelike 分队下拉（squad 取值随 theme 联动）、`Fight.stage` 关卡清单随资源热更；「日志按事件 id 回放」已有条目对齐不重复立项；截图测试/预览归属 [004](004-connection-settings.md) C2、[003](003-backlog.md) 不重复立项
-  - [x] 队列交互：已同步复制、重命名、删除、拖拽重排与运行中结构锁定规则。
+- **2026-12-23 · Stub**：API/WS 脚本和无头 Chromium 均跑通连接、六链编排与执行、实时日志、热更新、拒绝重复启动、停止和再次启动。
+- **2026-12-23 · Native**：Linux 下通过 MaaFw / MaaLinuxControlUnit 验证连接、截图、`StartUp`、`Award` 和 `Fight 1-7`。因 `MaaFwController::start_game` 为空实现，手动启动游戏并设置 `start_game_enabled=false`。
+- **2026-12-24 · 前端**：补齐队列交互后，`pnpm check` 和 `pnpm build` 复验通过。
+- M3 已关闭。剩余六链全流程、停止与反复启停验证统一在[里程碑](002-mvp.md#native-真机待验不阻塞-m3)跟踪。

@@ -423,7 +423,7 @@ TEST_CASE("Stub：stop 中断当前链，无 AllTasksCompleted，剩余链丢弃
         return std::any_of(entries.begin(), entries.end(),
             [&](const Collector::Entry& e) { return e.msg == static_cast<AsstMsgId>(msg); });
     };
-    CHECK_FALSE(any_of(AsstMsg::AllTasksCompleted)); // 手动 Stop 不发 completed（core :716-728）
+    CHECK_FALSE(any_of(AsstMsg::AllTasksCompleted)); // 对齐 Assistant::working_proc 的手动停止路径。
     bool second_chain = false;
     for (const auto& e : entries) {
         if (e.msg == static_cast<AsstMsgId>(AsstMsg::TaskChainStart)
@@ -631,7 +631,7 @@ TEST_CASE("Native 契约（安全子集）：装载/版本/选项值域/任务�
     CHECK_FALSE(native.screencap().has_value()); // 未连接无缓存帧（AsstGetImage → 空 → nullopt）
     CHECK_FALSE(native.stop()); // 非运行中 stop 无效果（适配器契约对齐 Stub）
 
-    // 选项值域由真 core 拒绝（Assistant.cpp:176-259：白名单外 Log.error + false）
+    // 由 Assistant::set_instance_option 校验选项键和触控模式。
     CHECK(native.set_instance_option(core::InstanceOptionKey::TouchMode, "adb"));
     CHECK(native.set_instance_option(core::InstanceOptionKey::TouchMode, "MaaFw"));
     // 归位 adb：MaaFw 连接期会走 MaaLinuxControlUnit 路径（extras 不齐即异常路径）

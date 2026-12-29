@@ -190,7 +190,7 @@ export interface ConnectAccepted {
 }
 
 /**
- * WS async_call 帧负载（Assistant.cpp:854 AsyncCallInfo）：
+ * WS async_call 帧负载（Assistant::call_proc 发出的 AsyncCallInfo）：
  * what = 调用类型（连接为 "Connect"），details.ret 判定成功
  */
 export interface AsyncCallPayload {

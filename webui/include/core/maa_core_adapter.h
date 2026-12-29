@@ -27,7 +27,7 @@ inline constexpr AsyncCallId kInvalidAsyncCallId = 0;
 // 此处自带常量副本——MaaWpfGui AsstProxy.cs / MaaMacGui Maa.swift 同款做法）----
 
 enum class InstanceOptionKey : AsstInstanceOptionKey {
-    TouchMode = 2, // 值域（core Assistant.cpp:176-259）: "minitouch" | "maatouch" | "adb" | "MumuExtras"(构建期 EMULATOR_EXTRAS 门控) | "ModAvdExtras" | "MaaFw" | "MacPlayTools" | "MaaFwAdb"(已弃用，core 回落 maatouch)
+    TouchMode = 2, // 可用模式随平台和构建选项变化，见上游 Assistant::set_instance_option。
     ClientType = 6, // 渠道字符串；仅 Androws/WSA 连接配置依赖 [PackageName] 时需要，空串 = 未设置
 };
 

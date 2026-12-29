@@ -2,7 +2,7 @@
 
 > 基准：`MaaAssistantArknights/src/MaaWpfGui/Main/Bootstrapper.cs`、`Main/AsstProxy.cs`、`Views/Dialogs/ErrorDialogView.xaml.cs`、`Utilities/BadModules.cs`、`src/MaaAppHostStub/MaaAppHostStub.cpp`。
 > 现状：`probe_core_dir` 探测目录，`CoreNative::load` 装载动态库；`DaemonApp` 负责选择 Adapter，`entry` 选择启动模式。
-> 本文只记录检查事项与移植取舍，尚未实现；落地时同步 `001-architecture.md` / `002-mvp.md` 对应条目。
+> 复选框只跟踪 MaaWeb 进度。新增检查落地时同步[架构说明](001-architecture.md)与[里程碑](002-mvp.md)。
 
 ## 目标
 
@@ -11,49 +11,15 @@
 1. **entry 阶段**：`MaaWeb` 链接的 `MaaWebUI` / `MaaWebDesktop` 共享库缺失、依赖不全、位数不匹配、ABI 不配套时，OS 动态加载器在 `main` 之前退出，CLI 解析、日志、友好提示全部执行不到。
 2. **core 阶段**：`MaaCore` 装载失败时诊断信息不足，用户和远程前端不知道缺什么、怎么修。
 
-## 原版 MaaWpfGui 检查清单
+## 上游实现参考
 
-### A. 启动前环境检查（`Bootstrapper.cs:815-878`）
+- **启动环境**：`Bootstrapper.VerifyStartupEnvironment` 检查 `resource/` 和 `MaaCore.dll`，预览模式跳过 core 文件检查和加载探测。`UnknownDllDetected` 扫描安装目录中的未知 DLL，Debug 和构建输出目录跳过扫描。
+- **依赖诊断**：`Bootstrapper.IsVCppInstalled` 尝试加载并释放 `MaaCore.dll`。失败时引导安装 VC++ 运行库，但其他依赖缺失、架构不匹配或库损坏也可能导致失败。
+- **异常分类**：`ErrorDialogView.IsAssemblyOrNativeLibraryLoadFailure` 识别库加载和入口点错误；`IsMovedExeOutOfFolderException` 根据缺少 core 或资源目录的异常消息判断用户是否单独移动了可执行文件。
+- **资源与实例**：`AsstProxy.LoadResource` 检查主资源、缓存、外服和 PC 资源目录，向 `AsstLoadResource` 传入各 `resource/` 的上级目录。`AsstProxy.Init` 在资源加载或创建实例失败时调用 `Bootstrapper.MarkResourceBroken` 并提示修复。
+- **运行环境**：`Bootstrapper.VerifyInstallLocation` 检查安装位置，`IsWritable` 试写临时文件。`BadModules.CheckAndWarnBadInjectedModules` 检查可能影响 WPF 渲染的注入模块。
 
-- [x] `MaaCore.dll` 存在性（缺失抛 `FileNotFoundException`）
-- [x] `resource/` 目录存在性（缺失抛 `DirectoryNotFoundException`）
-- [x] 未知 DLL 扫描（`Bootstrapper.cs:90-142`）：安装目录下只允许白名单 DLL 与文件名含 `maa` 的 DLL，发现其他 DLL 报错拒启；Debug / 构建输出目录跳过
-- [x] VC++ 运行库探测（`Bootstrapper.cs:143-170`）：`LoadLibrary("MaaCore.dll")` → 非空即所有静态导入依赖可解析 → `FreeLibrary`；失败引导运行 `tools/DependencySetup_依赖库安装.bat`（winget 修复 VCRedist 2015+ x64）
-  - 实质是对 MaaCore 及其全部依赖的一次完整加载测试，覆盖缺 VC++ runtime、缺 onnxruntime / opencv / DirectML / FastDeploy、位数不匹配、DLL 损坏等
-  - 预览模式（`--skip-core-init`）跳过
-
-### B. 加载失败异常分类（`ErrorDialogView.xaml.cs:241-289`）
-
-- [x] `DllNotFoundException` / `BadImageFormatException` / `EntryPointNotFoundException` / `FileLoadException` 归类为 native 库加载失败
-- [x] 用 `MaaCore.dll not found!` / `resource folder not found!` 识别“exe 被单独移出安装目录”
-- [x] 局限：不做签名/哈希校验、不做逐依赖版本核对；`EntryPointNotFoundException` 只能事后发现
-
-### C. 资源装载与半初始化防护（`AsstProxy.cs:509-578`、`:749` 附近）
-
-- [x] 各资源目录 `Directory.Exists` 检查，缺失仅 warning 跳过；`AsstLoadResource` 传 `resource/` 的上级目录
-- [x] 多资源目录：主资源、缓存、外服 `global/<client>/resource`、窗口绑定模式的 `platform_diff/PC/resource`；`tasks.json` → `tasks/tasks.json` 兼容迁移
-- [x] `LoadResource` 返回 false 或 `AsstCreateEx` 返回空句柄 → 置 `ResourceBroken` 标志并弹修复引导，禁止半初始化
-
-### D. 运行环境类检查（间接相关）
-
-- [x] BadModules（`Utilities/BadModules.cs`）：`GetModuleHandle` 检测已知注入 overlay DLL（Nahimic / GT OSD 等）导致 WPF 崩溃，提示并切软件渲染；与 MaaCore 加载无关
-- [x] 安装位置黑名单（`Bootstrapper.cs:202` 附近、`:716`）：禁止 Program Files / AppData / Windows / 磁盘根目录等
-- [x] 数据目录可写性（`Bootstrapper.cs:173-190`、`:516`）：BaseDir 试写临时文件，不可写时警告
-
-### E. 自定义 .NET Host（`src/MaaAppHostStub/MaaAppHostStub.cpp`）
-
-打包时用原生 stub 覆盖 .NET SDK apphost（`MAA.exe`）：
-
-- [x] 进入 .NET 之前做哨兵检查：`MAA.dll`、`MaaCore.dll` 必须是文件，`resource/`、`externals/` 必须是目录；用 `GetFileAttributesW` 校验属性，防止同名文件/目录骗过检查
-- [x] 临时目录检测：位于 `TEMP/TMP/TMPDIR` 下或路径分量以 `temp`/`tmp` 开头 → 提示“先完整解压”，否则提示“不要单独移动 MAA.exe”
-- [x] stub 静态链接 CRT（`/MT`），目标机器缺 VC++ 运行库时仍能启动并弹提示
-- [x] 显式 `LoadLibraryW(dir\hostfxr.dll)` + `GetProcAddress(hostfxr_main_startupinfo / hostfxr_main)`，缺失时弹窗并写日志
-- [x] 优先 `hostfxr_main_startupinfo` 显式传入 host / dotnet_root / app 路径，不依赖 `argv[0]` 或 exe 名推导
-- [x] 参数原样转发 `[exe, 用户参数...]`，不插入 `MAA.dll`，避免污染托管侧 `Main(string[] args)` / `GetCommandLineArgs()`
-- [x] 失败路径尽力追加 UTF-8 日志到 `debug\apphost-stub.log`；只有看起来像安装目录（至少命中一个哨兵）才创建 `debug/`
-- [x] 文案与 WPF xaml 同步，CI 校验（`tools/CheckStubLocalization.py`），内置简中/繁中/日/韩/英
-- [x] 嵌入与 WPF 相同的 `app.manifest`（DPI、长路径、common controls v6）、图标与版本资源
-- [x] 仅用于打包产物（开发构建无 `externals/`）
+打包版原生启动器 `MaaAppHostStub.cpp` 的 `wWinMain` 在加载业务库前检查必需文件和目录的类型，区分临时目录运行与单独移动可执行文件。启动器静态链接 CRT，在依赖缺失时仍能提示修复方法并尝试写入诊断日志。
 
 ## MaaWeb 现状
 

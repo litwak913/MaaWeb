@@ -416,8 +416,7 @@ bool CoreNative::start()
     if (!impl_->loaded || impl_->handle == nullptr) {
         return false;
     }
-    // 透传 AsstStart：core 侧仅校验 thread_idle（Assistant.cpp:532-548），
-    // 连接/队列前置归 daemon 状态机
+    // Assistant::start 只检查工作线程是否空闲，连接和队列由 daemon 预检。
     const bool ok = impl_->api.start(impl_->handle);
     if (!ok) {
         spdlog::warn("CoreNative AsstStart 返回失败");
@@ -450,8 +449,7 @@ bool CoreNative::clear_tasks()
     if (!impl_->loaded || impl_->handle == nullptr) {
         return false;
     }
-    // Start 失败收尾：仅允许空闲态清队列。core 的 AsstStop 在 idle 下
-    // 同样清空 m_tasks_list（Assistant.cpp stop:551-564）且无任务链事件。
+    // Assistant::stop 在空闲时也会清空待跑队列，且不发任务链事件。
     if (impl_->api.running(impl_->handle)) {
         spdlog::debug("CoreNative clear_tasks 拒绝：任务运行中，不允许清空队列");
         return false;

@@ -32,7 +32,7 @@
 | 保存接口 | 空闲与运行中统一走 `PUT /api/tasks`（params-only 变化热更，读响应 `live_indices` 出反馈）；`PUT /api/tasks/{index}/params` 留给 API 消费者（M4 托盘等） |
 | 日志渲染 | 日志统一渲染兜底；仅 `stage_drops` / `recruit_result` 特化小渲染器 |
 | 分队 | `squad` 走文本输入，分队下拉列 backlog |
-| 布局 | 桌面三栏对齐 WPF `TaskQueueView.xaml:45-50`（左队列 + Start/Stop ｜ 中选中任务表单 ｜ 右日志），移动端上下堆叠 |
+| 布局 | 桌面三栏对齐 WPF `TaskQueueView.xaml` 主网格的 `Grid.ColumnDefinitions`（左队列 + Start/Stop ｜ 中选中任务表单 ｜ 右日志），移动端上下堆叠 |
 
 ## 页面形态
 
