@@ -19,22 +19,11 @@
 
 # 一、代码问题清单
 
-> 已完成并归档：[C1–C3](archive/021-refactor-1-c1-c3.md)、[C4–C6](archive/021-refactor-1-c4-c6.md)、[C7 与 T8](archive/021-refactor-1-c7-t8.md)、[C8](archive/021-refactor-1-c8.md)、[C9、C10 与 C14](archive/021-refactor-1-c9-c10-c14.md)、[C11](archive/021-refactor-1-c11.md)、[C15](archive/021-refactor-1-c15.md)、[C16](archive/021-refactor-1-c16.md)、[C17](archive/021-refactor-1-c17.md)、[C20–C26](archive/021-refactor-1-c20-c26.md)。上文实测证据保留审查当时基线，下文编号保留原报告序号以便交叉引用。
+> 已完成并归档：[C1–C3](archive/021-refactor-1-c1-c3.md)、[C4–C6](archive/021-refactor-1-c4-c6.md)、[C7 与 T8](archive/021-refactor-1-c7-t8.md)、[C8](archive/021-refactor-1-c8.md)、[C9、C10 与 C14](archive/021-refactor-1-c9-c10-c14.md)、[C11](archive/021-refactor-1-c11.md)、[C12](archive/021-refactor-1-c12.md)、[C15](archive/021-refactor-1-c15.md)、[C16](archive/021-refactor-1-c16.md)、[C17](archive/021-refactor-1-c17.md)、[C20–C26](archive/021-refactor-1-c20-c26.md)。上文实测证据保留审查当时基线，下文编号保留原报告序号以便交叉引用。
 
 ---
 
 ## 中严重程度
-
-### C12. `/api/connect` 与自动连接各写一套字段解析，同一参数两种结果
-- **严重度：中｜修复风险：中**
-- **位置**：`webui/src/http/http_api_control.cpp:95-137`；`webui/src/tasks/connect_request.cpp:14-40`、`:44-111`；`webui/include/tasks/connect_request.h:23`。
-- **证据**：
-  - HTTP 不 trim `adb_path/address`（纯空格地址实测返回 202）；配置路径 trim 并拒绝空白。
-  - `touch_mode`/`config` 非字符串在 HTTP 被静默当缺省（实测 202），字符串非法值却 400。
-  - `"extras":null` 在 HTTP 被赋给 `optional<json>` 后判为非对象报 400，配置路径却忽略 null；空对象 `{}` 在 HTTP 会调 `set_connection_extras`，配置路径却跳过。
-  - `submit_connect_request` 内 `!extras->is_object()` 与 Adapter 层已有的对象校验重复。
-- **减法方案**：删除 `submit_connect_request` 中重复的 `is_object()`；提取一个 JSON→`ConnectRequest` 的共用字段归一化函数，两条入口共用 trim/默认值/extras 规则，HTTP 只映射自身错误码。
-- **逻辑说明**：统一后非法/边界请求的响应会变化（属修正不一致）。实施前确认两点口径并同步 001：① `extras:null` 按缺席还是 400（建议缺席，`{}` 也不调用 extras）；② 非字符串 `touch_mode/config` 是否严格 400（建议 400）。
 
 ### C13. `StartCoordinator` 先提交连接再置 pending，逼出一套全局结果缓存和淘汰补丁
 - **严重度：中｜修复风险：中**
@@ -97,7 +86,7 @@
 - **位置与缺口**：
   - `test_tasks.cpp` 已覆盖 [C15 队列读取与热更新](archive/021-refactor-1-c15.md)、[C11 部分下发被拒与写盘失败后的补偿](archive/021-refactor-1-c11.md)。
   - `webui/src/tasks/start_coordinator.cpp:263-292`：自动连接成功后 `start_task_queue` 失败 → WS `start_failed {phase:"start", ...}` 这一 001 明确契约完全没测；现有 `test_start_coordinator.cpp` 只测了成功、`phase:"connect"` 失败、取消、未配置。`begin` 的三个提交失败枚举分支也无断言。
-  - 本报告 C1–C6、C9、C12 都已给出确定的最小复现（其中 C1、C3–C6、C9 修复时已补回归测试，其余现有测试未抓）。
+  - C1–C6、C9、C12 的最小复现中，C1、C3–C6、C9 和 [C12 连接字段校验](archive/021-refactor-1-c12.md) 已补回归测试，C2 仍缺覆盖。
 - **减法方案**：复用 `test_task_executor.cpp` 已有的注错 Stub 模式直接测 `StartCoordinator`，其余回归用例随对应修复补齐。
 
 ### T4. 把 `CoreStub` 私有行为和演示脚本当成“公共 Adapter 契约”
@@ -258,7 +247,8 @@
    - 已完成并归档：[C7 `EventBus` 异常边界与 T8 去 `drain_once`](archive/021-refactor-1-c7-t8.md)、[C8 `FieldKind::Json` 校验](archive/021-refactor-1-c8.md)、[C15 `queue_control` 复用](archive/021-refactor-1-c15.md)、[C16 `HttpServer` 路由与响应精简](archive/021-refactor-1-c16.md)、[C17 Adapter 参数契约与任务类型统一](archive/021-refactor-1-c17.md)。
    - [C20–C26 低风险清理](archive/021-refactor-1-c20-c26.md) 已完成并归档。
    - [C11 热更新逆序补偿](archive/021-refactor-1-c11.md) 已完成并归档。
-   - C12 connect 参数口径统一、C13 `StartCoordinator` 去缓存动手前先确认边界语义（建议：C12 的 `extras:null` 视为缺席、`{}` 跳过、非字符串可选字段 400；C13 按同锁提交+单 pending 结果收敛）。
+   - [C12 手动与自动连接参数统一](archive/021-refactor-1-c12.md) 已完成并归档。
+   - C13 `StartCoordinator` 去缓存动手前先确认边界语义（建议同锁提交，只保留匹配 pending 的结果）。
    - 验收：除明确批准的失败边界变化外 HTTP/WS 输出等价；净删代码行显著大于新增行；curl/wscat 冒烟覆盖鉴权、SPA fallback、队列热更、Start/Stop/Disconnect、Shutdown。
 
 3. **第三批：边界与构建结构调整（风险稍高，单独 PR）**
