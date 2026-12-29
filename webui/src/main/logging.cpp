@@ -39,7 +39,7 @@ bool init_logging(const std::filesystem::path& data_dir, LogLevel level)
         std::fprintf(stderr, "MaaWeb: 无法创建日志目录 \"%s\": %s\n", logs_dir.string().c_str(), ec.message().c_str());
         return false;
     }
-    if (!fs::is_directory(logs_dir)) {
+    if (!fs::is_directory(logs_dir, ec)) {
         std::fprintf(stderr, "MaaWeb: 日志路径 \"%s\" 不是目录\n", logs_dir.string().c_str());
         return false;
     }
@@ -48,6 +48,7 @@ bool init_logging(const std::filesystem::path& data_dir, LogLevel level)
     constexpr std::size_t kMaxSize = 5 * 1024 * 1024;
     constexpr std::size_t kMaxFiles = 5;
 
+    const auto log_level = to_spdlog_level(level);
     try {
         auto console = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
         console->set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%^%l%$] [tid %t] %v");
@@ -56,7 +57,7 @@ bool init_logging(const std::filesystem::path& data_dir, LogLevel level)
         file->set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%l] [tid %t] %v");
 
         auto logger = std::make_shared<spdlog::logger>("maaweb", spdlog::sinks_init_list { console, file });
-        logger->set_level(to_spdlog_level(level));
+        logger->set_level(log_level);
         // error 立即落盘；其余依赖停机时的显式 flush（Q12 停机骨架最后一步）
         logger->flush_on(spdlog::level::err);
         spdlog::set_default_logger(std::move(logger));
@@ -65,22 +66,7 @@ bool init_logging(const std::filesystem::path& data_dir, LogLevel level)
         return false;
     }
 
-    const char* level_name = "info";
-    switch (level) {
-    case LogLevel::Debug:
-        level_name = "debug";
-        break;
-    case LogLevel::Info:
-        level_name = "info";
-        break;
-    case LogLevel::Warn:
-        level_name = "warn";
-        break;
-    case LogLevel::Error:
-        level_name = "error";
-        break;
-    }
-    spdlog::info("日志系统初始化完成: level={} file={}", level_name,
+    spdlog::info("日志系统初始化完成: level={} file={}", spdlog::level::to_string_view(log_level),
         (logs_dir / "maaweb.log").string());
     return true;
 }
@@ -92,7 +78,7 @@ std::shared_ptr<spdlog::logger> init_events_log(const std::filesystem::path& dat
     const fs::path debug_dir = data_dir / "debug";
     std::error_code ec;
     fs::create_directories(debug_dir, ec);
-    if (ec || !fs::is_directory(debug_dir)) {
+    if (ec || !fs::is_directory(debug_dir, ec)) {
         spdlog::warn("无法创建事件日志目录 \"{}\": {}（事件落盘降级关闭）", debug_dir.string(),
             ec.message());
         return nullptr;

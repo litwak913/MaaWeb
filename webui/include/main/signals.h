@@ -1,10 +1,9 @@
 #pragma once
 
-#include <atomic>
-
 #if defined(_WIN32)
-#include <condition_variable>
-#include <mutex>
+#include <atomic>
+#else
+#include <signal.h>
 #endif
 
 namespace maaweb::webui {
@@ -20,20 +19,20 @@ public:
     ShutdownSignal& operator=(const ShutdownSignal&) = delete;
 
     // 请求停机。
-    // Linux 下仅做 atomic store + 非阻塞管道写入（async-signal-safe），可从信号 handler 调用；
-    // Windows 下控制台事件回调运行在普通线程，走 mutex/cv 安全路径。
+    // POSIX handler 仅写非阻塞管道；Windows 控制台回调在普通线程上通知原子变量。
     void request();
 
     // 阻塞直到收到停机请求。
     void wait();
 
 private:
-    std::atomic<bool> requested_ { false };
+    friend bool install_shutdown_handler(ShutdownSignal& sig);
 
 #if defined(_WIN32)
-    std::mutex mutex_;
-    std::condition_variable cv_;
+    std::atomic<bool> requested_ { false };
 #else
+    struct sigaction previous_int_ { };
+    struct sigaction previous_term_ { };
     // self-pipe：Linux 信号 handler 只 write 一个字节（async-signal-safe）。
     // 相比在 handler 内直接操作 mutex/cv，可彻底规避"handler 打断持锁线程"的死锁窗口
     // 与"通知早于 wait 入睡"的丢失唤醒窗口。
@@ -42,7 +41,7 @@ private:
 };
 
 // 注册平台停机信号 -> sig.request()：
-//   Linux:   SIGINT / SIGTERM（sigaction）
+//   POSIX:   SIGINT / SIGTERM（sigaction）
 //   Windows: CTRL_C / CTRL_CLOSE / CTRL_SHUTDOWN / CTRL_LOGOFF（SetConsoleCtrlHandler）
 // 失败返回 false（调用方按启动失败处理）。
 bool install_shutdown_handler(ShutdownSignal& sig);
