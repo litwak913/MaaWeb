@@ -148,6 +148,53 @@ TEST_CASE("条目结构错误：定位字段和拒绝原因")
     }
 }
 
+TEST_CASE("Recruit：空星级数组、停用缓存校验、旧支援机械参数优先级")
+{
+    using nlohmann::json;
+    const json params = {
+        { "select", json::array() },
+        { "confirm", json::array() },
+        { "skip_robot", true },
+        { "preserve_tags", json::array() },
+        { "PreferTagEnabled", true },
+        { "gui", true },
+        { "custom", 42 },
+    };
+    const json cache = { { "disabled_preserve_tags", { "支援机械" } },
+        { "disabled_first_tags", json::array() } };
+    json entry = { { "type", "Recruit" }, { "params", params },
+        { "gui", { { "recruit", cache }, { "future", true } } } };
+    const auto valid = tasks::validate_task_entry(entry);
+    REQUIRE(valid.ok);
+    CHECK(valid.normalized["gui"] == entry["gui"]);
+    CHECK_FALSE(valid.normalized["params"].contains("PreferTagEnabled"));
+    CHECK_FALSE(valid.normalized["params"].contains("gui"));
+    CHECK(valid.normalized["params"]["custom"] == 42);
+    entry["params"].erase("preserve_tags");
+    const auto legacy = tasks::validate_task_entry(entry);
+    REQUIRE(legacy.ok);
+    CHECK_FALSE(legacy.normalized["gui"]["recruit"].contains("disabled_preserve_tags"));
+    CHECK(legacy.normalized["params"]["skip_robot"] == true);
+    CHECK_FALSE(legacy.normalized["params"].contains("preserve_tags"));
+
+    for (const auto* field : { "select", "confirm" }) {
+        auto bad = entry;
+        bad["params"][field] = { "4" };
+        CHECK_FALSE(tasks::validate_task_entry(bad).ok);
+    }
+    auto bad_time = entry;
+    bad_time["params"]["recruitment_time"]["3"] = "09:00";
+    CHECK(tasks::validate_task_entry(bad_time).field == "params.recruitment_time");
+    entry["gui"]["recruit"]["disabled_first_tags"] = { 1 };
+    CHECK(tasks::validate_task_entry(entry).field == "gui.recruit.disabled_first_tags");
+    entry["gui"]["recruit"] = { { "disabled_level3_recruitment_permit_reserve", 1000 } };
+    CHECK(tasks::validate_task_entry(entry).reason == "invalid_range");
+    entry["gui"]["recruit"] = false;
+    CHECK(tasks::validate_task_entry(entry).field == "gui.recruit");
+    entry["gui"] = json::array();
+    CHECK(tasks::validate_task_entry(entry).field == "gui");
+}
+
 TEST_CASE("SwitchTheme.themes：缺省规范化为 []（core set_params 要求键存在）")
 {
     const auto r = tasks::validate_task_entry({ { "type", "SwitchTheme" } });
@@ -434,6 +481,62 @@ TEST_CASE("normalized_current_queue：兼容旧配置，区分队列损坏和条
     CHECK(error->index == 1);
     CHECK(error->field == "type");
     CHECK(error->reason == "unknown_type");
+}
+
+TEST_CASE("Recruit：队列和配置保存 GUI，单项热更新仅下发参数并清除冲突缓存")
+{
+    using nlohmann::json;
+    struct ParamStub : core::CoreStub {
+        using CoreStub::CoreStub;
+        std::vector<json> calls;
+        bool running() const override { return true; }
+        bool set_task_params(core::TaskId, const json& params) override
+        {
+            calls.push_back(params);
+            return true;
+        }
+    };
+    TempDir tmp;
+    const auto file = tmp.path / "maaweb.json";
+    cfg::ConfigStore store { file };
+    REQUIRE(store.load_and_init().ok);
+    json params = { { "select", { 4 } }, { "confirm", { 3, 4 } }, { "first_tags", json::array() },
+        { "level3_recruitment_permit_reserve", 0 }, { "recruitment_time", { { "3", 460 } } } };
+    json queue = json::array({ { { "type", "Recruit" }, { "enabled", true }, { "params", params } } });
+    REQUIRE(store.apply_task_queue(queue).ok);
+    std::unique_ptr<core::MaaCoreAdapter> adapter = std::make_unique<ParamStub>(core::CoreCallbacks { });
+    auto& stub = static_cast<ParamStub&>(*adapter);
+    std::mutex mutex;
+    tasks::TaskRunTracker tracker;
+    tracker.register_active_tasks({ { 0, "Recruit", 11, "running" } });
+    tasks::StartCoordinator coordinator(store, adapter, tracker, mutex);
+    const std::function<void()> shutdown;
+    const maaweb::webui::app::DaemonContext ctx { mutex, store, adapter, tracker, coordinator, shutdown };
+    http::HttpServerConfig api;
+    http::bind_tasks_api(api, ctx);
+    http::bind_config_api(api, ctx, { });
+
+    auto& cache = queue[0]["gui"]["recruit"];
+    cache["disabled_first_tags"] = { "输出" };
+    const auto batch = api.put_tasks(json { { "queue", queue } }.dump());
+    REQUIRE(batch.status == 200);
+    CHECK(json::parse(batch.body)["live_indices"] == json::array());
+    CHECK(json::parse(api.get_tasks().body)["queue"] == queue);
+    cache["disabled_level3_recruitment_permit_reserve"] = 8;
+    auto doc = store.document();
+    doc["task_queue"] = queue;
+    REQUIRE(api.put_config(doc.dump()).status == 200);
+    CHECK(stub.calls.empty());
+    CHECK(json::parse(read_text(file))["task_queue"] == queue);
+
+    params["first_tags"] = { "治疗" };
+    const auto single = api.put_task_params(0, json { { "params", params } }.dump());
+    REQUIRE(single.status == 200);
+    cache.erase("disabled_first_tags");
+    CHECK(json::parse(single.body)["entry"]["gui"]["recruit"] == cache);
+    params["server"] = "CN";
+    CHECK(stub.calls == std::vector<json> { params });
+    CHECK(json::parse(read_text(file))["task_queue"][0]["gui"]["recruit"] == cache);
 }
 
 TEST_CASE("队列热更新：下发被拒或写盘失败时补偿已受理的改动")

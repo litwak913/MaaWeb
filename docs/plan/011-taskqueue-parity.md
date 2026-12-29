@@ -109,14 +109,14 @@
   - [ ] `Mall.formation_index` 提供编队候选数据源（归资源/数据接口，未做）。
 - [ ] **最新 WPF 序列化对账（pull 后必做）**：按当前 `MaaWpfGui/Models/AsstTasks/*` 与 `Configuration/Single/MaaTask/*` 重新核对 descriptor 与字段类型/默认值/运行中可编辑性：
   - `Award`：新增月度兑换字段（见 P2.4）；
-  - `Recruit`：核对 `PreferTagEnabled`/`PreserveTagEnabled`/`Level3RecruitmentPermitReserveEnabled` 等仅 GUI 开关与 core 参数的剥离关系，`recruitment_time` 键与 `first_tags`/`preserve_tags` 规范化；
+  - [x] `Recruit`：GUI 开关、星级时间、Tag 规范化、派生字段与运行中改参已核对，见 P2.1；
   - `Fight`：核对关卡归一化后的 `stage_plan`/`IsStageManually` 等 GUI 字段与 core 字段分离（见 P2.3）；
   - `Roguelike`：核对最新 `RoguelikeTask`/`AsstRoguelikeTask` 字段（`StartingOpers` 数组、`FindPlaytimeTarget`、BlackFlow 结局/快进/开局动物、Sami 密文板、`stop_at_final_boss`/`stop_when_deposit_full`/`stop_when_level_max`、`start_with_seed`/`seed` 等），不沿用旧清单；
   - `DepotMaintain`/`UserDataUpdate` 字段按 P3.4 当前 WPF 配置对账。
 - [ ] **资源/数据接口**（需后端或配置提供；本轮按要求不做；关卡/活动切片计划见 `014-resource-data-api.md`，工具箱/小游戏数据见 `017-toolbox-parity.md`）：
   - [ ] 关卡清单与今日开放/过期状态、活动到期信息；
   - [ ] 材料清单与图标、仓库库存（配合掉落/目标库存）；
-  - [x] 公招 Tag 字典（用于优先级/保留标签多选）：`GET /api/resources/recruit-tags` 已落地（[001](001-architecture.md) 契约已同步，2026-12-29）；前端选择器接入留 P2.1；
+  - [x] 公招 Tag 字典（用于优先级/保留标签多选）：`GET /api/resources/recruit-tags` 已落地（[001](001-architecture.md) 契约已同步，2026-12-29）；前端选择器见 P2.1；
   - [ ] 干员列表与头像（培养计划、Roguelike 开局干员、Fiammetta 目标）；
   - [ ] 编队列表、基建方案文件列表、主题列表等。
 
@@ -128,16 +128,22 @@
 
 ### P2.1 Recruit 自动公招
 
-- [ ] **星级招募时间**：用结构化时:分选择器替换 `recruitment_time` JSON 文本域，按 3/4/5 星启用、默认 9:00（对齐 WPF `ChooseLevel3Hour/Min` 等）；6 星固定默认提示。
-- [ ] **3 星保留招聘许可**：启用 checkbox + 步进数联动（`level3_recruitment_permit_reserve`），并仅在 3 星自动选择开启时可用。
-- [ ] **多选 Tag 策略**：`extra_tags_mode` 改为带文案的下拉（对齐 WPF `AutoRecruitSelectExtraTagsList`）。
-- [ ] **3 星 Tag 倾向**：`first_tags` 改为 Tag 字典多选/可搜索选择（偏好标签，词典 `GET /api/resources/recruit-tags` 已就绪：候选取 `prefer_tag_ids` 按 `id` 索引出的词条，选项 value 取 `client_name`、显示取 `labels[getLocale()]`），而非自由字符串数组；匹配不到当前候选的已存值（自定义串/切换客户端后遗留旧 `client_name`）保留原样 chip 回显、不静默丢弃，仅在用户编辑时按 `trim → 去空白 → 区分大小写保序去重` 规范化。
-- [ ] **保留 Tags**：`preserve_tags`（descriptor 已补）+ 多选 Tag 选择器（词典候选取 `tags`，选项 value 取中文 `id`、显示取 `labels[getLocale()]`）；`skip_robot` 标注弃用/隐藏（或仅保留兼容展示）；补齐 WPF `PreserveTagEnabled` 开关语义（关闭时发送 `[]` 还是入任务级 GUI 状态容器随 P2.5 定案，core `preserve_tags` 本身恒存 canonical `id`）。
-- [ ] **3 星 Tag 倾向开关**：对齐 `PreferTagEnabled`（开启才启用偏好标签），与 `first_tags` 多选联动。
-- [ ] **3 星许可保留开关**：`Level3RecruitmentPermitReserveEnabled` + 步进值联动，仅在 3 星自动选择开启时可用；核对 `Level3Choose/Level4Choose/Level5Choose/Level6Choose` 与 3/4 星时间选择器（5/6 星固定 9:00 提示）的显隐规则。
-- [ ] 其余字段/联动：`refresh` 启用 `force_refresh`；`times`/`expedite`/`expedite_times`/`set_time` 已有；补 tooltip；WPF GUI-only 开关不得透传 core（见 P2.5）。
+**序列化核对（2026-12-30，MaaAssistantArknights `0e0b59cabc`）**：对照 `RecruitTask.cs`、`RecruitTaskUserControl.xaml`、`RecruitTaskUserControlModel.cs`、`AsstRecruitTask.Serialize()`、`RecruitTagHelper` 与 core 的 `RecruitTask::set_params` / `AutoRecruitTask`。WPF 18 个可能发送的顶层键全部由 core 读取。MaaWeb descriptor 覆盖其中 17 个及弃用的 `skip_robot`；`server` 由 daemon 派生。所有描述符均允许尝试热更新，实际生效时间取决于 core 执行进度。
 
-**验收**：Recruit 表单可完成星级时间、Tag 偏好、保留 Tags 全流程配置，保存后 `GET /api/tasks` 回读结构正确；native 热更/下次启动生效与 core 行为一致。
+| 已核对项 | WPF / core 语义与 MaaWeb 处理 |
+| --- | --- |
+| `select`、`confirm` | 新建 `[4]`、`[3,4]`。3 星只加到 `confirm`，4–6 星同时加入两组。两组均必填，允许空数字数组。6 星只能在配置或原始 JSON 开启，表单可关闭。旧自定义组合仅改勾选的星级。 |
+| `recruitment_time`、`set_time` | `"3"` 至 `"6"` 均默认 540 分钟；3/4 星按自动确认启用，1:00–9:00，步长 10 分钟；5/6 星界面固定 9:00。core 接受自定义分钟，历史值保留并提示。WPF 队列固定 `set_time:true`，Web 高级设置可关闭。 |
+| `times`、`refresh`、`force_refresh` | 新建 `4`、`true`、`true`；存量缺省遵循 core 的 `0`、`false`、`true`。次数最小 0，关闭刷新时禁用强制刷新。倾向 Tag 不阻止 3 星刷新。 |
+| `expedite`、`expedite_times` | WPF 仅本轮开启，开启时发送 `expedite_times=times`。Web 沿用显式保存，开启会持续生效，次数保留为独立兼容字段。当前 core 读取但未使用该次数限额。 |
+| `extra_tags_mode`、`first_tags`、`preserve_tags` | 策略下拉保留数字 `0/1/2`。倾向从 `prefer_tag_ids` 取 `client_name`；保留从全部 `tags` 取中文 `id`。展示按 `labels[getLocale()]`，词典不可用可重试。未匹配的旧值原样回显；只有编辑多选时才 trim、去空白项、区分大小写保序去重。`preserve_tags` 即使为空也优先于 `skip_robot`，后者隐藏并在编辑保留项时移除。 |
+| `level3_recruitment_permit_reserve` | 仅勾选 3 星确认时可编辑，初始关闭，开启默认 8，步进 1–999。取消 3 星确认仅禁用控件，保留当前参数。 |
+| `PreferTagEnabled`、`PreserveTagEnabled`、`Level3RecruitmentPermitReserveEnabled` | 仅 GUI 使用。倾向默认开启且列表为空；保留默认关闭，初次启用预选「支援机械」。关闭后 `params` 分别为 `[]`、`[]`、`0`，原值存入条目级 `gui.recruit`，详见 [001](001-architecture.md#任务级-gui-状态与自动公招)。 |
+| `report_to_penguin`、`penguin_id`、`report_to_yituliu`、`yituliu_id`、`server` | WPF 从设置读取上报开关、按开关发送 ID；Web 暂保留任务级开关与 ID（含关闭时的已存值），迁移归 [013 S3](013-task-settings-linkage.md)。服务器按全局客户端注入。 |
+
+- [x] 常规设置星级与时间、策略下拉、两类 Tag 搜索多选与开关、许可保留步进、联动和双语说明。
+- [x] Stub 浏览器验证保存回读、复制、跨刷新恢复、旧值、词典降级、移动端和运行中改参；Native 契约测试覆盖追加、改为空数组和清除保留值。
+- [ ] Native 真机运行中改参与下次启动实际效果归 [002](002-mvp.md) 跟踪。外服 `first_tags` 匹配依赖 global 资源加载。
 
 ### P2.2 Infrast 基建换班
 
@@ -175,9 +181,9 @@
 
 ### P2.5 任务级 GUI 状态与执行记录（ClearTaskData）
 
-WPF 任务对象同时承载两类数据，MaaWeb 当前只有 `task_queue[].params`（直接发 core），需要明确拆分，否则 Award 月度记录/Mall 每日记录/复制清空/远程控制回写无法正确落地：
+MaaWeb 将 core 参数放在 `task_queue[].params`，界面偏好放在条目级 `gui`。Award 月度记录、Mall 每日记录还需要定义复制清空和远程控制回写规则：
 
-- [ ] **数据模型**（领域定案后同步 [001](001-architecture.md) 配置 schema 与 `/api/tasks` 契约）：为任务条目增加可选 GUI 状态容器（例如条目级 `gui`/`state` 对象，或 daemon 侧按条目 ID/name 维护独立记录，但必须与任务复制/删除/重排/配置档案一致）；GUI 状态永不透传 core，`PUT /api/tasks` 校验/规范化/保存与 `params` 分离；是否保留未知字段透传、是否暴露在 `GET /api/tasks` 响应及是否可被运行中热改需明确。
+- [x] **数据模型**：P2.1 已引入可选 `task_queue[].gui`，先支持公招偏好，契约见 [001](001-architecture.md#任务级-gui-状态与自动公招)。后续执行记录需独立于可复制的偏好。
 - [ ] **ClearTaskData 语义**：对齐 WPF `BaseTask.ClearTaskData`——复制任务、复制配置档案（[018](018-global-settings-parity.md) G1）、重置任务时清空对应执行记录；列出各任务需要记录的数据（Award 月度日期、Mall 每日上次时间、未来周计划/引导沙盒等），提供统一接口/测试。
 - [ ] **回写路径**：任务完成/特定子任务事件后由 daemon 更新记录（Award 商店完成、Mall 信用战斗/访友完成），并触发配置落盘（防抖/原子写）；远程控制（[018](018-global-settings-parity.md) G5）按 task ID 绑定并回写；运行中更新 `PUT /api/tasks` 不得覆盖并发回写（锁/版本策略）。
 - [ ] **迁移兼容**：旧配置无 `gui` 状态可空缺；WPF 导入器（[018](018-global-settings-parity.md)）若读到旧记录字段可映射或丢弃并说明；测试覆盖复制清空/保存回读/运行中并发回写。

@@ -45,6 +45,30 @@ void check_task_params_contract(core::MaaCoreAdapter& adapter)
     CHECK(adapter.append_task("NotATask", json::object()) == core::kInvalidTaskId);
     CHECK_FALSE(adapter.set_task_params(999999, json::object()));
 
+    // 公招参数在未连接、未启动时即可通过真实 core 验证，避免消耗许可。
+    json recruit = {
+        { "select", { 4 } },
+        { "confirm", { 3, 4 } },
+        { "times", 4 },
+        { "refresh", true },
+        { "force_refresh", true },
+        { "set_time", true },
+        { "expedite", false },
+        { "extra_tags_mode", 0 },
+        { "server", "CN" },
+        { "first_tags", { "输出" } },
+        { "preserve_tags", { "支援机械" } },
+        { "level3_recruitment_permit_reserve", 8 },
+        { "recruitment_time", { { "3", 460 }, { "4", 530 }, { "5", 540 }, { "6", 540 } } },
+    };
+    const auto recruit_id = adapter.append_task("Recruit", recruit);
+    REQUIRE(recruit_id > 0);
+    for (const auto* key : { "select", "confirm", "first_tags", "preserve_tags" }) {
+        recruit[key] = json::array();
+    }
+    recruit["level3_recruitment_permit_reserve"] = 0;
+    CHECK(adapter.set_task_params(recruit_id, recruit));
+
     for (const auto& empty : { json(), json(json::value_t::discarded), json::object() }) {
         const auto fight = adapter.append_task("Fight", empty);
         REQUIRE(fight > 0);

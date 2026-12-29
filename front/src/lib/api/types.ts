@@ -83,12 +83,27 @@ export interface TaskTypesResponse {
 	types: TaskTypeDescriptor[];
 }
 
-/** 配置队列条目（规范化后三字段 + 可选自定义名称；空名不落盘） */
+export interface RecruitGui {
+	disabled_first_tags?: string[];
+	disabled_preserve_tags?: string[];
+	disabled_level3_recruitment_permit_reserve?: number;
+}
+
+export interface RecruitTagCatalog {
+	available: boolean;
+	source: "base" | "global" | "none";
+	client_type: string;
+	tags: { id: string; client_name: string; labels: Record<string, string> }[];
+	prefer_tag_ids: string[];
+}
+
+/** gui 随条目保存，独立于传给 core 的 params。 */
 export interface TaskEntry {
 	type: string;
 	enabled: boolean;
 	params: Record<string, unknown>;
 	name?: string;
+	gui?: { recruit?: RecruitGui; [key: string]: unknown };
 }
 
 /** GET /api/tasks 响应 */

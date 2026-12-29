@@ -179,7 +179,7 @@ TEST_CASE("start_task_queue 按全局客户端注入派生字段：旧残留值�
     RecordingStub stub(collector.callbacks(), fast_stub());
     load_and_connect(stub, collector);
 
-    const nlohmann::json queue = nlohmann::json::array({
+    nlohmann::json queue = nlohmann::json::array({
         enabled_entry("StartUp", { { "client_type", "Official" } }),
         enabled_entry("Fight", { { "stage", "1-7" }, { "client_type", "Official" }, { "server", "CN" } }),
         enabled_entry("Recruit", { { "select", nlohmann::json::array({ 4 }) },
@@ -187,6 +187,7 @@ TEST_CASE("start_task_queue 按全局客户端注入派生字段：旧残留值�
                                     { "server", "CN" } }),
         enabled_entry("CloseDown", { { "client_type", "Official" } }),
     });
+    queue[2]["gui"]["recruit"]["disabled_first_tags"] = { "DPS" };
 
     tasks::TaskRunTracker tracker;
     REQUIRE(tasks::start_task_queue(stub, queue, tracker, { }, "YoStarEN").ok());
@@ -195,6 +196,8 @@ TEST_CASE("start_task_queue 按全局客户端注入派生字段：旧残留值�
     CHECK(stub.appended[1].params.at("client_type") == "YoStarEN");
     CHECK(stub.appended[1].params.at("server") == "US");
     CHECK(stub.appended[2].params.at("server") == "US");
+    CHECK_FALSE(stub.appended[2].params.contains("gui"));
+    CHECK_FALSE(stub.appended[2].params.contains("first_tags"));
     CHECK(stub.appended[3].params.at("client_type") == "YoStarEN");
 
     REQUIRE(collector.wait_for_msg(AsstMsg::AllTasksCompleted));

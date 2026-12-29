@@ -10,11 +10,11 @@
 namespace maaweb::webui::tasks {
 
 // 单条队列条目校验 + 规范化结果。
-// 规范化输出为 {type, enabled, params}，可选 name 仅在规范化后非空时输出；
+// 规范化输出为 {type, enabled, params}，可选 name / gui 仅在规范化后非空时输出；
 // params 移除全局派生字段，仅为缺失的 SwitchTheme.themes 补默认值。
 struct EntryValidation {
     bool ok = true;
-    std::string field; // "type" / "enabled" / "params" / "name" / "params.<field>" / 未知条目键
+    std::string field; // 条目键或 params / gui 内部字段路径
     std::string reason; // unknown_type / invalid_type / invalid_enabled /
                         // invalid_params_type / missing_field / invalid_field / invalid_range
     nlohmann::json normalized;
@@ -33,8 +33,7 @@ struct QueueValidation {
 
 QueueValidation validate_task_queue(const nlohmann::json& queue);
 
-// 两份已规范化队列的结构是否一致（长度 + 每条 type/enabled/name；不比较 params）。
-// 运行中结构锁定：结构变化一律拒绝，仅允许 params 热更新。
+// 两份已规范化队列的结构是否一致（长度 + 每条 type/enabled/name；不比较 params、gui）。
 bool same_queue_structure(const nlohmann::json& lhs, const nlohmann::json& rhs);
 
 } // namespace maaweb::webui::tasks

@@ -9,7 +9,7 @@
 	import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
 	import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
 	import LockIcon from "@lucide/svelte/icons/lock";
-	import type { FieldDescriptor } from "$lib/api/types.js";
+	import type { FieldDescriptor, TaskEntry } from "$lib/api/types.js";
 	import { tasksSession } from "$lib/api/tasks.svelte.js";
 	import { t, type MessageKey } from "$lib/i18n/index.svelte.js";
 	import {
@@ -22,6 +22,7 @@
 	import { validateTaskEntry } from "$lib/tasks/param-schema.js";
 	import { setParamDraftError } from "$lib/tasks/param-form-status.svelte.js";
 	import ParamField from "./param-field.svelte";
+	import ParamStarsField from "./param-stars-field.svelte";
 	import RawParamsEditor from "./raw-params-editor.svelte";
 
 	const entry = $derived(tasksSession.selectedEntry);
@@ -229,8 +230,7 @@
 
 {#snippet fieldRows(
 	rows: DisplayField[],
-	params: Record<string, unknown>,
-	taskType: string,
+	task: TaskEntry,
 	index: number,
 	running: boolean,
 	locked: boolean,
@@ -238,20 +238,31 @@
 )}
 	<Field.FieldGroup>
 		{#each rows as row (row.field.name)}
-			<ParamField
-				entryIndex={index}
-				{taskType}
-				field={row.field}
-				value={params[row.field.name]}
-				disabled={locked ||
-					(running && !row.field.runtime_editable) ||
-					row.disabled}
-				nextRunHint={running && !locked && !row.field.runtime_editable}
-				errorKey={row.issue}
-				ruleContext={ctx}
-				onchange={(next) => updateParam(row.field.name, next)}
-				onDraftError={(error) => handleFieldDraftError(row.field.name, error)}
-			/>
+			{@const disabled = locked || (running && !row.field.runtime_editable) || row.disabled}
+			{#if task.type === "Recruit" && ["select", "confirm", "recruitment_time"].includes(row.field.name)}
+				{#if row.field.name === "recruitment_time"}
+					<ParamStarsField
+						entry={task}
+						{disabled}
+						errorKey={row.issue ?? issueByField.get("select") ?? issueByField.get("confirm")}
+						onchange={(next) => tasksSession.setRecruitOptions(index, next)}
+					/>
+				{/if}
+			{:else}
+				<ParamField
+					entryIndex={index}
+					entry={task}
+					field={row.field}
+					value={task.params[row.field.name]}
+					{disabled}
+					nextRunHint={running && !locked && !row.field.runtime_editable}
+					errorKey={row.issue}
+					ruleContext={ctx}
+					onchange={(next) => updateParam(row.field.name, next)}
+					onRecruitChange={(next) => tasksSession.setRecruitOptions(index, next)}
+					onDraftError={(error) => handleFieldDraftError(row.field.name, error)}
+				/>
+			{/if}
 		{/each}
 	</Field.FieldGroup>
 {/snippet}
@@ -367,8 +378,7 @@
 									{#if hasBasic}
 										{@render fieldRows(
 											basicFields,
-											entry.params,
-											entry.type,
+											entry,
 											entryIndex ?? 0,
 											tasksSession.running,
 											runtimeLocked,
@@ -390,8 +400,7 @@
 									{#if hasAdvanced}
 										{@render fieldRows(
 											advancedFields,
-											entry.params,
-											entry.type,
+											entry,
 											entryIndex ?? 0,
 											tasksSession.running,
 											runtimeLocked,

@@ -87,6 +87,7 @@ const ADVANCED_FIELDS: Record<string, ReadonlySet<string>> = {
 		"use_abyssal_hunter",
 	]),
 	Recruit: new Set([
+		"expedite_times",
 		"extra_tags_mode",
 		"first_tags",
 		"refresh",
@@ -220,6 +221,7 @@ const RULES: Record<string, FieldRule> = {
 	},
 
 	// ---- Recruit ----
+	"Recruit.skip_robot": { visible: () => false },
 	"Recruit.expedite_times": {
 		disabled: (ctx) => !ctx.bool("expedite"),
 	},
@@ -411,6 +413,7 @@ const FIELD_TIP_KEYS: Record<string, Record<string, MessageKey>> = {
 	},
 	Recruit: {
 		expedite: "Recruit.AutoUseExpedited.Tip",
+		expedite_times: "Web.Task.Help.Recruit.expedite_times",
 		force_refresh: "Web.Task.Help.Recruit.force_refresh",
 		first_tags: "Recruit.HighPriority.Tip",
 		preserve_tags: "Recruit.PreserveTags.Tip",

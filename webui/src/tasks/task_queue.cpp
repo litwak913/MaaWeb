@@ -1,5 +1,6 @@
 #include "tasks/task_queue.h"
 
+#include <algorithm>
 #include <string>
 #include <utility>
 
@@ -26,6 +27,52 @@ namespace {
         return cleaned.substr(first, last - first + 1);
     }
 
+    // gui 只记录关闭时的值。原始 JSON 或单项改参写入生效值时，清理过期缓存。
+    ParamFailure normalize_recruit_gui(nlohmann::json& gui, const nlohmann::json& params)
+    {
+        auto it = gui.find("recruit");
+        if (it == gui.end()) {
+            return { };
+        }
+        if (!it->is_object()) {
+            return { false, "gui.recruit", "invalid_type" };
+        }
+        auto& cache = *it;
+        for (const std::string field : { "first_tags", "preserve_tags" }) {
+            const auto key = "disabled_" + field;
+            const auto tags = cache.find(key);
+            if (tags == cache.end()) {
+                continue;
+            }
+            if (!tags->is_array()
+                || !std::all_of(tags->begin(), tags->end(), [](const auto& tag) { return tag.is_string(); })) {
+                return { false, "gui.recruit." + key, "invalid_type" };
+            }
+            const auto active = params.find(field);
+            const bool legacy_robot = field == "preserve_tags" && active == params.end()
+                && params.value("skip_robot", false);
+            if (legacy_robot || (active != params.end() && !active->empty())) {
+                cache.erase(tags);
+            }
+        }
+        const std::string key = "disabled_level3_recruitment_permit_reserve";
+        if (const auto reserve = cache.find(key); reserve != cache.end()) {
+            if (!reserve->is_number_integer()) {
+                return { false, "gui.recruit." + key, "invalid_type" };
+            }
+            if (*reserve < 1 || *reserve > 999) {
+                return { false, "gui.recruit." + key, "invalid_range" };
+            }
+            if (params.value("level3_recruitment_permit_reserve", 0) > 0) {
+                cache.erase(reserve);
+            }
+        }
+        if (cache.empty()) {
+            gui.erase(it);
+        }
+        return { };
+    }
+
 } // namespace
 
 EntryValidation validate_task_entry(const nlohmann::json& entry)
@@ -34,9 +81,9 @@ EntryValidation validate_task_entry(const nlohmann::json& entry)
         return { false, "", "invalid_type", nlohmann::json() };
     }
 
-    // 条目仅允许 type / enabled / params / name：未知键拒绝
+    // 未知条目键拒绝；params / gui 内部未知键透传。
     for (const auto& [key, value] : entry.items()) {
-        if (key != "type" && key != "enabled" && key != "params" && key != "name") {
+        if (key != "type" && key != "enabled" && key != "params" && key != "name" && key != "gui") {
             return { false, key, "invalid_field", nlohmann::json() };
         }
     }
@@ -90,6 +137,21 @@ EntryValidation validate_task_entry(const nlohmann::json& entry)
     };
     if (!name.empty()) {
         normalized["name"] = std::move(name);
+    }
+    if (const auto it = entry.find("gui"); it != entry.end()) {
+        if (!it->is_object()) {
+            return { false, "gui", "invalid_type", nlohmann::json() };
+        }
+        auto gui = *it;
+        if (type == "Recruit") {
+            const auto result = normalize_recruit_gui(gui, normalized.at("params"));
+            if (!result.ok) {
+                return { false, result.field, result.reason, nlohmann::json() };
+            }
+        }
+        if (!gui.empty()) {
+            normalized["gui"] = std::move(gui);
+        }
     }
     return { true, "", "", std::move(normalized) };
 }

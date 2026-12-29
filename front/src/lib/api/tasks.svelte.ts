@@ -6,6 +6,7 @@ import { ws } from "./ws.svelte.js";
 import { refreshStatus } from "./status.svelte.js";
 import { tm, t, type Message } from "$lib/i18n/index.svelte.js";
 import { fieldLabelKey, validateTaskEntry } from "$lib/tasks/param-schema.js";
+import { newRecruit, reconcileRecruitCache } from "$lib/tasks/recruit-params.js";
 import { getParamDraftError } from "$lib/tasks/param-form-status.svelte.js";
 import {
 	nextCopyName,
@@ -302,7 +303,7 @@ class TasksSession {
 		}
 	}
 
-	/** 添加任务：新条目 {type, enabled:true, params:{}}，并选中之（运行中结构锁定） */
+	/** 添加任务并选中之（运行中结构锁定） */
 	addTask(type: string): boolean {
 		if (this.running) {
 			return false;
@@ -310,7 +311,7 @@ class TasksSession {
 		if (type === "StartUp" && this.hasStartUp) {
 			return false;
 		}
-		this.queue.push({ type, enabled: true, params: {} });
+		this.queue.push(type === "Recruit" ? newRecruit() : { type, enabled: true, params: {} });
 		if (this.entryStatuses.length > 0) {
 			this.entryStatuses.push("idle");
 		}
@@ -342,7 +343,7 @@ class TasksSession {
 		return true;
 	}
 
-	/** 复制条目：深拷贝 params，插入原条目后并选中；StartUp 不允许复制 */
+	/** 复制条目：深拷贝参数及界面偏好，插入原条目后并选中；StartUp 不允许复制 */
 	copyTask(index: number): boolean {
 		if (this.running) {
 			return false;
@@ -356,9 +357,7 @@ class TasksSession {
 		);
 		const sourceName = taskEntryDisplayName(source, this.descriptorFor(source.type));
 		const copy: TaskEntry = {
-			type: source.type,
-			enabled: source.enabled,
-			params: cloneJson(source.params),
+			...cloneJson(source),
 			name: nextCopyName(sourceName, displayNames),
 		};
 		const insertAt = index + 1;
@@ -488,12 +487,25 @@ class TasksSession {
 		return changed;
 	}
 
+	/** 组合控件一次提交参数与停用偏好，不改变队列结构。 */
+	setRecruitOptions(index: number, { params, gui }: TaskEntry): void {
+		const entry = this.queue[index];
+		if (entry?.type !== "Recruit") return;
+		entry.params = params;
+		if (gui) entry.gui = gui;
+		else delete entry.gui;
+	}
+
 	setParams(index: number, params: Record<string, unknown>): boolean {
 		const entry = this.queue[index];
 		if (!entry) {
 			return false;
 		}
-		entry.params = params;
+		if (entry.type === "Recruit") {
+			this.queue[index] = reconcileRecruitCache({ ...entry, params });
+		} else {
+			entry.params = params;
+		}
 		return true;
 	}
 

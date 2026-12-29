@@ -351,9 +351,6 @@ export function facilityLabelKey(value: string): MessageKey | null {
 	return FACILITY_LABEL_KEYS.get(value) ?? null;
 }
 
-/** Recruit.select / confirm 特化：公招星级选项 */
-export const RECRUIT_STAR_LEVELS = [3, 4, 5, 6] as const;
-
 /** 服务端字段级校验 reason → 本地化键（与 Web.Error.TaskReason.* 对齐） */
 const REASON_KEYS: Record<string, MessageKey> = {
 	missing_field: "Web.Error.TaskReason.MissingField",
@@ -425,14 +422,20 @@ function validateField(
 		) {
 			return "Web.Error.TaskReason.InvalidType";
 		}
-		if (field.required && value.length === 0) {
-			return "Web.Error.TaskReason.MissingField";
-		}
 		return null;
 	}
 
 	if (value === undefined) {
 		return field.required ? "Web.Error.TaskReason.MissingField" : null;
+	}
+
+	if (taskType === "Recruit" && field.name === "recruitment_time") {
+		if (!value || typeof value !== "object" || Array.isArray(value)) {
+			return "Web.Error.TaskReason.InvalidType";
+		}
+		const times = value as Record<string, unknown>;
+		return ["3", "4", "5", "6"].some((level) => level in times && !Number.isInteger(times[level]))
+			? "Web.Error.TaskReason.InvalidType" : null;
 	}
 
 	switch (field.kind) {
@@ -493,7 +496,7 @@ function validateField(
 
 /**
  * 前端预检：按 descriptor 校验已知字段（未知 params 键透传不拦）。
- * 与后端 validate_task_params 语义对齐，required 额外把空数组视为缺失。
+ * required 的字符串数组额外把空数组视为缺失；公招星级允许空数组。
  */
 export function validateTaskEntry(
 	descriptor: TaskTypeDescriptor,

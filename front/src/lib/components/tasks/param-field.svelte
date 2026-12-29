@@ -1,12 +1,16 @@
 <script lang="ts">
 	import type { Component } from "svelte";
+	import { Checkbox } from "$lib/components/ui/checkbox/index.js";
 	import * as Field from "$lib/components/ui/field/index.js";
 	import { Input } from "$lib/components/ui/input/index.js";
 	import * as Select from "$lib/components/ui/select/index.js";
 	import { Switch } from "$lib/components/ui/switch/index.js";
 	import * as Tooltip from "$lib/components/ui/tooltip/index.js";
 	import CircleHelpIcon from "@lucide/svelte/icons/circle-help";
-	import type { FieldDescriptor } from "$lib/api/types.js";
+	import type { FieldDescriptor, TaskEntry } from "$lib/api/types.js";
+	import {
+		RESERVE, optionEnabled, selectedTags, toggleOption, type RecruitOption,
+	} from "$lib/tasks/recruit-params.js";
 	import { t, type MessageKey } from "$lib/i18n/index.svelte.js";
 	import {
 		type FieldRuleContext,
@@ -24,7 +28,8 @@
 	import ParamJsonField from "./param-json-field.svelte";
 	import ParamNumberField from "./param-number-field.svelte";
 	import ParamStageField from "./param-stage-field.svelte";
-	import ParamStarsField from "./param-stars-field.svelte";
+	import ParamRecruitReserve from "./param-recruit-reserve.svelte";
+	import ParamRecruitTags from "./param-recruit-tags.svelte";
 	import ParamStringArrayField from "./param-string-array-field.svelte";
 	import ParamThemesField from "./param-themes-field.svelte";
 
@@ -40,14 +45,12 @@
 	const SPECIALIZED_RENDERERS: Record<string, Component<SpecializedProps>> = {
 		"Fight.stage": ParamStageField,
 		"Infrast.facility": ParamFacilityField,
-		"Recruit.select": ParamStarsField,
-		"Recruit.confirm": ParamStarsField,
 		"SwitchTheme.themes": ParamThemesField,
 	};
 
 	let {
 		entryIndex,
-		taskType,
+		entry,
 		field,
 		value,
 		disabled,
@@ -55,10 +58,11 @@
 		errorKey,
 		ruleContext,
 		onchange,
+		onRecruitChange,
 		onDraftError,
 	}: {
 		entryIndex: number;
-		taskType: string;
+		entry: TaskEntry;
 		field: FieldDescriptor;
 		value: unknown;
 		disabled: boolean;
@@ -66,6 +70,7 @@
 		errorKey: MessageKey | null;
 		ruleContext: FieldRuleContext;
 		onchange: (value: unknown) => void;
+		onRecruitChange: (next: TaskEntry) => void;
 		onDraftError: (error: MessageKey | null) => void;
 	} = $props();
 
@@ -77,6 +82,21 @@
 	}
 
 	$effect(() => () => onDraftError(null));
+
+	const taskType = $derived(entry.type);
+	const option = $derived<RecruitOption | null>(
+		taskType === "Recruit" &&
+		(field.name === RESERVE || field.name === "first_tags" || field.name === "preserve_tags")
+			? field.name : null,
+	);
+	const enabled = $derived(option !== null && optionEnabled(entry, option));
+
+	function changeTags(tags: string[]): void {
+		if (!option || option === RESERVE || disabled) return;
+		const params = { ...entry.params, [option]: tags };
+		if (option === "preserve_tags") delete params.skip_robot;
+		onRecruitChange({ ...entry, params });
+	}
 
 	const specializedKey = $derived(`${taskType}.${field.name}`);
 	const Specialized = $derived(SPECIALIZED_RENDERERS[specializedKey]);
@@ -90,8 +110,6 @@
 	const isGroupControl = $derived(
 		(field.kind === "string_array" && !Specialized) ||
 			specializedKey === "Infrast.facility" ||
-			specializedKey === "Recruit.select" ||
-			specializedKey === "Recruit.confirm" ||
 			specializedKey === "SwitchTheme.themes",
 	);
 	const labelFor = $derived(isGroupControl ? undefined : inputId);
@@ -104,9 +122,7 @@
 		if (specializedKey === "Infrast.facility") {
 			return t("Web.Task.Field.FacilityHint");
 		}
-		if (specializedKey === "Recruit.select" || specializedKey === "Recruit.confirm") {
-			return t("Web.Task.Field.StarHint");
-		}
+		if (option) return null;
 		if (specializedKey === "SwitchTheme.themes") {
 			return t("Web.Task.Field.SwitchThemesHint");
 		}
@@ -207,7 +223,39 @@
 {/snippet}
 
 <Field.Field data-invalid={displayError !== null} data-disabled={disabled}>
-	{#if isBool}
+	{#if option}
+		<div class="flex items-center gap-2">
+			<Checkbox
+				id={inputId}
+				checked={enabled}
+				{disabled}
+				aria-invalid={displayError !== null}
+				onCheckedChange={(checked) => {
+					if (option && !disabled) onRecruitChange(toggleOption(entry, option, checked === true));
+				}}
+			/>
+			{@render fieldLabel(inputId)}
+		</div>
+		{#if enabled}
+			{#if option === RESERVE}
+				<ParamRecruitReserve
+					value={Number(value)}
+					{disabled}
+					invalid={displayError !== null}
+					{onchange}
+					onDraftError={handleDraftError}
+				/>
+			{:else}
+				<ParamRecruitTags
+					field={option}
+					selected={selectedTags(entry.params, option)}
+					{disabled}
+					{label}
+					onchange={changeTags}
+				/>
+			{/if}
+		{/if}
+	{:else if isBool}
 		<div class="flex items-center justify-between gap-2">
 			<div class="flex items-center gap-1.5">
 				{@render fieldLabel(inputId)}

@@ -153,18 +153,18 @@ namespace {
                 spec.fields = {
                     f_json("select", nlohmann::json::array(), /*required=*/true, true),
                     f_json("confirm", nlohmann::json::array(), /*required=*/true, true),
-                    f_int("times", 0, std::nullopt, std::nullopt, false, true),
+                    f_int("times", 0, 0, std::nullopt, false, true),
                     f_bool("expedite", false, false, true),
-                    f_int("expedite_times", 0, std::nullopt, std::nullopt, false, true),
-                    f_enum("extra_tags_mode", { 0, 1, 2 }, 0, false, true),
-                    f_bool("refresh", false, false, true),
-                    f_bool("set_time", true, false, true),
-                    f_bool("force_refresh", true, false, true),
-                    f_bool("skip_robot", false, false, true),
-                    f_str_array("first_tags", false, true),
-                    f_str_array("preserve_tags", false, true),
-                    f_int("level3_recruitment_permit_reserve", 0, std::nullopt, std::nullopt, false, true),
                     f_json("recruitment_time", nlohmann::json::object(), false, true),
+                    f_enum("extra_tags_mode", { 0, 1, 2 }, 0, false, true),
+                    f_str_array("first_tags", false, true),
+                    f_bool("refresh", false, false, true),
+                    f_bool("force_refresh", true, false, true),
+                    f_int("level3_recruitment_permit_reserve", 0, std::nullopt, std::nullopt, false, true),
+                    f_str_array("preserve_tags", false, true),
+                    f_bool("skip_robot", false, false, true),
+                    f_bool("set_time", true, false, true),
+                    f_int("expedite_times", 0, std::nullopt, std::nullopt, false, true),
                     f_bool("report_to_penguin", false, false, true),
                     f_str("penguin_id", "", false, true),
                     f_bool("report_to_yituliu", false, false, true),
@@ -353,6 +353,26 @@ ParamFailure normalize_task_params(const TaskTypeSpec& spec, nlohmann::json& par
         }
     }
 
+    if (spec.type == "Recruit") {
+        for (const auto* field : { "select", "confirm" }) {
+            const auto& levels = params.at(field);
+            if (!std::all_of(levels.begin(), levels.end(), [](const auto& level) { return level.is_number(); })) {
+                return fail(std::string("params.") + field, "invalid_type");
+            }
+        }
+        if (const auto times = params.find("recruitment_time"); times != params.end()) {
+            for (const auto* level : { "3", "4", "5", "6" }) {
+                if (times->contains(level) && !times->at(level).is_number_integer()) {
+                    return fail("params.recruitment_time", "invalid_type");
+                }
+            }
+        }
+        // 即使通过原始 JSON 粘贴了 WPF 的 GUI 开关也不发给 core。
+        for (const auto* key : { "gui", "PreferTagEnabled", "PreserveTagEnabled",
+                 "Level3RecruitmentPermitReserveEnabled" }) {
+            params.erase(key);
+        }
+    }
     if (has_derived_client_type(spec.type)) {
         params.erase("client_type");
     }

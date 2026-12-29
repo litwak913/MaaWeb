@@ -120,7 +120,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 | `GET /api/status` | `{webui_version, core_mode, core_version, core_loaded, connected, running, starting, current_chain, active_tasks}` | `core_mode` 为 `stub` 或 `native`；空闲时 `current_chain=null`、`active_tasks=[]` |
 | `POST /api/connect` | `{adb_path, address, touch_mode?, config?, extras?}` → `202 {call_id}` | 空闲可重连，按 `async_call_id` 关联 WS 结果。400 见连接参数；`409 task_running`、`502 connect_submit_failed` |
 | `POST /api/disconnect` | `{disconnected:true}` | 仅已连接且空闲时可断开。`409 task_running`、`409 not_connected`、`502 disconnect_failed` |
-| `GET /api/tasks` | `{queue:[{type, enabled, params, name?}]}` | 读取规范化的 `task_queue`，缺席按 `[]` |
+| `GET /api/tasks` | `{queue:[{type, enabled, params, name?, gui?}]}` | 读取规范化的 `task_queue`，缺席按 `[]` |
 | `PUT /api/tasks` | `{queue}` → `{queue, live_indices}` | 整份替换。`400 invalid_task_queue`、`409 task_structure_locked`；共用错误见下文 |
 | `PUT /api/tasks/{index}/params` | `{params:{…}}` → `{index, entry, live}` | 整份替换参数。`400 invalid_task_index`、`400 invalid_task_params`、`404 task_not_found`；共用错误见下文 |
 | `GET /api/tasks/types` | `{types:[{type, label_key, runtime_params_supported, fields:[{name, kind, default, required?, values?, min?, max?, runtime_editable}]}]}` | 不含全局派生字段；`fields:[]` 使用原始 JSON 对象编辑器 |
@@ -154,11 +154,17 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 ### 队列与运行中改参
 
 - **任务描述符**：20 个发布类型（含 `VideoRecognition`，不含 `Debug`）的字段、类型、默认值和枚举以 [task_registry.cpp](../../webui/src/tasks/task_registry.cpp) 的 `describe_task_types` 为准。`runtime_params_supported` 和 `runtime_editable` 仅供参考，热更新最终由 core 决定。[param-layout.ts](../../front/src/lib/tasks/param-layout.ts) 定义分组、联动、提示和主题相关选项。
-- **规范化**：条目只允许 `type`、`enabled`（默认 `true`）、`params`（默认 `{}`）、`name`（字符串，移除换行并去首尾空白，空名省略）。允许空队列与重复类型，顺序不变；仅前端限制 `StartUp` 至多一个。`SwitchTheme.themes` 缺省补 `[]`，空列表由 core 跳过并发 `SwitchThemeSkipped`。
+- **规范化**：条目只允许 `type`、`enabled`（默认 `true`）、`params`（默认 `{}`）、`name`（字符串，移除换行并去首尾空白，空名省略）、`gui`（可选对象，见下）。允许空队列与重复类型，顺序不变；仅前端限制 `StartUp` 至多一个。`SwitchTheme.themes` 缺省补 `[]`，空列表由 core 跳过并发 `SwitchThemeSkipped`。
 - **参数**：未知参数透传。校验时清除 `StartUp`、`CloseDown`、`Fight` 的 `client_type` 和 `Fight`、`Recruit` 的 `server`，追加或热更新前按全局客户端类型注入。
 - **校验错误**：队列或条目非法分别返回 `invalid_task_queue`、`invalid_task_entry`。请求数据有误为 400，读取已保存队列发现错误为 500。
 - **热更新**：运行中整份替换队列或配置时，长度和各项 `type`、`enabled`、`name` 必须保持不变（缺席 `task_queue` 按空队列）。只下发参数有变化的条目；单项请求直接替换指定参数。仅启用且有 `pending` 或 `running` 映射的条目调用 `AsstSetTaskParams`，以 `live_indices` 或 `live:true` 标识，其余仅保存。
 - **失败处理**：写入队列、单项参数或整份配置时均先下发再保存。core 拒绝时停止下发且不写盘（`409 task_params_rejected`）；保存失败保留原配置（`500 config_write_failed`）。两种情况都按逆序用原任务 ID 和含派生字段的旧参数恢复已受理项。单项恢复失败只记日志，继续恢复其余项，保留原 HTTP 错误。
+
+### 任务级 GUI 状态与自动公招
+
+- `task_queue[].gui` 与顶层 `gui` 独立。整队/整份配置保存和回读包含它，单项 `PUT /api/tasks/{index}/params` 只替换参数。`gui` 的未知字段保留；空对象省略。允许运行中修改，单独改变 `gui` 不触发整队热更新。追加、热更新及回滚只使用 `params` 加派生字段。复制任务时深拷贝公招偏好，删除、排序随条目处理。
+- Recruit 的 `gui.recruit` 只在开关关闭时缓存原值：`disabled_first_tags`、`disabled_preserve_tags` 为字符串数组（含空数组），`disabled_level3_recruitment_permit_reserve` 为 1–999 整数。对应 `params` 写 `[]`、`[]`、`0`。开启后恢复值并删除对应缓存。手动写入非空数组或正数优先，规范化时清除冲突缓存。`preserve_tags` 缺席时才解释旧 `skip_robot:true` 为保留「支援机械」。
+- `Recruit.select`、`confirm` 必填、允许空数字数组；`times` 为非负整数；`recruitment_time` 的 `"3"` 至 `"6"` 键如存在必须是整数分钟。新建任务的 WPF 初值由前端设置，旧条目不补写。误填到 Recruit `params` 的 `gui`、`PreferTagEnabled`、`PreserveTagEnabled`、`Level3RecruitmentPermitReserveEnabled` 在规范化时移除。序列化对账见 [011 P2.1](011-taskqueue-parity.md#p21-recruit-自动公招)。
 
 ### 公招 Tag 词典
 
@@ -195,6 +201,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 ```
 
 - `connection`：自动连接时按上方连接参数规则解析。MaaFw 的 `control_unit` / wlr socket 等依赖 `extras`；前端清空 extras 时删除该键。
+- `task_queue[].gui` 为可选扩展，保持 `version: 1`，无需迁移旧配置。降级到尚未支持该字段的 daemon 前需移除条目级 `gui`，否则旧版队列校验会拒绝该键。
 - `game.client_type`：手动连接、自动连接和任务参数派生统一经 `config::doc_client_type` 读取。合法取值及服务器映射：`Official`、`Bilibili` → `CN`，`YoStarEN` → `US`，`YoStarJP` → `JP`，`YoStarKR` → `KR`，`txwy` → `ZH_TW`。
 - 旧 `connection.client_type`：**不自动迁移**（暂不加配置迁移/版本变更）；仅当 `game.client_type` 缺失/非法时作只读兼容回退，`game.client_type` 存在时被忽略；设置页保存 `game` 或连接表单在已有 `game` 时会清理该旧键。任务 params 中旧的 `client_type`/`server` 在注册表校验时忽略并清理，daemon 在启动/追加/热更新前按全局值覆盖注入。
 - 客户端类型切换：任务运行中或自动连接启动中拒绝修改（`409 client_type_locked`）；空闲已连接时先断开，失败返回 `502 disconnect_failed` 且不保存。下次连接或启动使用新客户端类型。后续支持客户端专属资源时需补充重载或重启提示。
@@ -203,7 +210,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - 落盘：更新时滚动 `.bak`，同步写临时文件并原子替换（POSIX 0600），成功后才更新内存；未知字段原样透传。
 - 启动：已有主文件无法读成 JSON 对象时，尝试从 `.bak` 恢复并回写，备份不可用则拒启。主文件为合法对象但 `version` 不受支持时直接拒启，不采纳备份或自动迁移。
 - WPF 导入器（P1）：存在 `maaweb.json` 时不读旧文件；否则提示一次性导入 `gui.json` / `gui.new.json`（规划归 [018](018-global-settings-parity.md) 配置管理/导入导出）。
-- **规划中的 schema 扩展**（落地前先同步本文件与 `version`/迁移策略，不改变未知字段透传原则）：`connection` 扩展（[004](004-connection-settings.md)：`config`、`address_history`、重连/adb 选项等）；任务级 GUI 状态与 `ClearTaskData`（[011](011-taskqueue-parity.md) P2.5、[013](013-task-settings-linkage.md) S2）；`copilot`（[016](016-copilot-parity.md)）；工具箱 `tools.*`（[017](017-toolbox-parity.md)）；`startup`/`game.runtime`/`notifications`/`third_party` 扩展/`remote_control`/`gui.performance`/配置档案（[018](018-global-settings-parity.md)）；日报存储/配置（[019](019-daily-report.md)）；`update` 域与凭据加密（[020](020-update-parity.md)）。
+- **规划中的 schema 扩展**（落地前先同步本文件与 `version`/迁移策略，不改变未知字段透传原则）：`connection` 扩展（[004](004-connection-settings.md)：`config`、`address_history`、重连/adb 选项等）；任务执行记录与 `ClearTaskData`（[011](011-taskqueue-parity.md) P2.5、[013](013-task-settings-linkage.md) S2）；`copilot`（[016](016-copilot-parity.md)）；工具箱 `tools.*`（[017](017-toolbox-parity.md)）；`startup`/`game.runtime`/`notifications`/`third_party` 扩展/`remote_control`/`gui.performance`/配置档案（[018](018-global-settings-parity.md)）；日报存储/配置（[019](019-daily-report.md)）；`update` 域与凭据加密（[020](020-update-parity.md)）。
 
 ## core 装载约定
 
