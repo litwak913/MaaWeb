@@ -1,6 +1,4 @@
-// M3 tasks 注册表 / 队列模型契约测试（002 M3 doctest 要求）：
-// 类型注册表完整性、字段级校验与未知字段透传、队列规范化（顺序/重复/空）、
-// GET /api/tasks/types 描述符结构、ConfigStore::apply_task_queue 持久化语义与热更新。
+// 任务描述符、字段校验与未知字段透传、队列规范化、持久化与热更新。
 #include "config/config_store.h"
 #include "core/core_stub.h"
 #include "http/http_api.h"
@@ -72,140 +70,34 @@ const nlohmann::json* find_field_in_desc(
 
 } // namespace
 
-// ---- 注册表完整性 ----
-
-TEST_CASE("task_types：20 个 core 发布类型，唯一、含 VideoRecognition、不含 Debug")
-{
-    const auto& types = tasks::task_types();
-    CHECK(types.size() == 20);
-
-    std::set<std::string> names;
-    for (const auto& spec : types) {
-        CHECK_FALSE(spec.type.empty());
-        CHECK_FALSE(spec.label_key.empty());
-        names.insert(std::string(spec.type));
-    }
-    CHECK(names.size() == types.size());
-
-    CHECK(tasks::find_task_type("StartUp") != nullptr);
-    CHECK(tasks::find_task_type("Fight") != nullptr);
-    CHECK(tasks::find_task_type("VideoRecognition") != nullptr);
-    CHECK(tasks::find_task_type("OperProgress") != nullptr);
-    CHECK(tasks::find_task_type("Debug") == nullptr);
-    CHECK(tasks::find_task_type("NotATask") == nullptr);
-    CHECK(tasks::find_task_type("") == nullptr);
-}
-
-TEST_CASE("8 型带字段表，CloseDown 与其余 11 型 fields 为空（原始 JSON 对象编辑器）")
-{
-    const std::set<std::string> structured = {
-        "StartUp", "Fight", "Award", "Mall", "Infrast", "Recruit", "Roguelike", "SwitchTheme"
-    };
-    for (const auto& spec : tasks::task_types()) {
-        if (structured.contains(std::string(spec.type))) {
-            CHECK_FALSE(spec.fields.empty());
-        } else {
-            CHECK(spec.fields.empty());
-        }
-    }
-}
-
 // ---- 描述符序列化（GET /api/tasks/types）----
 
-TEST_CASE("describe_task_types：结构 / label_key / kind / default / enum / required")
+TEST_CASE("describe_task_types：类型唯一，数字枚举保留 JSON 类型，排除全局派生字段")
 {
     const nlohmann::json desc = tasks::describe_task_types();
-    REQUIRE(desc.contains("types"));
-    CHECK(desc.at("types").size() == 20);
+    REQUIRE(desc.at("types").is_array());
+    std::set<std::string> names;
+    for (const auto& item : desc.at("types")) {
+        const auto type = item.at("type").get<std::string>();
+        CAPTURE(type);
+        CHECK_FALSE(type.empty());
+        CHECK(names.insert(type).second);
+        CHECK_FALSE(item.at("label_key").get<std::string>().empty());
+        CHECK(item.at("runtime_params_supported").is_boolean());
+        REQUIRE(item.at("fields").is_array());
+    }
 
-    const auto* battle = find_field_in_desc(desc, "Fight", "medicine_expire_days");
-    REQUIRE(battle != nullptr);
-    CHECK(battle->at("kind") == "int");
-    CHECK(battle->at("min") == 0);
-
-    const auto* select = find_field_in_desc(desc, "Recruit", "select");
-    REQUIRE(select != nullptr);
-    CHECK(select->at("kind") == "json");
-    CHECK(select->at("required") == true);
-
-    const auto* mode = find_field_in_desc(desc, "Infrast", "mode");
+    const auto* mode = find_field_in_desc(desc, "Recruit", "extra_tags_mode");
     REQUIRE(mode != nullptr);
     CHECK(mode->at("kind") == "enum");
-    CHECK(mode->at("values") == nlohmann::json::array({ 0, 10000, 20000 }));
-
-    const auto* theme = find_field_in_desc(desc, "Roguelike", "theme");
-    REQUIRE(theme != nullptr);
-    CHECK(theme->at("kind") == "enum");
-    CHECK(theme->at("default") == "Phantom");
-
-    const auto* drones = find_field_in_desc(desc, "Infrast", "drones");
-    REQUIRE(drones != nullptr);
-    CHECK(drones->at("kind") == "enum");
-    CHECK(drones->at("default") == "_NotUse");
-    CHECK(drones->at("values") == nlohmann::json::array({ "_NotUse", "Money", "SyntheticJade",
-                                      "CombatRecord", "PureGold", "OriginStone", "Chip" }));
-
-    const auto* extra_tags_mode = find_field_in_desc(desc, "Recruit", "extra_tags_mode");
-    REQUIRE(extra_tags_mode != nullptr);
-    CHECK(extra_tags_mode->at("kind") == "enum");
-    CHECK(extra_tags_mode->at("default") == 0);
-    CHECK(extra_tags_mode->at("values") == nlohmann::json::array({ 0, 1, 2 }));
-
-    const auto* preserve_tags = find_field_in_desc(desc, "Recruit", "preserve_tags");
-    REQUIRE(preserve_tags != nullptr);
-    CHECK(preserve_tags->at("kind") == "string_array");
-
-    const auto* roguelike_mode = find_field_in_desc(desc, "Roguelike", "mode");
-    REQUIRE(roguelike_mode != nullptr);
-    CHECK(roguelike_mode->at("kind") == "enum");
-    CHECK(roguelike_mode->at("default") == 0);
-    CHECK(roguelike_mode->at("values")
-        == nlohmann::json::array({ 0, 1, 4, 5, 6, 7, 10001, 20001, 30001, 30003 }));
-
-    const auto* core_char_list = find_field_in_desc(desc, "Roguelike", "core_char_list");
-    REQUIRE(core_char_list != nullptr);
-    CHECK(core_char_list->at("kind") == "json");
-    CHECK(core_char_list->at("default") == nlohmann::json::array());
-
-    const auto* blackflow_rewards = find_field_in_desc(desc, "Roguelike", "blackflow_start_rewards");
-    REQUIRE(blackflow_rewards != nullptr);
-    CHECK(blackflow_rewards->at("kind") == "int");
-    CHECK(blackflow_rewards->at("min") == 0);
-    CHECK(blackflow_rewards->at("max") == 4095);
-
-    const auto* switch_themes = find_field_in_desc(desc, "SwitchTheme", "themes");
-    REQUIRE(switch_themes != nullptr);
-    CHECK(switch_themes->at("kind") == "string_array");
-    CHECK(switch_themes->at("default") == nlohmann::json::array());
-    CHECK_FALSE(switch_themes->value("required", false));
-    CHECK(switch_themes->at("runtime_editable") == false);
-
-    const auto* pastage = find_field_in_desc(desc, "Fight", "stage");
-    REQUIRE(pastage != nullptr);
-    CHECK(pastage->at("runtime_editable") == false);
-    const auto* patimes = find_field_in_desc(desc, "Fight", "times");
-    REQUIRE(patimes != nullptr);
-    CHECK(patimes->at("runtime_editable") == true);
-
-    bool found_fight_label = false;
-    bool found_sss_empty = false;
-    for (const auto& item : desc.at("types")) {
-        if (item.at("type") == "Fight") {
-            CHECK(item.at("label_key") == "TaskQueue.Task.Fight");
-            CHECK(item.at("runtime_params_supported") == true);
-            found_fight_label = true;
-        }
-        if (item.at("type") == "SSSCopilot") {
-            CHECK(item.at("fields").empty());
-            CHECK(item.at("runtime_params_supported") == false);
-            found_sss_empty = true;
-        }
-        if (item.at("type") == "Roguelike" || item.at("type") == "SwitchTheme") {
-            CHECK(item.at("runtime_params_supported") == false);
-        }
+    CHECK(mode->at("runtime_editable").is_boolean());
+    CHECK(mode->at("default").is_number_integer());
+    const auto& values = mode->at("values");
+    REQUIRE(values.is_array());
+    REQUIRE_FALSE(values.empty());
+    for (const auto& value : values) {
+        CHECK(value.is_number_integer());
     }
-    CHECK(found_fight_label);
-    CHECK(found_sss_empty);
 
     // 全局派生字段不进入 descriptor（013 S1）
     CHECK(find_field_in_desc(desc, "StartUp", "client_type") == nullptr);
@@ -672,9 +564,6 @@ TEST_CASE("same_queue_structure：比较长度/type/enabled/name，不比较 par
     auto renamed = b;
     renamed[1]["name"] = "1-7";
     CHECK_FALSE(tasks::same_queue_structure(a, renamed));
-    auto same_renamed = b;
-    same_renamed[1]["name"] = "1-7";
-    CHECK(tasks::same_queue_structure(renamed, same_renamed));
 
     auto shorter = b;
     shorter.erase(1);

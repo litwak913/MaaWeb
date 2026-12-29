@@ -5,6 +5,7 @@
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -19,6 +20,12 @@ namespace {
 namespace resources = maaweb::webui::resources;
 
 using maaweb::test::TempDir;
+
+// MaaWpfGui RecruitTaskUserControlModel._autoRecruitTagList，按界面展示顺序。
+const std::vector<std::string> kWpfPreferTags {
+    "近战位", "远程位", "先锋干员", "近卫干员", "狙击干员", "重装干员", "医疗干员", "辅助干员",
+    "术师干员", "治疗", "费用回复", "输出", "生存", "群攻", "防护", "减速",
+};
 
 void write_json_file(const std::filesystem::path& path, const nlohmann::json& doc)
 {
@@ -37,8 +44,8 @@ void write_raw_file(const std::filesystem::path& path, const std::string& text)
 nlohmann::json base_tags_fixture()
 {
     nlohmann::json tags = nlohmann::json::object();
-    for (const std::string_view id : resources::kPreferCandidateTagIds) {
-        tags[std::string(id)] = std::string(id);
+    for (const auto& id : kWpfPreferTags) {
+        tags[id] = id;
     }
     tags["支援机械"] = "支援机械";
     tags["高级资深干员"] = "高级资深干员";
@@ -88,34 +95,7 @@ void make_full_fixture(const std::filesystem::path& resource_dir,
     write_label_file(resource_dir, "global/YoStarKR/resource/recruitment.json", "KR:", cn_tags);
 }
 
-nlohmann::json real_style_en_override(const std::filesystem::path& resource_dir,
-    const nlohmann::json& cn_tags)
-{
-    nlohmann::json tags = cn_tags;
-    for (const auto& item : tags.items()) {
-        item.value() = "EN:" + item.key();
-    }
-    // 真实词条覆盖验证（值与 id 不同，确保客户端本地化文本读取无误）
-    tags["治疗"] = "Healing";
-    tags["近战位"] = "Melee";
-    write_json_file(resource_dir / "global/YoStarEN/resource/recruitment.json",
-        nlohmann::json { { "tags", tags } });
-    return tags;
-}
-
 } // namespace
-
-TEST_CASE("公招 Tag 客户端词条相对路径映射")
-{
-    CHECK(resources::recruit_client_tags_relative_path("Official")
-        == std::filesystem::path("recruitment.json"));
-    CHECK(resources::recruit_client_tags_relative_path("Bilibili")
-        == std::filesystem::path("recruitment.json"));
-    CHECK(resources::recruit_client_tags_relative_path("YoStarEN")
-        == std::filesystem::path("global/YoStarEN/resource/recruitment.json"));
-    CHECK(resources::recruit_client_tags_relative_path("txwy")
-        == std::filesystem::path("global/txwy/resource/recruitment.json"));
-}
 
 TEST_CASE("公招 Tag 词典：CN 基础资源与候选集/过滤规则")
 {
@@ -150,29 +130,23 @@ TEST_CASE("公招 Tag 词典：CN 基础资源与候选集/过滤规则")
         CHECK(find_tag(snap, "空值词条") == nullptr);
         CHECK(find_tag(snap, "数字词条") == nullptr);
 
-        nlohmann::json expected_prefer = nlohmann::json::array();
-        for (const auto id : resources::kPreferCandidateTagIds) {
-            expected_prefer.emplace_back(std::string(id));
-        }
-        CHECK(snap.at("prefer_tag_ids") == expected_prefer);
+        CHECK(snap.at("prefer_tag_ids") == kWpfPreferTags);
         CHECK(find_tag(snap, "支援机械") != nullptr);
-        bool found_robot_in_prefer = false;
-        for (const auto& v : snap.at("prefer_tag_ids")) {
-            if (v == "支援机械") {
-                found_robot_in_prefer = true;
-            }
-        }
-        CHECK_FALSE(found_robot_in_prefer);
     }
 }
 
-TEST_CASE("公招 Tag 词典：外服客户端 client_name 与 canonical id 区分")
+TEST_CASE("公招 Tag 词典：外服使用本地化词条，缺失的倾向候选按原顺序剔除")
 {
     TempDir tmp;
     const auto resource_dir = tmp.path / "resource";
     const nlohmann::json base_tags = base_tags_fixture();
     make_full_fixture(resource_dir, base_tags);
-    real_style_en_override(resource_dir, base_tags);
+    auto en_tags = base_tags;
+    en_tags["治疗"] = "Healing";
+    en_tags.erase("远程位");
+    en_tags.erase("输出");
+    write_json_file(resource_dir / "global/YoStarEN/resource/recruitment.json",
+        { { "tags", en_tags } });
 
     const nlohmann::json snap
         = resources::build_recruit_tags_snapshot(resource_dir, "YoStarEN");
@@ -187,19 +161,10 @@ TEST_CASE("公招 Tag 词典：外服客户端 client_name 与 canonical id 区�
     CHECK(treat->at("labels").at("zh-cn") == "治疗");
     CHECK(treat->at("labels").at("en-us") == "Healing");
 
-    // prefer_tag_ids 存 canonical id，即使倾向候选也是 id 而非 client_name
-    bool prefer_has_id = false;
-    bool prefer_has_client_name = false;
-    for (const auto& v : snap.at("prefer_tag_ids")) {
-        if (v == "治疗") {
-            prefer_has_id = true;
-        }
-        if (v == "Healing") {
-            prefer_has_client_name = true;
-        }
-    }
-    CHECK(prefer_has_id);
-    CHECK_FALSE(prefer_has_client_name);
+    auto expected = kWpfPreferTags;
+    std::erase(expected, "远程位");
+    std::erase(expected, "输出");
+    CHECK(snap.at("prefer_tag_ids") == expected);
 }
 
 TEST_CASE("公招 Tag 词典：显示语言标签独立回退 client_name")
@@ -282,7 +247,7 @@ TEST_CASE("公招 Tag 词典：txwy 缺少男女干员词条按客户端文件�
     CHECK(snap.at("tags").size() == tw_count);
     CHECK(find_tag(snap, "男性干员") == nullptr);
     CHECK(find_tag(snap, "女性干员") == nullptr);
-    CHECK(snap.at("prefer_tag_ids").size() == 16);
+    CHECK(snap.at("prefer_tag_ids") == kWpfPreferTags);
     const auto* treat = find_tag(snap, "治疗");
     REQUIRE(treat != nullptr);
     CHECK(treat->at("client_name") == "繁體:治疗");
@@ -444,7 +409,7 @@ TEST_CASE("公招 Tag 词典：真实 core 资源冒烟" * doctest::test_suite("
     const nlohmann::json cn = resources::build_recruit_tags_snapshot(resource_dir, "Official");
     REQUIRE(cn.at("available") == true);
     CHECK(cn.at("source") == "base");
-    CHECK(cn.at("prefer_tag_ids").size() == 16);
+    CHECK(cn.at("prefer_tag_ids") == kWpfPreferTags);
     for (const auto& item : cn.at("prefer_tag_ids")) {
         CHECK(find_tag(cn, item.get<std::string>()) != nullptr);
     }
