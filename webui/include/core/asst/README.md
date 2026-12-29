@@ -1,13 +1,9 @@
-# asst/ —— MaaCore C API 头文件 vendor 副本
+# MaaCore C API 头文件副本
 
-| 文件 | 上游 |
-| --- | --- |
-| `AsstCaller.h` | MAA 主仓 `include/AsstCaller.h` |
-| `AsstPort.h` | MAA 主仓 `include/AsstPort.h` |
+**核对基线**：[MaaAssistantArknights v6.23.5（`c5a3115dd3`）](https://github.com/MaaAssistantArknights/MaaAssistantArknights/tree/c5a3115dd3d4fc7cd4d0c7d6e74974dfa5a8bb7f/include)。本目录的 `AsstCaller.h`、`AsstPort.h` 与该提交 `include/` 下的同名文件逐字节一致。同步时原样复制两份文件并更新基线。
 
-- **来源仓库**：`github.com/MaaAssistantArknights/MaaAssistantArknights`（本地参考副本 `~/Repo/MaaAssistantArknights`）
-- **拷贝方式**：原样完整拷贝、不做任何修改；上游演进时重新拷贝同步（ABI 声明漂移是真风险，同步成本 = 一次 copy）
-- **用途**：本仓库的接口事实来源（AGENTS.md 钦定）。Native 适配（dlopen + 函数指针表）以这里的声明为 ABI 依据；**无构建期链接**（规则 2/6：运行时 `dlopen`/`LoadLibrary`，头文件不是构建依赖）
-- **许可证**：上游 MaaAssistantArknights 以 **AGPL-3.0** 许可发布，本目录文件适用其原始许可证与归属。MaaWeb 仓库整体许可证选择为独立决策（见 `docs/plan/003-backlog.md`）
+**用途**：头文件提供编译期声明与 ABI 类型依据。[CoreNative](../../../src/core/core_native.cpp) 用 `decltype(&AsstXxx)` 确定函数指针签名，运行时通过 `dlopen` / `LoadLibraryW` 加载 MaaCore 动态库，构建期不链接该库。
 
-注意：`AsstMsg` 枚举数值与 `InstanceOptionKey` 数值**不在**这两个公开头中（分别是 core 内部 `src/MaaCore/Common/AsstMsg.h` 与 `src/MaaCore/Common/AsstTypes.h`），由 `webui/include/core/asst_msg.h` 与 `maa_core_adapter.h` 自带常量副本（各 GUI 前端同款做法）。
+**内部枚举**：公开头未定义 `AsstMsg` 与 `InstanceOptionKey` 的枚举值。[asst_msg.h](../asst_msg.h) 和 [maa_core_adapter.h](../maa_core_adapter.h) 分别按上游 `src/MaaCore/Common/` 下的 `AsstMsg.h` 和 `AsstTypes.h` 维护副本。
+
+**许可证**：两份头文件保留上游 **AGPL-3.0** 许可证与归属。MaaWeb 整体许可证另行决定，见[后续需求](../../../../docs/plan/003-backlog.md)。
