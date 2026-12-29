@@ -213,7 +213,9 @@ namespace {
                     f_str_array("blackflow_start_reward_priority"),
                 };
             } else if (type == "SwitchTheme") {
-                spec.fields = { f_str_array("themes") };
+                auto themes = f_str_array("themes");
+                themes.fill_default = true;
+                spec.fields = { themes };
             }
             types.push_back(std::move(spec));
         }
@@ -223,6 +225,29 @@ namespace {
     ParamFailure fail(std::string field, std::string reason)
     {
         return ParamFailure { false, std::move(field), std::move(reason) };
+    }
+
+    bool has_derived_client_type(std::string_view type)
+    {
+        return type == "StartUp" || type == "CloseDown" || type == "Fight";
+    }
+
+    bool has_derived_server(std::string_view type)
+    {
+        return type == "Fight" || type == "Recruit";
+    }
+
+    const char* server_for_client_type(std::string_view client_type)
+    {
+        if (client_type == "YoStarEN")
+            return "US";
+        if (client_type == "YoStarJP")
+            return "JP";
+        if (client_type == "YoStarKR")
+            return "KR";
+        if (client_type == "txwy")
+            return "ZH_TW";
+        return "CN";
     }
 
 } // namespace
@@ -267,7 +292,7 @@ const char* field_kind_name(FieldKind kind)
     return "json";
 }
 
-ParamFailure validate_task_params(const TaskTypeSpec& spec, const nlohmann::json& params)
+ParamFailure normalize_task_params(const TaskTypeSpec& spec, nlohmann::json& params)
 {
     if (!params.is_object()) {
         return fail("params", "invalid_params_type");
@@ -275,7 +300,10 @@ ParamFailure validate_task_params(const TaskTypeSpec& spec, const nlohmann::json
 
     for (const FieldSpec& field : spec.fields) {
         const std::string name { field.name };
-        const auto it = params.find(name);
+        auto it = params.find(name);
+        if (it == params.end() && field.fill_default) {
+            it = params.emplace(name, field.default_value).first;
+        }
         if (it == params.end()) {
             if (field.required) {
                 return fail("params." + name, "missing_field");
@@ -328,69 +356,24 @@ ParamFailure validate_task_params(const TaskTypeSpec& spec, const nlohmann::json
         }
     }
 
+    if (has_derived_client_type(spec.type)) {
+        params.erase("client_type");
+    }
+    if (has_derived_server(spec.type)) {
+        params.erase("server");
+    }
     return { };
 }
 
-std::string server_for_client_type(std::string_view client_type)
-{
-    if (client_type == "Official" || client_type == "Bilibili") {
-        return "CN";
-    }
-    if (client_type == "YoStarEN") {
-        return "US";
-    }
-    if (client_type == "YoStarJP") {
-        return "JP";
-    }
-    if (client_type == "YoStarKR") {
-        return "KR";
-    }
-    if (client_type == "txwy") {
-        return "ZH_TW";
-    }
-    return "CN";
-}
-
-namespace {
-
-    bool has_derived_client_type(std::string_view type)
-    {
-        return type == "StartUp" || type == "CloseDown" || type == "Fight";
-    }
-
-    bool has_derived_server(std::string_view type)
-    {
-        return type == "Fight" || type == "Recruit";
-    }
-
-} // namespace
-
-void strip_derived_task_params(std::string_view type, nlohmann::json& params)
-{
-    if (!params.is_object()) {
-        return;
-    }
-    if (has_derived_client_type(type)) {
-        params.erase("client_type");
-    }
-    if (has_derived_server(type)) {
-        params.erase("server");
-    }
-}
-
-nlohmann::json with_derived_task_params(std::string_view type, nlohmann::json params,
+void apply_derived_task_params(std::string_view type, nlohmann::json& params,
     std::string_view client_type)
 {
-    if (!params.is_object()) {
-        params = nlohmann::json::object();
-    }
     if (has_derived_client_type(type)) {
         params["client_type"] = std::string(client_type);
     }
     if (has_derived_server(type)) {
         params["server"] = server_for_client_type(client_type);
     }
-    return params;
 }
 
 nlohmann::json describe_task_types()

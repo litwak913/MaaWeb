@@ -23,7 +23,7 @@ namespace {
         StartSelection selection)
     {
         // 按选区选中条目，保留原顺序与原下标（错误定位用）
-        const std::size_t queue_size = normalized_queue.is_array() ? normalized_queue.size() : 0;
+        const std::size_t queue_size = normalized_queue.size();
         if (selection.kind != StartSelectionKind::AllEnabled && selection.index >= queue_size) {
             SelectionPlan plan;
             plan.error.error = StartQueueError::IndexOutOfRange;
@@ -31,30 +31,12 @@ namespace {
             return plan;
         }
         SelectionPlan plan;
-        if (normalized_queue.is_array()) {
-            for (std::size_t index = 0; index < normalized_queue.size(); ++index) {
-                const nlohmann::json& entry = normalized_queue.at(index);
-                if (!entry.is_object()) {
-                    continue;
-                }
-                const auto enabled_it = entry.find("enabled");
-                const bool is_enabled = enabled_it == entry.end() || !enabled_it->is_boolean()
-                    || enabled_it->get<bool>();
-                bool selected = false;
-                switch (selection.kind) {
-                case StartSelectionKind::AllEnabled:
-                    selected = is_enabled;
-                    break;
-                case StartSelectionKind::Once:
-                    selected = index == selection.index;
-                    break;
-                case StartSelectionKind::FromHere:
-                    selected = index >= selection.index && is_enabled;
-                    break;
-                }
-                if (selected) {
-                    plan.entries.emplace_back(index, &entry);
-                }
+        const auto first = selection.kind == StartSelectionKind::AllEnabled ? 0 : selection.index;
+        const auto end = selection.kind == StartSelectionKind::Once ? first + 1 : queue_size;
+        for (std::size_t index = first; index < end; ++index) {
+            const auto& entry = normalized_queue.at(index);
+            if (selection.kind == StartSelectionKind::Once || entry.at("enabled").get<bool>()) {
+                plan.entries.emplace_back(index, &entry);
             }
         }
         if (plan.entries.empty()) {
@@ -97,11 +79,9 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
 
     StartQueueResult result;
     for (const auto& [index, entry] : enabled) {
-        const std::string type = entry->at("type").get<std::string>();
-        const nlohmann::json raw_params
-            = entry->contains("params") ? entry->at("params") : nlohmann::json::object();
-        const nlohmann::json params
-            = with_derived_task_params(type, raw_params, client_type);
+        const auto& type = entry->at("type").get_ref<const std::string&>();
+        auto params = entry->at("params");
+        apply_derived_task_params(type, params, client_type);
         const core::TaskId task_id = core_adapter.append_task(type, params);
         if (task_id <= core::kInvalidTaskId) {
             spdlog::warn("追加任务失败，回滚待跑队列: index={} type={}", index, type);

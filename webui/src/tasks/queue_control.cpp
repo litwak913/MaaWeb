@@ -47,7 +47,8 @@ std::optional<QueueControlError> apply_live_task_params(core::MaaCoreAdapter& co
         return std::nullopt;
     }
     const auto& type = entry.at("type").get_ref<const std::string&>();
-    const auto params = with_derived_task_params(type, entry.at("params"), client_type);
+    auto params = entry.at("params");
+    apply_derived_task_params(type, params, client_type);
     if (!core_adapter.set_task_params(static_cast<core::TaskId>(*task_id), params)) {
         spdlog::warn("任务参数热更新被 core 拒绝: index={} type={} task_id={}",
             index, type, *task_id);

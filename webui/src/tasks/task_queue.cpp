@@ -26,15 +26,6 @@ namespace {
         return cleaned.substr(first, last - first + 1);
     }
 
-    std::string entry_name(const nlohmann::json& entry)
-    {
-        const auto it = entry.find("name");
-        if (it == entry.end() || !it->is_string()) {
-            return { };
-        }
-        return it->get_ref<const std::string&>();
-    }
-
 } // namespace
 
 EntryValidation validate_task_entry(const nlohmann::json& entry)
@@ -79,15 +70,9 @@ EntryValidation validate_task_entry(const nlohmann::json& entry)
         params = *params_it;
     }
 
-    const ParamFailure failure = validate_task_params(*spec, params);
+    const ParamFailure failure = normalize_task_params(*spec, params);
     if (!failure.ok) {
         return { false, failure.field, failure.reason, nlohmann::json() };
-    }
-    // 全局派生字段不作为任务配置保存（旧配置/原始 JSON 残留忽略并下次保存清理）
-    strip_derived_task_params(type, params);
-    // core SwitchThemeTask::set_params 强制要求 themes 键存在；空数组合法（core 跳过任务）
-    if (type == "SwitchTheme" && !params.contains("themes")) {
-        params["themes"] = nlohmann::json::array();
     }
 
     std::string name;
@@ -136,22 +121,9 @@ bool same_queue_structure(const nlohmann::json& lhs, const nlohmann::json& rhs)
     for (std::size_t index = 0; index < lhs.size(); ++index) {
         const nlohmann::json& a = lhs.at(index);
         const nlohmann::json& b = rhs.at(index);
-        if (!a.is_object() || !b.is_object()) {
-            return false;
-        }
-        const auto type_a = a.find("type");
-        const auto type_b = b.find("type");
-        if (type_a == a.end() || type_b == b.end() || *type_a != *type_b) {
-            return false;
-        }
-        const auto enabled_a = a.find("enabled");
-        const auto enabled_b = b.find("enabled");
-        const bool enabled_va = enabled_a == a.end() || !enabled_a->is_boolean() || enabled_a->get<bool>();
-        const bool enabled_vb = enabled_b == b.end() || !enabled_b->is_boolean() || enabled_b->get<bool>();
-        if (enabled_va != enabled_vb) {
-            return false;
-        }
-        if (entry_name(a) != entry_name(b)) {
+        if (a.at("type") != b.at("type")
+            || a.at("enabled").get<bool>() != b.at("enabled").get<bool>()
+            || a.value("name", std::string { }) != b.value("name", std::string { })) {
             return false;
         }
     }

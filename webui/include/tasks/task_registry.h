@@ -21,7 +21,7 @@ enum class FieldKind {
     Json, // 仅校验外层容器与 default_value 同为数组或同为对象
 };
 
-// 单字段描述（对齐 AsstAppendTask 已知参数；default 仅作元数据，不写入 params）
+// 单字段描述（对齐 AsstAppendTask 已知参数）
 struct FieldSpec {
     std::string_view name;
     FieldKind kind = FieldKind::String;
@@ -33,6 +33,8 @@ struct FieldSpec {
     // 运行中热更新时该字段是否实际生效（保守元数据，事实来源为 core 的 set_params；
     // 未显式声明的字段默认仅下次启动生效）
     bool runtime_editable = false;
+    // 仅对 core 要求键存在的可选字段，在校验前补入默认值。
+    bool fill_default = false;
 };
 
 // 任务类型描述：type 类型名与 AsstAppendTask 的 type 字符串一致；
@@ -54,18 +56,8 @@ const TaskTypeSpec* find_task_type(std::string_view type);
 // 名称映射（描述符序列化与测试诊断用）
 const char* field_kind_name(FieldKind kind);
 
-// ---- 全局客户端类型派生参数（013 S1）----
-// 服务器映射对齐 MaaWpfGui SettingsViewModel.ServerType：
-// Official/Bilibili -> CN，YoStarEN -> US，YoStarJP -> JP，YoStarKR -> KR，txwy -> ZH_TW。
-std::string server_for_client_type(std::string_view client_type);
-
-// 从任务参数中移除全局派生字段（StartUp/CloseDown.client_type、
-// Fight.client_type/server、Recruit.server）：旧配置/原始 JSON 中的残留值
-// 一律忽略，规范化后清理，避免与全局设置分裂。
-void strip_derived_task_params(std::string_view type, nlohmann::json& params);
-
 // 派发前注入/覆盖派生字段（不修改其余任务参数；params 须为对象）。
-nlohmann::json with_derived_task_params(std::string_view type, nlohmann::json params,
+void apply_derived_task_params(std::string_view type, nlohmann::json& params,
     std::string_view client_type);
 
 // 字段级参数校验结果（params 必须是对象；未知字段透传不校验）
@@ -75,7 +67,8 @@ struct ParamFailure {
     std::string reason; // invalid_type / missing_field / invalid_field / invalid_range
 };
 
-ParamFailure validate_task_params(const TaskTypeSpec& spec, const nlohmann::json& params);
+// 补齐 core 要求的键，校验并移除全局派生字段。
+ParamFailure normalize_task_params(const TaskTypeSpec& spec, nlohmann::json& params);
 
 // GET /api/tasks/types 响应体 {"types":[...]}：含 type / label_key /
 // runtime_params_supported / fields[]；每个字段含 runtime_editable。

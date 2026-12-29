@@ -477,15 +477,6 @@ TEST_CASE("字段级校验：类型 / 枚举 / 范围 / 必填，未知字段透
 
 TEST_CASE("派生字段规范化清理与注入：旧值忽略、按全局客户端映射覆盖")
 {
-    using tasks::server_for_client_type;
-    CHECK(server_for_client_type("Official") == "CN");
-    CHECK(server_for_client_type("Bilibili") == "CN");
-    CHECK(server_for_client_type("YoStarEN") == "US");
-    CHECK(server_for_client_type("YoStarJP") == "JP");
-    CHECK(server_for_client_type("YoStarKR") == "KR");
-    CHECK(server_for_client_type("txwy") == "ZH_TW");
-    CHECK(server_for_client_type("unknown") == "CN");
-
     // 旧队列残留的派生字段校验后清理，不落盘
     const auto startup = tasks::validate_task_entry(nlohmann::json {
         { "type", "StartUp" }, { "params", { { "client_type", "YoStarEN" }, { "account_name", "x" } } } });
@@ -512,22 +503,26 @@ TEST_CASE("派生字段规范化清理与注入：旧值忽略、按全局客户
     CHECK(closedown.normalized.at("params").empty());
 
     // 派发注入覆盖旧值，其它参数保持不变
-    const auto injected_startup = tasks::with_derived_task_params(
-        "StartUp", nlohmann::json { { "client_type", "Official" }, { "account_name", "x" } },
-        "YoStarEN");
+    nlohmann::json injected_startup = { { "client_type", "Official" }, { "account_name", "x" } };
+    tasks::apply_derived_task_params("StartUp", injected_startup, "YoStarEN");
     CHECK(injected_startup.at("client_type") == "YoStarEN");
     CHECK(injected_startup.at("account_name") == "x");
-    const auto injected_fight = tasks::with_derived_task_params(
-        "Fight", nlohmann::json { { "client_type", "Official" }, { "server", "CN" }, { "stage", "1-7" } },
-        "YoStarJP");
-    CHECK(injected_fight.at("client_type") == "YoStarJP");
-    CHECK(injected_fight.at("server") == "JP");
-    CHECK(injected_fight.at("stage") == "1-7");
-    const auto injected_recruit = tasks::with_derived_task_params(
-        "Recruit", nlohmann::json { { "server", "CN" } }, "txwy");
+    auto injected_fight = fight.normalized.at("params");
+    const std::pair<const char*, const char*> servers[] = {
+        { "Official", "CN" }, { "Bilibili", "CN" }, { "YoStarEN", "US" },
+        { "YoStarJP", "JP" }, { "YoStarKR", "KR" }, { "txwy", "ZH_TW" },
+    };
+    for (const auto& [client, server] : servers) {
+        tasks::apply_derived_task_params("Fight", injected_fight, client);
+        CHECK(injected_fight.at("client_type") == client);
+        CHECK(injected_fight.at("server") == server);
+        CHECK(injected_fight.at("stage") == "1-7");
+    }
+    nlohmann::json injected_recruit = { { "server", "CN" } };
+    tasks::apply_derived_task_params("Recruit", injected_recruit, "txwy");
     CHECK(injected_recruit.at("server") == "ZH_TW");
-    const auto injected_award = tasks::with_derived_task_params(
-        "Award", nlohmann::json { { "award", true } }, "YoStarKR");
+    nlohmann::json injected_award = { { "award", true } };
+    tasks::apply_derived_task_params("Award", injected_award, "YoStarKR");
     CHECK_FALSE(injected_award.contains("client_type"));
     CHECK_FALSE(injected_award.contains("server"));
 }
