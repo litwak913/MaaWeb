@@ -19,8 +19,10 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <mutex>
 #include <optional>
+#include <semaphore>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -607,6 +609,42 @@ TEST_CASE("clear_tasks 契约：空闲清空待跑队列，运行中拒绝，不
 }
 
 // ---- screencap ----
+
+TEST_CASE("CoreNative：慢截图期间状态查询可用，断连等待刷新和取图完成后再重建句柄")
+{
+    using namespace std::chrono_literals;
+    const TempDir tmp;
+    std::binary_semaphore paused { 0 };
+    core::CoreNative native({ [&](AsstMsgId, std::string_view) { paused.release(); } });
+    const auto result = native.load({ MAAWEB_SLOW_CORE_PATH, tmp.path, tmp.path });
+    REQUIRE_MESSAGE(result.ok, result.detail);
+    REQUIRE(native.async_connect({ "adb", "fake" }) > 0);
+    REQUIRE(native.connected());
+
+    auto image = std::async(std::launch::async, [&] { return native.screencap(); });
+    REQUIRE(paused.try_acquire_for(5s)); // AsstAsyncScreencap(block=1)
+    std::promise<void> disconnecting;
+    auto disconnected = std::async(std::launch::async, [&] {
+        disconnecting.set_value();
+        return native.disconnect();
+    });
+    disconnecting.get_future().wait();
+    const auto resume = [&] {
+        CHECK(native.connected());
+        CHECK_FALSE(native.running());
+        CHECK(disconnected.wait_for(0s) == std::future_status::timeout);
+        REQUIRE(native.set_instance_option(core::InstanceOptionKey::TouchMode, "resume"));
+    };
+    resume();
+    REQUIRE(paused.try_acquire_for(5s)); // AsstGetImage 仍须持有原句柄
+    resume();
+    const auto bytes = image.get();
+    REQUIRE(bytes.has_value());
+    CHECK(*bytes == std::vector<std::uint8_t> { 0x89 });
+    CHECK(disconnected.get());
+    CHECK_FALSE(native.connected());
+    CHECK_FALSE(native.screencap().has_value());
+}
 
 TEST_CASE("disconnect 契约：空闲已连接可断开并清空待跑队列；未连接/运行中拒绝")
 {

@@ -1,6 +1,5 @@
 // 自动连接→启动协调器契约测试（M3.5）：
-// 保存配置解析、连接成功后续跑队列、连接失败上报 start_failed、连接中取消不启动任务，
-// 以及未配置连接拒绝。
+// 保存配置解析、同步提交拒绝、连接成功后续跑队列、分阶段上报 start_failed、连接中取消。
 #include "bus/event_bus.h"
 #include "bus/event_normalizer.h"
 #include "config/config_store.h"
@@ -72,6 +71,8 @@ bool eventually_true(const std::function<bool()>& probe,
 struct RecordingStub : public core::CoreStub {
     using CoreStub::CoreStub;
 
+    enum class Fault { None, Extras, Connect, Running, Disconnected, AppendAward, Start };
+    Fault fault = Fault::None;
     mutable std::mutex mutex;
     std::vector<std::string> appended;
     std::vector<nlohmann::json> appended_params;
@@ -80,7 +81,18 @@ struct RecordingStub : public core::CoreStub {
     bool set_connection_extras(std::string_view name, const nlohmann::json& extras) override
     {
         connection_extras[name] = extras;
-        return CoreStub::set_connection_extras(name, extras);
+        return fault != Fault::Extras && CoreStub::set_connection_extras(name, extras);
+    }
+
+    core::AsyncCallId async_connect(const core::ConnectParams& params) override
+    {
+        return fault == Fault::Connect ? core::kInvalidAsyncCallId : CoreStub::async_connect(params);
+    }
+
+    bool running() const override { return fault == Fault::Running || CoreStub::running(); }
+    bool connected() const override
+    {
+        return fault != Fault::Disconnected && CoreStub::connected();
     }
 
     core::TaskId append_task(std::string_view type, const nlohmann::json& params) override
@@ -90,8 +102,13 @@ struct RecordingStub : public core::CoreStub {
             appended.emplace_back(type);
             appended_params.push_back(params);
         }
+        if (fault == Fault::AppendAward && type == "Award") {
+            return core::kInvalidTaskId;
+        }
         return CoreStub::append_task(type, params);
     }
+
+    bool start() override { return fault != Fault::Start && CoreStub::start(); }
 
     std::vector<std::string> appended_types() const
     {
@@ -322,16 +339,41 @@ TEST_CASE("手动与自动连接共用字段校验和默认值")
     CHECK(h.stub->connection_extras.at("MaaFw") == fields["extras"]);
 }
 
-TEST_CASE("StartCoordinator：未配置连接拒绝 begin，不进入 pending")
+TEST_CASE("StartCoordinator：未配置或 core 拒绝提交时 begin 同步报错，不进入 pending")
 {
     Harness harness;
-    core::AsyncCallId call_id = 0;
-    const auto error
-        = harness.coordinator->begin(enabled_queue(), tasks::StartSelection { }, call_id);
-    CHECK(error == tasks::AutoStartError::NotConfigured);
-    CHECK(call_id == core::kInvalidAsyncCallId);
-    CHECK_FALSE(harness.coordinator->pending());
-    CHECK(harness.stub->appended_types().empty());
+    auto connection = connection_doc("127.0.0.1:5555");
+    const auto check_rejected = [&](tasks::AutoStartError expected) {
+        std::lock_guard lock(harness.runtime_mutex);
+        core::AsyncCallId call_id = 42;
+        CHECK(harness.coordinator->begin(enabled_queue(), {}, call_id) == expected);
+        CHECK(call_id == core::kInvalidAsyncCallId);
+        CHECK_FALSE(harness.coordinator->pending());
+        CHECK(harness.stub->appended_types().empty());
+    };
+    SUBCASE("未配置连接")
+    {
+        check_rejected(tasks::AutoStartError::NotConfigured);
+    }
+    SUBCASE("触控模式被拒绝")
+    {
+        connection["touch_mode"] = "invalid";
+        harness.set_connection(connection);
+        check_rejected(tasks::AutoStartError::InvalidTouchMode);
+    }
+    SUBCASE("非空 extras 被拒绝")
+    {
+        connection["extras"] = { { "control_unit", "MaaLinuxControlUnit" } };
+        harness.stub->fault = RecordingStub::Fault::Extras;
+        harness.set_connection(connection);
+        check_rejected(tasks::AutoStartError::InvalidExtras);
+    }
+    SUBCASE("异步连接提交失败")
+    {
+        harness.stub->fault = RecordingStub::Fault::Connect;
+        harness.set_connection(connection);
+        check_rejected(tasks::AutoStartError::SubmitFailed);
+    }
 }
 
 TEST_CASE("StartCoordinator：自动连接成功后按队列启动任务")
@@ -385,6 +427,63 @@ TEST_CASE("StartCoordinator：连接失败上报 start_failed(connect) 且不启
     CHECK(failures[0].at("phase") == "connect");
     CHECK(failures[0].at("code") == "connect_failed");
     CHECK_FALSE(failures[0].value("why", std::string { }).empty());
+}
+
+TEST_CASE("StartCoordinator：连接成功后队列启动失败，广播 start_failed(start) 并清理本轮状态")
+{
+    using Fault = RecordingStub::Fault;
+    using Kind = tasks::StartSelectionKind;
+    auto queue = enabled_queue();
+    const nlohmann::json disabled = {
+        { "type", "Fight" }, { "enabled", false }, { "params", nlohmann::json::object() }
+    };
+    queue.insert(queue.begin() + 1, disabled);
+    queue.push_back(disabled);
+    const struct {
+        Fault fault;
+        tasks::StartSelection selection;
+        std::string code;
+        nlohmann::json params;
+    } cases[] = {
+        { Fault::Running, {}, "task_running", nullptr },
+        { Fault::Disconnected, {}, "not_connected", nullptr },
+        { Fault::None, { Kind::FromHere, 3 }, "no_enabled_tasks", nullptr },
+        { Fault::None, { Kind::Once, 5 }, "task_not_found", { { "index", 5 } } },
+        { Fault::AppendAward, {}, "task_append_failed", { { "index", 2 }, { "type", "Award" } } },
+        { Fault::Start, {}, "start_failed", nullptr },
+    };
+    for (const auto& [fault, selection, code, params] : cases) {
+        CAPTURE(code);
+        Harness harness(std::chrono::milliseconds(0));
+        harness.set_connection(connection_doc("127.0.0.1:5555"));
+        harness.stub->fault = fault;
+        harness.coordinator->start();
+        {
+            std::lock_guard lock(harness.runtime_mutex);
+            core::AsyncCallId call_id = 0;
+            REQUIRE(harness.coordinator->begin(queue, selection, call_id) == tasks::AutoStartError::None);
+            REQUIRE(call_id > 0);
+            REQUIRE(harness.coordinator->pending());
+        }
+        REQUIRE(eventually_true([&] { return !harness.coordinator->pending(); }));
+        harness.event_bus->request_stop_and_drain();
+        const auto failures = harness.log.by_type("start_failed");
+        REQUIRE(failures.size() == 1);
+        CHECK(failures[0].at("phase") == "start");
+        CHECK(failures[0].at("code") == code);
+        if (params.is_null()) {
+            CHECK_FALSE(failures[0].contains("params"));
+        } else {
+            CHECK(failures[0].at("params") == params);
+        }
+        CHECK_FALSE(failures[0].contains("why"));
+        CHECK(harness.tracker.active_tasks().empty());
+        if (fault == Fault::AppendAward || fault == Fault::Start) {
+            CHECK(harness.stub->connected());
+            CHECK_FALSE(harness.stub->running());
+            CHECK_FALSE(harness.stub->CoreStub::start()); // 绕过注错，确认无残余任务
+        }
+    }
 }
 
 TEST_CASE("StartCoordinator：worker 启动前收到的连接失败不会被后续无关连接挤掉")

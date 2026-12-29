@@ -1,5 +1,9 @@
 find_package(doctest CONFIG REQUIRED)
 
+# 只供 CoreNative 并发测试动态装载，不链接到测试程序或 daemon。
+add_library(maaweb-slow-core MODULE slow_core.cpp)
+target_include_directories(maaweb-slow-core PRIVATE ../include)
+
 add_executable(
     maaweb-tests
     ${MAAWEB_SHELL_SOURCES}
@@ -18,6 +22,9 @@ add_executable(
     test_http_server.cpp
 )
 target_compile_definitions(maaweb-tests PRIVATE MAAWEB_UI_STATIC)
+add_dependencies(maaweb-tests maaweb-slow-core)
+set_source_files_properties(test_core_adapter.cpp PROPERTIES
+    COMPILE_DEFINITIONS "MAAWEB_SLOW_CORE_PATH=\"$<TARGET_FILE:maaweb-slow-core>\"")
 target_link_libraries(maaweb-tests PRIVATE MaaWebUIInternal doctest::doctest)
 add_test(NAME maaweb-tests COMMAND maaweb-tests --test-suite-exclude=native)
 add_test(NAME maaweb-native-tests COMMAND maaweb-tests --native)
