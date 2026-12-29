@@ -14,10 +14,8 @@
 
 namespace maaweb::webui::http {
 
-void bind_tasks_api(HttpServerConfig& config, const app::DaemonContext& ctx_ref)
+void bind_tasks_api(HttpServerConfig& config, app::DaemonContext ctx)
 {
-    const app::DaemonContext ctx = ctx_ref;
-
     config.get_task_types = [] {
         return json_reply(200, tasks::describe_task_types());
     };

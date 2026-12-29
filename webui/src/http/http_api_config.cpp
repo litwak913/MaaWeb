@@ -12,7 +12,7 @@
 
 namespace maaweb::webui::http {
 
-void bind_config_api(HttpServerConfig& config, const app::DaemonContext& ctx,
+void bind_config_api(HttpServerConfig& config, app::DaemonContext ctx,
     const DaemonOptions& options)
 {
     // 上下文只含引用，按值捕获即可安全覆盖组件生命周期（Impl 不移动）。

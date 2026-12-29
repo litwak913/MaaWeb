@@ -35,6 +35,7 @@ public:
     CoreNative& operator=(const CoreNative&) = delete;
 
     CoreLoadResult load(const CorePaths& paths) override;
+    std::string_view mode() const noexcept override { return "native"; }
     std::string version() const override;
     bool connected() const override;
     bool running() const override;

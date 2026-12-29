@@ -7,10 +7,6 @@
 
 #include <nlohmann/json.hpp>
 
-namespace maaweb::webui::core {
-class MaaCoreAdapter;
-}
-
 namespace maaweb::webui::tasks {
 
 // 一次连接编排的输入（/api/connect 请求体与配置 connection 块共用同一结构）。

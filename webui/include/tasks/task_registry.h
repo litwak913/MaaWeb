@@ -53,9 +53,6 @@ const std::vector<TaskTypeSpec>& task_types();
 // 未命中返回 nullptr。空字符串视为未知类型。
 const TaskTypeSpec* find_task_type(std::string_view type);
 
-// 名称映射（描述符序列化与测试诊断用）
-const char* field_kind_name(FieldKind kind);
-
 // 派发前注入/覆盖派生字段（不修改其余任务参数；params 须为对象）。
 void apply_derived_task_params(std::string_view type, nlohmann::json& params,
     std::string_view client_type);

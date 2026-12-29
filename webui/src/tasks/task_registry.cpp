@@ -250,6 +250,27 @@ namespace {
         return "CN";
     }
 
+    const char* field_kind_name(FieldKind kind)
+    {
+        switch (kind) {
+        case FieldKind::String:
+            return "string";
+        case FieldKind::Int:
+            return "int";
+        case FieldKind::Number:
+            return "number";
+        case FieldKind::Bool:
+            return "bool";
+        case FieldKind::Enum:
+            return "enum";
+        case FieldKind::StringArray:
+            return "string_array";
+        case FieldKind::Json:
+            return "json";
+        }
+        return "json";
+    }
+
 } // namespace
 
 const std::vector<TaskTypeSpec>& task_types()
@@ -260,36 +281,12 @@ const std::vector<TaskTypeSpec>& task_types()
 
 const TaskTypeSpec* find_task_type(std::string_view type)
 {
-    if (type.empty()) {
-        return nullptr;
-    }
     for (const TaskTypeSpec& spec : task_types()) {
         if (spec.type == type) {
             return &spec;
         }
     }
     return nullptr;
-}
-
-const char* field_kind_name(FieldKind kind)
-{
-    switch (kind) {
-    case FieldKind::String:
-        return "string";
-    case FieldKind::Int:
-        return "int";
-    case FieldKind::Number:
-        return "number";
-    case FieldKind::Bool:
-        return "bool";
-    case FieldKind::Enum:
-        return "enum";
-    case FieldKind::StringArray:
-        return "string_array";
-    case FieldKind::Json:
-        return "json";
-    }
-    return "json";
 }
 
 ParamFailure normalize_task_params(const TaskTypeSpec& spec, nlohmann::json& params)

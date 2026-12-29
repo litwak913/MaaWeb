@@ -68,8 +68,6 @@ ShellTarget direct_target(int port)
     target.ok = true;
     target.listen = ListenSpec { "127.0.0.1", port };
     target.probe_host = "127.0.0.1";
-    target.base_url = "http://127.0.0.1:" + std::to_string(port);
-    target.window_url = target.base_url + "/";
     return target;
 }
 
@@ -110,7 +108,6 @@ TEST_CASE("resolve_shell_target：配置缺失用默认且不创建文件")
     CHECK(target.listen == ListenSpec { "127.0.0.1", 9527 });
     CHECK(target.token.empty());
     CHECK(target.probe_host == "127.0.0.1");
-    CHECK(target.base_url == "http://127.0.0.1:9527");
     CHECK(target.window_url == "http://127.0.0.1:9527/");
     CHECK_FALSE(std::filesystem::exists(config_file));
 }
@@ -128,7 +125,6 @@ TEST_CASE("resolve_shell_target：三层优先级与通配地址映射")
     CHECK(target.listen == ListenSpec { "0.0.0.0", 9000 });
     CHECK(target.token == "cfg-token");
     CHECK(target.probe_host == "127.0.0.1");
-    CHECK(target.base_url == "http://127.0.0.1:9000");
     CHECK(target.window_url == "http://127.0.0.1:9000/"); // 回环免 token，不带查询串
 
     // CLI 显式覆盖配置
@@ -138,7 +134,7 @@ TEST_CASE("resolve_shell_target：三层优先级与通配地址映射")
     REQUIRE(target.ok);
     CHECK(target.listen == ListenSpec { "127.0.0.1", 9123 });
     CHECK(target.token == "cli-token");
-    CHECK(target.base_url == "http://127.0.0.1:9123");
+    CHECK(target.window_url == "http://127.0.0.1:9123/");
 }
 
 TEST_CASE("resolve_shell_target：非回环目标窗口 URL 附编码 token")
@@ -152,7 +148,6 @@ TEST_CASE("resolve_shell_target：非回环目标窗口 URL 附编码 token")
     const ShellTarget target = maaweb::webui::resolve_shell_target(options);
     REQUIRE(target.ok);
     CHECK(target.probe_host == "10.0.0.5");
-    CHECK(target.base_url == "http://10.0.0.5:8080");
     CHECK(target.window_url == "http://10.0.0.5:8080/?token=a%20b%26c");
 }
 
@@ -224,8 +219,6 @@ TEST_CASE("probe_daemon：Running / Starting / Foreign / Unauthorized / Absent")
         server.start();
         const auto result = maaweb::webui::probe_daemon(direct_target(server.port), 500);
         CHECK(result.kind == DaemonProbeKind::Running);
-        CHECK(result.webui_version == "0.1.0");
-        CHECK(result.core_mode == "stub");
     }
     {
         ProbeServer server;

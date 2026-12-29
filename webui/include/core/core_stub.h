@@ -32,6 +32,7 @@ public:
     CoreStub& operator=(const CoreStub&) = delete;
 
     CoreLoadResult load(const CorePaths& paths) override;
+    std::string_view mode() const noexcept override { return "stub"; }
     std::string version() const override;
     bool connected() const override;
     bool running() const override;

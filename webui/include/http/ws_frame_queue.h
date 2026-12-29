@@ -20,11 +20,10 @@ public:
         bool close_requested = false;
     };
 
-    explicit WsFrameQueue(std::size_t limit = 256);
+    explicit WsFrameQueue(std::size_t limit);
 
     PushResult push(std::string frame, bool droppable);
     std::optional<std::string> pop();
-    bool empty() const;
     std::size_t size() const;
     bool close_requested() const;
     std::size_t dropped_count() const;

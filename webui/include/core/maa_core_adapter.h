@@ -79,6 +79,7 @@ public:
     // SetUserDir + LoadResource(resource_root) + 实例建立；失败给结构化原因
     virtual CoreLoadResult load(const CorePaths& paths) = 0;
 
+    virtual std::string_view mode() const noexcept = 0;
     // AsstGetVersion（Stub 返回 "stub"）
     virtual std::string version() const = 0;
 

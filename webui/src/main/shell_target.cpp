@@ -104,8 +104,7 @@ ShellTarget resolve_shell_target(const DaemonOptions& options)
 
     const std::string host_port
         = url_host(target.probe_host) + ":" + std::to_string(target.listen.port);
-    target.base_url = "http://" + host_port;
-    target.window_url = target.base_url + "/";
+    target.window_url = "http://" + host_port + "/";
     if (!is_loopback_host(target.probe_host) && !target.token.empty()) {
         target.window_url += "?token=" + percent_encode(target.token);
     }
@@ -130,7 +129,6 @@ DaemonProbeResult probe_daemon(const ShellTarget& target, int timeout_ms)
         return result;
     }
 
-    result.status = res->status;
     if (res->status == httplib::StatusCode::Unauthorized_401
         || res->status == httplib::StatusCode::Forbidden_403) {
         result.kind = DaemonProbeKind::Unauthorized;
@@ -155,8 +153,6 @@ DaemonProbeResult probe_daemon(const ShellTarget& target, int timeout_ms)
             return result;
         }
         result.kind = DaemonProbeKind::Running;
-        result.webui_version = version->get<std::string>();
-        result.core_mode = mode->get<std::string>();
         return result;
     }
 

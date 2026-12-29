@@ -15,9 +15,9 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
-#include <cstdio>
 #include <ctime>
 #include <exception>
+#include <fstream>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -59,12 +59,6 @@ namespace {
             || remote_addr == "::ffff:127.0.0.1";
     }
 
-    // WS 帧序列化（Q9a）：{"type":"<type>","data":<payload>} 外层统一帧
-    std::string make_ws_frame(const std::string& type, const nlohmann::json& payload)
-    {
-        return nlohmann::json { { "type", type }, { "data", payload } }.dump();
-    }
-
     // 丢帧告警数量级采样（1、10、100、1000…）：避免慢连接丢帧→日志 I/O→drain 更慢的正反馈
     bool should_log_drop_count(std::size_t count)
     {
@@ -75,29 +69,6 @@ namespace {
             count /= 10;
         }
         return count == 1;
-    }
-
-    // 读入整个文件；失败或空文件返回 false（out 清空）
-    bool read_file(const std::filesystem::path& path, std::string& out)
-    {
-        out.clear();
-        std::error_code ec;
-        const auto size = std::filesystem::file_size(path, ec);
-        if (ec || size == 0) {
-            return false;
-        }
-        std::FILE* file = std::fopen(path.string().c_str(), "rb");
-        if (!file) {
-            return false;
-        }
-        out.resize(size);
-        const auto read = std::fread(out.data(), 1, size, file);
-        std::fclose(file);
-        if (read != size) {
-            out.clear();
-            return false;
-        }
-        return true;
     }
 
 } // namespace
@@ -265,11 +236,16 @@ void HttpServer::Impl::configure()
             if (req.method == "GET" && res.status == httplib::StatusCode::NotFound_404
                 && !index_path.empty() && req.path.rfind("/ws", 0) != 0
                 && !has_extension(req.path)) {
-                std::string html;
-                if (read_file(index_path, html)) {
-                    res.status = httplib::StatusCode::OK_200;
-                    res.set_content(html, "text/html; charset=utf-8");
-                    return httplib::Server::HandlerResponse::Handled;
+                std::error_code ec;
+                const auto size = std::filesystem::file_size(index_path, ec);
+                if (!ec && size > 0) {
+                    std::ifstream file(index_path, std::ios::binary);
+                    std::string html(size, '\0');
+                    if (file.read(html.data(), static_cast<std::streamsize>(size))) {
+                        res.status = httplib::StatusCode::OK_200;
+                        res.set_content(std::move(html), "text/html; charset=utf-8");
+                        return httplib::Server::HandlerResponse::Handled;
+                    }
                 }
                 spdlog::warn("SPA fallback 读取 index.html 失败: {}", index_path.string());
             }
@@ -578,7 +554,7 @@ void HttpServer::stop()
 
 void HttpServer::broadcast_event(const std::string& type, const nlohmann::json& payload)
 {
-    const std::string frame = make_ws_frame(type, payload);
+    const std::string frame = nlohmann::json { { "type", type }, { "data", payload } }.dump();
     // 001 背压原则：日志类（subtask/heartbeat）可丢，状态类必达
     const bool droppable = type == "subtask" || type == "heartbeat";
 

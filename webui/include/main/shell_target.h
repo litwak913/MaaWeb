@@ -15,7 +15,6 @@ struct ShellTarget {
     ListenSpec listen; // 有效监听地址
     std::string token; // 有效 token（配置缺失时可为空）
     std::string probe_host; // 壳连接 daemon 使用的 host（通配地址映射到回环）
-    std::string base_url; // http://host:port（无尾斜杠、不含 token）
     std::string window_url; // 交给 webview 的完整 URL（非回环目标附 ?token=）
 };
 
@@ -34,10 +33,7 @@ enum class DaemonProbeKind {
 
 struct DaemonProbeResult {
     DaemonProbeKind kind = DaemonProbeKind::Failed;
-    int status = 0;
     std::string detail;
-    std::string webui_version;
-    std::string core_mode;
 };
 
 // GET /api/status 探测已有 daemon（同步短超时；非回环目标附 Bearer token）。

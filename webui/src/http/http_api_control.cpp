@@ -17,13 +17,8 @@
 
 namespace maaweb::webui::http {
 
-void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_ref)
+void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
 {
-    const app::DaemonContext ctx = ctx_ref;
-
-    // M2：status 钩子——core 状态如实上报（001 REST 草案 + core_mode 字段）。
-    // core_mode 为装配槽写入的实际值（native / stub）；current_chain 由 M3
-    // tracker 填充当前运行链名，空闲为 null
     config.get_status = [ctx]() -> ApiReply {
         std::lock_guard lock(ctx.runtime_mutex);
         if (!ctx.core_adapter) {
@@ -49,7 +44,7 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
         }
         const nlohmann::json body = {
             { "webui_version", kWebUiVersion },
-            { "core_mode", ctx.core_mode },
+            { "core_mode", ctx.core_adapter->mode() },
             { "core_version", ctx.core_adapter->version() },
             { "core_loaded", true },
             { "connected", connected },

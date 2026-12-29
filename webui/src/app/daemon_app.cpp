@@ -57,7 +57,6 @@ struct DaemonApp::Impl {
     std::unique_ptr<bus::EventBus> event_bus;
     std::unique_ptr<core::MaaCoreAdapter> core_adapter;
     std::jthread heartbeat;
-    std::string core_mode = "stub";
     bool stopped = false;
 
     ~Impl() { stop(); }
@@ -121,7 +120,6 @@ struct DaemonApp::Impl {
             core_adapter,
             *task_tracker,
             *start_coordinator,
-            core_mode,
             request_shutdown,
         };
         http::bind_config_api(http_config, context, options);
@@ -174,7 +172,6 @@ struct DaemonApp::Impl {
                 bus_ptr->publish_raw(msg, details);
             },
         };
-        bool core_ready = false;
         if (!options.skip_core && core_probe.found) {
             auto native = std::make_unique<core::CoreNative>(core_callbacks);
             const core::CoreLoadResult native_load = native->load(
@@ -183,9 +180,7 @@ struct DaemonApp::Impl {
                 {
                     std::lock_guard lock(runtime_mutex);
                     core_adapter = std::move(native);
-                    core_mode = "native";
                 }
-                core_ready = true;
                 spdlog::info("core 就绪: MaaCore v{}（模式: native，事件经总线归一化至 WS）",
                     core_adapter->version());
             } else if (core_dir_explicit) {
@@ -201,7 +196,7 @@ struct DaemonApp::Impl {
                     native_load.code, native_load.detail);
             }
         }
-        if (!core_ready) {
+        if (!core_adapter) {
             auto stub = std::make_unique<core::CoreStub>(
                 core_callbacks, core::StubConfig { }); // 默认 150ms 步进：前端日志滚动有真实节奏
             const core::CoreLoadResult core_load
@@ -215,9 +210,7 @@ struct DaemonApp::Impl {
             {
                 std::lock_guard lock(runtime_mutex);
                 core_adapter = std::move(stub);
-                core_mode = "stub";
             }
-            core_ready = true;
             spdlog::info("core 就绪: 版本 {}（模式: stub，事件经总线归一化至 WS）", stub_version);
         }
 

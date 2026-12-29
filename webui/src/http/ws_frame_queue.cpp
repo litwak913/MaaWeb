@@ -6,7 +6,7 @@
 namespace maaweb::webui::http {
 
 WsFrameQueue::WsFrameQueue(std::size_t limit)
-    : limit_(limit == 0 ? 1 : limit)
+    : limit_(limit)
 {
 }
 
@@ -46,11 +46,6 @@ std::optional<std::string> WsFrameQueue::pop()
     std::string frame = std::move(entries_.front().frame);
     entries_.pop_front();
     return frame;
-}
-
-bool WsFrameQueue::empty() const
-{
-    return entries_.empty();
 }
 
 std::size_t WsFrameQueue::size() const
