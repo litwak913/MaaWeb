@@ -86,6 +86,10 @@ TEST_CASE("首建：完整骨架 + token 无条件生成（Q14a/Q3）")
     REQUIRE(store.load_and_init().ok);
 
     CHECK(std::filesystem::exists(file));
+#ifndef _WIN32
+    using std::filesystem::perms;
+    CHECK(std::filesystem::status(file).permissions() == (perms::owner_read | perms::owner_write));
+#endif
     const auto doc = store.document();
     CHECK(doc["version"] == 1);
     CHECK(is_hex32(doc["listen"]["token"].get<std::string>()));

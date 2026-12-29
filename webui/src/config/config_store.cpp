@@ -14,6 +14,13 @@
 #include <system_error>
 #include <utility>
 
+#ifndef _WIN32
+#include <cerrno>
+#include <cstdlib>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 namespace maaweb::webui::config {
 
 namespace {
@@ -333,56 +340,68 @@ RestartHint restart_hint(const std::optional<ListenSpec>& cli_listen, const std:
     return hint;
 }
 
-ReadonlyConfig read_config_readonly(const std::filesystem::path& file_path)
-{
-    ReadonlyConfig result;
-    std::error_code ec;
-    if (!std::filesystem::exists(file_path, ec)) {
-        if (ec) {
-            result.error = "无法检查配置文件（" + file_path.string() + "）: " + ec.message();
-            return result;
-        }
-        result.ok = true;
-        result.exists = false;
-        return result;
+namespace {
+
+    std::filesystem::path backup_path(std::filesystem::path file)
+    {
+        file += ".bak";
+        return file;
     }
 
-    std::string error;
-    auto parsed = read_json_object_file(file_path, error);
-    if (parsed) {
-        const VersionCheck version_check = check_version(*parsed);
-        if (!version_check.ok) {
-            result.error = version_check.detail + "（" + file_path.string() + "）";
+    // 启动时额外检查 listen，并保留主文件损坏原因供恢复回写时记录。
+    ReadonlyConfig read_config(const std::filesystem::path& file, std::string* startup_recovery)
+    {
+        ReadonlyConfig result;
+        std::error_code ec;
+        if (!std::filesystem::exists(file, ec)) {
+            if (ec && !startup_recovery) {
+                result.error = "无法检查配置文件（" + file.string() + "）: " + ec.message();
+            } else {
+                result.ok = true;
+            }
             return result;
+        }
+
+        std::string primary_error;
+        auto doc = read_json_object_file(file, primary_error);
+        std::string error;
+        // 只有读取或解析失败才尝试备份。合法对象的版本不受支持时必须拒绝。
+        if (!doc) {
+            const auto bak = backup_path(file);
+            if (!std::filesystem::exists(bak, ec)) {
+                result.error = "配置文件损坏: " + primary_error + "，且不存在备份（" + bak.string() + "）";
+                return result;
+            }
+            doc = read_json_object_file(bak, error);
+        }
+        if (doc) {
+            const auto version = check_version(*doc);
+            if (!version.ok) {
+                error = version.detail;
+            } else if (startup_recovery) {
+                error = check_startup_listen(*doc).value_or("");
+            }
+        }
+        if (!error.empty()) {
+            result.error = primary_error.empty()
+                ? error + "（" + file.string() + "）"
+                : "配置文件损坏: " + primary_error + "；备份不可用: " + error;
+            return result;
+        }
+        if (startup_recovery) {
+            *startup_recovery = std::move(primary_error);
         }
         result.ok = true;
         result.exists = true;
-        result.doc = std::move(*parsed);
+        result.doc = std::move(*doc);
         return result;
     }
 
-    // 主文件损坏 → 与启动同款：采纳有效 .bak（只读，不回写）
-    std::filesystem::path bak = file_path;
-    bak += ".bak";
-    if (!std::filesystem::exists(bak, ec)) {
-        result.error = "配置文件损坏: " + error + "，且不存在备份（" + bak.string() + "）";
-        return result;
-    }
-    std::string bak_error;
-    auto bak_doc = read_json_object_file(bak, bak_error);
-    if (!bak_doc) {
-        result.error = "配置文件损坏: " + error + "；备份不可用: " + bak_error;
-        return result;
-    }
-    const VersionCheck bak_version = check_version(*bak_doc);
-    if (!bak_version.ok) {
-        result.error = "配置文件损坏: " + error + "；备份不可用: " + bak_version.detail;
-        return result;
-    }
-    result.ok = true;
-    result.exists = true;
-    result.doc = std::move(*bak_doc);
-    return result;
+} // namespace
+
+ReadonlyConfig read_config_readonly(const std::filesystem::path& file_path)
+{
+    return read_config(file_path, nullptr);
 }
 
 // ---- ConfigStore 本体 ----
@@ -397,25 +416,9 @@ struct ConfigStore::Impl {
     nlohmann::json doc;
     mutable std::mutex mutex;
 
-    std::filesystem::path bak_path() const
-    {
-        std::filesystem::path bak = file;
-        bak += ".bak";
-        return bak;
-    }
-
-    // 读 + 解析（不含版本校验）：损坏（打不开/非 JSON/非 object）→ nullopt + error
-    std::optional<nlohmann::json> read_document(
-        const std::filesystem::path& path, std::string& error);
     // 落盘：make_bak = 先滚动 .bak（Q6）；tmp + rename 原子替换；POSIX 0600
     bool write_file(const nlohmann::json& content, bool make_bak, std::string& error);
 };
-
-std::optional<nlohmann::json> ConfigStore::Impl::read_document(
-    const std::filesystem::path& path, std::string& error)
-{
-    return read_json_object_file(path, error);
-}
 
 bool ConfigStore::Impl::write_file(
     const nlohmann::json& content, bool make_bak, std::string& error)
@@ -434,7 +437,7 @@ bool ConfigStore::Impl::write_file(
 
     // Q6：主文件存在才滚动 .bak（首建/恢复回写路径不碰备份——恢复源即 .bak 本身）
     if (make_bak && std::filesystem::exists(file, ec)) {
-        std::filesystem::copy_file(file, bak_path(),
+        std::filesystem::copy_file(file, backup_path(file),
             std::filesystem::copy_options::overwrite_existing, ec);
         if (ec) {
             error = "备份写入失败: " + ec.message();
@@ -442,41 +445,50 @@ bool ConfigStore::Impl::write_file(
         }
     }
 
-    // tmp + rename 原子替换：中断至多留下一个 .tmp 残骸，主文件不半写
+    const auto bytes = content.dump(2) + '\n';
+#ifdef _WIN32
     std::filesystem::path tmp = file;
     tmp += ".tmp";
-    {
-        std::ofstream out { tmp, std::ios::binary | std::ios::trunc };
-        if (!out) {
-            error = "临时文件打开失败（" + tmp.string() + "）";
-            return false;
-        }
-        out << content.dump(2) << '\n';
-        out.flush();
-        if (!out) {
-            out.close();
-            std::filesystem::remove(tmp, ec);
-            error = "临时文件写入失败（" + tmp.string() + "）";
-            return false;
+    std::ofstream out { tmp, std::ios::binary | std::ios::trunc };
+    if (!out) {
+        error = "临时文件打开失败（" + tmp.string() + "）";
+        return false;
+    }
+    out << bytes;
+    out.close();
+    const bool written = out.good();
+#else
+    // 从创建起仅属主可读写，避免其他用户在收紧权限前打开含 token 的文件。
+    auto name = file.string() + ".tmp.XXXXXX";
+    const int fd = ::mkstemp(name.data());
+    if (fd < 0) {
+        error = "临时文件创建失败（" + name + "）";
+        return false;
+    }
+    const std::filesystem::path tmp(name);
+    std::string_view remaining(bytes);
+    if (::fchmod(fd, S_IRUSR | S_IWUSR) == 0) {
+        while (!remaining.empty()) {
+            const auto n = ::write(fd, remaining.data(), remaining.size());
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n <= 0)
+                break;
+            remaining.remove_prefix(static_cast<std::size_t>(n));
         }
     }
-
-    // 秘密文件（含 token）收紧权限；失败不阻断（平台差异容忍，仅日志级别问题）
-#if !defined(_WIN32)
-    std::filesystem::permissions(tmp,
-        std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
-        std::filesystem::perm_options::replace, ec);
-    if (ec) {
-        spdlog::warn("配置文件权限收紧失败（{}）: {}，token 文件可能对同机其他用户可读",
-            tmp.string(), ec.message());
-    }
-    ec.clear();
+    const bool written = ::close(fd) == 0 && remaining.empty();
 #endif
+    if (!written) {
+        std::filesystem::remove(tmp, ec);
+        error = "临时文件写入失败（" + tmp.string() + "）";
+        return false;
+    }
 
     std::filesystem::rename(tmp, file, ec);
     if (ec) {
-        std::filesystem::remove(tmp, ec);
         error = "原子替换失败: " + ec.message();
+        std::filesystem::remove(tmp, ec);
         return false;
     }
     spdlog::debug("配置文件已原子写盘: {}（备份滚动={}）", file.string(), make_bak);
@@ -494,9 +506,13 @@ InitResult ConfigStore::load_and_init()
 {
     InitResult result;
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    std::error_code ec;
-
-    if (!std::filesystem::exists(impl_->file, ec)) {
+    std::string recovery;
+    auto loaded = read_config(impl_->file, &recovery);
+    if (!loaded.ok) {
+        result.error = std::move(loaded.error);
+        return result;
+    }
+    if (!loaded.exists) {
         // Q14a：首建完整骨架；Q3：token 无条件生成（与监听地址无关，
         // 保证"先回环跑、后切 0.0.0.0"零二次干预）
         impl_->doc = make_skeleton(generate_token());
@@ -511,49 +527,12 @@ InitResult ConfigStore::load_and_init()
         return result;
     }
 
-    std::string error;
-    auto parsed = impl_->read_document(impl_->file, error);
-    // disk_doc_ok：主文件在盘上处于可信状态（.bak 滚动只在此时进行，Q6）
-    bool disk_doc_ok = false;
-    if (parsed) {
-        // version 不识别 → 拒启；不尝试 .bak——静默丢弃用户的新版本配置比拒绝更危险
-        const VersionCheck version_check = check_version(*parsed);
-        if (!version_check.ok) {
-            result.error = version_check.detail + "（" + impl_->file.string() + "）";
-            return result;
-        }
-        if (auto listen_error = check_startup_listen(*parsed)) {
-            result.error = *listen_error + "（" + impl_->file.string() + "）";
-            return result;
-        }
-        impl_->doc = std::move(*parsed);
-        disk_doc_ok = true;
+    impl_->doc = std::move(loaded.doc);
+    bool disk_doc_ok = recovery.empty();
+    if (disk_doc_ok) {
         spdlog::debug("已读取现有配置: {}", impl_->file.string());
     } else {
-        // Q5a：主文件损坏 → .bak 采纳回写；.bak 缺失/同坏 → 拒启
-        const auto bak = impl_->bak_path();
-        if (!std::filesystem::exists(bak, ec)) {
-            result.error = "配置文件损坏: " + error + "，且不存在备份（" + bak.string() + "）";
-            return result;
-        }
-        std::string bak_error;
-        auto bak_doc = impl_->read_document(bak, bak_error);
-        VersionCheck bak_version;
-        std::optional<std::string> bak_listen_error;
-        if (bak_doc) {
-            bak_version = check_version(*bak_doc);
-            if (bak_version.ok) {
-                bak_listen_error = check_startup_listen(*bak_doc);
-            }
-        }
-        if (!bak_doc || !bak_version.ok || bak_listen_error) {
-            result.error = "配置文件损坏: " + error + "；备份不可用: "
-                + (bak_doc ? (bak_listen_error ? *bak_listen_error : bak_version.detail)
-                           : bak_error);
-            return result;
-        }
-        impl_->doc = std::move(*bak_doc);
-        spdlog::warn("主配置文件损坏（{}），已从备份采纳: {}", error, bak.string());
+        spdlog::warn("主配置文件损坏（{}），已从备份采纳: {}", recovery, backup_path(impl_->file).string());
         std::string write_error;
         if (impl_->write_file(impl_->doc, /*make_bak=*/false, write_error)) {
             disk_doc_ok = true; // 主文件已回写为采纳内容
