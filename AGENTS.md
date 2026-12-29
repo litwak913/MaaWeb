@@ -2,7 +2,7 @@
 
 本文件是 MaaWeb 仓库的 AI agent / 协作者操作手册。改代码前先读完本文；架构分歧以 `docs/plan/001-architecture.md` 为准。
 
-当前进度：MVP M0 / M1 / M1.5 / M2 已完成（见 `docs/plan/002-mvp.md`），当前进行 M3（任务队列与执行）。M4 desktop 壳尚未装配：`entry/` 目前两种模式都直接运行 daemon，`desktop/src/shell.cpp` 为占位。
+当前进度：M0–M3 已完成，剩余 Native 真机验证见 [MVP 里程碑](docs/plan/002-mvp.md)。M4 已实现 entry 双模式、WebView 窗口、DevTools 与 `/api/shutdown`；托盘、缩托盘常驻和 Copilot 待做。
 
 ## 项目是什么
 
@@ -26,8 +26,8 @@ MaaWeb 是 MAA（明日方舟小助手）的 C++ + Web 跨平台前端，当前�
 | 模块 | 职责 | 禁止 |
 | --- | --- | --- |
 | `webui/` | daemon 本体（SHARED 库）：静态文件 + REST/WS API、经 `MaaCoreAdapter` 调度 MaaCore、配置管理、事件总线；所有头文件放 `include/` 并与 `src/` 分层镜像；`app/` 只留组合根/生命周期，REST 适配在 `http/http_api_*`，队列共享操作在 `tasks/queue_control`；doctest 在 `webui/tests/` | 渲染 HTML；直接散落调用 MaaCore 导出函数；在 `src/` 下新建头文件 |
-| `desktop/` | 壳：zserge-webview 窗口、托盘、通知等 per-platform 桌面集成（M4 规划，当前占位） | 直接接触 MaaCore；实现业务逻辑（一律走 webui 的 HTTP/WS） |
-| `entry/` | 唯一二进制 `MaaWeb` 的入口：解析 CLI 参数、两套装配栈调度（目标形态：默认 spawn 后台 daemon + webview 壳；`--no-gui` 直接作 daemon；M4 前均直接运行 daemon）、生命周期联动 | 任何业务逻辑 |
+| `desktop/` | 壳：`run_shell` 创建 zserge-webview 窗口，支持 `MAAWEB_DEVTOOLS=1` | 直接接触 MaaCore；实现业务逻辑（一律走 webui 的 HTTP/WS） |
+| `entry/` | `MaaWeb` 入口：解析 CLI，默认复用或启动后台 daemon 后开窗；`--no-gui` 在本进程运行 daemon | 任何业务逻辑 |
 | `front/` | Svelte 5 + Vite + TypeScript，全部页面渲染；`src/lib/api/` 为 daemon 客户端单例，`src/lib/i18n/` 为手写 i18n（`zh-cn` 基准 + `en-us`，复用 WPF 键名/译文，D21），`src/routes/` 为文件路由 | 依赖任何 C++ 侧模板产物；界面硬编码文案（新增文案一律进 `lib/i18n/locales/`） |
 
 ## 硬性架构规则
@@ -52,9 +52,9 @@ ctest --test-dir build
 # 可选：真实 core 的 Native 契约测试子集（未设则跳过该用例）
 MAAWEB_TEST_CORE_DIR=/path/to/core ctest --test-dir build
 
-# 运行 daemon（M4 前 --no-gui 与默认行为相同，均直接运行 daemon）
-./build/MaaWeb --no-gui --skip-core          # Stub 模式
-./build/MaaWeb --no-gui --core-dir <dir>     # 指定真实 core（失败拒启）
+# 无显示环境运行 daemon 必须加 --no-gui；默认模式会尝试打开 WebView
+./build/entry/MaaWeb --no-gui --skip-core               # Stub 模式
+./build/entry/MaaWeb --no-gui --core-dir /path/to/core  # 指定真实 core（失败拒启）
 
 # 发布构建（前端资源嵌入，产物在 build-embed/）
 cd front && pnpm build && cd ..
@@ -75,14 +75,14 @@ Skill：前端涉及 shadcn-svelte 组件（新增/更新/定制/组合）时，
 
 ## 测试约定
 
-- C++ 侧测试框架：**doctest**（vcpkg）。现有用例：`test_config.cpp`（配置读写/恢复/优先级）、`test_event_bus.cpp`（事件归一化/落盘/停机）、`test_core_adapter.cpp`（Adapter 契约，Stub 全量 + Native 门控安全子集）。M3 任务队列纯逻辑测试在接入 `tasks/` 时补入 `webui/tests/`。
-- Native 子集由 `MAAWEB_TEST_CORE_DIR` 门控（指向含 core 动态库与 `resource/` 的目录）；默认 ctest 不依赖真实 core。
+- C++ 使用 **doctest**（vcpkg），测试源文件与 CTest 分组见 [webui/tests/CMakeLists.txt](webui/tests/CMakeLists.txt)。
+- `maaweb-native-tests` 覆盖 Adapter 安全子集和公招词典。`MAAWEB_TEST_CORE_DIR` 应指向含 core 动态库与 `resource/recruitment.json` 的目录；未设置时 CTest 报 `Skipped`，报告验证结果时须注明。
 - HTTP/WS handler 靠 curl / wscat 冒烟，不为覆盖率立 KPI。
 - 前端 MVP 不立测试。
 
 ## 参考源码
 
-调研 MAA 行为时参考 `~/Repo/MaaAssistantArknights/src`：
+以下上游路径相对于 MaaAssistantArknights 仓库根目录（本地示例：`~/Repo/MaaAssistantArknights`）：
 
 - `include/AsstCaller.h` —— MaaCore 的 C API 全集（本项目的接口事实来源；本仓库 vendored 副本在 `webui/include/core/asst/`，上游演进时重新拷贝同步）。
 - `src/MaaWpfGui/Main/AsstProxy.cs` —— 回调分发、连接、任务编排的"正统"参考实现。
@@ -91,5 +91,5 @@ Skill：前端涉及 shadcn-svelte 组件（新增/更新/定制/组合）时，
 
 ## 计划与决策
 
-- 现行计划：`docs/plan/000-overview.md`（定位与决策记录）、`001-architecture.md`（架构与 API）、`002-mvp.md`（里程碑与完成状态）、`003-backlog.md`（P1/P2 与非目标）、`004-connection-settings.md`（连接设置页对齐 MaaWpfGui 的 C1–C4 计划）、`005-m3-frontend.md` 总览 + `010-m3-frontend-wrapup.md`（M3 前端剩余 native 冒烟收尾）；已完成的 M3 前端步骤文档 `006–009` 已归档至 `docs/plan/archive/`。
+- [现行计划](docs/plan/)：`000-overview.md` 记录决策，`001-architecture.md` 定义架构与 API，`002-mvp.md` 跟踪里程碑，`003-backlog.md` 列出后续需求与非目标。历史记录见 [archive/](docs/plan/archive/)。
 - 任何推翻既有决策的改动，必须同步更新对应决策记录，不许只改代码。

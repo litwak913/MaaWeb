@@ -1,6 +1,6 @@
 # MaaWeb
 
-MAA（明日方舟小助手）的 C++ + Web 跨平台前端。当前 MVP 已完成 M0–M2（daemon 骨架、前端资源嵌入、`MaaCoreAdapter` Native/Stub 与连接设置页），正在进行 M3（任务队列与执行）。
+MAA（明日方舟小助手）的 C++ + Web 跨平台前端。M0–M3 已完成，支持设备连接、任务编排与执行。M4 已实现桌面窗口、DevTools、双模式启动和 `/api/shutdown`，托盘、缩托盘常驻和 Copilot 待做。剩余真机验证见 [MVP 里程碑](docs/plan/002-mvp.md)。
 
 ## 定位
 
@@ -39,16 +39,16 @@ pnpm check   # svelte-check + tsc
 默认（双击/无 `--no-gui`）为 desktop 壳模式：先探测目标端口上是否已有 MaaWeb daemon，有则直接开窗；没有则后台 spawn 自身 `MaaWeb --no-gui` 子进程，等端口就绪后装配 WebView 窗口：
 
 ```bash
-./build/MaaWeb --skip-core                 # 自动拉起后台 daemon 并开窗
-MAAWEB_DEVTOOLS=1 ./build/MaaWeb --skip-core  # 启用原生 DevTools
+./build/entry/MaaWeb --skip-core                    # 复用或启动后台 daemon 并开窗
+MAAWEB_DEVTOOLS=1 ./build/entry/MaaWeb --skip-core  # 启用原生 DevTools
 ```
 
 `--no-gui` 始终优先（直接作为 daemon 运行，不装配窗口）。壳正常退出（关闭窗口）时只对本次自启的 daemon 发送 `POST /api/shutdown` 优雅停机并等待退出；探测到的已有 daemon（例如手动 `--no-gui` 或另一壳拉起）不会被停止。壳被强杀/崩溃时 daemon 独立继续运行，重新打开壳会探测接管。
 
 ```bash
-./build/MaaWeb --no-gui --skip-core       # Stub 模式（无 core 开发）
-./build/MaaWeb --no-gui --core-dir <dir>  # 指定真实 core 目录
-./build/MaaWeb --no-gui                   # 自动探测 core（失败降级 Stub）
+./build/entry/MaaWeb --no-gui --skip-core               # Stub 模式（无 core 开发）
+./build/entry/MaaWeb --no-gui --core-dir /path/to/core  # 指定真实 core 目录
+./build/entry/MaaWeb --no-gui                           # 自动探测 core（失败降级 Stub）
 ```
 
 默认监听 `http://127.0.0.1:9527`（loopback 免 token），浏览器打开该地址即可。其他参数：`--listen host:port|port|host`、`--token`、`--config`、`--log-level`。首次启动会在可执行文件同目录生成 `config/maaweb.json` 并写入随机 token；数据根目录（配置、`logs/` 主日志、`debug/events.log` 事件日志、`cache/`）均位于可执行文件同目录。监听非回环地址时须提供 token（`?token=` 或 `Authorization: Bearer <token>`，前端远程冷开由门页引导输入）。
