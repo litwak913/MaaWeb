@@ -43,32 +43,7 @@
 
 # 三、文档与注释问题清单（单独列出）
 
-> 已完成并归档：[D1–D5 文档事实、接口契约与里程碑校正](archive/021-refactor-1-d1-d5.md)、[D6 计划编号、归档引用与注释清理](archive/021-refactor-1-d6.md)。
-
-### D7. 核心文档出现 1,200–1,800 字符的单行表格单元格
-- **严重度：中｜修复风险：低**
-- **位置与证据**：
-  - 审查时的 `001-architecture.md:156` 单行约 1846 字符，把 `Roguelike` 24 个字段名和枚举候选从 `task_registry.cpp` 又抄一遍（前端 `param-layout.ts` 还有第三份展示信息）；`:157`（约 1661）、`:162`（约 1677）、`:161`（约 1195）同样把全部流程和错误码塞进一个表格格子。
-  - 公招 Tag 词典的重复描述已随 [C16](archive/021-refactor-1-c16.md) 精简，[里程碑](002-mvp.md)、[任务队列](011-taskqueue-parity.md)与[资源接口](014-resource-data-api.md)指向[架构说明](001-architecture.md)的接口契约。
-  - `001-architecture.md:139`（约 1136 字符单段）、`:253`（约 1200 字符单段）、`:54` 同样主题混杂、切片代号（[任务设置联动](013-task-settings-linkage.md)的 `S1`、[任务队列](011-taskqueue-parity.md)的 `P2.0`）与现行契约交织。
-- **最小减法**：
-  - REST 表格单元格只保留“JSON 骨架 + 关键不变量 + 错误码”，删掉 `Roguelike` 字段/枚举抄写并指向 `task_registry`（或前端 descriptor 事实源），正文中的 `P2.0`/`S1` 批次代号去掉。
-  - `:139` 按“负载结构 / ExtraInfo 与 Error / ProcessTask 过滤 / SwitchTheme”拆成 4 条短 bullet；`:253` 按“表单与布局 / 队列交互 / 保存与同步 / 自动连接与断开”拆短。
-  - 精简公招词典契约时补入[任务队列计划](011-taskqueue-parity.md)的两点说明：只解析 `tags`，不要求 `operators`；`labels` 为多语言表，无需传 `lang`。
-
-### D8. 上游精确行号引用、个人机器冒烟流水账、[共享库装载检查](022-library-loading-checks.md)用 `[x]` 冒充已完成与 `.NET` 无关细节
-- **严重度：中｜修复风险：低**
-- **位置与减法**：
-  - 上游行号引用：`Assistant.cpp:707-744`、`:330`、`:176-259`、`AdbController.cpp:1338` 等（分布在 `001-architecture.md:104`、`002-mvp.md:44-45`、多个 core 源码注释与测试注释中），上游一同步就漂。统一改为“`Assistant` 停止逻辑 / `Assistant::append_task`”这类文件+符号引用。
-  - `docs/plan/010-m3-frontend-wrapup.md:5-12` 堆积个人机器细节（`/run/user/1000/wayland-1`、理智 `148→142`、精确到 0.1s 的耗时、具体掉落材料）和 5 行已完成的“改了哪个文档哪句话” checklist。压缩为 3–4 行结论：已验哪些链、因 `MaaFw` 限制使用 `start_game_enabled=false`、尚待验证哪几项及日期；剩余验收项归入[里程碑](002-mvp.md)一处跟踪。
-  - `002-mvp.md:6` 一句约 717 字符的“追加……原追加：……”补丁套娃，拆成两条事实或直接删（[架构说明](001-architecture.md) REST 表已有完整契约）。
-  - `docs/plan/022-library-loading-checks.md`：`:5` 写“尚未实现”，`:14-56` 原版 WPF 调研事实却几乎全用 `- [x]`，极易误读成 MaaWeb 已完成。上游事实改普通 `-`；E 节（`:43-56`）关于 `.NET Host`、`hostfxr_main` 参数污染和 `app.manifest` 的细节对无 .NET 运行时的本项目信息比极低，压成 2–3 句可借鉴要点（取舍已在下文 `:107-127` 写过）。
-
-### D9. vendored 头 README 一处概念错误与缺同步基线
-- **严重度：低｜修复风险：低**
-- **位置**：`webui/include/core/asst/README.md:8-13`；引用点 `webui/src/core/core_native.cpp:3`、 `webui/include/core/asst_msg.h:3`。
-- **证据**：`README:10` 写“头文件不是构建依赖”，但 `core_native.cpp` 和 `asst_msg.h` 直接 `#include` 它们并用 `decltype(&AsstXxx)` 固定函数签名。作者本意只是“构建期不链接 MaaCore 动态库”。`:8` 把个人路径 `~/Repo/...` 混入事实来源。
-- **最小减法**：改为“头文件仅作编译期声明与 ABI 类型依据，构建期不链接 MaaCore 动态库”；补一行当前 vendored 基线的上游 commit 短哈希或日期。经核对，本仓 `AsstPort.h` 与本地最新上游一致，`AsstCaller.h` 仅少上游 2026-12-27 新增的 `AsstEvalOcr` 声明（不影响现有任何签名/布局，当前未使用，下次例行同步再 copy 即可，本次审查不动 vendored 头）。
+> D1–D9 已全部完成并归档：[D1–D5 文档事实、接口契约与里程碑校正](archive/021-refactor-1-d1-d5.md)、[D6 计划编号、归档引用与注释清理](archive/021-refactor-1-d6.md)、[D7–D9 架构契约、上游引用与头文件基线](archive/021-refactor-1-d7-d9.md)。
 
 ---
 
@@ -103,9 +78,6 @@
 
 4. ~~**第四批：测试信噪比整治**~~（T1–T10 全部完成，归档索引见第二节；[T7、T9、T10 验收记录](archive/021-refactor-1-t7-t9-t10.md)）。
 
-5. **第五批：文档与注释一次性对齐**
-   - [D1–D5 文档事实与里程碑校正](archive/021-refactor-1-d1-d5.md) 已完成。
-   - [D6 计划编号、归档引用与注释清理](archive/021-refactor-1-d6.md) 已完成。
-   - D7–D9 待做：拆分长段、精简重复说明、改用上游符号名并核对 vendored 头文件基线。
+5. ~~**第五批：文档与注释一次性对齐**~~（D1–D9 全部完成，归档索引见第三节；[D7–D9 验收记录](archive/021-refactor-1-d7-d9.md)）。
 
 另外，所有批次在报告/CI 输出中都应明确区分“Native 子集已运行通过”与“Native 子集未启用”，不要再引用当前会吞掉跳过状态的单一 `ctest` 绿勾。
