@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <exception>
 #include <memory>
 #include <thread>
 #include <utility>
@@ -117,10 +118,16 @@ struct EventBus::Impl {
 
     void process(const QueueItem& item)
     {
-        if (const auto* event = std::get_if<Event>(&item)) {
-            dispatch(*event);
-        } else if (const auto* raw = std::get_if<RawEvent>(&item)) {
-            dispatch_raw(*raw);
+        try {
+            if (const auto* event = std::get_if<Event>(&item)) {
+                dispatch(*event);
+            } else if (const auto* raw = std::get_if<RawEvent>(&item)) {
+                dispatch_raw(*raw);
+            }
+        } catch (const std::exception& e) {
+            spdlog::error("事件总线消费事件异常: {}", e.what());
+        } catch (...) {
+            spdlog::error("事件总线消费事件未知异常");
         }
     }
 

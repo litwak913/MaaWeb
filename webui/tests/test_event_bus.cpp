@@ -11,8 +11,11 @@
 #include <spdlog/spdlog.h>
 
 #include <chrono>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -37,6 +40,36 @@ maaweb::webui::bus::EventBus::EventSink recording_sink(std::vector<RecordedEvent
         out.emplace_back(type, payload);
     };
 }
+
+struct Collector {
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::vector<RecordedEvent> events;
+
+    maaweb::webui::bus::EventBus::EventSink sink()
+    {
+        return [this](const std::string& type, const nlohmann::json& payload) {
+            {
+                std::lock_guard lock(mutex);
+                events.emplace_back(type, payload);
+            }
+            cv.notify_all();
+        };
+    }
+
+    bool wait_for(std::size_t count)
+    {
+        std::unique_lock lock(mutex);
+        return cv.wait_for(lock, std::chrono::seconds(2),
+            [this, count] { return events.size() >= count; });
+    }
+
+    std::vector<RecordedEvent> snapshot()
+    {
+        std::lock_guard lock(mutex);
+        return events;
+    }
+};
 
 // raw 归一化测试用的装配：固定时钟 1000ms，tracker 生命周期覆盖 bus
 struct RawHarness {
@@ -225,4 +258,63 @@ TEST_CASE("start 后 request_stop_and_drain 干净停机（join 不悬挂）")
 
     CHECK(stream.str().find("\"type\":\"heartbeat\"") != std::string::npos); // 残余已写盘
     CHECK_FALSE(bus.drain_once()); // 停机后队列不再接受消费亦无残余
+}
+
+TEST_CASE("normalizer 抛异常不终止 drain 线程，后续事件继续消费")
+{
+    std::ostringstream stream;
+    Collector listened;
+    maaweb::webui::bus::EventBus bus { nullptr, memory_events_log(stream),
+        [](const maaweb::webui::bus::RawEvent& raw) -> maaweb::webui::bus::NormalizeOutput {
+            if (raw.details == "boom") {
+                throw std::runtime_error("normalizer failed");
+            }
+            return maaweb::webui::bus::NormalizeOutput {
+                maaweb::webui::bus::NormalizeKind::Event,
+                maaweb::webui::bus::Event { "normalized", { { "ok", true } } },
+            };
+        } };
+    bus.add_listener(listened.sink());
+    bus.start();
+
+    bus.publish_raw(4, "boom");
+    bus.publish_raw(4, R"({"ok":true})");
+
+    REQUIRE(listened.wait_for(1));
+    bus.request_stop_and_drain();
+    CHECK(listened.snapshot()
+        == std::vector<RecordedEvent> { { "normalized", { { "ok", true } } } });
+}
+
+TEST_CASE("广播与落盘抛异常不终止 drain 线程，后续事件继续消费")
+{
+    std::ostringstream stream;
+    Collector broadcast;
+    Collector listened;
+    maaweb::webui::bus::EventBus bus {
+        [broadcast = broadcast.sink()](const std::string& type, const nlohmann::json& payload) mutable {
+            if (type == "bad_broadcast") {
+                throw std::runtime_error("broadcast failed");
+            }
+            broadcast(type, payload);
+        },
+        memory_events_log(stream),
+    };
+    bus.add_listener(listened.sink());
+    bus.start();
+
+    bus.publish("bad_broadcast", nlohmann::json::object());
+    // dump() 对非法 UTF-8 字符串抛 type_error，覆盖落盘路径
+    bus.publish("bad_log", std::string("\xff", 1));
+    bus.publish("after_errors", nlohmann::json { { "ok", true } });
+
+    REQUIRE(listened.wait_for(1));
+    bus.request_stop_and_drain();
+    CHECK(broadcast.snapshot()
+        == std::vector<RecordedEvent> {
+            { "bad_log", std::string("\xff", 1) },
+            { "after_errors", { { "ok", true } } },
+        });
+    CHECK(listened.snapshot()
+        == std::vector<RecordedEvent> { { "after_errors", { { "ok", true } } } });
 }
