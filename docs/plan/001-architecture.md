@@ -36,7 +36,7 @@ webui/
     ├── net/         # 出站 HTTP 同步传输（HttpTransport / CurlHttpClient）与异步投递（HttpQueue）
     ├── bus/         # 事件总线 + 事件归一化：MaaCore 回调 → 归一化事件 → 广播 sink / 落盘 / 监听者
     ├── core/        # MaaCoreAdapter 接口 + Native(dlopen) / Stub 两实现
-    ├── tasks/       # 任务队列模型（类型、参数 schema、编排）+ TaskRunTracker + queue_control（运行中队列共享操作）+ connect_request（手动与自动连接共用字段解析和提交）+ start_coordinator（未连接 start 的自动连接→启动编排）
+    ├── tasks/       # 任务队列模型、运行跟踪、队列控制、连接与启动编排、report_handler（第三方上报）
     ├── config/      # config/maaweb.json 同步原子落盘、.bak 滚动备份与恢复、version 校验
     ├── resources/   # 本地资源只读服务（RecruitTagCatalog、OperatorCatalog、ItemCatalog），不访问 core 运行时或网络
     ├── depot/       # 仓库识别事件处理、分客户端库存快照与异步保存
@@ -50,6 +50,8 @@ webui/
 `net/http_client` 封装所有 C++ 生产代码的出站 HTTP（D23）。`MaaWebUIInternal` 私有链接 vcpkg 的 `CURL::libcurl`，仅 `net/` 使用 libcurl API。每次 `send` 同步执行一次请求，无重试；HTTP 状态与传输错误分开返回，消费完整响应体前须检查 `body_truncated`。默认验证 TLS 证书与主机名、读取环境代理、不跟随重定向。`main/shell_target` 的探测和停机始终直连，避免经代理转发 Bearer 凭据。请求日志仅含方法、协议与主机、状态、错误码、耗时。cpp-httplib 用于入站服务和测试。
 
 `net/http_queue` 通过注入的 `HttpTransport` 异步投递允许重试的请求（[015-B](015-outbound-http-queue.md)）。默认单 worker、64 个待发项，满时淘汰最旧待发项。调用方提供有序目标列表、重试策略与可选结果回调；队列负责退避、回退和有限排空，不依赖 `tasks`、`config` 或 `bus`。停机时先拒收并丢弃待发项，默认给在途任务 2 秒，随后请求取消并等待 worker 退出。`ReportRequest` 业务接入见 015-C。
+
+`tasks/report_handler` 在总线启动前注册，按客户端类型和上报目标筛选 `ReportRequest`，通过 `HttpQueue` 发送。`txwy` 跳过企鹅；一图流不转发企鹅的 `Authorization: PenguinID …`。企鹅仅在 HTTPS 主机精确匹配 `penguin-stats.io` 时追加 `.cn` 备用目标。配置写回由独立线程完成，drain 线程通过原子快照读取 `txwy` 状态。libcurl 初始化失败则禁用上报，daemon 仍启动。停机先停止入站服务、启动协调器、心跳和 core，再停止出站队列并等结果回调退出，最后排空总线、结束 ID 写回线程。停机期间迟到的上报允许丢弃。
 
 `bus` 通过注入的广播 sink 与事件监听者向外扇出，不感知 `http`/`tasks`；`core` 与 `config` 不感知上层；`tasks` 依赖 `core::MaaCoreAdapter` 与 `config`（持久化）。`main` 只做进程初始化并把 `DaemonOptions` 交给 `app::DaemonApp`。
 
@@ -98,12 +100,13 @@ WS 消息（M1/M2 已落地，前端消费契约；M3 扩展 task_chain/subtask/
        | async_call   // 异步连接/截图结果
        | completed    // AllTasksCompleted
        | depot        // 仓库识别进度与提交结果
+       | report_failed // 企鹅最终投递失败（{ts,subtask,host,attempts,status?,error?}）
        | start_failed // M3.5 自动连接→启动失败（{phase:"connect"|"start",code,params?,why?}，daemon publish）
        | heartbeat    // M1 联调心跳（事件总线条目投递）
   连接建立时服务端不主动发初始帧，前端自拉 REST 快照（见下）
 ```
 
-**WS 背压**：每个连接独立排队。`subtask`、`heartbeat` 可丢；`connection`、`async_call`、`task_chain`、`completed`、`start_failed`、`depot` 为可靠帧。满队列收到新帧时，先淘汰最旧的可丢帧；若队内全是可靠帧，关闭慢连接。客户端重连后主动拉取 REST 快照恢复当前状态，服务端不重放历史事件。
+**WS 背压**：每个连接独立排队。`subtask`、`heartbeat` 可丢；`connection`、`async_call`、`task_chain`、`completed`、`start_failed`、`depot`、`report_failed` 为可靠帧。满队列收到新帧时，先淘汰最旧的可丢帧；若队内全是可靠帧，关闭慢连接。客户端重连后主动拉取 REST 快照恢复当前状态，服务端不重放历史事件。
 
 core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁入队。drain 线程用 `bus::EventNormalizer` 将原始消息转换为 `bus::Event`。`app` 将 `TaskRunTracker::observe(type, payload)` 作为观察回调注入归一化器，只有 `task_chain`（除 `extra`）与 `completed` 在扇出前调用它。回调更新运行状态并就地补全负载；返回 `false` 的陈旧事件不广播、不落盘、不通知监听者。
 
@@ -116,7 +119,9 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
   - **SwitchTheme**：按 `taskid` 暂存选中的主题名，链结束时清理。确认、已设置、锁定分别发 `switch_theme_succeeded`、`switch_theme_already_set`、`switch_theme_locked`，均带 `params.theme`。跳过发 `switch_theme_skipped`（空参数），未找到发 `switch_theme_not_found`（带主题名）。
 - `completed`：`AllTasksCompleted` 汇总 `{ts, task_chain, task_id, finished_tasks, duration_ms, chains:[{task_id, task_chain, status, duration_ms, error_kind}]}`；仅在自然完成时发，Stop 路径只有 `task_chain(stopped)`。
 - `GET /api/status` 从 `TaskRunTracker` 读取 `current_chain`（空闲为 `null`）和 `active_tasks`。
-- **映射表外 msg**（ReportRequest/InternalError/InitFailed/Destroyed…）与**解析失败/非对象 JSON** → 仅落盘 events.log（`unmapped`/`invalid` 留痕），不广播；有意过滤的噪声不落盘。
+- `ReportRequest`（30000）→ `NormalizeKind::Internal`，`report.request` 的 `{ts,subtask,url,headers,body}` 仅交给监听者，禁止广播。`events.log` 仅写 `{subtask,url_host}` 摘要，未知子任务名记为 `unknown`；非法上报只留消息编号。
+- `report_failed`：每个最终失败的企鹅请求发一次。`host` 是原始目标主机，`attempts` 跨目标累计；有最终状态码时带 `status`，否则 `error="transport_error"`。跳过、队列丢弃、停机取消和一图流失败均不发事件。
+- **映射表外 msg**（InternalError/InitFailed/Destroyed…）与**解析失败/非对象 JSON** → 仅落盘 events.log（`unmapped`/`invalid` 留痕），不广播；有意过滤的噪声不落盘。
 
 ## REST API
 
@@ -206,7 +211,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 错误体（M3 code 化，全套 REST 端点统一）：`{"error":"<stable_code>","params":{...}}`（无参数时省略 `params`；`params` 只承载下标/类型/版本等动态数据，不承载已渲染文案或 OS 错误详情；人读详情只写 daemon 日志）。尚未落地端点统一 501 占位 `not_implemented`。错误码目录：
 - 通用 / HTTP：`invalid_json` / `invalid_start_request` / `unauthorized` / `not_found` / `not_implemented` / `invalid_task_index` / `internal` / `core_not_ready`
 - 连接：`missing_field` / `invalid_touch_mode` / `invalid_config` / `invalid_extras` / `connect_submit_failed` / `connection_not_configured`；`task_running` 共用 409
-- 配置：`config_not_object` / `config_version_invalid {supported}` / `config_version_unsupported {version,supported}` / `config_listen_missing` / `config_listen_invalid` / `config_token_invalid` / `config_game_invalid` / `config_client_type_invalid` / `config_write_failed` / `invalid_task_queue` / `invalid_task_entry {index,field,reason}`
+- 配置：`config_not_object` / `config_version_invalid {supported}` / `config_version_unsupported {version,supported}` / `config_listen_missing` / `config_listen_invalid` / `config_token_invalid` / `config_game_invalid` / `config_client_type_invalid` / `config_third_party_invalid` / `config_write_failed` / `invalid_task_queue` / `invalid_task_entry {index,field,reason}`
 - 任务队列 / 状态机：`not_connected` / `task_running` / `not_running` / `no_enabled_tasks` / `task_append_failed {index,type}` / `start_failed` / `stop_failed` / `disconnect_failed` / `invalid_task_params` / `task_not_found {index}` / `task_structure_locked` / `task_params_rejected {index,type}` / `client_type_locked` / `screenshot_failed`
 
 前端 `lib/api/error-message.ts` 统一将 `code` 映射为 `Message`：连接专属码用 `Web.Connection.Error.*`，其余用 `Web.Error.*`，`invalid_task_entry.reason` 用 `Web.Error.TaskReason.*`，未知码、非 JSON 响应和网络异常有兜底文案。
@@ -220,6 +225,10 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
   "version": 1,
   "listen": { "host": "127.0.0.1", "port": 9527, "token": "…" },
   "game": { "client_type": "Official" },
+  "third_party": {
+    "report_to_penguin": true, "penguin_id": "",
+    "report_to_yituliu": true, "yituliu_id": ""
+  },
   "connection": { "adb_path": "", "address": "", "touch_mode": "adb", "extras": {} },
   "task_queue": [ { "type": "Fight", "enabled": true, "params": {}, "name": "1-7 刷铁" } ],
   "gui": {}
@@ -227,6 +236,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 ```
 
 - `connection`：自动连接时按上方连接参数规则解析。MaaFw 的 `control_unit` / wlr socket 等依赖 `extras`；前端清空 extras 时删除该键。
+- `third_party`：可选对象，四个字段均可缺省，默认值见上；不升级 `version`，旧文件不强制补写。PUT 校验开关为布尔值、ID 为字符串，未知字段透传。企鹅投递成功时，仅在最新配置的 `penguin_id` 缺失或空白时原子写回；整份 PUT 仍按提交顺序替换，可能覆盖之前写回的值。全局字段暂不注入任务；`Fight` / `Recruit` 仍按逐任务开关和 ID 执行，见 [013 S3](013-task-settings-linkage.md)。
 - `task_queue[].gui` 为可选扩展，保持 `version: 1`，无需迁移旧配置。降级到尚未支持该字段的 daemon 前需移除条目级 `gui`，否则旧版队列校验会拒绝该键。
 - `game.client_type`：手动连接、自动连接和任务参数派生统一经 `config::doc_client_type` 读取。合法取值及服务器映射：`Official`、`Bilibili` → `CN`，`YoStarEN` → `US`，`YoStarJP` → `JP`，`YoStarKR` → `KR`，`txwy` → `ZH_TW`。
 - 旧 `connection.client_type`：**不自动迁移**（暂不加配置迁移/版本变更）；仅当 `game.client_type` 缺失/非法时作只读兼容回退，`game.client_type` 存在时被忽略；设置页保存 `game` 或连接表单在已有 `game` 时会清理该旧键。任务 params 中旧的 `client_type`/`server` 在注册表校验时忽略并清理，daemon 在启动/追加/热更新前按全局值覆盖注入。

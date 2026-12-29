@@ -12,9 +12,11 @@
 #include "http/http_server.h"
 #include "main/heartbeat.h"
 #include "main/logging.h"
+#include "net/http_queue.h"
 #include "resources/item_catalog.h"
 #include "resources/operator_catalog.h"
 #include "resources/recruit_tag_catalog.h"
+#include "tasks/report_handler.h"
 #include "tasks/start_coordinator.h"
 #include "tasks/task_run_tracker.h"
 
@@ -48,8 +50,8 @@ struct DaemonApp::Impl {
 
     // 声明序 = 逆析构序的安全约束：heartbeat / core_adapter 依赖 event_bus，
     // event_bus 广播 sink 捕获 http_server，故逆序析构为
-    // heartbeat → core_adapter → event_bus → http_server → config_store。
-    // 正常停机顺序由 stop() 显式固定。
+    // heartbeat → core_adapter → http_queue → event_bus → http_server → config_store。
+    // stop() 先 join 队列与总线，再释放两者回调共同依赖的 report_handler。
     std::unique_ptr<config::ConfigStore> config_store;
     // 声明在 http_server 之前：逆序析构保证 http_server 先于词典销毁（stop() 亦先停 http）
     std::unique_ptr<resources::RecruitTagCatalog> recruit_tag_catalog;
@@ -59,6 +61,9 @@ struct DaemonApp::Impl {
     std::unique_ptr<tasks::TaskRunTracker> task_tracker;
     std::unique_ptr<tasks::StartCoordinator> start_coordinator;
     std::unique_ptr<bus::EventBus> event_bus;
+    net::CurlHttpClient http_client;
+    std::unique_ptr<tasks::ReportHandler> report_handler;
+    std::unique_ptr<net::HttpQueue> http_queue;
     std::unique_ptr<depot::DepotStore> depot_store;
     std::unique_ptr<core::MaaCoreAdapter> core_adapter;
     std::jthread heartbeat;
@@ -150,9 +155,16 @@ struct DaemonApp::Impl {
             init_events_log(data_dir),
             bus::EventNormalizer {
                 std::bind_front(&tasks::TaskRunTracker::observe, task_tracker.get()) });
-        // 自动连接→启动协调器：drain 线程只喂状态机（非阻塞），发布走总线无锁入队；
-        // 监听者须在 bus.start() 前注册。
+        // 监听者在 bus.start() 前注册；网络和落盘由各自的后台线程完成。
         bus::EventBus* const bus_ptr = event_bus.get();
+        if (net::CurlHttpClient::available()) {
+            http_queue = std::make_unique<net::HttpQueue>(http_client);
+            report_handler = std::make_unique<tasks::ReportHandler>(*config_store, *http_queue,
+                [bus_ptr](const nlohmann::json& payload) { bus_ptr->publish("report_failed", payload); });
+            event_bus->add_listener(std::bind_front(&tasks::ReportHandler::on_event, report_handler.get()));
+        } else {
+            spdlog::warn("libcurl 初始化失败，已禁用数据上报");
+        }
         depot_store = std::make_unique<depot::DepotStore>(data_dir,
             [bus_ptr](const nlohmann::json& payload) { bus_ptr->publish("depot", payload); });
         event_bus->add_listener(std::bind_front(&depot::DepotStore::on_event, depot_store.get()));
@@ -254,9 +266,14 @@ struct DaemonApp::Impl {
             core_adapter.reset();
         }
 
+        // 保持总线可用直至所有结果回调退出；总线残余上报由已停止的队列拒收。
+        if (http_queue)
+            http_queue->stop();
+
         // 限时排空残余事件以写入日志。HTTP 已停止，客户端重连后通过 REST 获取状态。
         if (event_bus) {
             event_bus->request_stop_and_drain();
+            report_handler.reset(); // 退出前完成已接收的 ID 回写
             depot_store.reset();
             spdlog::info("事件总线已停止");
         }

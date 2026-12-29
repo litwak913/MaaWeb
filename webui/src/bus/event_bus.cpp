@@ -46,17 +46,17 @@ struct EventBus::Impl {
 
     // 固定扇出：广播 + 结构化落盘 + 监听者；sink 由组合根注入，
     // 总线本身不依赖 http 模块。
-    void dispatch(const Event& event)
+    void dispatch(const Event& event, const nlohmann::json* internal_log = nullptr)
     {
         // 落点 1：WS 广播（帧序列化收敛于 http 层）
-        if (broadcast) {
+        if (!internal_log && broadcast) {
             broadcast(event.type, event.payload);
         }
 
-        // 落点 2：一行 JSON，与 WS 外帧同构
+        // 内部事件的原始负载不得序列化到日志。
         if (events_log) {
-            events_log->info("{}",
-                nlohmann::json { { "type", event.type }, { "data", event.payload } }.dump());
+            const auto& data = internal_log ? *internal_log : event.payload;
+            events_log->info("{}", nlohmann::json { { "type", event.type }, { "data", data } }.dump());
         }
 
         // 落点 3：运行时监听者（状态机等；非阻塞约定）
@@ -67,7 +67,7 @@ struct EventBus::Impl {
             try {
                 listener(event.type, event.payload);
             } catch (const std::exception& e) {
-                spdlog::error("事件监听者处理异常（type={}）: {}", event.type, e.what());
+                spdlog::error("事件监听者处理异常（type={}）: {}", event.type, internal_log ? "内部事件" : e.what());
             } catch (...) {
                 spdlog::error("事件监听者处理未知异常（type={}）", event.type);
             }
@@ -86,30 +86,25 @@ struct EventBus::Impl {
         case NormalizeKind::Event:
             dispatch(output.event);
             return;
+        case NormalizeKind::Internal:
+            dispatch(output.event, &output.internal_log);
+            return;
         case NormalizeKind::Filtered:
             return;
         case NormalizeKind::Unmapped:
-            if (events_log) {
-                events_log->info("{}",
-                    nlohmann::json {
-                        { "type", "unmapped" },
-                        { "data",
-                            { { "msg", raw.msg },
-                                { "name",
-                                    std::string(core::asst_msg_name(
-                                        static_cast<core::AsstMsg>(raw.msg))) },
-                                { "details", raw.details } } },
-                    }
-                        .dump());
-            }
-            return;
         case NormalizeKind::Invalid:
             if (events_log) {
+                const auto msg = static_cast<core::AsstMsg>(raw.msg);
+                const bool unmapped = output.kind == NormalizeKind::Unmapped;
+                nlohmann::json data = { { "msg", raw.msg } };
+                if (unmapped)
+                    data["name"] = core::asst_msg_name(msg);
+                // 无法解析时同样禁止记录可能含授权头或 ID 的请求原文。
+                if (msg != core::AsstMsg::ReportRequest)
+                    data["details"] = raw.details;
                 events_log->info("{}",
-                    nlohmann::json {
-                        { "type", "invalid" },
-                        { "data", { { "msg", raw.msg }, { "details", raw.details } } },
-                    }
+                    nlohmann::json { { "type", unmapped ? "unmapped" : "invalid" },
+                        { "data", std::move(data) } }
                         .dump());
             }
             return;
@@ -125,7 +120,9 @@ struct EventBus::Impl {
                 dispatch_raw(*raw);
             }
         } catch (const std::exception& e) {
-            spdlog::error("事件总线消费事件异常: {}", e.what());
+            const auto* raw = std::get_if<RawEvent>(&item);
+            const bool report = raw && static_cast<core::AsstMsg>(raw->msg) == core::AsstMsg::ReportRequest;
+            spdlog::error("事件总线消费事件异常: {}", report ? "ReportRequest" : e.what());
         } catch (...) {
             spdlog::error("事件总线消费事件未知异常");
         }

@@ -30,6 +30,10 @@ bool is_valid_client_type(std::string_view value);
 // 均不可用时回落 kDefaultClientType（不做自动写盘迁移）。
 std::string doc_client_type(const nlohmann::json& doc);
 
+// third_party 可缺省，旧文档读取时不补写。
+std::string doc_third_party_penguin_id(const nlohmann::json& doc);
+bool doc_third_party_bool(const nlohmann::json& doc, std::string_view key, bool fallback);
+
 // 按优先级合并配置；load_and_init 已为缺少 token 的文档补齐该字段。
 ListenSpec resolve_listen(const std::optional<ListenSpec>& cli, const nlohmann::json& doc);
 std::string resolve_token(const std::string& cli, const nlohmann::json& doc);
@@ -72,7 +76,7 @@ struct ApplyResult {
     std::string error; // 人读详情（写入日志，不直接返回给客户端）
 };
 
-// PUT /api/config 完整纯校验（object/version/listen/token/game/task_queue），无副作用。
+// PUT /api/config 完整纯校验（object/version/listen/token/game/third_party/task_queue），无副作用。
 // HTTP 在断连/热更新前调用，ConfigStore::apply 落盘前复用同一校验顺序。
 // 只校验不规范化：task_queue 规范化由 tasks::validate_task_queue 另行产出。
 ApplyResult validate_config(const nlohmann::json& body);
@@ -100,6 +104,12 @@ public:
 
     // GET /api/config：配置原文，含明文 token
     nlohmann::json document() const;
+
+    // 事件消费线程只读已提交的客户端快照，不等待配置落盘。
+    bool is_txwy() const;
+
+    // 仅允许 penguin_id / yituliu_id；缺失或为空才写，成功落盘返回 true。
+    bool update_third_party_id_if_empty(std::string_view key, std::string value);
 
     // PUT /api/config：严格 schema 校验 → .bak 滚动 → tmp+rename 原子写 →
     // 成功才更新内存，写入失败时 GET 仍返回旧配置。

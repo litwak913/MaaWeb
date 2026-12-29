@@ -37,6 +37,7 @@ add_library(
     src/resources/recruit_tag_catalog.cpp
     src/tasks/connect_request.cpp
     src/tasks/queue_control.cpp
+    src/tasks/report_handler.cpp
     src/tasks/start_coordinator.cpp
     src/tasks/task_executor.cpp
     src/tasks/task_queue.cpp

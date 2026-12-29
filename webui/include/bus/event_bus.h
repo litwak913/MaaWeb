@@ -40,7 +40,7 @@ public:
 
     // 生产者侧（MaaCore 回调线程）：拷贝 details 后无锁入队立即返回
     // （规则 3：零阻塞、零解析）。drain 线程经注入的 RawNormalizer 归一化：
-    // 成功事件扇出；Filtered 丢弃；Unmapped / Invalid 仅落盘留痕。
+    // 普通事件扇出；Internal 仅通知监听者并记摘要；Filtered 丢弃；Unmapped / Invalid 仅落盘留痕。
     void publish_raw(AsstMsgId msg, std::string_view details_json);
 
     // 订阅归一化事件（drain 线程回调，实现须非阻塞；须在 start() 前注册）。

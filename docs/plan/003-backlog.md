@@ -7,7 +7,7 @@
 > - `011-taskqueue-parity.md`：一键长草页对齐（P0–P3，含任务队列、参数表单、任务级 GUI 状态、后处理、定时任务、Roguelike/其余任务类型）
 > - `013-task-settings-linkage.md`：任务配置与设置页联动收敛（全局客户端类型、第三方上报、派生展示）
 > - `014-resource-data-api.md`：资源/数据接口（关卡、活动、后续材料/干员/编队/小游戏列表）
-> - `015-outbound-http-queue.md`：出站 HTTP 基础设施（`net::HttpClient` / `HttpQueue`）
+> - `015-outbound-http-queue.md`：出站 HTTP 与第三方数据上报。外部通知、远程控制状态上报复用 `net::HttpQueue`；拉取任务等需要立即响应的请求使用 `net::HttpTransport` / `CurlHttpClient`。
 > - `016-copilot-parity.md`：Copilot 自动战斗对齐
 > - `017-toolbox-parity.md`：工具箱对齐（7 Tab：识别三页、牛牛、牛杂/MiniGame/生息演算/卫戍协议、教程关与牛牛币商城）
 > - `018-global-settings-parity.md`：全局设置与运行时对齐（设置壳层/配置管理、启动/运行时/脚本、通知/停滞、第三方扩展、远程控制、成就、反馈/关于/公告、性能/GPU/OCR、界面个性化/引导）

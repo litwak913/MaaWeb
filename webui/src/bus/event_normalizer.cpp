@@ -1,4 +1,5 @@
 #include "bus/event_normalizer.h"
+#include "net/http_client.h"
 
 #include <spdlog/spdlog.h>
 
@@ -46,7 +47,16 @@ namespace {
         return it != raw.end() && it->is_object() ? *it : empty;
     }
 
-    enum class Category { PassThrough, Completed, Chain, SubError, SubExtra, Process, Filtered };
+    enum class Category {
+        PassThrough,
+        Completed,
+        Chain,
+        SubError,
+        SubExtra,
+        Process,
+        Report,
+        Filtered,
+    };
 
     struct MessageRule {
         AsstMsg msg;
@@ -55,6 +65,7 @@ namespace {
     };
 
     constexpr MessageRule kMessages[] = {
+        { AsstMsg::ReportRequest, Category::Report },
         { AsstMsg::ConnectionInfo, Category::PassThrough, "connection" },
         { AsstMsg::AsyncCallInfo, Category::PassThrough, "async_call" },
         { AsstMsg::AllTasksCompleted, Category::Completed },
@@ -302,6 +313,21 @@ NormalizeOutput EventNormalizer::operator()(const RawEvent& raw)
     const std::int64_t ts = clock_ ? clock_() : system_now_ms();
 
     switch (rule->category) {
+    case Category::Report: {
+        auto subtask = string_field(parsed, "subtask");
+        auto url = string_field(parsed, "url");
+        const auto parts = net::http_url_parts(url);
+        // 未知名称可能是任意文本，不进入日志。
+        const bool known = subtask == "ReportToPenguinStats" || subtask == "ReportToYituliu";
+        json summary = { { "subtask", known ? subtask : "unknown" },
+            { "url_host", parts ? parts->host : "" } };
+        json payload = { { "ts", ts }, { "subtask", std::move(subtask) },
+            { "url", std::move(url) }, { "body", string_field(parsed, "body") } };
+        auto& headers = parsed["headers"];
+        payload["headers"] = headers.is_object() ? std::move(headers) : json::object();
+        return { NormalizeKind::Internal, { "report.request", std::move(payload) }, std::move(summary) };
+    }
+
     case Category::PassThrough:
         return make_event(Event { rule->name, with_ts(std::move(parsed), ts) });
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <optional>
 #include <stop_token>
 #include <string>
 #include <utility>
@@ -10,7 +11,12 @@ namespace maaweb::webui::net {
 
 using HttpHeaders = std::vector<std::pair<std::string, std::string>>;
 
-// 与 CurlHttpClient 共用解析规则；仅检查绝对 HTTP(S) URL，不发起网络请求。
+// 与 CurlHttpClient 共用解析规则，不发起网络请求。不返回路径、查询或凭据。
+struct HttpUrlParts {
+    std::string scheme;
+    std::string host;
+};
+std::optional<HttpUrlParts> http_url_parts(const std::string& url);
 bool valid_http_url(const std::string& url);
 
 struct HttpRequest {
@@ -55,6 +61,7 @@ public:
 
 class CurlHttpClient final : public HttpTransport {
 public:
+    static bool available();
     HttpResponse send(const HttpRequest& request, std::stop_token stop = { }) override;
 };
 

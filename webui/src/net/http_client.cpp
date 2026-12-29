@@ -147,13 +147,25 @@ namespace {
 
 } // namespace
 
+bool CurlHttpClient::available()
+{
+    return curl_runtime() == CURLE_OK;
+}
+
+std::optional<HttpUrlParts> http_url_parts(const std::string& text)
+{
+    if (!CurlHttpClient::available())
+        return std::nullopt;
+    UrlHandle url(curl_url(), curl_url_cleanup);
+    HttpUrlParts parts;
+    if (!url || parse_url(url.get(), text, parts.scheme, parts.host) != CURLE_OK)
+        return std::nullopt;
+    return parts;
+}
+
 bool valid_http_url(const std::string& text)
 {
-    if (curl_runtime() != CURLE_OK)
-        return false;
-    UrlHandle url(curl_url(), curl_url_cleanup);
-    std::string scheme, host;
-    return url && parse_url(url.get(), text, scheme, host) == CURLE_OK;
+    return http_url_parts(text).has_value();
 }
 
 HttpResponse CurlHttpClient::send(const HttpRequest& request, std::stop_token stop)

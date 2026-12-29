@@ -3,6 +3,7 @@
 // 条件变量等待精确条数，不用 sleep，也不依赖同步消费测试缝。
 #include "bus/event_bus.h"
 #include "bus/event_normalizer.h"
+#include "capture_log.h"
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
@@ -161,8 +162,8 @@ TEST_CASE("publish_raw 未映射 msg / 非法 JSON / 过滤噪声：不广播，
     bus.add_listener(listened.sink());
     bus.start();
 
-    // ReportRequest(30000) 在五类映射表之外 → unmapped 留痕（含 msg 名称）
-    bus.publish_raw(30000, R"({"x":1})");
+    // InternalError(0) 在映射表之外 → unmapped 留痕（含 msg 名称）
+    bus.publish_raw(0, R"({"x":1})");
     // 映射表内但 JSON 非法 → invalid 留痕
     bus.publish_raw(2, "{not-json");
     // 高频 ProcessTask 非精选步骤 → Filtered：不广播也不落盘
@@ -176,12 +177,48 @@ TEST_CASE("publish_raw 未映射 msg / 非法 JSON / 过滤噪声：不广播，
 
     const std::string logged = stream.str();
     CHECK(logged.find("\"type\":\"unmapped\"") != std::string::npos);
-    CHECK(logged.find("ReportRequest") != std::string::npos);
+    CHECK(logged.find("InternalError") != std::string::npos);
     CHECK(logged.find("\"type\":\"invalid\"") != std::string::npos);
     CHECK(logged.find("SomeNoise") == std::string::npos);
     // 未映射/非法/过滤事件不产生广播帧，也不通知监听者
     CHECK(broadcast.snapshot() == std::vector<RecordedEvent> { { "drain_barrier", nlohmann::json::object() } });
     CHECK(listened.snapshot() == broadcast.snapshot());
+}
+
+TEST_CASE("ReportRequest 只通知监听者，正常、畸形和异常路径均不记录敏感原文")
+{
+    maaweb::test::CaptureLog main_log;
+    std::ostringstream stream;
+    Collector broadcast;
+    Collector listened;
+    maaweb::webui::bus::EventBus bus {
+        broadcast.sink(), memory_events_log(stream), raw_normalizer()
+    };
+    bus.add_listener([](const auto&, const auto&) { throw std::runtime_error("secret-error"); });
+    bus.add_listener(listened.sink());
+    bus.start();
+    bus.publish_raw(30000, R"({"subtask":"ReportToPenguinStats","url":"https://penguin-stats.io/secret-path?secret-query","headers":{"Authorization":"secret-id"},"body":"secret-body"})");
+    bus.publish_raw(30000, R"({"headers":"secret-header")");
+    bus.publish_raw(30000, R"(["secret-array"])");
+    bus.publish_raw(30000, R"({"subtask":"secret-name","url":"https://secret-user@invalid.test"})");
+    REQUIRE(listened.wait_for(2));
+    bus.request_stop_and_drain();
+    CHECK(broadcast.snapshot().empty());
+    const auto events = listened.snapshot();
+    REQUIRE(events.size() == 2);
+    CHECK(events.front().first == "report.request");
+    CHECK(events.front().second.at("headers").at("Authorization") == "secret-id");
+    CHECK(events.front().second.at("body") == "secret-body");
+    CHECK(main_log.output.str().find("secret-") == std::string::npos);
+    CHECK(stream.str().find("secret-") == std::string::npos);
+    std::istringstream lines(stream.str());
+    std::string line;
+    REQUIRE(std::getline(lines, line).good());
+    CHECK(nlohmann::json::parse(line) == nlohmann::json { { "type", "report.request" }, { "data", { { "subtask", "ReportToPenguinStats" }, { "url_host", "penguin-stats.io" } } } });
+    for (int i = 0; i < 2; ++i) {
+        REQUIRE(std::getline(lines, line).good());
+        CHECK(nlohmann::json::parse(line) == nlohmann::json { { "type", "invalid" }, { "data", { { "msg", 30000 } } } });
+    }
 }
 
 TEST_CASE("观察回调拒绝的任务事件不扇出，extra 与直接发布的事件仍按序送达")

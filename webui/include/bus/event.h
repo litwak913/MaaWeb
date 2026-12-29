@@ -22,6 +22,7 @@ struct RawEvent {
 
 enum class NormalizeKind {
     Event, // 成功归一化，可广播/落盘/通知监听者
+    Internal, // 仅通知监听者；日志只能用 internal_log
     Filtered, // 有意过滤的事件，不广播不落盘
     Unmapped, // 映射表外 msg，仅落盘留痕
     Invalid, // 映射内但 JSON 无效，仅落盘留痕
@@ -30,6 +31,7 @@ enum class NormalizeKind {
 struct NormalizeOutput {
     NormalizeKind kind = NormalizeKind::Filtered;
     Event event;
+    nlohmann::json internal_log = nullptr;
 };
 
 using RawNormalizer = std::function<NormalizeOutput(const RawEvent&)>;

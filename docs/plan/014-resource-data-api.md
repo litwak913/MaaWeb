@@ -65,7 +65,7 @@
 ## 待决事项（动工前确认）
 
 1. **活动数据是否联网拉取？**
-   - **A（推荐，对齐 WPF）**：daemon 主动拉取 `StageActivityV2.json`，ETag + 磁盘缓存 + 主备域名；出站传输统一走 `015-outbound-http-queue.md` 的 `net::HttpClient`（libcurl，已取代本文早先的 `cpp-httplib[openssl]` 选项），并实测各平台 HTTPS 证书链。引入出站依赖需在 [001](001-architecture.md)/[003](003-backlog.md) 记录数据源事实。
+   - **A（推荐，对齐 WPF）**：daemon 主动拉取 `StageActivityV2.json`，ETag + 磁盘缓存 + 主备域名；出站传输统一走 [015](015-outbound-http-queue.md) 的 `net::CurlHttpClient`（libcurl），并实测各平台 HTTPS 证书链。引入出站依赖需在 [001](001-architecture.md)/[003](003-backlog.md) 记录数据源事实。
    - **B**：首版不引入联网与 OpenSSL，只读取本地已有的 `cache/gui/StageActivityV2.json`（缺文件时活动数据不可用，仅返回常驻关卡）；联网刷新另行立项。
    - **C**：前端直接 fetch MAA API（不推荐：破坏 daemon 单一数据源，远程/手机客户端各自联网且无共享缓存）。
 2. **关卡列表范围**
@@ -168,7 +168,7 @@
   - `stages.json` 读取与 mtime 缓存（`stage_id/ap_cost` 补全，可选 drop 透传）；
   - 活动数据解析与 `StageActivityV2` 结构；
   - `build_stage_snapshot(now_ms, client_type, ...)` 纯逻辑；解析后数据与时间可注入，便于单测。
-- 新增 `webui/src/resources/activity_source.cpp`（若选 A）：HTTPS 拉取、ETag、主备切换、原子缓存写盘、TTL/跨日刷新线程；不依赖 `http` 模块（经 [015](015-outbound-http-queue.md) 的 `net::HttpClient`/libcurl，GLIBC 等由 vcpkg 提供）。
+- 新增 `webui/src/resources/activity_source.cpp`（若选 A）：HTTPS 拉取、ETag、主备切换、原子缓存写盘、TTL/跨日刷新线程；不依赖 `http` 模块。刷新线程需要读取响应正文，直接调用 [015](015-outbound-http-queue.md) 的 `net::HttpTransport` / `CurlHttpClient`，不进 `HttpQueue`。
 - 在 `HttpServerConfig` 增加 `get_resource_stages` 钩子，注册 `GET /api/resources/stages`，与已有资源接口一起由 `bind_resources_api` 绑定。
 - `webui/include/app/daemon_context.h` / `daemon_app.cpp`：`DaemonApp` 持有 `resources::StageCatalog`（及刷新器），构造时注入 `resource_dir = core_probe.found ? core_probe.dir / "resource" : empty` 与 `cache_dir = data_dir / "cache" / "gui"`，读取当前 `game.client_type`（请求时读取配置，客户端类型切换后下一次请求生效）；停机顺序加入刷新器停止。
 - `webui/CMakeLists.txt` 加入新源文件；若选 A，出站依赖按 [015](015-outbound-http-queue.md) 加 `curl`（不再给 `cpp-httplib` 启 `openssl`）。

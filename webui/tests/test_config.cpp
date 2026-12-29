@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -49,10 +50,73 @@ TEST_CASE("首建：完整骨架 + token 无条件生成")
     CHECK(doc["listen"]["host"] == "127.0.0.1");
     CHECK(doc["listen"]["port"] == 9527);
     CHECK(doc["game"]["client_type"] == "Official");
+    CHECK(doc.at("third_party") == nlohmann::json { { "report_to_penguin", true }, { "penguin_id", "" }, { "report_to_yituliu", true }, { "yituliu_id", "" } });
     CHECK(doc["connection"]["touch_mode"] == "adb");
     CHECK_FALSE(doc["connection"].contains("client_type"));
     CHECK(doc["task_queue"].is_array());
     CHECK(doc["gui"].is_object());
+}
+
+TEST_CASE("third_party：旧配置不迁移，回写只改空 ID，整份 PUT 仍可覆盖")
+{
+    TempDir tmp;
+    const auto file = tmp.path / "maaweb.json";
+    auto doc = make_doc("127.0.0.1", 9527, "token");
+    doc["connection"]["client_type"] = "txwy";
+    doc["future"] = 7;
+    write_text(file, doc.dump());
+    cfg::ConfigStore store(file);
+    REQUIRE(store.load_and_init().ok);
+    CHECK(store.is_txwy());
+    CHECK(store.document() == doc);
+    CHECK(cfg::doc_third_party_penguin_id(doc).empty());
+    CHECK(cfg::doc_third_party_bool(doc, "report_to_penguin", true));
+    CHECK_FALSE(store.update_third_party_id_if_empty("future", "bad"));
+    CHECK_FALSE(store.update_third_party_id_if_empty("penguin_id", " "));
+    REQUIRE(store.update_third_party_id_if_empty("penguin_id", "first"));
+    CHECK_FALSE(store.update_third_party_id_if_empty("penguin_id", "other"));
+    CHECK(nlohmann::json::parse(read_text(file.string() + ".bak")) == doc);
+    doc["third_party"]["penguin_id"] = "first";
+    CHECK(store.document() == doc);
+    CHECK(nlohmann::json::parse(read_text(file)) == doc);
+
+    doc["game"]["client_type"] = "Official";
+    doc["third_party"] = { { "report_to_penguin", false }, { "future", 9 }, { "penguin_id", "" } };
+    REQUIRE(store.apply(doc).ok);
+    CHECK_FALSE(store.is_txwy());
+    CHECK_FALSE(cfg::doc_third_party_bool(store.document(), "report_to_penguin", true));
+    bool first = false, second = false;
+    std::jthread a([&] { first = store.update_third_party_id_if_empty("penguin_id", "a"); });
+    std::jthread b([&] { second = store.update_third_party_id_if_empty("penguin_id", "b"); });
+    REQUIRE(store.apply_task_queue(nlohmann::json::array()).ok);
+    a.join();
+    b.join();
+    CHECK(first != second);
+    doc["third_party"]["penguin_id"] = first ? "a" : "b";
+    doc["task_queue"] = nlohmann::json::array();
+    CHECK(store.document() == doc);
+    CHECK(nlohmann::json::parse(read_text(file)) == doc);
+}
+
+TEST_CASE("third_party：PUT 拒绝类型错误，启动保留旧文件中的非法块且不回写")
+{
+    TempDir tmp;
+    const auto file = tmp.path / "maaweb.json";
+    auto doc = make_doc("127.0.0.1", 9527, "token");
+    for (const auto& invalid : nlohmann::json::array({ nullptr, false, 42, "text",
+             { { "report_to_penguin", 1 } }, { { "report_to_yituliu", "true" } },
+             { { "penguin_id", nullptr } }, { { "yituliu_id", false } } })) {
+        doc["third_party"] = invalid;
+        write_text(file, doc.dump());
+        cfg::ConfigStore store(file);
+        REQUIRE(store.load_and_init().ok);
+        const auto result = store.apply(doc);
+        CHECK(result.status == 400);
+        CHECK(result.code == "config_third_party_invalid");
+        CHECK_FALSE(store.update_third_party_id_if_empty("penguin_id", "value"));
+        CHECK(store.document() == doc);
+        CHECK(nlohmann::json::parse(read_text(file)) == doc);
+    }
 }
 
 TEST_CASE("doc_client_type：game.client_type 单一来源，旧 connection.client_type 仅回退，默认 Official")
@@ -397,6 +461,7 @@ TEST_CASE("写盘失败：启动不拒启、PUT 500 且内存不变")
     CHECK(applied.code == "config_write_failed");
     CHECK(applied.params.empty());
     CHECK_FALSE(applied.error.empty());
+    CHECK_FALSE(store.update_third_party_id_if_empty("penguin_id", "value"));
     CHECK(store.document() == before); // 内存不接受未落盘的修改
 }
 

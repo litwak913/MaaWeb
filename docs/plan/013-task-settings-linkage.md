@@ -84,7 +84,7 @@ WPF 一键长草与设置页的联动分三类，MaaWeb 不能按「任务页上
 | --- | --- | --- | --- |
 | 全部连接参数 | 连接设置页 | 现有 `connection`（adb/地址/配置/触控/extras 等） | `/api/connect` 与 `/api/start` 自动连接共用；任务页不保存连接字段 |
 | 全局游戏客户端类型 | 运行设置页 | `game.client_type` | 连接时设置 core 实例选项；派发任务时注入 `client_type`、`server`；资源与候选适配见 S4 |
-| 第三方上报（企鹅物流/一图流开关与 ID） | 全局第三方设置 | 后续新增全局配置；在落地前保留现状作为过渡 | daemon 构造 Fight/Recruit（及未来 DepotMaintain）参数时注入 |
+| 第三方上报（企鹅物流/一图流开关与 ID） | 全局第三方设置 | [015-C](015-outbound-http-queue.md) 已加配置与企鹅 ID 回写；参数注入前保留逐任务字段 | daemon 构造 Fight/Recruit（及未来 DepotMaintain）参数时注入 |
 | 账号切换/账号名 | `StartUp` 任务 | `StartUp.params` | 仅开始唤醒；按全局客户端/PC 模式显隐与清理 |
 | 是否启动客户端 | `StartUp` 任务 | `StartUp.params.start_game_enabled` | WPF 存全局但只影响开始唤醒；MaaWeb 保留为任务参数更合理 |
 | 各任务业务参数 | 各任务条目 | `task_queue[].params` | 原样校验/保存/热更新 |
@@ -122,9 +122,9 @@ WPF 一键长草与设置页的联动分三类，MaaWeb 不能按「任务页上
 
 ### S3 · 第三方上报全局化
 
-- [ ] 新增全局第三方设置（企鹅物流/一图流开关与 ID，以及 [018](018-global-settings-parity.md) G4 的 OpenAPI/干员辅助扩展）或明确暂不支持，写入 [001](001-architecture.md)/[018](018-global-settings-parity.md) 或 [003](003-backlog.md)。
+- [x] [015-C](015-outbound-http-queue.md) 已新增可选 `third_party` 配置（企鹅物流/一图流开关与 ID），企鹅响应 ID 仅在全局值缺失或空白时写回。[001](001-architecture.md) 记录配置与事件契约。
 - [ ] daemon 构造 `Fight` / `Recruit`（及未来 `DepotMaintain`）参数时注入上报项；`UserDataUpdate` 的一图流 token 也归第三方设置。
-- [ ] 过渡期：全局设置落地前，现有逐任务 `report_*` 字段是唯一可用入口，可暂时保留但标注为过渡；全局设置落地后逐任务字段降级/移除，并明确以全局值为准，避免双源。
+- [ ] 过渡期：全局参数注入前，现有逐任务 `report_to_*` 和 ID 决定实际行为。切换时明确旧任务迁移策略（逐任务开关默认 false，全局默认 true），逐任务字段降级/移除，避免双源。
 - [ ] 前端设置页补对应表单与 i18n；更新 `Fight/Recruit` descriptor、表单标签与测试。
 - [ ] 最新 WPF 第三方设置扩展（一图流 OpenAPI token/校验、`OperBoxUseYituliuApi`、`EnableOperBoxAssist`、干员数据可用性）归 `018-global-settings-parity.md` G4，与 [015](015-outbound-http-queue.md)/[016](016-copilot-parity.md)/[017](017-toolbox-parity.md) 共用配置域与出站层；本步骤只负责上报开关/ID 的全局化。
 

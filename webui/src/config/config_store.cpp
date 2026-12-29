@@ -6,6 +6,7 @@
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
+#include <atomic>
 #include <cctype>
 #include <fstream>
 #include <iterator>
@@ -50,6 +51,9 @@ namespace {
             { "version", kSchemaVersion },
             { "listen", { { "host", "127.0.0.1" }, { "port", 9527 }, { "token", token } } },
             { "game", { { "client_type", std::string(kDefaultClientType) } } },
+            { "third_party",
+                { { "report_to_penguin", true }, { "penguin_id", "" },
+                    { "report_to_yituliu", true }, { "yituliu_id", "" } } },
             { "connection",
                 { { "adb_path", "" },
                     { "address", "" },
@@ -57,6 +61,21 @@ namespace {
             { "task_queue", nlohmann::json::array() },
             { "gui", nlohmann::json::object() },
         };
+    }
+
+    bool valid_third_party(const nlohmann::json& block)
+    {
+        if (!block.is_object())
+            return false;
+        for (const auto* key : { "report_to_penguin", "report_to_yituliu" }) {
+            if (block.contains(key) && !block.at(key).is_boolean())
+                return false;
+        }
+        for (const auto* key : { "penguin_id", "yituliu_id" }) {
+            if (block.contains(key) && !block.at(key).is_string())
+                return false;
+        }
+        return true;
     }
 
     std::string trim_copy(std::string_view input)
@@ -230,10 +249,28 @@ std::string doc_client_type(const nlohmann::json& doc)
     return std::string(kDefaultClientType);
 }
 
+std::string doc_third_party_penguin_id(const nlohmann::json& doc)
+{
+    if (const auto block = doc.find("third_party"); block != doc.end()) {
+        if (const auto id = block->find("penguin_id"); id != block->end() && id->is_string())
+            return id->get<std::string>();
+    }
+    return { };
+}
+
+bool doc_third_party_bool(const nlohmann::json& doc, std::string_view key, bool fallback)
+{
+    if (const auto block = doc.find("third_party"); block != doc.end()) {
+        if (const auto flag = block->find(key); flag != block->end() && flag->is_boolean())
+            return flag->get<bool>();
+    }
+    return fallback;
+}
+
 ApplyResult validate_config(const nlohmann::json& body)
 {
     // ---- 校验（严格校验已知字段，透传未知字段）----
-    // 校验顺序固定：object → version → listen → token → game → task_queue。
+    // 校验顺序固定：object → version → listen → token → game → third_party → task_queue。
     if (!body.is_object()) {
         return make_apply_error(400, "config_not_object", nlohmann::json::object(),
             "配置必须为 JSON object");
@@ -279,6 +316,12 @@ ApplyResult validate_config(const nlohmann::json& body)
                     "game.client_type 取值无效（Official/Bilibili/YoStarEN/YoStarJP/YoStarKR/txwy）");
             }
         }
+    }
+
+    if (const auto block = body.find("third_party");
+        block != body.end() && !valid_third_party(*block)) {
+        return make_apply_error(400, "config_third_party_invalid", nlohmann::json::object(),
+            "third_party 必须是对象，上报开关须为布尔值，ID 须为字符串");
     }
 
     if (const auto task_queue = body.find("task_queue"); task_queue != body.end()) {
@@ -416,6 +459,13 @@ struct ConfigStore::Impl {
     std::filesystem::path file;
     nlohmann::json doc;
     mutable std::mutex mutex;
+    std::atomic<bool> txwy { false };
+
+    void replace_document(nlohmann::json next)
+    {
+        doc = std::move(next);
+        txwy.store(doc_client_type(doc) == "txwy");
+    }
 
     // 落盘：make_bak = 先滚动 .bak；tmp + rename 原子替换；POSIX 0600
     bool write_file(const nlohmann::json& content, bool make_bak, std::string& error);
@@ -522,7 +572,7 @@ InitResult ConfigStore::load_and_init()
     if (!loaded.exists) {
         // 首建完整骨架；token 无条件生成（与监听地址无关，
         // 保证"先回环跑、后切 0.0.0.0"零二次干预）
-        impl_->doc = make_skeleton(generate_token());
+        impl_->replace_document(make_skeleton(generate_token()));
         std::string error;
         if (impl_->write_file(impl_->doc, /*make_bak=*/false, error)) {
             spdlog::info("配置文件不存在，已创建默认配置: {}", impl_->file.string());
@@ -534,7 +584,7 @@ InitResult ConfigStore::load_and_init()
         return result;
     }
 
-    impl_->doc = std::move(loaded.doc);
+    impl_->replace_document(std::move(loaded.doc));
     bool disk_doc_ok = recovery.empty();
     if (disk_doc_ok) {
         spdlog::debug("已读取现有配置: {}", impl_->file.string());
@@ -578,6 +628,37 @@ nlohmann::json ConfigStore::document() const
     return impl_->doc;
 }
 
+bool ConfigStore::is_txwy() const
+{
+    return impl_->txwy.load();
+}
+
+bool ConfigStore::update_third_party_id_if_empty(std::string_view key, std::string value)
+{
+    if ((key != "penguin_id" && key != "yituliu_id") || trim_copy(value).empty())
+        return false;
+    std::lock_guard lock(impl_->mutex);
+    const auto& doc = impl_->doc;
+    if (!doc.is_object())
+        return false;
+    if (const auto block = doc.find("third_party"); block != doc.end()) {
+        if (!valid_third_party(*block))
+            return false;
+        if (const auto id = block->find(key);
+            id != block->end() && !trim_copy(id->get_ref<const std::string&>()).empty())
+            return false;
+    }
+    auto next = doc;
+    next["third_party"][key] = std::move(value);
+    std::string error;
+    if (!impl_->write_file(next, /*make_bak=*/true, error)) {
+        spdlog::error("第三方 ID 写盘失败: {}", error);
+        return false;
+    }
+    impl_->doc = std::move(next);
+    return true;
+}
+
 ApplyResult ConfigStore::apply(const nlohmann::json& body)
 {
     std::lock_guard<std::mutex> lock(impl_->mutex);
@@ -595,7 +676,7 @@ ApplyResult ConfigStore::apply(const nlohmann::json& body)
             "配置写盘失败: " + write_error);
     }
 
-    impl_->doc = body; // 成功才更新内存：GET 与磁盘严格一致
+    impl_->replace_document(body); // 成功才更新内存：GET 与磁盘严格一致
     result.ok = true;
     result.status = 200;
     return result;

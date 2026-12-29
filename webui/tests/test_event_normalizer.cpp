@@ -517,9 +517,23 @@ TEST_CASE("connection/async_call 补 ts；unmapped 与 invalid 分派")
     CHECK(out.event.type == "async_call");
     CHECK(out.event.payload.at("ts") == 777);
 
-    CHECK(h.raw_string(AsstMsg::ReportRequest, "{not-json").kind == bus::NormalizeKind::Unmapped);
+    CHECK(h.raw_string(AsstMsg::InternalError, "{not-json").kind == bus::NormalizeKind::Unmapped);
     CHECK(h.raw_string(AsstMsg::ConnectionInfo, "{not-json").kind == bus::NormalizeKind::Invalid);
     CHECK(h.raw_string(AsstMsg::ConnectionInfo, "[]").kind == bus::NormalizeKind::Invalid);
+}
+
+TEST_CASE("ReportRequest 归一化为内部事件，仅保留上报所需字段")
+{
+    Harness h;
+    const auto out = h.raw(AsstMsg::ReportRequest,
+        { { "subtask", "ReportToYituliu" }, { "url", "https://backend.yituliu.cn/maa/upload/recruit" },
+            { "body", R"({"uuid":"user"})" }, { "headers", { { "User-Agent", "MAA" } } },
+            { "uuid", "device" }, { "ts", 1 } });
+    REQUIRE(out.kind == bus::NormalizeKind::Internal);
+    CHECK(out.event.type == "report.request");
+    CHECK(out.event.payload == nlohmann::json { { "ts", 1000 }, { "subtask", "ReportToYituliu" }, { "url", "https://backend.yituliu.cn/maa/upload/recruit" }, { "body", R"({"uuid":"user"})" }, { "headers", { { "User-Agent", "MAA" } } } });
+    CHECK(h.raw_string(AsstMsg::ReportRequest, "{not-json").kind == bus::NormalizeKind::Invalid);
+    CHECK(h.raw_string(AsstMsg::ReportRequest, "[]").kind == bus::NormalizeKind::Invalid);
 }
 
 TEST_CASE("CoreStub 六链回放经归一化：task_chain/subtask 精选 kind/completed 汇总")
