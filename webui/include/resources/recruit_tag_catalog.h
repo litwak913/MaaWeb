@@ -1,7 +1,5 @@
 #pragma once
 
-#include "main/export.h"
-
 #include <array>
 #include <filesystem>
 #include <functional>
@@ -36,8 +34,7 @@ inline constexpr std::array<std::string_view, 16> kPreferCandidateTagIds = {
 
 // 客户端词条文件相对 resource_dir（<core>/resource）的路径：
 // Official/Bilibili -> recruitment.json；其余 -> global/<client_type>/resource/recruitment.json。
-MAAWEB_UI_API std::filesystem::path recruit_client_tags_relative_path(
-    std::string_view client_type);
+std::filesystem::path recruit_client_tags_relative_path(std::string_view client_type);
 
 // 纯构建函数（供 RecruitTagCatalog 与 doctest 使用；不抛异常）：
 // 按 MaaWpfGui DataHelper.InitRecruitTag 规则读取客户端 recruitment.json 的 tags 对象。
@@ -45,13 +42,13 @@ MAAWEB_UI_API std::filesystem::path recruit_client_tags_relative_path(
 //     first_tags 存值）, labels（zh-cn/zh-tw/en-us/ja-jp/ko-kr 五种界面语言显示名，缺失回退 client_name） }；
 //   - 客户端文件缺失/损坏/无有效词条时返回 available=false, source="none", tags=[]，
 //     不抛错也不返回 5xx；显示标签文件单独缺失只按词条回退 client_name。
-MAAWEB_UI_API nlohmann::json build_recruit_tags_snapshot(
+nlohmann::json build_recruit_tags_snapshot(
     const std::filesystem::path& resource_dir, std::string_view client_type);
 
 // 只读公招 Tag 词典（带文件指纹缓存与 client_type 分桶缓存；线程安全）。
 // provider 应返回配置层认可的客户端类型；未提供时返回降级空词典。
 // resource_dir 为空或不存在时仍可构造，snapshot() 恒返回降级空词典；文件变化后下次调用自动重算。
-class MAAWEB_UI_API RecruitTagCatalog {
+class RecruitTagCatalog {
 public:
     RecruitTagCatalog(std::filesystem::path resource_dir,
         std::function<std::string()> client_type_provider);

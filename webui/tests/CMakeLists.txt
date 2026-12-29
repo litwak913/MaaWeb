@@ -1,6 +1,8 @@
-# M2 起承载 MaaCoreAdapter 契约测试；M0 冒烟打通管线，M1 增事件总线与配置用例
+find_package(doctest CONFIG REQUIRED)
+
 add_executable(
     maaweb-tests
+    ${MAAWEB_SHELL_SOURCES}
     test_smoke.cpp
     test_event_bus.cpp
     test_event_normalizer.cpp
@@ -15,13 +17,6 @@ add_executable(
     test_token_equal.cpp
     test_http_server.cpp
 )
-find_package(httplib CONFIG REQUIRED)
-target_link_libraries(
-    maaweb-tests
-    PRIVATE doctest::doctest
-            spdlog::spdlog
-            nlohmann_json::nlohmann_json
-            httplib::httplib
-            MaaWebUI
-)
+target_compile_definitions(maaweb-tests PRIVATE MAAWEB_UI_STATIC)
+target_link_libraries(maaweb-tests PRIVATE MaaWebUIInternal doctest::doctest)
 add_test(NAME maaweb-tests COMMAND maaweb-tests)

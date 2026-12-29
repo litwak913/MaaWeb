@@ -1,0 +1,5 @@
+{
+    global:
+        extern "C++" { maaweb::webui::*; };
+    local: *;
+};

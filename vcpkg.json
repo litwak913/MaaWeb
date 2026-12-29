@@ -2,11 +2,16 @@
   "dependencies": [
     "concurrentqueue",
     "cpp-httplib",
-    "doctest",
     "nlohmann-json",
     "spdlog",
     "zserge-webview",
     "cli11",
     "cmakerc"
-  ]
+  ],
+  "features": {
+    "tests": {
+      "description": "Build the MaaWeb test suite",
+      "dependencies": ["doctest"]
+    }
+  }
 }

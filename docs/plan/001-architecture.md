@@ -36,6 +36,8 @@
 
 ## webui 内部分层
 
+`MaaWebUI` 共享库只向 `entry` 导出 `run_daemon`、`executable_path`、`resolve_shell_target`、`probe_daemon` 和 `request_daemon_shutdown`。共享库与 `maaweb-tests` 都链接内部静态库 `MaaWebUIInternal`；测试直接编译壳探测和路径入口，无需加载 `MaaWebUI`。
+
 ```
 webui/
 ├── include/         # 所有头文件，与 src/ 镜像分层（如 include/main/、include/core/、include/http/）

@@ -22,6 +22,8 @@ cmake --build build
 ctest --test-dir build
 ```
 
+开发构建默认启用 `BUILD_TESTING`。配置时加 `-DBUILD_TESTING=OFF` 可跳过测试目标和 doctest 依赖。
+
 前端（pnpm）：
 
 ```bash
@@ -63,9 +65,11 @@ MAAWEB_TEST_CORE_DIR=/path/to/core ctest --test-dir build
 
 ```bash
 cd front && pnpm build && cd ..
-cmake --preset vcpkg-embed   # = vcpkg + MAAWEB_EMBED_FRONT=ON
+cmake --preset vcpkg-embed   # MAAWEB_EMBED_FRONT=ON，BUILD_TESTING=OFF
 cmake --build build-embed
 ```
+
+如需测试嵌入构建，配置时使用 `cmake --preset vcpkg-embed -DBUILD_TESTING=ON`，构建后运行 `ctest --test-dir build-embed`。
 
 `front/dist` 缺失或残缺（无 `index.html`）时 configure 直接报错。嵌入构建的页面由 `libMaaWebUI` 内存 FS 直接服务，无需旁置静态目录；`MAAWEB_FRONT_DIR` 环境变量可强制指回文件系统目录（指向不存在即拒启），用于不重编 C++ 替换前端调试。
 

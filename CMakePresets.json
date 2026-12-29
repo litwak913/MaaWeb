@@ -14,7 +14,8 @@
       "inherits": "vcpkg",
       "binaryDir": "${sourceDir}/build-embed",
       "cacheVariables": {
-        "MAAWEB_EMBED_FRONT": "ON"
+        "MAAWEB_EMBED_FRONT": "ON",
+        "BUILD_TESTING": "OFF"
       }
     }
   ]
