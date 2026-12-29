@@ -18,17 +18,17 @@ void bind_tasks_api(HttpServerConfig& config, const app::DaemonContext& ctx_ref)
 {
     const app::DaemonContext ctx = ctx_ref;
 
-    config.get_task_types = []() -> ConfigReply {
+    config.get_task_types = [] {
         return json_reply(200, tasks::describe_task_types());
     };
-    config.get_tasks = [ctx]() -> ConfigReply {
+    config.get_tasks = [ctx]() -> ApiReply {
         nlohmann::json queue;
         if (const auto error = tasks::normalized_current_queue(ctx.config_store.document(), queue)) {
             return queue_error_reply(*error);
         }
         return json_reply(200, nlohmann::json { { "queue", queue } });
     };
-    config.put_tasks = [ctx](const std::string& body) -> ConfigReply {
+    config.put_tasks = [ctx](const std::string& body) -> ApiReply {
         std::lock_guard lock(ctx.runtime_mutex);
         if (ctx.start_coordinator.pending()) {
             spdlog::warn("PUT /api/tasks 拒绝：自动连接启动进行中");
@@ -87,7 +87,7 @@ void bind_tasks_api(HttpServerConfig& config, const app::DaemonContext& ctx_ref)
     // 活动条目必须 core 受理（false → 409 且不落盘）；disabled/已完成仅落盘
     // （live=false，下次启动生效）。
     config.put_task_params
-        = [ctx](std::size_t index, const std::string& body) -> ConfigReply {
+        = [ctx](std::size_t index, const std::string& body) -> ApiReply {
         std::lock_guard lock(ctx.runtime_mutex);
         if (ctx.start_coordinator.pending()) {
             spdlog::warn("PUT /api/tasks/{}/params 拒绝：自动连接启动进行中", index);

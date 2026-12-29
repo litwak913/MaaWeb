@@ -1,13 +1,15 @@
 #include "http/http_reply.h"
 
+#include "tasks/queue_control.h"
+
 namespace maaweb::webui::http {
 
-ConfigReply json_reply(int status, nlohmann::json body)
+ApiReply json_reply(int status, nlohmann::json body)
 {
     return { status, body.dump() };
 }
 
-ConfigReply error_reply(int status, std::string_view code, nlohmann::json params)
+ApiReply error_reply(int status, std::string_view code, nlohmann::json params)
 {
     nlohmann::json body { { "error", code } };
     if (params.is_object() && !params.empty()) {
@@ -16,7 +18,7 @@ ConfigReply error_reply(int status, std::string_view code, nlohmann::json params
     return { status, body.dump() };
 }
 
-ConfigReply invalid_entry_reply(int status, std::size_t index,
+ApiReply invalid_entry_reply(int status, std::size_t index,
     const std::string& field, const std::string& reason)
 {
     return error_reply(status, "invalid_task_entry",
@@ -27,7 +29,7 @@ ConfigReply invalid_entry_reply(int status, std::size_t index,
         });
 }
 
-ConfigReply queue_error_reply(const tasks::QueueControlError& error)
+ApiReply queue_error_reply(const tasks::QueueControlError& error)
 {
     switch (error.kind) {
     case tasks::QueueControlError::Kind::InvalidQueue:

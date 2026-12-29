@@ -21,9 +21,8 @@ enum class StaticSource {
     Embedded,
 };
 
-// 端点钩子的通用响应形态（Q10a 模式，M2 起 status / connect 复用）：
-// http 层不感知任何业务模块，以字符串为界——JSON 解析/序列化与策略归 app 组合根闭包。
-struct ConfigReply {
+// 业务端点返回已序列化的响应，HttpServer 负责写入 HTTP 响应。
+struct ApiReply {
     int status = 200;
     std::string body; // 默认已序列化的 JSON 文本；截图成功时为 PNG 二进制
     std::string content_type = "application/json";
@@ -46,37 +45,23 @@ struct HttpServerConfig {
     // 全部未命中 = 仅 API 降级模式，warn 不拒启）
     std::vector<std::filesystem::path> static_dirs;
 
-    // Q10a：config 端点钩子，daemon 装配注入（http 与 config 模块零耦合）。
-    // 未设置 = 路由保持 501 占位（无配置装配的测试路径不受影响）。
-    std::function<std::string()> get_config;
-    std::function<ConfigReply(const std::string& body)> put_config;
+    // 业务钩子由 DaemonApp 在启动前完整装配。
+    std::function<ApiReply()> get_config;
+    std::function<ApiReply(const std::string& body)> put_config;
+    std::function<ApiReply()> get_status;
+    std::function<ApiReply(const std::string& body)> connect;
+    std::function<ApiReply(const std::string& body)> start;
+    std::function<ApiReply()> stop;
+    std::function<ApiReply()> disconnect;
+    std::function<ApiReply()> get_task_types;
+    std::function<ApiReply()> get_tasks;
+    std::function<ApiReply(const std::string& body)> put_tasks;
+    std::function<ApiReply(std::size_t index, const std::string& body)> put_task_params;
+    std::function<ApiReply()> get_screenshot;
+    std::function<ApiReply()> get_resource_recruit_tags;
 
-    // M2：status / connect 端点钩子（与 config 同款注入模式；http 与 core 模块零耦合）。
-    // 未设置 = status 静态占位（core_mode "none"，未落地能力如实上报）/
-    // connect 保持 501 占位（测试路径不受影响）。
-    std::function<ConfigReply()> get_status;
-    std::function<ConfigReply(const std::string& body)> connect;
-    // M3：start / stop / disconnect 端点钩子（未注入保持 501 占位）
-    std::function<ConfigReply(const std::string& body)> start;
-    std::function<ConfigReply()> stop;
-    std::function<ConfigReply()> disconnect;
-
-    // M4：优雅停机（POST /api/shutdown；未注入保持 501 占位）
-    std::function<ConfigReply()> shutdown;
-
-    // M3：tasks 端点钩子（与 config/status 同款注入模式；http 与 tasks 模块零耦合）。
-    // 未设置 = 保持 501 占位（测试路径不受影响）。
-    std::function<ConfigReply()> get_task_types;
-    std::function<ConfigReply()> get_tasks;
-    std::function<ConfigReply(const std::string& body)> put_tasks;
-    // M3：运行中单条目改参（PUT /api/tasks/{index}/params；index 由路径解析）
-    std::function<ConfigReply(std::size_t index, const std::string& body)> put_task_params;
-
-    // M3：GET /api/screenshot（成功 image/png 二进制，错误 JSON；未注入保持 501）
-    std::function<ConfigReply()> get_screenshot;
-
-    // P2.0：GET /api/resources/recruit-tags（公招 Tag 词典；未注入保持 501）
-    std::function<ConfigReply()> get_resource_recruit_tags;
+    // POST /api/shutdown 由 HttpServer 返回 202，延时 worker 只触发停机。
+    std::function<void()> shutdown;
 };
 
 // cpp-httplib 封装：REST 路由表、静态挂载、/ws/events 升级、token 校验。
@@ -89,8 +74,7 @@ public:
     HttpServer(const HttpServer&) = delete;
     HttpServer& operator=(const HttpServer&) = delete;
 
-    // Q7a：bind 同步执行（绑定失败即结构化报错返回 false），
-    // accept 循环进入专用线程。可重复调用不做保护，生命周期由 daemon 控制。
+    // 同步绑定，失败返回 false；accept 循环进入专用线程。运行中重复调用直接返回 true。
     bool start();
 
     // Q7a：先逐个礼貌关闭 WS 连接，再 stop() 打断 accept 与阻塞读。

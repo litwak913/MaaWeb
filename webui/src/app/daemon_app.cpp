@@ -8,6 +8,7 @@
 #include "core/core_native.h"
 #include "core/core_stub.h"
 #include "http/http_api.h"
+#include "http/http_reply.h"
 #include "http/http_server.h"
 #include "main/heartbeat.h"
 #include "main/logging.h"
@@ -126,7 +127,9 @@ struct DaemonApp::Impl {
         http::bind_config_api(http_config, context, options);
         http::bind_tasks_api(http_config, context);
         http::bind_control_api(http_config, context);
-        http::bind_resources_api(http_config, *recruit_tag_catalog);
+        http_config.get_resource_recruit_tags = [catalog = recruit_tag_catalog.get()] {
+            return http::json_reply(200, catalog->snapshot());
+        };
 
         http_server = std::make_unique<http::HttpServer>(std::move(http_config));
         if (!http_server->start()) {

@@ -1,6 +1,3 @@
-// HttpServer 生命周期契约测试（021 第一批补充项）：POST /api/shutdown 先 202 后触发、
-// 并发重复请求去重只触发一次停机回调，且延时 worker 在 stop()/析构时被 join 收拢，
-// 不再 spawn detach 线程触碰已析构的 ShutdownSignal。
 #include "http/http_server.h"
 
 #include <doctest/doctest.h>
@@ -17,7 +14,7 @@
 
 namespace {
 
-using maaweb::webui::http::ConfigReply;
+using maaweb::webui::http::ApiReply;
 using maaweb::webui::http::HttpServer;
 using maaweb::webui::http::HttpServerConfig;
 
@@ -62,6 +59,32 @@ httplib::Result post_shutdown(int port)
 
 } // namespace
 
+TEST_CASE("HTTP 路由透传钩子的状态码、响应体和 Content-Type")
+{
+    HttpServerConfig config;
+    config.get_status = [] { return ApiReply { 503, R"({"error":"core_not_ready"})" }; };
+    config.put_config = [](const std::string& body) {
+        return ApiReply { 202, body, "application/octet-stream" };
+    };
+
+    int port = 0;
+    auto server = start_server(std::move(config), port);
+    REQUIRE(server != nullptr);
+    httplib::Client client { "127.0.0.1", port };
+    const auto status = client.Get("/api/status");
+    REQUIRE(status);
+    CHECK(status->status == 503);
+    CHECK(status->body == R"({"error":"core_not_ready"})");
+    CHECK(status->get_header_value("Content-Type") == "application/json");
+
+    const std::string data("a\0b", 3);
+    const auto result = client.Put("/api/config", data, "application/octet-stream");
+    REQUIRE(result);
+    CHECK(result->status == 202);
+    CHECK(result->body == data);
+    CHECK(result->get_header_value("Content-Type") == "application/octet-stream");
+}
+
 TEST_CASE("POST /api/shutdown 并发重复请求返回 202 且停机回调只执行一次")
 {
     std::atomic<int> calls { 0 };
@@ -69,13 +92,12 @@ TEST_CASE("POST /api/shutdown 并发重复请求返回 202 且停机回调只执
     std::condition_variable cv;
 
     HttpServerConfig config;
-    config.shutdown = [&]() -> ConfigReply {
+    config.shutdown = [&] {
         {
             std::lock_guard<std::mutex> lock(mutex);
             ++calls;
         }
         cv.notify_all();
-        return { 202, nlohmann::json { { "shutting_down", true } }.dump() };
     };
 
     int port = 0;
@@ -119,7 +141,7 @@ TEST_CASE("HttpServer 析构 join 在途停机回调，不在对象销毁后留�
     bool entered = false;
 
     HttpServerConfig config;
-    config.shutdown = [&]() -> ConfigReply {
+    config.shutdown = [&] {
         {
             std::lock_guard<std::mutex> lock(mutex);
             entered = true;
@@ -128,7 +150,6 @@ TEST_CASE("HttpServer 析构 join 在途停机回调，不在对象销毁后留�
         // 模拟回调内触发停机所需的一小段时间：若 worker 未 join，析构会先于回调结束返回
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
         ++finished;
-        return { 202, nlohmann::json { { "shutting_down", true } }.dump() };
     };
 
     int port = 0;

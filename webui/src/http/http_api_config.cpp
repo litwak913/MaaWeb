@@ -17,9 +17,9 @@ void bind_config_api(HttpServerConfig& config, const app::DaemonContext& ctx,
 {
     // 上下文只含引用，按值捕获即可安全覆盖组件生命周期（Impl 不移动）。
     config.get_config = [ctx] {
-        return ctx.config_store.document().dump();
+        return json_reply(200, ctx.config_store.document());
     };
-    config.put_config = [ctx, options](const std::string& body) -> ConfigReply {
+    config.put_config = [ctx, options](const std::string& body) -> ApiReply {
         std::lock_guard lock(ctx.runtime_mutex);
         // 外层包装（"config" 键）：避免 restart 提示混入文档、经"GET→PUT 回传"
         // 被未知字段透传策略持久化（Q12/Q7 联动裁决）

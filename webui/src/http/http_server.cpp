@@ -1,27 +1,26 @@
 #include "http/http_server.h"
 
 #include "http/embedded_front.h"
+#include "http/http_reply.h"
 #include "http/mime_types.h"
 #include "http/token_equal.h"
 #include "http/ws_frame_queue.h"
-#include "main/version.h"
 
 #include <httplib.h>
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
-#include <deque>
 #include <exception>
-#include <limits>
 #include <mutex>
-#include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace maaweb::webui::http {
@@ -35,22 +34,22 @@ namespace {
     constexpr time_t kWsDrainIntervalSec = 0;
     constexpr time_t kWsDrainIntervalUsec = 100 * 1000;
 
-    // 统一 JSON 错误体（Q12a / M3）：{"error":"<code>"}，带参数时加 params 对象
-    void set_json_error(httplib::Response& res, int status, std::string_view error,
-        const nlohmann::json& params = nlohmann::json::object())
+    void respond(httplib::Response& res, ApiReply reply)
     {
-        nlohmann::json body { { "error", error } };
-        if (params.is_object() && !params.empty()) {
-            body["params"] = params;
-        }
-        res.status = status;
-        res.set_content(body.dump(), "application/json");
+        res.status = reply.status;
+        res.set_content(std::move(reply.body), reply.content_type);
     }
 
-    // 501 占位（Q2b）：001 路由表中 M2/M3 端点契约提前冻结
-    void placeholder(const httplib::Request&, httplib::Response& res)
+    // 钩子由 Impl::config 持有，生命周期覆盖 server。
+    auto api_handler(const auto& hook)
     {
-        set_json_error(res, httplib::StatusCode::NotImplemented_501, "not_implemented");
+        return [&hook](const httplib::Request& req, httplib::Response& res) {
+            if constexpr (requires { hook(req.body); }) {
+                respond(res, hook(req.body));
+            } else {
+                respond(res, hook());
+            }
+        };
     }
 
     // loopback 判定（Q6a）：按请求来源，不按监听地址
@@ -180,9 +179,7 @@ struct HttpServer::Impl {
                 }
             }
             // config 自构造后只读；stop() 会 join 本线程，回调期间 Impl 与捕获对象均存活
-            if (config.shutdown) {
-                (void)config.shutdown();
-            }
+            config.shutdown();
         });
     }
 
@@ -256,7 +253,7 @@ void HttpServer::Impl::configure()
             // 未知 API 路由 → 统一 JSON 404（已带体的 401/501 原样放行）
             if (req.path.rfind("/api", 0) == 0) {
                 if (res.body.empty()) {
-                    set_json_error(res, httplib::StatusCode::NotFound_404, "not_found");
+                    respond(res, error_reply(404, "not_found"));
                 }
                 return httplib::Server::HandlerResponse::Unhandled;
             }
@@ -293,188 +290,49 @@ void HttpServer::Impl::configure()
                 detail = "non-std exception";
             }
             spdlog::error("HTTP handler 未捕获异常: {} {}: {}", req.method, req.path, detail);
-            set_json_error(res, httplib::StatusCode::InternalServerError_500, "internal");
+            respond(res, error_reply(500, "internal"));
         });
 
-    // ---- 路由表（Q2b）----
-
-    // M2：钩子注入后为真实端点；未注入保持静态占位（core_mode "none"，
-    // 未落地能力以 null/false 如实上报——无 core 装配的测试路径）
-    server.Get("/api/status", [this](const httplib::Request&, httplib::Response& res) {
-        if (config.get_status) {
-            const ConfigReply reply = config.get_status();
-            res.status = reply.status;
-            res.set_content(reply.body, "application/json");
-            return;
-        }
-        const nlohmann::json body = {
-            { "webui_version", kWebUiVersion },
-            { "core_mode", "none" },
-            { "core_version", nullptr },
-            { "core_loaded", false },
-            { "connected", false },
-            { "running", false },
-            { "starting", false },
-            { "current_chain", nullptr },
-        };
-        res.status = httplib::StatusCode::OK_200;
-        res.set_content(body.dump(), "application/json");
-    });
-
-    // 连接受理（M2）：body 解析与"先选项后连接"编排归 app 组合根闭包；
-    // 响应 202 + call_id，结果走 WS async_call 帧（001 REST 草案）
-    server.Post("/api/connect", [this](const httplib::Request& req, httplib::Response& res) {
-        if (!config.connect) {
-            placeholder(req, res);
-            return;
-        }
-        const ConfigReply reply = config.connect(req.body);
-        res.status = reply.status;
-        res.set_content(reply.body, "application/json");
-    });
-
-    // tasks 读写 + 类型元数据（M3）：钩子由 app 组合根装配注入，未注入保持 501
-    server.Get("/api/tasks/types", [this](const httplib::Request& req, httplib::Response& res) {
-        if (!config.get_task_types) {
-            placeholder(req, res);
-            return;
-        }
-        const ConfigReply reply = config.get_task_types();
-        res.status = reply.status;
-        res.set_content(reply.body, "application/json");
-    });
-    server.Get("/api/tasks", [this](const httplib::Request& req, httplib::Response& res) {
-        if (!config.get_tasks) {
-            placeholder(req, res);
-            return;
-        }
-        const ConfigReply reply = config.get_tasks();
-        res.status = reply.status;
-        res.set_content(reply.body, "application/json");
-    });
-    server.Put("/api/tasks", [this](const httplib::Request& req, httplib::Response& res) {
-        if (!config.put_tasks) {
-            placeholder(req, res);
-            return;
-        }
-        const ConfigReply reply = config.put_tasks(req.body);
-        res.status = reply.status;
-        res.set_content(reply.body, "application/json");
-    });
-    // 运行中单条目改参：路径下标由 http 层解析（业务校验/热更新归 app 闭包）
+    server.Get("/api/status", api_handler(config.get_status));
+    server.Get("/api/config", api_handler(config.get_config));
+    server.Put("/api/config", api_handler(config.put_config));
+    server.Post("/api/connect", api_handler(config.connect));
+    server.Post("/api/disconnect", api_handler(config.disconnect));
+    server.Post("/api/start", api_handler(config.start));
+    server.Post("/api/stop", api_handler(config.stop));
+    server.Get("/api/resources/recruit-tags", api_handler(config.get_resource_recruit_tags));
+    server.Get("/api/tasks/types", api_handler(config.get_task_types));
+    server.Get("/api/tasks", api_handler(config.get_tasks));
+    server.Put("/api/tasks", api_handler(config.put_tasks));
     server.Put(R"(/api/tasks/([0-9]+)/params)",
         [this](const httplib::Request& req, httplib::Response& res) {
-            if (!config.put_task_params) {
-                placeholder(req, res);
-                return;
-            }
+            const auto digits = req.matches[1].str();
             std::size_t index = 0;
-            try {
-                const unsigned long long value = std::stoull(req.matches[1].str());
-                if (value > std::numeric_limits<std::size_t>::max()) {
-                    set_json_error(res, httplib::StatusCode::BadRequest_400, "invalid_task_index");
-                    return;
-                }
-                index = static_cast<std::size_t>(value);
-            } catch (...) {
-                set_json_error(res, httplib::StatusCode::BadRequest_400, "invalid_task_index");
+            const auto result = std::from_chars(digits.data(), digits.data() + digits.size(), index);
+            if (result.ec != std::errc { }) {
+                respond(res, error_reply(400, "invalid_task_index"));
                 return;
             }
-            const ConfigReply reply = config.put_task_params(index, req.body);
-            res.status = reply.status;
-            res.set_content(reply.body, "application/json");
+            respond(res, config.put_task_params(index, req.body));
         });
 
-    // M3：start / stop 动作端点（未注入保持 501 占位）
-    server.Post("/api/start", [this](const httplib::Request& req, httplib::Response& res) {
-        if (!config.start) {
-            placeholder(req, res);
-            return;
-        }
-        const ConfigReply reply = config.start(req.body);
-        res.status = reply.status;
-        res.set_content(reply.body, "application/json");
-    });
-    server.Post("/api/stop", [this](const httplib::Request& req, httplib::Response& res) {
-        if (!config.stop) {
-            placeholder(req, res);
-            return;
-        }
-        const ConfigReply reply = config.stop();
-        res.status = reply.status;
-        res.set_content(reply.body, "application/json");
-    });
-
-    // M3：截图（同步返回二进制 PNG；错误仍为统一 JSON 错误体）
-    server.Get("/api/screenshot", [this](const httplib::Request& req, httplib::Response& res) {
-        if (!config.get_screenshot) {
-            placeholder(req, res);
-            return;
-        }
-        const ConfigReply reply = config.get_screenshot();
-        res.status = reply.status;
+    server.Get("/api/screenshot", [this](const httplib::Request&, httplib::Response& res) {
         res.set_header("Cache-Control", "no-store");
-        res.set_content(reply.body, reply.content_type);
+        respond(res, config.get_screenshot());
     });
 
-    // P2.0：公招 Tag 词典（本地 recruitment.json 只读资源数据；缺失降级 200 available=false）
-    server.Get("/api/resources/recruit-tags",
-        [this](const httplib::Request& req, httplib::Response& res) {
-            if (!config.get_resource_recruit_tags) {
-                placeholder(req, res);
-                return;
-            }
-            const ConfigReply reply = config.get_resource_recruit_tags();
-            res.status = reply.status;
-            res.set_content(reply.body, reply.content_type);
-        });
-
-    // M3.5：断开当前设备连接（同步；空闲且已连接才受理）
-    server.Post("/api/disconnect", [this](const httplib::Request& req, httplib::Response& res) {
-        if (!config.disconnect) {
-            placeholder(req, res);
-            return;
-        }
-        const ConfigReply reply = config.disconnect();
-        res.status = reply.status;
-        res.set_content(reply.body, "application/json");
-    });
-
-    // M4：优雅停机（壳/托盘退出通知 daemon；202 先返回，延时后由唯一 joinable worker 触发 config.shutdown）
-    server.Post("/api/shutdown", [this](const httplib::Request& req, httplib::Response& res) {
-        if (!config.shutdown) {
-            placeholder(req, res);
-            return;
-        }
+    server.Post("/api/shutdown", [this](const httplib::Request&, httplib::Response& res) {
         schedule_shutdown();
-        res.status = httplib::StatusCode::Accepted_202;
-        res.set_content(nlohmann::json { { "shutting_down", true } }.dump(), "application/json");
+        respond(res, json_reply(202, { { "shutting_down", true } }));
     });
 
-    // 占位端点：M3 其余能力落地前统一 501（tasks/start/stop/screenshot/disconnect 已落地，见上）
+    const auto placeholder = [](const httplib::Request&, httplib::Response& res) {
+        respond(res, error_reply(501, "not_implemented"));
+    };
     server.Post("/api/copilot", placeholder);
     server.Post("/api/copilot/upload", placeholder);
 
-    // config 读写（Q10a）：钩子由 app 组合根装配注入，未注入 = 保持 501 占位
-    server.Get("/api/config", [this](const httplib::Request& req, httplib::Response& res) {
-        if (!config.get_config) {
-            placeholder(req, res);
-            return;
-        }
-        res.status = httplib::StatusCode::OK_200;
-        res.set_content(config.get_config(), "application/json");
-    });
-    server.Put("/api/config", [this](const httplib::Request& req, httplib::Response& res) {
-        if (!config.put_config) {
-            placeholder(req, res);
-            return;
-        }
-        const ConfigReply reply = config.put_config(req.body);
-        res.status = reply.status;
-        res.set_content(reply.body, "application/json");
-    });
-
-    // /ws/events（Q1：只留接缝无生产者；Q11a：连接建立不主动发初始帧）
+    // 连接建立不主动发初始帧。
     server.WebSocket(
         "/ws/events", [this](const httplib::Request&, httplib::ws::WebSocket& ws) {
             handle_ws(ws);
@@ -523,7 +381,7 @@ httplib::Server::HandlerResponse HttpServer::Impl::auth_filter(
     if (config.token.empty()) {
         spdlog::warn("拒绝访问 {} {}：来源 {} 非回环且服务端 token 为空",
             req.method, req.path, req.remote_addr);
-        set_json_error(res, httplib::StatusCode::Unauthorized_401, "unauthorized");
+        respond(res, error_reply(401, "unauthorized"));
         return httplib::Server::HandlerResponse::Handled;
     }
 
@@ -539,7 +397,7 @@ httplib::Server::HandlerResponse HttpServer::Impl::auth_filter(
     if (!authorized) {
         spdlog::warn("拒绝访问 {} {}：来源 {} 鉴权失败（token 缺失或不匹配）",
             req.method, req.path, req.remote_addr);
-        set_json_error(res, httplib::StatusCode::Unauthorized_401, "unauthorized");
+        respond(res, error_reply(401, "unauthorized"));
         return httplib::Server::HandlerResponse::Handled;
     }
     return httplib::Server::HandlerResponse::Unhandled;
@@ -552,7 +410,7 @@ void HttpServer::Impl::serve_embedded(const httplib::Request& req, httplib::Resp
     // /api、/ws 前缀的具体路由已先行消费，漏网到此 = 未知端点。
     // 与 Directory 模式 error_handler 语义对齐：JSON 404，绝不 SPA 回退
     if (req.path.rfind("/api", 0) == 0 || req.path.rfind("/ws", 0) == 0) {
-        set_json_error(res, httplib::StatusCode::NotFound_404, "not_found");
+        respond(res, error_reply(404, "not_found"));
         return;
     }
     // SPA fallback 判定收敛于 provider（embedded_resolve，Q4a 同语义）

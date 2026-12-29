@@ -24,7 +24,7 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
     // M2：status 钩子——core 状态如实上报（001 REST 草案 + core_mode 字段）。
     // core_mode 为装配槽写入的实际值（native / stub）；current_chain 由 M3
     // tracker 填充当前运行链名，空闲为 null
-    config.get_status = [ctx]() -> ConfigReply {
+    config.get_status = [ctx]() -> ApiReply {
         std::lock_guard lock(ctx.runtime_mutex);
         if (!ctx.core_adapter) {
             return error_reply(503, "core_not_ready");
@@ -60,20 +60,16 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
         };
         return { 200, body.dump() };
     };
-    // M4：POST /api/shutdown —— 壳/托盘退出通知 daemon 优雅停机。
-    // 202 先返回与 80ms 延时去重调度由 HttpServer 唯一可 join worker 执行；
-    // 此钩子只在延时结束后被调用一次，同步触发 ShutdownSignal 即可安全返回。
-    config.shutdown = [ctx]() -> ConfigReply {
-        if (ctx.request_shutdown) {
-            ctx.request_shutdown();
+    config.shutdown = [request_shutdown = ctx.request_shutdown] {
+        if (request_shutdown) {
+            request_shutdown();
         }
         spdlog::info("POST /api/shutdown 已触发优雅停机");
-        return json_reply(202, nlohmann::json { { "shutting_down", true } });
     };
 
     // M2：connect 钩子——字段校验 + "先选项后连接"编排（001 接口节）。
     // 202 + call_id；结果经 WS async_call 帧（async_call_id 关联）回传
-    config.connect = [ctx](const std::string& body) -> ConfigReply {
+    config.connect = [ctx](const std::string& body) -> ApiReply {
         std::lock_guard lock(ctx.runtime_mutex);
         if (!ctx.core_adapter) {
             return error_reply(503, "core_not_ready");
@@ -152,7 +148,7 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
 
     // M3：start 编排（002）：配置队列校验 → tasks 层按序 append / start，
     // 失败回滚 core 待跑队列；结果码由 app 映射为 REST 错误体。
-    config.start = [ctx](const std::string& body) -> ConfigReply {
+    config.start = [ctx](const std::string& body) -> ApiReply {
         std::lock_guard lock(ctx.runtime_mutex);
         if (!ctx.core_adapter) {
             return error_reply(503, "core_not_ready");
@@ -283,7 +279,7 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
 
     // M3：stop（002）：立即受理 AsstStop（只发停止标记，不阻塞等 core 线程收尾）；
     // 异步收敛以 WS task_chain(stopped) 与 status.running 翻 false 为准。
-    config.stop = [ctx]() -> ConfigReply {
+    config.stop = [ctx]() -> ApiReply {
         std::lock_guard lock(ctx.runtime_mutex);
         if (!ctx.core_adapter) {
             return error_reply(503, "core_not_ready");
@@ -312,7 +308,7 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
 
     // M3.5：disconnect——空闲态断开当前设备连接（运行中/自动连接启动中拒绝）；
     // 断开后下次 start 按保存配置自动重连，或由连接页显式重连。
-    config.disconnect = [ctx]() -> ConfigReply {
+    config.disconnect = [ctx]() -> ApiReply {
         std::lock_guard lock(ctx.runtime_mutex);
         if (!ctx.core_adapter) {
             return error_reply(503, "core_not_ready");
@@ -339,7 +335,7 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
     // 错误统一 JSON 错误体）。慢截图不持 runtime_mutex——仅在锁内快照
     // adapter 指针，避免拖住 status/start/stop；adapter 生命周期由停机序保证
     // （HTTP 停止并 join handler 后才析构）。
-    config.get_screenshot = [ctx]() -> ConfigReply {
+    config.get_screenshot = [ctx]() -> ApiReply {
         core::MaaCoreAdapter* adapter = nullptr;
         {
             std::lock_guard lock(ctx.runtime_mutex);

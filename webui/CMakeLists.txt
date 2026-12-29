@@ -15,7 +15,6 @@ add_library(
     src/http/embedded_front.cpp
     src/http/http_api_config.cpp
     src/http/http_api_control.cpp
-    src/http/http_api_resources.cpp
     src/http/http_api_tasks.cpp
     src/http/http_reply.cpp
     src/http/http_server.cpp
