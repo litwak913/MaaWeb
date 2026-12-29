@@ -19,17 +19,11 @@
 
 # 一、代码问题清单
 
-> 原高严重度项 C1–C3、中严重度 C4–C7 与 C9/C10/C14 及测试项 T8 已于 2026-12-29 修复并归档至 `docs/plan/archive/021-refactor-1-c1-c3.md`、`docs/plan/archive/021-refactor-1-c4-c6.md`、`docs/plan/archive/021-refactor-1-c9-c10-c14.md`、`docs/plan/archive/021-refactor-1-c7-t8.md`（上文实测证据保留审查当时基线）；下文编号保留原报告序号以便交叉引用。
+> C1–C10、C14 及测试项 T8 已于 2026-12-29 修复并归档：[C1–C3](archive/021-refactor-1-c1-c3.md)、[C4–C6](archive/021-refactor-1-c4-c6.md)、[C7 与 T8](archive/021-refactor-1-c7-t8.md)、[C8](archive/021-refactor-1-c8.md)、[C9、C10 与 C14](archive/021-refactor-1-c9-c10-c14.md)。上文实测证据保留审查当时基线，下文编号保留原报告序号以便交叉引用。
 
 ---
 
 ## 中严重程度
-
-### C8. `FieldKind::Json` 对声明字段写死 `type_ok = true`，必填数组可被 `null` 绕过
-- **严重度：中｜修复风险：低**
-- **位置**：`webui/src/tasks/task_registry.cpp:152-153`、`:277-330`。
-- **证据**：`Recruit.select/confirm` 标了 `required=true` 且默认值为数组，但 `FieldKind::Json` 分支不校验类型，因此 `select:null`、`confirm:"x"` 能通过 400 前校验，直到 `append_task` 才变成 `502` 或热更 `409`。同类还有 `Fight.drops` 等共 7 个字段。
-- **减法方案**：保持 wire 上的 `"kind":"json"` 不变，按现有 `field.default_value` 容器类型校验 `value.is_array()` 或 `value.is_object()`，无需新增字段 schema。顺手把上方单独处理的 Enum 并入 switch，删除不可达的 `case Enum` 和恒初值 `type_ok`。
 
 ### C11. 运行中热更新非原子：部分下发失败或落盘失败会留下“core 已改、配置没改”
 - **严重度：中｜修复风险：中**
@@ -372,7 +366,8 @@
 1. ~~**第一批：修已复现的正确性 bug**~~（C1–C6、C9、C10、C14 及 `/api/shutdown` detach 线程补充项全部完成、复核与验收通过，已归档至 `archive/021-refactor-1-batch-1.md`）。
 
 2. **第二批：纯结构性减法，不改外部正常契约**
-   - ~~C7 `EventBus` 异常边界与 T8 去 `drain_once`~~（已完成并归档至 `archive/021-refactor-1-c7-t8.md`）；其余：C8 `FieldKind::Json` 校验、C15 `queue_control` 复用、C16 `HttpServer` 路由样板与死钩子清理、C17 的 Stub 单槽与参数校验统一部分、C20–C26 低风险清理。
+   - 已完成并归档：[C7 `EventBus` 异常边界与 T8 去 `drain_once`](archive/021-refactor-1-c7-t8.md)、[C8 `FieldKind::Json` 校验](archive/021-refactor-1-c8.md)。
+   - 其余：C15 `queue_control` 复用、C16 `HttpServer` 路由样板与死钩子清理、C17 的 Stub 单槽与参数校验统一部分、C20–C26 低风险清理。
    - C11 热更新回滚补偿、C12 connect 参数口径统一、C13 `StartCoordinator` 去缓存这三个涉及明确边界语义的改动，在动手前先确认本报告列出的口径选项（建议：C11 采用逆序补偿回滚；C12 的 `extras:null` 视为缺席、`{}` 跳过、非字符串可选字段 400；C13 按同锁提交+单 pending 结果收敛）。
    - 验收：除明确批准的失败边界变化外 HTTP/WS 输出等价；净删代码行显著大于新增行；curl/wscat 冒烟覆盖鉴权、SPA fallback、队列热更、Start/Stop/Disconnect、Shutdown。
 
