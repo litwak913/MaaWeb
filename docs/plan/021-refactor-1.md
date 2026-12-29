@@ -19,19 +19,7 @@
 
 # 一、代码问题清单
 
-> 已完成并归档：[C1–C3](archive/021-refactor-1-c1-c3.md)、[C4–C6](archive/021-refactor-1-c4-c6.md)、[C7 与 T8](archive/021-refactor-1-c7-t8.md)、[C8](archive/021-refactor-1-c8.md)、[C9、C10 与 C14](archive/021-refactor-1-c9-c10-c14.md)、[C11](archive/021-refactor-1-c11.md)、[C12](archive/021-refactor-1-c12.md)、[C13](archive/021-refactor-1-c13.md)、[C15](archive/021-refactor-1-c15.md)、[C16](archive/021-refactor-1-c16.md)、[C17](archive/021-refactor-1-c17.md)、[C18](archive/021-refactor-1-c18.md)、[C19](archive/021-refactor-1-c19.md)、[C20–C26](archive/021-refactor-1-c20-c26.md)。上文实测证据保留审查当时基线，下文编号保留原报告序号以便交叉引用。
-
----
-
-## 低严重程度
-
-### C27. `StartQueueError`/`AutoStartError` 多套平行枚举与映射，返回值带着只给日志和测试用的字段
-- **严重度：低｜修复风险：中**
-- **位置**：
-  - `AutoStartError` 1:1 翻译 `ConnectSubmitError`：`start_coordinator.h:27-33`、`start_coordinator.cpp:74-85`、`http_api_control.cpp:249-260`。
-  - `StartQueueError` 映射写三份：`http_api_control.cpp:278-297` 与 `start_coordinator.cpp:265-288` 映射完全相同；HTTP 还在 `:223` 先 `validate_start_selection` 预规划一次，随后 `start_task_queue` 在 `task_executor.cpp:85` 对同一输入再 `plan_start_selection` 一次，并把已预检的 `NoEnabledTasks`/`IndexOutOfRange` 再写一遍分支。
-  - `StartQueueResult` 携带 `AppendedTask` vector、`tasks`、`appended` 只为让 HTTP 和 Coordinator 拼两段一模一样的 `type#id` 成功日志（`http_api_control.cpp:267-276`、`start_coordinator.cpp:250-259`）；失败时的 `tasks.clear()` 也只是维护内部不变量。`tracker=nullptr`、`client_type="Official"` 默认参数仅测试在用，默认 client_type 有漏传误注风险。
-- **减法方案**：把 `NotConfigured` 并入 `ConnectSubmitError`，删除 `AutoStartError` 和 `begin` 内的翻译 switch；导出纯函数 `start_queue_error_code(StartQueueError)` 供 HTTP 与 Coordinator 共用，HTTP 预检和启动结果复用同一个错误响应 lambda；选区预检只做越界/启用计数扫描、不分配指针 vector；成功日志（含任务列表）收进 `task_executor` 内打一次，返回值瘦成错误码 + 失败定位 `{index,type}`，`tracker` 改引用并删除 `client_type` 默认值。失败路径的 `appended` 断言已随 [T9](archive/021-refactor-1-t7-t9-t10.md) 删除。
+> C1–C27 代码改动已完成并归档：[C1–C3](archive/021-refactor-1-c1-c3.md)、[C4–C6](archive/021-refactor-1-c4-c6.md)、[C7 与 T8](archive/021-refactor-1-c7-t8.md)、[C8](archive/021-refactor-1-c8.md)、[C9、C10 与 C14](archive/021-refactor-1-c9-c10-c14.md)、[C11](archive/021-refactor-1-c11.md)、[C12](archive/021-refactor-1-c12.md)、[C13](archive/021-refactor-1-c13.md)、[C15](archive/021-refactor-1-c15.md)、[C16](archive/021-refactor-1-c16.md)、[C17](archive/021-refactor-1-c17.md)、[C18](archive/021-refactor-1-c18.md)、[C19](archive/021-refactor-1-c19.md)、[C20–C26](archive/021-refactor-1-c20-c26.md)、[C27 队列启动错误与日志](archive/021-refactor-1-c27.md)。上文保留原审查基线，C19 的 Windows 验收见第五节。
 
 ---
 
