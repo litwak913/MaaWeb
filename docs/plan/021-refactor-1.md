@@ -19,7 +19,7 @@
 
 # 一、代码问题清单
 
-> C1–C10、C14、C15 及测试项 T8 已于 2026-12-29 修复并归档：[C1–C3](archive/021-refactor-1-c1-c3.md)、[C4–C6](archive/021-refactor-1-c4-c6.md)、[C7 与 T8](archive/021-refactor-1-c7-t8.md)、[C8](archive/021-refactor-1-c8.md)、[C9、C10 与 C14](archive/021-refactor-1-c9-c10-c14.md)、[C15](archive/021-refactor-1-c15.md)。上文实测证据保留审查当时基线，下文编号保留原报告序号以便交叉引用。
+> C1–C10、C14–C16 及测试项 T8 已于 2026-12-29 修复并归档：[C1–C3](archive/021-refactor-1-c1-c3.md)、[C4–C6](archive/021-refactor-1-c4-c6.md)、[C7 与 T8](archive/021-refactor-1-c7-t8.md)、[C8](archive/021-refactor-1-c8.md)、[C9、C10 与 C14](archive/021-refactor-1-c9-c10-c14.md)、[C15](archive/021-refactor-1-c15.md)、[C16](archive/021-refactor-1-c16.md)。上文实测证据保留审查当时基线，下文编号保留原报告序号以便交叉引用。
 
 ---
 
@@ -51,17 +51,6 @@
   - 为接住这段窗口内早到的结果，`on_event` 把**所有** `what=="Connect"` 的结果（包括手动 connect）塞进 `results_` map + `result_order_` deque，满 8 条淘汰。若 pending 结果尚未被 worker 取走就被后续 8 个无关 Connect 结果挤出，`cv_.wait` 条件永不成立，`starting` 永久卡住。
   - `ConnectResult.why` 入缓存时恒为 `{}`，导致 `:217 if (result.why.empty())` 恒真；`cancel_pending`/`clear_pending_locked` 中的 `notify_all()` 对当前 wait 谓词无效；`clear_pending_locked` 名字带 `_locked` 却自己加锁。
 - **减法方案**：把非阻塞的 `submit_connect_request` 与 `pending_`/`pending_call_id_` 的发布放在同一个 `state_mutex_` 临界区（回调经 EventBus 异步投递，drain 线程只短暂等这把锁，无锁反转），直接只保存匹配 `pending_call_id_` 的单个 `std::optional<bool> pending_result_`。删除 `results_`、`result_order_`、`ConnectResult`、8 条淘汰和无效 `notify_all()`，`_locked` 函数改名。锁序仍保持 `state_mutex_` 释放后再取 `runtime_mutex_`。
-
-### C16. `HttpServer` 14 个可选钩子是早期“冻结占位契约”遗留，路由表大面积机械复制
-- **严重度：中｜修复风险：低**
-- **位置**：`webui/include/http/http_server.h:24-80`；`webui/src/http/http_server.cpp:36-51`、`:243-417`；`webui/src/http/http_api_resources.cpp:8-13`。
-- **证据**：
-  - 生产 `DaemonApp` 总是注入全部 14 个业务钩子，`webui/tests` 没有任何地方实例化 `HttpServer`；但每条路由都保留 `!config.x → 501` 分支，`get_status` 还保留一份永不触发的伪 200 响应（`core_mode:"none"`，且漏了契约字段 `active_tasks`）。
-  - 14 段包装 lambda 几乎逐行重复，其中 12 段把 Content-Type 写死为 `"application/json"`，无视 `ConfigReply::content_type`。
-  - `ConfigReply` 名字停留在 M1；`http_server.cpp` 的 `set_json_error` 与 `http_reply.cpp` 的 `error_reply` 重复拼同一错误 JSON；`bind_resources_api` 整文件只为给单个 lambda 赋值。
-  - `http_server.h:93` 注释说 `start()`“重复调用不做保护”，实现 `:604` 明明有 `running.exchange` 保护。
-- **减法方案**：加文件内 `respond(res, reply)` 统一写 `status/body/reply.content_type` 和一个小型钩子路由注册助手；`ConfigReply` 改名 `ApiReply`，14 个钩子统一返回类型。删除业务路由上的未注入分支与伪 `get_status`（保留 `/api/copilot`、`/api/copilot/upload` 两个真实未实现端点的 501）。若想进一步消掉 `std::function` 成员表，可改成单个路由安装回调，但用本地泛型 helper 已足够减法。同步删 `bind_resources_api` 或保留直接注册，不维持空壳分层。
-- **验证**：仓库内没有 `HttpServer` 裸实例测试依赖这些分支；改后做一轮 curl 冒烟即可。
 
 ### C17. Stub 与 Native 的 Adapter 契约双向漂移，测试只把 Stub 局部规则当公共契约
 - **严重度：中｜修复风险：中**
@@ -150,7 +139,7 @@
   - `http_server.cpp` 的 `make_ws_frame`、`read_file` 各只调用一次，内联（`read_file` 保留非空语义）；`heartbeat.cpp` 的 `now_epoch_ms` 单次包装可内联。
   - `task_registry.h` 的 `field_kind_name` 只在同 cpp 内使用，移入匿名命名空间并从公开头删掉；`find_task_type` 的 `type.empty()` 特判冗余（表内无空串）。
   - 重复声明：`connect_request.h:3,10-12` 已 include 又前向声明 `MaaCoreAdapter`。
-  - `DaemonContext` 使用不一致：`http_api_control.cpp:22-23` 与 `http_api_tasks.cpp:18-20` 写 `ctx_ref` 形参再立即拷成 `ctx`；四个 `bind_*_api` 统一按值接收轻量视图（内部本来就是引用成员），shutdown lambda 只捕获用到的 `request_shutdown`。
+  - `DaemonContext` 使用不一致：`http_api_control.cpp:22-23` 与 `http_api_tasks.cpp:18-20` 写 `ctx_ref` 形参再立即拷成 `ctx`；`bind_*_api` 统一按值接收轻量视图。停机回调已随 C16 改为只捕获 `request_shutdown`。
   - `DaemonApp` 里 `core_mode` 字符串引用与 `core_adapter` 双源同步维护，全生产只有一处读取；可改成由已发布 adapter 或启动期固定值推导，删 `std::string&` 成员。
 
 ### C26. `signals` 与 `logging` 的小型错误处理与死锁块
@@ -262,19 +251,18 @@
 - **位置与证据**：
   - `docs/plan/001-architecture.md:31` 写“两个 SHARED 库按模式各取所需，`--no-gui` 不碰 desktop”。但 `entry` 同时 `DT_NEEDED` 链接两库，OS loader 在 `main` 前就会把 `MaaWebDesktop` 及 webview 依赖都加载；`005-library-loading-checks.md:74` 自己也承认 `--no-gui` 受 desktop 库牵连。
   - `AGENTS.md:35`、`001:20` 写壳与 daemon“只允许 loopback HTTP/WS”；实际 `webui/src/main/shell_target.cpp:25-32,103-110` 对显式非回环监听 host 直接用该 host 探测与拼窗口 URL，`test_shell_target.cpp:144-157` 专门验证连 `10.0.0.5`。
-  - `001:54` 写 `bus`“不感知 `http`/`tasks`”，实际 `bus/event_normalizer` 与 `tasks/TaskRunTracker` 双向引用（见 C18）；`http_api_*` 被描述成只做简单解析映射，实际持 `runtime_mutex` 做完整断连/热更/自动启动编排；`001:49` 写 config“防抖落盘、版本号迁移”，实际是同步立即 `tmp+rename`、版本不识别直接拒启。
+  - `001` 写 `bus`“不感知 `http`/`tasks`”，实际 `bus/event_normalizer` 与 `tasks/TaskRunTracker` 双向引用（见 C18）；`001:49` 写 config“防抖落盘、版本号迁移”，实际是同步立即 `tmp+rename`、版本不识别直接拒启。
 - **最小减法**：
   - 对“单二进制同时链接两 SHARED 库但声称按模式加载”需做一个明确裁决：要么修改 `000/001` 决策措辞承认“源码分支不调用 desktop，但 loader 当前同时装载两库（解耦见 library-loading 计划）”；要么真正运行时 `dlopen` desktop 库——不能只在文档里维持假象。
   - loopback 规则改写为真实策略（通配地址映射回环、显式非回环 host 按 host 连接并附 token），同步 `000`/D3 文字。
-  - 分层依赖在 C18 重构前如实写双向耦合，`http_api_*` 改为“不持有组件生命周期，在注入的 `runtime_mutex` 内串行化操作”；config 改为“同步原子落盘、`.bak` 滚动恢复与 version 校验拒启”。
+  - 分层依赖在 C18 重构前如实写双向耦合；config 改为“同步原子落盘、`.bak` 滚动恢复与 version 校验拒启”。`http_api_*` 使用 `runtime_mutex` 的说明已随 C16 同步。
 
 ### D3. `001` 手抄 C++ 接口和 REST 契约已多处失真，继续双源维护只会更漂
 - **严重度：高｜修复风险：低**
 - **位置与证据**：
   - `001:60-98` 代码块漏了已上线的 `disconnect()`；`:91` 使用头文件里不存在的 `TaskType`，`:96` 使用不存在的 `Image`（实际是 `vector<uint8_t>`）；`:66,100` 说 `InstanceOptionKey` 在 `core/asst_msg.h`，实际在 `core/maa_core_adapter.h:29`（`asst/README.md:13` 和 `AGENTS.md:36` 反而写对）。
-  - `001:151` 写“Start/Stop 返回后无半启动状态可读”，但 `:158` 又正确写 Stop 异步收敛，`AsstStop` 返回时 `running` 仍可为 true；`:151` 还漏了 core 装载窗口 `/api/status` 返回 `503 core_not_ready` 及 `"core_mode":"none"` 只是永不触发的未注入占位（见 C16）。
-  - `001:133` 可靠帧列表漏了 `async_call`（`:143` 写对）；`001:163` 路径列漏列已注册 501 的 `POST /api/copilot/upload`。
-- **最小减法**：删掉手抄 C++ 声明块，改成“签名以 `maa_core_adapter.h` 为准 + 方法语义不变量表”；REST 表修正上述 503/stop/`async_call`/copilot 条目，收敛到单一列表，删除互为副本的两处背压描述。
+  - 可靠帧列表漏了 `async_call`，另一处背压描述已包含它。`/api/status` 的 503、Stop 异步收敛和 Copilot 占位路径已随 [C16](archive/021-refactor-1-c16.md) 同步。
+- **最小减法**：删掉手抄 C++ 声明块，改成“签名以 `maa_core_adapter.h` 为准 + 方法语义不变量表”；合并两处背压描述，保留含 `async_call` 的可靠帧列表。
 
 ### D4. 里程碑状态互相矛盾，`013` 保留 S1 前的“当前偏差”清单，照着改会让代码回退
 - **严重度：高｜修复风险：低**
@@ -290,7 +278,7 @@
 - **位置与证据**：
   - Stub 类型数：`002:44` 写 19 型，实际 20；`core_native.cpp:220-238` 实际 **17** 个符号、装载步骤到 ⑦，而 `002:45` 和 `005-library-loading-checks.md:63` 仍写“16 符号、六段式”（`002:61` 自己又写了第 17 符号）。
   - 测试规模：`002:47` 写 `test_core_adapter` 13 用例、20 事件序列，当前是 17 个 `TEST_CASE`、事件预算 `3+12=15`；`010:7`/`011:55`/`002:62` 写 i18n 399/437 键，当前实测 **556** 键。
-  - 错位文件指针：`004-connection-settings.md:4` 和 `005-library-loading-checks.md:101` 把 `/api/connect`、`/api/status` 位置写成 `main/daemon.cpp`（实际在 `http_api_control.cpp`）；`014-resource-data-api.md:62,74` 仍说“尚无 `resources/` 模块、目录名待决”，同文 `:199` 又说已落地；`014:172` 要把端点“新增”到已存在的 `http_api_resources.cpp`；`015-outbound-http-queue.md:257` 提议补一条早已存在的 `Absent` 测试。
+  - 错位文件指针：`004-connection-settings.md:4` 和 `005-library-loading-checks.md:101` 把 `/api/connect`、`/api/status` 位置写成 `main/daemon.cpp`（实际在 `http_api_control.cpp`）；`014-resource-data-api.md:62,74` 仍说“尚无 `resources/` 模块、目录名待决”，同文 `:199` 又说已落地；`015-outbound-http-queue.md:257` 提议补一条早已存在的 `Absent` 测试。
   - `004:24` 写 `ConnectConfig` 16 种下拉，`:43` 列了 17 项；`004:54` 待办要求补早已落地的 `screenshot_failed` i18n；`002:26` 还留着已修订的“鉴权覆盖静态、满丢最旧”旧结论。
 - **最小减法**：删去用例数、键数、字段参数枚举计数等易腐数字（写“覆盖……契约”即可）；统一当前对外有语义的 20 型/17 符号事实；文件指针改指稳定符号（函数/类名）；清理已完成待办句。
 
@@ -300,19 +288,19 @@
   - `docs/plan/` 同时存在 `005-library-loading-checks.md` 与 `005-m3-frontend.md`。裸写“`005`”已实际歧义：`012:80` 的“`005` Q11”指 `005-m3-frontend`，`018:101` 的“`001/005`”却指 `005-library`。
   - `006–009` 已移入 `archive/`，但 `002:62`、`003:34`、`011:5` 仍引用旧编号，`010:12` 还要求同步 `007`（归档快照本就不该追改，且该文件确实仍写旧的 `same_queue_structure` 不含 `name` 描述）。`012:80` 也要求落地时同步归档 `009`。
   - 代码注释（自有头/源）约有 **116 行**带 `Q` 编号、**75 行**带里程碑编号；去重出 36 个 Q 编号中 **21 个**在 `docs/` 与 `AGENTS.md` 完全查不到定义（如 `Q13a`、`Q14a`、`Q22a`）。与此同时 `005-m3-frontend.md:19` 又定义了一套完全不同的 `Q1–Q13`，同号不同义。`001:256` 写“与 Q4a 对齐”，读者无法靠 Q4a 查到规则，只能靠旁边的括号解释。CMake 注释（`webui/CMakeLists.txt:2,43,54`）和测试标题（`test_config` 十余处）也在传播这些编号。
-  - 代码注释已有自相矛盾实例：`options.h:33,36` 仍写 `--core-dir/--skip-core` “M1 仅解析存入、M2 后生效”；`daemon_app.h:26` 写的启动顺序与实现（先 HTTP、再 bus、最后 core）不一致；`http_server.cpp:396` 写“tasks/start/stop 已落地，其余保持占位”，实际只剩 copilot 占位。
+  - 代码注释已有自相矛盾实例：`options.h:33,36` 仍写 `--core-dir/--skip-core` “M1 仅解析存入、M2 后生效”；`daemon_app.h:26` 写的启动顺序与实现（先 HTTP、再 bus、最后 core）不一致。
 - **最小减法**：把未归档的 `005-library-loading-checks.md` 重命名为未占用编号（如 `021-library-loading-checks.md`），所有跨文档引用写完整文件名；活契约只同步 `001/002/003` 等现行文档，归档目录不再要求同步；代码、测试名和 CMake 注释里的 `Q*` 标签直接删掉、保留直白中文规则（测试中文标题本身已完整描述规则），文档里的 `Q4a` 替换为旁边已有的规则文字。保留 `000` 中正式定义的 `D1–D22`；`D-a~d` 若要保留，在 `000` 补一行对照，否则也改写为直白说明。
 
-### D7. 核心文档出现 1,200–1,800 字符的单行表格单元格和四份公招词典全文复述
+### D7. 核心文档出现 1,200–1,800 字符的单行表格单元格
 - **严重度：中｜修复风险：低**
 - **位置与证据**：
   - `001:156` 单行约 1846 字符，把 `Roguelike` 24 个字段名和枚举候选从 `task_registry.cpp` 又抄一遍（前端 `param-layout.ts` 还有第三份展示信息）；`001:157`（约 1661）、`:162`（约 1677）、`:161`（约 1195）同样把全部流程和错误码塞进一个表格格子。
-  - 公招 Tag 词典同一套实现细节在 `001:162`、`002-mvp.md:69`（约 1029 字符）、`011-taskqueue-parity.md:125`（约 1085 字符）、`014-resource-data-api.md:199` 重复四遍。
+  - 公招 Tag 词典的重复描述已随 [C16](archive/021-refactor-1-c16.md) 精简，`002/011/014` 指向 `001` 的接口契约。
   - `001:139`（约 1136 字符单段）、`:253`（约 1200 字符单段）、`:54` 同样主题混杂、切片代号（`013 S1`、`P2.0`）与现行契约交织。
 - **最小减法**：
   - REST 表格单元格只保留“JSON 骨架 + 关键不变量 + 错误码”，删掉 `Roguelike` 字段/枚举抄写并指向 `task_registry`（或前端 descriptor 事实源），正文中的 `P2.0`/`S1` 批次代号去掉。
   - `:139` 按“负载结构 / ExtraInfo 与 Error / ProcessTask 过滤 / SwitchTheme”拆成 4 条短 bullet；`:253` 按“表单与布局 / 队列交互 / 保存与同步 / 自动连接与断开”拆短。
-  - 公招词典把散落在 `011:125`（只解析 `tags` 不要求 `operators`、labels 是语言无关多语言表无需传 `lang`）和 `014:199`（后续 stages 复用同一 `bind_resources_api`）的两点独有信息收编进 `001:162` 后，`002/011/014` 各只留 1–2 行进度 + 指向 `001`。
+  - 精简公招词典契约时补入 `011` 的两点说明：只解析 `tags`，不要求 `operators`；`labels` 为多语言表，无需传 `lang`。
 
 ### D8. 上游精确行号引用、个人机器冒烟流水账、`005-library` 用 `[x]` 冒充已完成与 `.NET` 无关细节
 - **严重度：中｜修复风险：低**
@@ -355,8 +343,8 @@
 1. ~~**第一批：修已复现的正确性 bug**~~（C1–C6、C9、C10、C14 及 `/api/shutdown` detach 线程补充项全部完成、复核与验收通过，已归档至 `archive/021-refactor-1-batch-1.md`）。
 
 2. **第二批：纯结构性减法，不改外部正常契约**
-   - 已完成并归档：[C7 `EventBus` 异常边界与 T8 去 `drain_once`](archive/021-refactor-1-c7-t8.md)、[C8 `FieldKind::Json` 校验](archive/021-refactor-1-c8.md)、[C15 `queue_control` 复用](archive/021-refactor-1-c15.md)。
-   - 其余：C16 `HttpServer` 路由样板与死钩子清理、C17 的 Stub 单槽与参数校验统一部分、C20–C26 低风险清理。
+   - 已完成并归档：[C7 `EventBus` 异常边界与 T8 去 `drain_once`](archive/021-refactor-1-c7-t8.md)、[C8 `FieldKind::Json` 校验](archive/021-refactor-1-c8.md)、[C15 `queue_control` 复用](archive/021-refactor-1-c15.md)、[C16 `HttpServer` 路由与响应精简](archive/021-refactor-1-c16.md)。
+   - 其余：C17 的 Stub 单槽与参数校验统一部分、C20–C26 低风险清理。
    - C11 热更新回滚补偿、C12 connect 参数口径统一、C13 `StartCoordinator` 去缓存这三个涉及明确边界语义的改动，在动手前先确认本报告列出的口径选项（建议：C11 采用逆序补偿回滚；C12 的 `extras:null` 视为缺席、`{}` 跳过、非字符串可选字段 400；C13 按同锁提交+单 pending 结果收敛）。
    - 验收：除明确批准的失败边界变化外 HTTP/WS 输出等价；净删代码行显著大于新增行；curl/wscat 冒烟覆盖鉴权、SPA fallback、队列热更、Start/Stop/Disconnect、Shutdown。
 
