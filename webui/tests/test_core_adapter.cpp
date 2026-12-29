@@ -664,10 +664,10 @@ TEST_CASE("core 目录探测：齐备命中 / 缺件清单 / 人读修复指引"
     std::error_code ec;
     fs::remove_all(base, ec);
     fs::create_directories(base / "hit" / "resource", ec);
-    std::ofstream lib(base / "hit" / "libMaaCore.so"); // 平台库名（Linux 测试环境）
+    std::ofstream lib(base / "hit" / core::kCoreLibName);
     lib.close();
     fs::create_directories(base / "no-res", ec);
-    std::ofstream lib2(base / "no-res" / "libMaaCore.so");
+    std::ofstream lib2(base / "no-res" / core::kCoreLibName);
     lib2.close();
     fs::create_directories(base / "empty", ec);
 
@@ -675,12 +675,13 @@ TEST_CASE("core 目录探测：齐备命中 / 缺件清单 / 人读修复指引"
     const auto hit = core::probe_core_dir({ base / "hit" });
     CHECK(hit.found);
     CHECK(hit.dir == base / "hit");
-    CHECK(hit.lib_path == base / "hit" / "libMaaCore.so");
+    CHECK(hit.lib_path == base / "hit" / core::kCoreLibName);
 
     // 缺 resource：给出具体缺失描述
     const auto no_res = core::probe_core_dir({ base / "no-res" });
     CHECK_FALSE(no_res.found);
-    CHECK(no_res.missing.size() == 1);
+    CHECK(no_res.detail.find("resource/") != std::string::npos);
+    CHECK(no_res.detail.find("no-res") != std::string::npos);
 
     // 候选链：逐个检查，命中即止
     const auto chained = core::probe_core_dir({ base / "empty", base / "no-res", base / "hit" });
@@ -690,7 +691,8 @@ TEST_CASE("core 目录探测：齐备命中 / 缺件清单 / 人读修复指引"
     // 全未命中：人读指引含修复路径（--core-dir / MAA_CORE_DIR）
     const auto none = core::probe_core_dir({ base / "empty", base / "nonexistent" });
     CHECK_FALSE(none.found);
-    CHECK(none.missing.size() >= 2); // 空目录缺件 + 不存在目录各留痕
+    CHECK(none.detail.find(core::kCoreLibName) != std::string::npos);
+    CHECK(none.detail.find("nonexistent") != std::string::npos);
     CHECK(none.detail.find("--core-dir") != std::string::npos);
 
     // 空候选链：不炸，给出指引

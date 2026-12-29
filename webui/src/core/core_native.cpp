@@ -187,20 +187,13 @@ CoreLoadResult CoreNative::load(const CorePaths& paths)
     }
 
     const auto load_started = std::chrono::steady_clock::now();
-    const auto elapsed_ms = [&load_started] {
-        return std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - load_started)
-            .count();
-    };
     spdlog::debug("CoreNative 装载开始: lib={} resource_root={} user_dir={}",
         paths.lib_path.string(), paths.resource_root.string(), paths.user_dir.string());
 
     // ① 动态库存在性（probe 已保证，此处兜底——CorePaths 亦可不经 probe 组装）
     std::error_code ec;
     if (paths.lib_path.empty() || !std::filesystem::is_regular_file(paths.lib_path, ec)) {
-        spdlog::debug("CoreNative 动态库不存在: {}",
-            paths.lib_path.empty() ? std::string("(未指定)") : paths.lib_path.string());
-        return { false, std::string(kLoadCodeLibMissing),
+        return { false, "lib_missing",
             "MaaCore 动态库不存在: "
                 + (paths.lib_path.empty() ? std::string("(未指定)") : paths.lib_path.string())
                 + "。修复：将 MAA 官方包的动态库与 resource/ 放入可执行文件同目录，"
@@ -208,15 +201,8 @@ CoreLoadResult CoreNative::load(const CorePaths& paths)
     }
 
     // ② 运行时装载（依赖解析失败在此暴露）
-    {
-        std::string error = open_library(impl_->lib, paths.lib_path);
-        if (!error.empty()) {
-            spdlog::debug("CoreNative 动态库装载失败: {}", error);
-            return { false, std::string(kLoadCodeDlopenFailed),
-                paths.lib_path.string() + ": " + error };
-        }
-        spdlog::debug("CoreNative 动态库装载成功: {}（{}ms）", paths.lib_path.string(),
-            elapsed_ms());
+    if (auto error = open_library(impl_->lib, paths.lib_path); !error.empty()) {
+        return { false, "dlopen_failed", paths.lib_path.string() + ": " + error };
     }
 
     // ③ 符号解析：必需符号全量、缺失即失败（缺谁报谁）
@@ -259,47 +245,34 @@ CoreLoadResult CoreNative::load(const CorePaths& paths)
             }
         }
         if (!missing.empty()) {
-            spdlog::debug("CoreNative 符号解析缺失: {}", missing);
-            return { false, std::string(kLoadCodeSymbolMissing),
+            return { false, "symbol_missing",
                 paths.lib_path.string() + " 缺失导出符号: " + missing
                     + "。动态库版本与 MaaWeb 适配的 AsstCaller.h 不匹配，"
                       "请使用与之配套的 MAA 版本" };
         }
-        spdlog::debug("CoreNative 符号解析完成（{} 个导出符号，{}ms）",
-            sizeof(entries) / sizeof(entries[0]), elapsed_ms());
     }
 
     // ④ 用户数据目录（AsstSetUserDir；core 侧在其下建 debug/ cache/）
     if (paths.user_dir.empty()
         || !impl_->api.set_user_dir(paths.user_dir.string().c_str())) {
-        spdlog::debug("CoreNative AsstSetUserDir 失败: {}",
-            paths.user_dir.empty() ? std::string("(未指定)") : paths.user_dir.string());
-        return { false, std::string(kLoadCodeSetUserDirFailed),
+        return { false, "set_user_dir_failed",
             "AsstSetUserDir 失败: "
                 + (paths.user_dir.empty() ? std::string("(未指定)") : paths.user_dir.string())
                 + "。检查路径存在性与写权限" };
     }
 
-    spdlog::debug("CoreNative AsstSetUserDir 成功: {}（{}ms）", paths.user_dir.string(),
-        elapsed_ms());
-
     // ⑤ 资源装载（注意：传 resource/ 的上级目录，AsstLoadResource 语义）
     if (!impl_->api.load_resource(paths.resource_root.string().c_str())) {
-        spdlog::debug("CoreNative AsstLoadResource 失败: {}（{}ms）",
-            paths.resource_root.string(), elapsed_ms());
-        return { false, std::string(kLoadCodeResourceLoadFailed),
+        return { false, "resource_load_failed",
             "AsstLoadResource 失败: " + paths.resource_root.string()
                 + "（应传 resource/ 的上级目录）。检查目录结构与版本配套；"
                   "core 侧诊断见用户目录下 debug/asst.log" };
     }
-    spdlog::debug("CoreNative 资源装载完成: {}（{}ms）", paths.resource_root.string(),
-        elapsed_ms());
 
     // ⑥ 实例建立 + 回关注入（一次完成，001 Native 实现要点）
     impl_->handle = impl_->api.create_ex(&Impl::trampoline, &impl_->callbacks);
     if (impl_->handle == nullptr) {
-        spdlog::debug("CoreNative AsstCreateEx 返回空实例（{}ms）", elapsed_ms());
-        return { false, std::string(kLoadCodeCreateFailed),
+        return { false, "create_failed",
             "AsstCreateEx 返回空实例。资源装载状态异常或 core 初始化失败，"
             "详见用户目录下 debug/asst.log" };
     }
@@ -309,8 +282,9 @@ CoreLoadResult CoreNative::load(const CorePaths& paths)
     impl_->version_ = version != nullptr ? version : "";
 
     impl_->loaded = true;
+    const auto elapsed = std::chrono::steady_clock::now() - load_started;
     spdlog::debug("CoreNative 装载完成: version={}（总耗时 {}ms）", impl_->version_,
-        elapsed_ms());
+        std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
     return CoreLoadResult::success();
 }
 

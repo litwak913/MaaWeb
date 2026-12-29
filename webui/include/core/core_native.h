@@ -7,15 +7,6 @@
 
 namespace maaweb::webui::core {
 
-// CoreLoadResult.code 值域（002 条目③：结构化报错）。daemon 据此分派
-// 拒启/降级（M2 裁决 D-a），契约测试据此断言失败路径
-inline constexpr std::string_view kLoadCodeLibMissing = "lib_missing";
-inline constexpr std::string_view kLoadCodeDlopenFailed = "dlopen_failed";
-inline constexpr std::string_view kLoadCodeSymbolMissing = "symbol_missing";
-inline constexpr std::string_view kLoadCodeSetUserDirFailed = "set_user_dir_failed";
-inline constexpr std::string_view kLoadCodeResourceLoadFailed = "resource_load_failed";
-inline constexpr std::string_view kLoadCodeCreateFailed = "create_failed";
-
 // MaaCoreAdapter 的 Native 实现（002 条目③）：运行时 dlopen / LoadLibrary
 // 加载 MaaCore 动态库 + 函数指针表直转，构建期零链接（D9）。
 //
@@ -24,9 +15,8 @@ inline constexpr std::string_view kLoadCodeCreateFailed = "create_failed";
 //   （resource_root = resource/ 上级目录）→ AsstCreateEx（回关注入一次完成）
 //   → AsstGetVersion 缓存
 //
-// 线程模型：Asst* 调用可从任意线程进入。mutex 保护 handle/loaded/version_ 读写，
-// handle_mutex（shared_mutex）保护句柄生命周期：screencap 持共享锁跨慢截图调用，
-// load/disconnect/析构持独占锁销毁或重建句柄；锁序固定 handle_mutex → mutex。
+// mutex 串行化实例操作。load/disconnect/析构全程先独占 handle_mutex 再持有 mutex；
+// screencap 在释放 mutex 后仍持有 handle_mutex 共享锁，保证截图期间句柄有效。
 // 回调 trampoline 在 core 内部线程触发，只访问构造期冻结的 callbacks、不加锁——
 // 规则 3 的"回调零阻塞"由调用方保证 on_message 轻量（daemon 侧 = bus publish_raw，
 // 拷贝 + 无锁入队）。
