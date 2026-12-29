@@ -1,6 +1,9 @@
 #include "tasks/task_registry.h"
 
+#include "core/task_contract.h"
+
 #include <algorithm>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <utility>
@@ -64,25 +67,24 @@ namespace {
 
     std::vector<TaskTypeSpec> build_task_types()
     {
-        // 事实来源：MaaAssistantArknights/src/MaaCore/Assistant.cpp:append_task 的
-        // 发布分支白名单（20 型；DebugTask 仅 ASST_DEBUG 构建可见，不登记）。
-        // 字段对齐各 Task/Interface/*Task.cpp 的 set_params（M3 Q1/Q7 + 011 P3.4：8 型
-        // 提供结构化字段表，CloseDown 与其余 11 型 fields 为空 = 原始 JSON 对象编辑器；
-        // 未列出的字段由注册表透传，不做字段级校验）。全局派生字段（client_type/server）
-        // 不进入 descriptor，由 daemon 派发前注入（013 S1）。
-        return {
-            // 运行中能力元数据（Fight/Infrast 等）对齐 core InterfaceTask::set_params：
-            // 运行中会被忽略/仅排队期生效的字段保守标 false，由前端据此锁定控件；
-            // 后端仍透传 set_task_params，最终受理与否以 core 返回值为准。
-            TaskTypeSpec { "StartUp", "TaskQueue.Task.StartUp",
-                {
+        // 字段与运行中可编辑性对齐各任务的 set_params。未列出的字段透传，
+        // 无字段表的类型使用原始 JSON 编辑器；client_type/server 在派发前注入。
+        std::vector<TaskTypeSpec> types;
+        types.reserve(std::size(core::kTaskTypes));
+        for (const auto type : core::kTaskTypes) {
+            TaskTypeSpec spec { type, "TaskQueue.Task." + std::string(type), { } };
+            if (type == "StartUp") {
+                spec.runtime_params_supported = true;
+                spec.fields = {
                     f_str("account_name", "", false, true),
                     f_bool("start_game_enabled", false, false, true),
-                },
-                true },
-            TaskTypeSpec { "CloseDown", "TaskQueue.PostAction.ExitArknights", { }, true },
-            TaskTypeSpec { "Fight", "TaskQueue.Task.Fight",
-                {
+                };
+            } else if (type == "CloseDown") {
+                spec.label_key = "TaskQueue.PostAction.ExitArknights";
+                spec.runtime_params_supported = true;
+            } else if (type == "Fight") {
+                spec.runtime_params_supported = true;
+                spec.fields = {
                     f_str("stage"),
                     f_int("medicine", 0, std::nullopt, std::nullopt, false, true),
                     f_int("medicine_expire_days", 0, 0, std::nullopt, false, true),
@@ -95,10 +97,10 @@ namespace {
                     f_str("yituliu_id", "", false, true),
                     f_bool("DrGrandet", false, false, true),
                     f_json("drops", nlohmann::json::object(), false, true),
-                },
-                true },
-            TaskTypeSpec { "Award", "TaskQueue.Task.Award",
-                {
+                };
+            } else if (type == "Award") {
+                spec.runtime_params_supported = true;
+                spec.fields = {
                     f_bool("award", true, false, true),
                     f_bool("mail", false, false, true),
                     f_bool("recruit", false, false, true),
@@ -106,10 +108,10 @@ namespace {
                     f_bool("mining", false, false, true),
                     f_bool("specialaccess", false, false, true),
                     f_bool("signinevent", false, false, true),
-                },
-                true },
-            TaskTypeSpec { "Mall", "TaskQueue.Task.Mall",
-                {
+                };
+            } else if (type == "Mall") {
+                spec.runtime_params_supported = true;
+                spec.fields = {
                     f_bool("shopping", true, false, true),
                     f_bool("visit_friends", true, false, true),
                     f_str_array("buy_first", false, true),
@@ -119,10 +121,10 @@ namespace {
                     f_bool("force_shopping_if_credit_full", false, false, true),
                     f_bool("credit_fight", false, false, true),
                     f_int("formation_index", 0, std::nullopt, std::nullopt, false, true),
-                },
-                true },
-            TaskTypeSpec { "Infrast", "TaskQueue.Task.Infrast",
-                {
+                };
+            } else if (type == "Infrast") {
+                spec.runtime_params_supported = true;
+                spec.fields = {
                     f_enum("mode", { 0, 10000, 20000 }, 0),
                     f_str_array("facility", /*required=*/true),
                     f_enum("drones",
@@ -145,10 +147,10 @@ namespace {
                     f_bool("use_perception_information", false, false, true),
                     f_bool("use_worldly_plight", false, false, true),
                     f_bool("use_abyssal_hunter", false, false, true),
-                },
-                true },
-            TaskTypeSpec { "Recruit", "TaskQueue.Task.Recruit",
-                {
+                };
+            } else if (type == "Recruit") {
+                spec.runtime_params_supported = true;
+                spec.fields = {
                     f_json("select", nlohmann::json::array(), /*required=*/true, true),
                     f_json("confirm", nlohmann::json::array(), /*required=*/true, true),
                     f_int("times", 0, std::nullopt, std::nullopt, false, true),
@@ -167,10 +169,9 @@ namespace {
                     f_str("penguin_id", "", false, true),
                     f_bool("report_to_yituliu", false, false, true),
                     f_str("yituliu_id", "", false, true),
-                },
-                true },
-            TaskTypeSpec { "Roguelike", "TaskQueue.Task.Roguelike",
-                {
+                };
+            } else if (type == "Roguelike") {
+                spec.fields = {
                     f_enum("theme",
                         { "Phantom", "Mizuki", "Sami", "Sarkaz", "JieGarden", "BlackFlow" },
                         "Phantom"),
@@ -210,21 +211,13 @@ namespace {
                     f_int("blackflow_start_rewards", 0, 0, 4095),
                     f_bool("blackflow_start_utopia", false),
                     f_str_array("blackflow_start_reward_priority"),
-                } },
-            TaskTypeSpec { "Copilot", "TaskQueue.Task.Copilot", { } },
-            TaskTypeSpec { "SSSCopilot", "TaskQueue.Task.SSSCopilot", { } },
-            TaskTypeSpec { "ParadoxCopilot", "TaskQueue.Task.ParadoxCopilot", { } },
-            TaskTypeSpec { "SingleStep", "TaskQueue.Task.SingleStep", { } },
-            TaskTypeSpec { "VideoRecognition", "TaskQueue.Task.VideoRecognition", { } },
-            TaskTypeSpec { "Depot", "TaskQueue.Task.Depot", { } },
-            TaskTypeSpec { "OperBox", "TaskQueue.Task.OperBox", { } },
-            TaskTypeSpec { "Reclamation", "TaskQueue.Task.Reclamation", { } },
-            TaskTypeSpec { "StrongholdProtocol", "TaskQueue.Task.StrongholdProtocol", { } },
-            TaskTypeSpec { "SwitchTheme", "TaskQueue.Task.SwitchTheme",
-                { f_str_array("themes") } },
-            TaskTypeSpec { "Custom", "TaskQueue.Task.Custom", { } },
-            TaskTypeSpec { "OperProgress", "TaskQueue.Task.OperProgress", { } },
-        };
+                };
+            } else if (type == "SwitchTheme") {
+                spec.fields = { f_str_array("themes") };
+            }
+            types.push_back(std::move(spec));
+        }
+        return types;
     }
 
     ParamFailure fail(std::string field, std::string reason)

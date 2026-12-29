@@ -1,7 +1,6 @@
 // M3 tasks 注册表 / 队列模型契约测试（002 M3 doctest 要求）：
 // 类型注册表完整性、字段级校验与未知字段透传、队列规范化（顺序/重复/空）、
-// GET /api/tasks/types 描述符结构、ConfigStore::apply_task_queue 持久化语义、
-// 以及注册表 20 型与 CoreStub 白名单的一致性。
+// GET /api/tasks/types 描述符结构、ConfigStore::apply_task_queue 持久化语义与热更新。
 #include "config/config_store.h"
 #include "core/core_stub.h"
 #include "tasks/queue_control.h"
@@ -12,7 +11,6 @@
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
 
-#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -744,19 +742,4 @@ TEST_CASE("队列热更新：单条直接下发，批量只下发变化的活动
     CHECK(error->type == "Fight");
     CHECK(stub.ids == std::vector<core::TaskId> { 17, 21, 23 });
     CHECK(indices == std::vector<std::size_t> { 1 });
-}
-
-// ---- 注册表与 CoreStub 白名单一致性 ----
-
-TEST_CASE("CoreStub 受理注册表全部 20 型，拒绝 Debug / 未知类型")
-{
-    core::CoreStub stub(core::CoreCallbacks { },
-        core::StubConfig { std::chrono::milliseconds(1) });
-    REQUIRE(stub.load(core::CorePaths { }).ok);
-
-    for (const auto& spec : tasks::task_types()) {
-        CHECK(stub.append_task(spec.type, nlohmann::json::object()) > 0);
-    }
-    CHECK(stub.append_task("Debug", nlohmann::json::object()) == 0);
-    CHECK(stub.append_task("NotATask", nlohmann::json::object()) == 0);
 }

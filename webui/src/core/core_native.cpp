@@ -2,6 +2,7 @@
 
 #include "core/asst/AsstCaller.h"
 #include "core/asst/AsstPort.h"
+#include "core/task_contract.h"
 
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
@@ -405,20 +406,14 @@ bool CoreNative::set_connection_extras(std::string_view name, const nlohmann::js
 
 TaskId CoreNative::append_task(std::string_view type, const nlohmann::json& params)
 {
+    const auto* object = normalize_params_object(params);
     std::lock_guard lock(impl_->mutex);
-    if (!impl_->loaded || impl_->handle == nullptr) {
+    if (!impl_->loaded || impl_->handle == nullptr || !object) {
         return kInvalidTaskId;
     }
-    // type 白名单 + 参数校验归 core（AsstAppendTask 的既有语义：拒绝即 0）。
-    // 参数归一化：nlohmann `json{}` 构造的是 null 而非空对象，dump 得 "null"
-    // 字面量——core 侧 meojson 无法解析（实测 Assistant.cpp:330 直接拒绝），
-    // null 统一降级为 "{}"（core 对空串 params 的既有同款处理）
-    const auto params_str = [](const nlohmann::json& p) {
-        return (p.is_null() || p.is_discarded()) ? std::string("{}") : p.dump();
-    };
     const std::string type_str { type };
     const TaskId task_id
-        = impl_->api.append_task(impl_->handle, type_str.c_str(), params_str(params).c_str());
+        = impl_->api.append_task(impl_->handle, type_str.c_str(), object->dump().c_str());
     if (task_id <= kInvalidTaskId) {
         spdlog::warn("CoreNative AsstAppendTask 被拒绝: type={}", type_str);
     } else {
@@ -429,14 +424,12 @@ TaskId CoreNative::append_task(std::string_view type, const nlohmann::json& para
 
 bool CoreNative::set_task_params(TaskId id, const nlohmann::json& params)
 {
+    const auto* object = normalize_params_object(params);
     std::lock_guard lock(impl_->mutex);
-    if (!impl_->loaded || impl_->handle == nullptr) {
+    if (!impl_->loaded || impl_->handle == nullptr || !object) {
         return false;
     }
-    // 参数归一化同 append_task（null → "{}"）
-    const std::string params_str
-        = (params.is_null() || params.is_discarded()) ? "{}" : params.dump();
-    const bool ok = impl_->api.set_task_params(impl_->handle, id, params_str.c_str());
+    const bool ok = impl_->api.set_task_params(impl_->handle, id, object->dump().c_str());
     if (!ok) {
         spdlog::debug("CoreNative AsstSetTaskParams 被拒绝: task_id={}", id);
     }

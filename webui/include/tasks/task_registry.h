@@ -39,13 +39,13 @@ struct FieldSpec {
 // label_key 对齐 MaaWpfGui 的 WPF 本地化键名。
 struct TaskTypeSpec {
     std::string_view type;
-    std::string_view label_key;
+    std::string label_key;
     std::vector<FieldSpec> fields;
     // core 是否接受任务运行中 set_params（任务级限制；字段级见 runtime_editable）
     bool runtime_params_supported = false;
 };
 
-// 20 个 core 发布类型（不含 ASST_DEBUG 门控的 Debug）；顺序即 /api/tasks/types 声明序。
+// 按 core::kTaskTypes 的顺序提供任务描述符。
 const std::vector<TaskTypeSpec>& task_types();
 
 // 未命中返回 nullptr。空字符串视为未知类型。

@@ -71,8 +71,7 @@ struct CoreCallbacks {
 
 // ---- 接口 ----
 
-// MaaWeb 对 MaaCore 的唯一访问面（D9）。Native(dlopen) / Stub 两实现同构，
-// 选择是装配期决策（daemon）；契约测试同套用例跑两实现（002 风险表）。
+// MaaWeb 对 MaaCore 的唯一访问面（D9）。daemon 装配时选择 Native(dlopen) 或 Stub。
 class MaaCoreAdapter {
 public:
     virtual ~MaaCoreAdapter() = default;
@@ -109,14 +108,16 @@ public:
     // 时序约束：须在 async_connect 之前调用
     virtual bool set_connection_extras(std::string_view name, const nlohmann::json& extras) = 0;
 
+    // append_task / set_task_params 共用参数契约：对象原样传递，null / discarded
+    // 按空对象处理，其他类型拒绝。字段校验归 tasks 注册表，Native 还受 core 校验。
     // AsstAppendTask：非法 type / 参数被拒绝时返回 kInvalidTaskId。
-    // type 值域对齐 MaaWpfGui MaaService.AsstTaskType；参数 schema 校验归 M3 tasks 注册表
     virtual TaskId append_task(std::string_view type, const nlohmann::json& params) = 0;
 
     // AsstSetTaskParams：按 task_id 整份替换任务参数（不是增量 patch；缺失字段由
     // core 按各任务默认值重置）。排队中与当前运行中任务可更新；已完成/不存在 id
     // 返回 false。运行中字段是否实际生效由各 core 任务 set_params 决定（部分任务
-    // 运行中直接拒绝，部分字段仅排队期生效），最终以 core 返回值为准。
+    // 运行中直接拒绝，部分字段仅排队期生效）。Stub 在出队时固定回放参数，
+    // 运行中受理改参但不重排当前链的脚本。
     // 顶层 "enable" 是 core 任务启用位，MaaWeb 队列 enabled 不映射到该字段。
     virtual bool set_task_params(TaskId id, const nlohmann::json& params) = 0;
 

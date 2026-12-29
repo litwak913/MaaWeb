@@ -132,6 +132,31 @@ void connect_stub(core::MaaCoreAdapter& adapter, Collector& collector)
     REQUIRE(eventually_true([&] { return adapter.connected(); }));
 }
 
+// 两种实现都能在未连接时验证队列参数，无需启动任务。
+void check_task_params_contract(core::MaaCoreAdapter& adapter)
+{
+    using nlohmann::json;
+    const json startup = { { "client_type", "Official" } };
+    const auto id = adapter.append_task("StartUp", startup);
+    REQUIRE(id > 0);
+    CHECK(adapter.set_task_params(id, startup));
+    CHECK(adapter.append_task("NotATask", json::object()) == core::kInvalidTaskId);
+    CHECK_FALSE(adapter.set_task_params(999999, json::object()));
+
+    for (const auto& empty : { json(), json(json::value_t::discarded), json::object() }) {
+        const auto fight = adapter.append_task("Fight", empty);
+        REQUIRE(fight > 0);
+        CHECK(adapter.set_task_params(fight, empty));
+    }
+    for (const auto& invalid : { json::array(), json("text"), json(1), json(false) }) {
+        CAPTURE(invalid.type_name());
+        CHECK(adapter.append_task("StartUp", invalid) == core::kInvalidTaskId);
+        CHECK_FALSE(adapter.set_task_params(id, invalid));
+    }
+    CHECK(adapter.clear_tasks());
+    CHECK_FALSE(adapter.set_task_params(id, startup));
+}
+
 } // namespace
 
 // ---- 装载与版本 ----
@@ -352,27 +377,27 @@ TEST_CASE("set_connection_extras 契约：非空 name + 对象 extras 受理；�
 
 // ---- 任务队列 ----
 
-TEST_CASE("append_task 白名单：已知类型 id 递增，未知类型 / 未装载返回 0")
+TEST_CASE("Stub：append_task 与 set_task_params 共用对象参数契约")
 {
     core::CoreStub stub(core::CoreCallbacks { }, fast_stub());
     CHECK(stub.append_task("Fight", nlohmann::json { }) == core::kInvalidTaskId); // 未 load
     REQUIRE(stub.load(core::CorePaths { }).ok);
-    CHECK(stub.append_task("Fight", nlohmann::json { }) == 1);
-    CHECK(stub.append_task("StartUp", nlohmann::json { }) == 2);
-    CHECK(stub.append_task("Copilot", nlohmann::json { { "filename", "x.json" } }) == 3);
-    CHECK(stub.append_task("NotATask", nlohmann::json { }) == core::kInvalidTaskId);
+    CHECK(stub.append_task("Debug", nlohmann::json::object()) == core::kInvalidTaskId);
+    check_task_params_contract(stub);
 }
 
-TEST_CASE("set_task_params 契约：排队任务整份替换生效、运行中可改、完成后拒绝")
+TEST_CASE("Stub：排队改参影响回放，运行中受理但保持出队时的关卡，完成后拒绝")
 {
     Collector collector;
-    core::CoreStub stub(collector.callbacks(), fast_stub());
+    core::CoreStub stub(collector.callbacks(), core::StubConfig { std::chrono::milliseconds(50) });
     connect_stub(stub, collector);
     const auto id = stub.append_task("Fight", nlohmann::json { { "stage", "1-7" } });
     REQUIRE(id > 0);
-    CHECK_FALSE(stub.set_task_params(id, nlohmann::json::array())); // 非对象拒绝
     REQUIRE(stub.set_task_params(id, nlohmann::json { { "stage", "CE-6" } }));
     REQUIRE(stub.start());
+    REQUIRE(collector.wait_for_msg(AsstMsg::TaskChainStart));
+    CHECK_FALSE(stub.set_task_params(id, nlohmann::json::array()));
+    CHECK(stub.set_task_params(id, nlohmann::json { { "stage", "LS-6" } }));
     REQUIRE(collector.wait_for_msg(AsstMsg::AllTasksCompleted));
     CHECK(eventually_true([&] { return !stub.running(); }));
 
@@ -730,18 +755,7 @@ TEST_CASE("Native 契约（安全子集）：装载/版本/选项值域/任务�
     CHECK_FALSE(native.set_connection_extras("", nlohmann::json::object()));
     CHECK_FALSE(native.set_connection_extras("MaaFw", nlohmann::json::array()));
 
-    // 任务校验（真 core：type 级白名单——Assistant::append_task 未知 type → 0；
-    // 参数级校验在执行期，append 不拒绝，与 Stub 的差异点由 M3 tasks 层收敛）
-    const auto native_startup
-        = native.append_task("StartUp", nlohmann::json { { "client_type", "Official" } });
-    CHECK(native_startup > 0);
-    CHECK(native.append_task("Fight", nlohmann::json { }) > 0);
-    CHECK(native.append_task("NotATask", nlohmann::json { }) == core::kInvalidTaskId);
-    // 真 core 排队中改参：合法参数受理、不存在 id 拒绝（Assistant::set_task_params）
-    CHECK(native.set_task_params(native_startup,
-        nlohmann::json { { "client_type", "Official" } }));
-    CHECK_FALSE(native.set_task_params(999999, nlohmann::json::object()));
-    CHECK(native.clear_tasks()); // 空闲态清空待跑队列（M3 Start 失败收尾契约）
+    check_task_params_contract(native);
 
     // 连接失败异步回传：假 adb 路径受理（id>0）→ 回调流 AsyncCallInfo
     // （what=Connect、async_call_id 关联、details.ret=false）——无需真实设备

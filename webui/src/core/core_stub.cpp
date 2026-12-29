@@ -1,10 +1,13 @@
 #include "core/core_stub.h"
+#include "core/task_contract.h"
 
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <condition_variable>
 #include <deque>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -15,42 +18,6 @@
 namespace maaweb::webui::core {
 
 namespace {
-
-    // 已知任务类型白名单（Q15a）：对齐 MaaCore Assistant.cpp 发布分支
-    // （MaaWpfGui MaaService.AsstTaskType 19 型 + VideoRecognition；Debug 仅
-    // ASST_DEBUG 构建可见，不登记），白名单外返回 0——与真 core 行为同构
-    const char* const kKnownTaskTypes[] = {
-        "StartUp",
-        "CloseDown",
-        "Fight",
-        "Award",
-        "Mall",
-        "Infrast",
-        "Recruit",
-        "Roguelike",
-        "Copilot",
-        "SSSCopilot",
-        "ParadoxCopilot",
-        "SingleStep",
-        "VideoRecognition",
-        "Depot",
-        "OperBox",
-        "Reclamation",
-        "StrongholdProtocol",
-        "SwitchTheme",
-        "Custom",
-        "OperProgress",
-    };
-
-    bool is_known_task_type(std::string_view type)
-    {
-        for (const char* known : kKnownTaskTypes) {
-            if (type == known) {
-                return true;
-            }
-        }
-        return false;
-    }
 
     // TouchMode 值域（core Assistant.cpp:176-259 实测：白名单外 Log.error + false；
     // 与 Stub 首轮副本的差异补齐——MacPlayTools / MaaFwAdb(弃用，core 回落 maatouch)）
@@ -186,7 +153,7 @@ struct CoreStub::Impl {
     bool cancel_requested = false; // stop() 置位，回放结束时复位
     std::deque<Job> jobs;
     std::vector<PendingTask> tasks;
-    std::optional<PendingTask> active_task; // 运行中任务（从 tasks 弹出后保留可见，供改参）
+    TaskId active_task_id = kInvalidTaskId;
     TaskId next_task_id = 1;
     AsyncCallId next_call_id = 1;
 
@@ -286,12 +253,10 @@ struct CoreStub::Impl {
                         { "sanity_cost", 6 },
                     }) });
             std::string stage_code = "1-7";
-            if (task.params.is_object()) {
-                const auto stage_it = task.params.find("stage");
-                if (stage_it != task.params.end() && stage_it->is_string()
-                    && !stage_it->get_ref<const std::string&>().empty()) {
-                    stage_code = stage_it->get<std::string>();
-                }
+            const auto stage_it = task.params.find("stage");
+            if (stage_it != task.params.end() && stage_it->is_string()
+                && !stage_it->get_ref<const std::string&>().empty()) {
+                stage_code = stage_it->get<std::string>();
             }
             script.push_back({ AsstMsg::SubTaskExtraInfo,
                 extra_info(task, "StageDropsTask", "StageDrops",
@@ -467,7 +432,7 @@ struct CoreStub::Impl {
                 }
                 task = std::move(tasks.front());
                 tasks.erase(tasks.begin());
-                active_task = task;
+                active_task_id = task.id;
             }
 
             spdlog::debug("Stub 回放任务链: type={} task_id={}", task.type, task.id);
@@ -502,16 +467,16 @@ struct CoreStub::Impl {
                 break;
             }
 
+            {
+                std::lock_guard lock(mutex);
+                active_task_id = kInvalidTaskId;
+            }
             emit(AsstMsg::TaskChainCompleted, {
                                                   { "taskchain", task.type },
                                                   { "taskid", task.id },
                                                   { "uuid", "STUB-DEVICE" },
                                               });
             spdlog::debug("Stub 任务链完成: type={} task_id={}", task.type, task.id);
-            {
-                std::lock_guard lock(mutex);
-                active_task.reset();
-            }
             finished.push_back(task.id);
             last_type = task.type;
             last_id = task.id;
@@ -558,7 +523,7 @@ struct CoreStub::Impl {
             if (user_stopped) {
                 tasks.clear(); // stop 丢弃剩余待跑链（core 同款）
             }
-            active_task.reset();
+            active_task_id = kInvalidTaskId;
             running_ = false;
             cancel_requested = false;
         }
@@ -661,7 +626,6 @@ bool CoreStub::disconnect()
     }
     impl_->connected_ = false;
     impl_->tasks.clear();
-    impl_->active_task.reset();
     spdlog::debug("Stub 已断开连接");
     return true;
 }
@@ -694,36 +658,30 @@ bool CoreStub::set_connection_extras(std::string_view name, const nlohmann::json
 
 TaskId CoreStub::append_task(std::string_view type, const nlohmann::json& params)
 {
+    const auto* object = normalize_params_object(params);
     std::lock_guard lock(impl_->mutex);
-    if (!impl_->loaded || !is_known_task_type(type)) {
+    if (!impl_->loaded || !object || std::ranges::find(kTaskTypes, type) == std::end(kTaskTypes)) {
         return kInvalidTaskId;
     }
-    impl_->tasks.push_back(Impl::PendingTask { impl_->next_task_id, std::string(type), params });
+    impl_->tasks.push_back(Impl::PendingTask { impl_->next_task_id, std::string(type), *object });
     return impl_->next_task_id++;
 }
 
 bool CoreStub::set_task_params(TaskId id, const nlohmann::json& params)
 {
+    const auto* object = normalize_params_object(params);
     std::lock_guard lock(impl_->mutex);
-    if (!impl_->loaded || id <= 0) {
+    if (!impl_->loaded || id <= kInvalidTaskId || !object) {
         return false;
     }
-    // 与 CoreNative 同款归一化：nlohmann `json{}` 为 null，按空对象 `"{}"` 处理
-    const nlohmann::json normalized
-        = (params.is_null() || params.is_discarded()) ? nlohmann::json::object() : params;
-    if (!normalized.is_object()) {
-        return false;
+    if (id == impl_->active_task_id) {
+        return true; // 出队时已固定当前链的回放参数
     }
-    // 待跑任务或当前运行中任务可改参；完成/停止后的 id 拒绝（core m_tasks_list 弹出语义）
     for (auto& task : impl_->tasks) {
         if (task.id == id) {
-            task.params = normalized;
+            task.params = *object;
             return true;
         }
-    }
-    if (impl_->active_task && impl_->active_task->id == id) {
-        impl_->active_task->params = normalized;
-        return true;
     }
     return false;
 }
