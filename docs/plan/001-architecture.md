@@ -6,29 +6,17 @@
 ## 进程拓扑
 
 ```
-      双击 / GUI 模式（默认）                --no-gui 模式
-┌───────────────────────────┐      ┌─────────────────────────┐
-│ MaaWeb 壳进程（entry）    │      │ MaaWeb daemon 进程      │
-│  装配 MaaWebDesktop 库    │      │  装配 MaaWebUI 库       │
-│  webview 窗口 / 托盘       │      │  HTTP/WS Server         │
-└────────────┬──────────────┘      │  事件总线                │
-             │                     │  MaaCoreAdapter          │
-             │ spawn (后台)         │   ├ Native (dlopen)     │
-             ▼                     │   └ Stub                │
-┌───────────────────────────┐      │  配置管理                │
-│ MaaWeb daemon 子进程      │◄─────┘
-│  = MaaWeb --no-gui        │  loopback HTTP/WS（唯一通道）
-│  装配 MaaWebUI 库          │
-└────────────┬──────────────┘      ┌─────────────────────────┐
-             ▼ Asst* C API         │ MaaWeb --no-gui 直连     │
-      MaaCore 动态库 + resource/    │ 任意浏览器（局域网/远程， │
-                                     │ token）走同一 API       │
-                                     └─────────────────────────┘
+MaaWeb 壳进程（默认）── HTTP/WS ──┐
+                                  ├─▶ MaaWeb --no-gui（daemon）
+浏览器 ──────────────── HTTP/WS ──┘     └─ MaaCoreAdapter
+                                           ├─ Native → MaaCore 动态库 + resource/
+                                           └─ Stub
 ```
 
 关键点：
 
-- **单二进制、两套装配栈**：`MaaWeb` 一个可执行文件。双击（默认）→ entry 壳进程后台 spawn `MaaWeb --no-gui` 作为 daemon 子进程（re-exec 自身），等端口就绪后装配 desktop 库开窗；`--no-gui` → 本进程直接装配 webui 库即 daemon，不碰 desktop。两个 SHARED 库按模式各取所需，分发仍是一个文件。
+- **启动与加载**：`entry` 同时链接 `MaaWebUI` 和 `MaaWebDesktop`。系统加载器在 `main` 前装入两库及其链接依赖。`--no-gui` 分支直接调用 `run_daemon`，不调用 `run_shell`，缺少桌面库仍可能导致启动失败。按模式加载见[库加载计划](005-library-loading-checks.md)。
+- **壳的连接目标**：`resolve_shell_target` 将空 host 或 `0.0.0.0` 映射到 `127.0.0.1`，`::` 映射到 `::1`，其余 host 原样使用。有 token 时，探测与停机请求带 Bearer 头；仅当目标不属于 `127.0.0.1`、`::1`、`localhost` 时，窗口 URL 才附加编码后的 `?token=`。
 - **daemon 是唯一的业务持有者**（MaaCore 句柄、任务队列、配置、事件总线）。壳与浏览器是同一 API 的两个客户端，无特权通道。
 - **崩溃隔离回归**：MaaCore 崩溃只带走 daemon，壳存活可报错/引导重启；壳崩溃 daemon 无感，任务继续执行。
 - **生命周期联动**：壳启动时先探测已有 daemon（`GET /api/status`，多开去重，活则直接开窗）；无 daemon 时后台 spawn 自身 `--no-gui` 并等端口就绪；**只对本次壳自启的 daemon** 在壳正常退出/关窗时 `POST /api/shutdown` 优雅停机并等待退出，探测到的已有 daemon（`--no-gui`/其他壳拉起）不受影响；壳被强杀/崩溃时 daemon 独立继续运行。托盘退出复用同一停机端点；关窗缩托盘常驻随托盘轮落地（daemon 继续跑任务）。
@@ -48,7 +36,7 @@ webui/
     ├── bus/         # 事件总线 + 事件归一化：MaaCore 回调 → 归一化事件 → 广播 sink / 落盘 / 监听者
     ├── core/        # MaaCoreAdapter 接口 + Native(dlopen) / Stub 两实现
     ├── tasks/       # 任务队列模型（类型、参数 schema、编排）+ TaskRunTracker + queue_control（运行中队列共享操作）+ connect_request（手动与自动连接共用字段解析和提交）+ start_coordinator（未连接 start 的自动连接→启动编排）
-    ├── config/      # config/maaweb.json 读写（防抖落盘、.bak 备份、版本号迁移）
+    ├── config/      # config/maaweb.json 同步原子落盘、.bak 滚动备份与恢复、version 校验
     ├── resources/   # 本地资源/数据只读目录服务（P2.0 起：RecruitTagCatalog 公招 Tag 词典；按文件 mtime/size 指纹缓存，不访问 core 运行时、不走网络）
     └── app/         # 组合根 / 运行时所有者：装载配置与 core、持有全部组件、安装端点、固定启动/停机顺序
 ```
@@ -210,8 +198,8 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - 客户端类型切换运行时策略：任务运行中或自动连接启动中拒绝修改（`409 client_type_locked`）；空闲已连接时变更会断开当前连接，下次连接/启动按新客户端生效；当前资源装载尚未按客户端分组加载 global 资源，后续引入客户端专属资源加载时需在同一策略下补资源重载或重启提示。只读词典接口 `GET /api/resources/recruit-tags` 直接按配置读取对应文件，不等待 core 资源重载即可切换词条；而外服 `first_tags` 在 core 内匹配 `get_tag_name` 仍依赖上述 global 资源叠加落地（见 003「多客户端类型资源切换」与 011 P2.1 说明）。
 
 - 默认路径 `<可执行文件同目录>/config/maaweb.json`（`--config` 覆盖）；数据根目录同为可执行文件同目录，`logs/maaweb.log` 放主日志、`debug/events.log` 放事件流、`cache/` 与 `debug/asst.log` 归 core 使用。
-- 落盘：`PUT` 前滚动 `.bak`、tmp+rename 原子替换、POSIX 0600；未知字段原样透传。启动时主文件损坏优先采纳 `.bak` 回写，双坏拒启。
-- 迁移策略：`version` 不识别即拒绝启动并报错，不做静默猜测。
+- 落盘：更新时滚动 `.bak`，同步写临时文件并原子替换（POSIX 0600），成功后才更新内存；未知字段原样透传。
+- 启动：已有主文件无法读成 JSON 对象时，尝试从 `.bak` 恢复并回写，备份不可用则拒启。主文件为合法对象但 `version` 不受支持时直接拒启，不采纳备份或自动迁移。
 - WPF 导入器（P1）：存在 `maaweb.json` 时不读旧文件；否则提示一次性导入 `gui.json` / `gui.new.json`（规划归 018 配置管理/导入导出）。
 - **规划中的 schema 扩展**（落地前先同步本文件与 `version`/迁移策略，不改变未知字段透传原则）：`connection` 扩展（`004`：`config`、`address_history`、重连/adb 选项等）；任务级 GUI 状态与 `ClearTaskData`（`011` P2.5、`013` S2）；`copilot`（`016`）；工具箱 `tools.*`（`017`）；`startup`/`game.runtime`/`notifications`/`third_party` 扩展/`remote_control`/`gui.performance`/配置档案（`018`）；日报存储/配置（`019`）；`update` 域与凭据加密（`020`）。
 

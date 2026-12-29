@@ -10,7 +10,7 @@ MAA（明日方舟小助手）的 C++ + Web 跨平台前端。M0–M3 已完成�
 - **与 MaaCore 零胶水**：同为 C++，直接消费 `Asst*` C API（运行时 `dlopen`/`LoadLibrary` 加载，无跨语言绑定层）。
 - **体积轻**：系统 WebView（zserge-webview），无 Chromium 捆绑、无 .NET/Avalonia 运行时。
 
-单二进制 `MaaWeb`，两套装配栈：双击默认为壳进程（后台 spawn `MaaWeb --no-gui` daemon 后开窗）；`MaaWeb --no-gui` 则本进程即 daemon。daemon 是唯一业务持有者，壳与浏览器走同一套 loopback HTTP/WS API。
+`MaaWeb` 默认复用或启动后台 daemon 后开窗；`MaaWeb --no-gui` 在本进程运行 daemon。壳与浏览器通过同一套 HTTP/WS API 访问 daemon。当前可执行文件同时链接 `MaaWebUI` 和 `MaaWebDesktop`，无窗口运行仍需安装两库及其链接依赖（Linux 包括 WebKitGTK）。
 
 ## 构建
 

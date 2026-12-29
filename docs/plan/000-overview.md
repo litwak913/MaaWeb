@@ -48,7 +48,7 @@ MaaWeb 以 **C++ + Web** 两种语言收敛全部前端职责：
 | --- | --- | --- | --- |
 | D1 | 项目定位 | 立项验证；差异化 = Web 原生 + 零胶水 + 轻 | MAAUnified 已存在，必须有明确胜负手 |
 | D2 | 平台顺序 | Windows 优先，Linux/macOS 第二 | 用户基本盘；ADB 生态最成熟 |
-| D3 | 进程拓扑 | **再修订（2026-12-18，二次）**：单二进制 `MaaWeb` 两套装配栈——双击默认 → entry 壳进程后台 spawn `MaaWeb --no-gui` daemon 子进程（re-exec 自身）+ 装配 desktop 库开窗；`--no-gui` → 本进程装配 webui 库即 daemon。壳与 daemon 间仅 loopback HTTP/WS | 回归 daemon+壳双进程的崩溃隔离（core 崩溃不连带壳、壳崩溃不中断任务），同时保持单二进制分发；远程访问目标不变 |
+| D3 | 进程拓扑 | `MaaWeb` 默认复用或启动后台 `MaaWeb --no-gui` 后开窗；`--no-gui` 在本进程运行 daemon。当前两种模式均加载 `MaaWebUI` 和 `MaaWebDesktop`。壳仅通过 HTTP/WS 访问 daemon：通配监听映射到回环，显式非回环 host 按原地址携 token 连接 | 一个可执行文件，壳与 daemon 分进程隔离崩溃。按模式加载共享库留给[库加载计划](005-library-loading-checks.md) |
 | D4 | SSR | 砍掉。webui 只做静态文件 + REST/WS，TS 全权渲染 | 本地 WebView 场景 SSR 零收益；双渲染栈是维护负债 |
 | D5 | 模板引擎 | 删除 mstch（M0 已从 `vcpkg.json` 移除） | D4 的推论 |
 | D6 | 前端栈 | Svelte 5 + Vite + TypeScript，单一渲染栈 | 轻量、反应式适合事件流 UI |
@@ -60,7 +60,7 @@ MaaWeb 以 **C++ + Web** 两种语言收敛全部前端职责：
 | D12 | MVP 边界 | 四件套 + Copilot；Win32 连接不进首批 | 见 002 |
 | D13 | C++ 基建 | 全 vcpkg（spdlog、doctest）；不链 MaaUtils | 与 MAA 构建生态解耦；重复成本可控 |
 | D14 | 更新分发 | MVP 完全不做 | 防范围蠕变，写死边界 |
-| D15 | 安全模型 | 默认 `127.0.0.1` 免 token；非回环绑定强制 token | 决定 API 形态，必须 MVP 即做 |
+| D15 | 安全模型 | 默认绑定 `127.0.0.1`；非回环绑定须配置 token。`/api` 与 `/ws` 按请求来源鉴权，回环来源免验，静态页面开放 | 允许本机直接访问和远程打开 token 输入页 |
 | D16 | 测试 | doctest；只测 Adapter 契约 + 配置 + 队列逻辑 | 最小骨架，不为覆盖率立 KPI |
 | D17 | 文档语言 | 中文（命令/路径/术语英文） | 与 MAA 主仓库一致 |
 | D18 | 前端 UI 基建 | Tailwind CSS 4 + shadcn-svelte（nova 风格、bits-ui 底座、lucide 图标）+ sv-router 文件路由；不引入 SvelteKit | 组件源码按需拷入仓库、无运行时库锁定；保持纯 Vite SPA，与 D4 无 SSR 一致 |

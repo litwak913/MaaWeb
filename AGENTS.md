@@ -32,7 +32,7 @@ MaaWeb 是 MAA（明日方舟小助手）的 C++ + Web 跨平台前端，当前�
 
 ## 硬性架构规则
 
-1. **进程拓扑（D3 二次修订，M4 落地）**：单二进制 `MaaWeb`，两套装配栈——双击默认 → entry 壳进程后台 spawn `MaaWeb --no-gui` daemon 子进程（re-exec 自身）后装配 `MaaWebDesktop` 库开窗；`--no-gui` → 本进程装配 `MaaWebUI` 库即 daemon。daemon 进程是唯一业务持有者（MaaCore 句柄、任务队列、配置、事件总线）；壳与浏览器是同一 API 的两个客户端。壳与 daemon 之间只允许 loopback HTTP/WS 通信，禁止直接函数调用式的业务耦合。壳启动先探测存活 daemon 去重；托盘/壳退出通知 daemon 优雅停机。
+1. **进程拓扑（D3）**：`MaaWeb` 同时链接 `MaaWebUI` 和 `MaaWebDesktop`，`--no-gui` 不开窗，仍需桌面库及其链接依赖。daemon 独占 MaaCore 句柄、任务队列、配置和事件总线。壳与浏览器仅通过 HTTP/WS 访问业务，禁止直接调用业务函数。壳将通配监听地址映射到回环，显式非回环 host 按原地址携 token 连接。壳先探测已有 daemon，正常退出时仅通知本次自启的 daemon 停机。
 2. **MaaCore 集成**：只通过 `webui/include/core/maa_core_adapter.h` 的 `MaaCoreAdapter` 接口访问（`CoreNative` / `CoreStub`）；Native 运行时 `dlopen`/`LoadLibrary` 加载，禁止构建期链接，**不 dlclose**（D20：析构 `AsstStop` + `AsstDestroy`，句柄随进程退出）。必须保留 `CoreStub`（无 core 开发模式，`--skip-core` 或自动探测失败降级）。vendored `AsstCaller.h`/`AsstPort.h` 在 `webui/include/core/asst/`（AGPL-3.0，仓库整体许可证待定，见 003）；`AsstMsg` 与 `InstanceOptionKey` 数值常量在 `core/asst_msg.h` / `maa_core_adapter.h` 自带副本。
 3. **回调线程边界**：`AsstApiCallback` 在 MaaCore 内部线程触发，回调内唯一允许的动作是把 `(msg, details_json)` 经 `EventBus::publish_raw` 投递（拷贝 + 无锁入队），禁止在回调内解析 JSON、阻塞、锁链、HTTP 写或做 UI 假设。
 4. **无 SSR**：C++ 不产出 HTML。任何"在服务端拼页面"的提议都违背既定决策，如需重开议题先改 `docs/plan/000-overview.md` 的决策记录。
