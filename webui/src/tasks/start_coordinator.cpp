@@ -102,6 +102,12 @@ bool StartCoordinator::pending() const
     return pending_;
 }
 
+bool StartCoordinator::pending_tool() const
+{
+    std::lock_guard lock(state_mutex_);
+    return pending_ && pending_selection_.tool;
+}
+
 void StartCoordinator::clear_pending(std::uint64_t generation)
 {
     std::lock_guard lock(state_mutex_);
@@ -126,6 +132,8 @@ void StartCoordinator::publish_failure(const char* phase, const char* code,
         { "phase", phase },
         { "code", code },
     };
+    if (pending_tool())
+        data["run_source"] = "tool";
     if (!params.is_null() && !params.empty()) {
         data["params"] = params;
     }

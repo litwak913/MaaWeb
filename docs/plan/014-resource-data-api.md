@@ -59,7 +59,7 @@
 ### MaaWeb 当前状态
 
 - 前端 `STAGE_GROUPS` 硬编码常用关卡；无开放状态、活动信息、资源热更。
-- `webui/{include,src}/resources/` 已有 `RecruitTagCatalog` 和 `OperatorCatalog`，提供本地公招词典、干员目录与头像。关卡目录与活动数据下载待实现，出站请求方案见 [015](015-outbound-http-queue.md)。
+- `webui/{include,src}/resources/` 已有 `RecruitTagCatalog`、`OperatorCatalog` 和 `ItemCatalog`，提供本地公招词典、干员目录与头像、物品目录与图标。关卡目录与活动数据下载待实现，出站请求方案见 [015](015-outbound-http-queue.md)。
 - `game.client_type` 已是全局单一事实来源，`config::doc_client_type` 可直接读取；`core_probe.dir` 在 `daemon_boot` 中已定位，可派生 `resource/` 目录（即使 `--skip-core`，只要探测命中目录也可用于只读数据）。
 
 ## 待决事项（动工前确认）
@@ -195,7 +195,7 @@
 
 ## 后续资源接口（同族，按需另立项）
 
-- `GET /api/resources/items`（材料清单/图标/仓库库存，P2.3 掉落目标、P3 仓库维护依赖）；
+- [已落地] `GET /api/resources/items`、`GET /api/resources/items/{id}/icon` 与独立的 `GET /api/depot`（2026-12-30）：物品元数据按 ID 关联库存，P2.3 掉落目标、P3 仓库维护可复用，契约见 [001](001-architecture.md#物品目录与仓库库存)。
 - [已落地] `GET /api/resources/recruit-tags`（公招 Tag 词典，2026-12-29）：`DaemonApp` 持有 `RecruitTagCatalog`，由 `bind_resources_api` 绑定。契约见 [001 REST 表](001-architecture.md)。
 - [已落地] `GET /api/resources/operators`、`GET /api/resources/operators/{id}/avatar`（2026-12-30）：`OperatorCatalog` 读取本地 `battle_data.json` 与 `template/avatar/`，Debug 页可测试。P2.2 Fiammetta / P3 Roguelike、OperProgress 可复用，契约见 [001](001-architecture.md#干员目录与头像)。
 - `GET /api/resources/minigames`（`StageActivityV2.miniGame` 动态条目 + 内置常驻条目，[017](017-toolbox-parity.md) 工具箱/牛杂依赖；需含分类/开放过期/`MinimumRequired`）；

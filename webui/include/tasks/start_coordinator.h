@@ -59,6 +59,7 @@ public:
 
     // 进行中的自动连接→启动（状态查询线程安全）
     bool pending() const;
+    bool pending_tool() const;
 
     // EventBus 监听者入口（drain 线程；只更新状态机，不触碰 core）
     void on_event(const std::string& type, const nlohmann::json& payload);

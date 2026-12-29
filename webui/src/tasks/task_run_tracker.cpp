@@ -29,7 +29,15 @@ bool TaskRunTracker::observe(std::string_view type, nlohmann::json& payload)
         return false;
     }
     std::lock_guard lock(mutex_);
+    if (tool_) {
+        payload["run_source"] = "tool";
+    }
     if (type == "task_chain") {
+        if (payload.value("task_chain", "") == "Depot" && payload.value("action", "") == "start"
+            && owns_task(int_or_zero(payload, "task_id"))) {
+            payload["client_type"] = client_type_;
+            payload["core_mode"] = core_mode_;
+        }
         return observe_task_chain(payload);
     }
     if (type == "completed") {
@@ -38,9 +46,13 @@ bool TaskRunTracker::observe(std::string_view type, nlohmann::json& payload)
     return true;
 }
 
-void TaskRunTracker::register_active_tasks(std::vector<ActiveTaskInfo> tasks)
+void TaskRunTracker::register_active_tasks(std::vector<ActiveTaskInfo> tasks, bool tool,
+    std::string_view client_type, std::string_view core_mode)
 {
     std::lock_guard lock(mutex_);
+    tool_ = tool;
+    client_type_ = client_type;
+    core_mode_ = core_mode;
     // 原子开启新一轮：先丢弃上轮全部链状态，再写入本轮映射，杜绝上轮迟到终态误清本轮
     run_active_ = false;
     run_started_ms_ = 0;
@@ -55,9 +67,16 @@ void TaskRunTracker::register_active_tasks(std::vector<ActiveTaskInfo> tasks)
     spdlog::debug("运行跟踪器登记活动任务: {} 条", active_tasks_.size());
 }
 
+bool TaskRunTracker::tool_run() const
+{
+    std::lock_guard lock(mutex_);
+    return tool_;
+}
+
 void TaskRunTracker::clear_active_tasks()
 {
     std::lock_guard lock(mutex_);
+    tool_ = false;
     active_tasks_.clear();
     spdlog::debug("运行跟踪器清空活动任务");
 }
@@ -65,6 +84,8 @@ void TaskRunTracker::clear_active_tasks()
 std::optional<std::int64_t> TaskRunTracker::active_task_id(std::size_t index) const
 {
     std::lock_guard lock(mutex_);
+    if (tool_)
+        return std::nullopt;
     for (const ActiveTaskInfo& task : active_tasks_) {
         if (task.index == index) {
             if (task.status == "pending" || task.status == "running") {
@@ -79,12 +100,15 @@ std::optional<std::int64_t> TaskRunTracker::active_task_id(std::size_t index) co
 std::vector<ActiveTaskInfo> TaskRunTracker::active_tasks() const
 {
     std::lock_guard lock(mutex_);
+    if (tool_)
+        return { };
     return active_tasks_;
 }
 
 void TaskRunTracker::reset()
 {
     std::lock_guard lock(mutex_);
+    tool_ = false;
     run_active_ = false;
     run_started_ms_ = 0;
     chains_.clear();
@@ -249,6 +273,7 @@ bool TaskRunTracker::observe_task_chain(nlohmann::json& payload)
         }
 
         // Stop 路径不发 AllTasksCompleted，在此结束本轮 run，避免残留到下一轮。
+        tool_ = false;
         run_active_ = false;
         run_started_ms_ = 0;
         current_.reset();
@@ -311,6 +336,7 @@ bool TaskRunTracker::observe_completed(nlohmann::json& payload)
     }
     spdlog::debug("本轮任务全部完成: chains={} duration={}ms", chains_.size(), duration);
 
+    tool_ = false;
     run_active_ = false;
     run_started_ms_ = 0;
     current_.reset();

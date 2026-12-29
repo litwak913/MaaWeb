@@ -165,6 +165,7 @@ class TasksSession {
 	connectionRequired = $state(false);
 
 	running = $state(false);
+	toolRun = $state(false);
 	/** 自动连接→启动进行中（/api/start 202 connecting；可取消） */
 	linking = $state(false);
 	/** 当前链（WS task_chain / status 轮询同步；空闲为 null） */
@@ -931,6 +932,22 @@ class TasksSession {
 		}
 	}
 
+	/** 工具不保存队列草稿，不触碰队列进度；202 后以快照收敛自动连接与极快完成。 */
+	async startDepot(): Promise<void> {
+		if (this.running || this.linking || this.starting || this.stopping) return;
+		this.starting = true;
+		this.connectionRequired = false;
+		try {
+			await apiFetch<StartAccepted>("/api/tools/depot/start", { method: "POST" });
+		} catch (error) {
+			this.connectionRequired = error instanceof ApiError && error.code === "connection_not_configured";
+			this.#toastError(error);
+		} finally {
+			await this.#syncStatus();
+			this.starting = false;
+		}
+	}
+
 	/** POST /api/stop 202 即受理不本地等待；409 not_running 按竞态收敛 */
 	async stop(): Promise<boolean> {
 		const wasLinking = this.linking && !this.running;
@@ -946,7 +963,7 @@ class TasksSession {
 			if (wasLinking && accepted.cancelled) {
 				this.stopping = false;
 				this.#stopPolling();
-				this.#clearEntryStatuses();
+				if (!this.toolRun) this.#clearEntryStatuses();
 				void this.#syncStatus();
 				return true;
 			}
@@ -1005,9 +1022,13 @@ class TasksSession {
 
 	/** WS 回 online：服务端不推初始帧/无重放，自拉 status 快照 + 重拉队列 */
 	async #resyncOnline(): Promise<void> {
+		const wasTool = this.toolRun;
 		await this.#syncStatus();
+		// 识别期间重连不能用磁盘队列覆盖仍在编辑的草稿。
+		if ((wasTool || this.toolRun) && this.dirty) return;
 		// 强制重拉队列（ensureLoaded 会因 loaded 跳过；多客户端下队列可能已被他端改写）
 		await Promise.all([this.loadTypes(), this.loadQueue()]);
+		if (this.toolRun) return;
 		if (this.running) {
 			// 首拉时队列可能晚于 status 就绪：队列到位后按快照重建条目状态
 			this.#applyActiveTasks(this.activeTasks);
@@ -1030,6 +1051,15 @@ class TasksSession {
 		}
 		this.activeTasks = Array.isArray(snapshot.active_tasks) ? snapshot.active_tasks : [];
 		this.currentChain = snapshot.running ? snapshot.current_chain : null;
+		const wasTool = this.toolRun;
+		this.toolRun = snapshot.run_source === "tool";
+		if (this.toolRun) {
+			this.running = snapshot.running;
+			this.linking = !!snapshot.starting && !this.stopping;
+			this.#startPolling();
+			return;
+		}
+		if (wasTool) this.linking = false;
 		if (snapshot.running) {
 			this.running = true;
 			this.linking = false;
@@ -1079,7 +1109,7 @@ class TasksSession {
 			this.linking = false;
 			this.stopping = false;
 			this.#stopPolling();
-			this.#clearEntryStatuses();
+			if (payload.run_source !== "tool") this.#clearEntryStatuses();
 		}
 		if (phase === "connect" || code === "connect_failed") {
 			const message: Message = why
@@ -1131,6 +1161,18 @@ class TasksSession {
 		}
 		const payload = data as Partial<TaskChainPayload>;
 		const action = payload.action;
+		if (payload.run_source === "tool") {
+			if (action === "start") {
+				this.toolRun = true;
+				this.running = true;
+				this.linking = false;
+				this.currentChain = payload.task_chain ?? null;
+				this.#startPolling();
+			} else if (action === "stopped") {
+				void this.#syncStatus();
+			}
+			return;
+		}
 		if (
 			action !== "start" &&
 			action !== "completed" &&
@@ -1148,6 +1190,7 @@ class TasksSession {
 		const namedChain = typeof payload.task_chain === "string" ? payload.task_chain : "";
 
 		if (action === "start") {
+			this.toolRun = false;
 			if (!this.#runLive) {
 				this.chains = [];
 				this.summary = null;
@@ -1232,6 +1275,10 @@ class TasksSession {
 			return;
 		}
 		const payload = data as Partial<CompletedPayload>;
+		if (payload.run_source === "tool") {
+			void this.#syncStatus();
+			return;
+		}
 		const chains: CompletedChainSummary[] = Array.isArray(payload.chains)
 			? payload.chains.map((item) => ({
 					task_id: typeof item?.task_id === "number" ? item.task_id : 0,

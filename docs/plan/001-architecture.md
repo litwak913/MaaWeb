@@ -37,7 +37,8 @@ webui/
     ├── core/        # MaaCoreAdapter 接口 + Native(dlopen) / Stub 两实现
     ├── tasks/       # 任务队列模型（类型、参数 schema、编排）+ TaskRunTracker + queue_control（运行中队列共享操作）+ connect_request（手动与自动连接共用字段解析和提交）+ start_coordinator（未连接 start 的自动连接→启动编排）
     ├── config/      # config/maaweb.json 同步原子落盘、.bak 滚动备份与恢复、version 校验
-    ├── resources/   # 本地资源只读服务（RecruitTagCatalog 公招 Tag 词典、OperatorCatalog 干员目录与头像），不访问 core 运行时或网络
+    ├── resources/   # 本地资源只读服务（RecruitTagCatalog、OperatorCatalog、ItemCatalog），不访问 core 运行时或网络
+    ├── depot/       # 仓库识别事件处理、分客户端库存快照与异步保存
     └── app/         # 组合根 / 运行时所有者：装载配置与 core、持有全部组件、安装端点、固定启动/停机顺序
 ```
 
@@ -91,12 +92,13 @@ WS 消息（M1/M2 已落地，前端消费契约；M3 扩展 task_chain/subtask/
        | subtask      // SubTask* → 日志卡片
        | async_call   // 异步连接/截图结果
        | completed    // AllTasksCompleted
+       | depot        // 仓库识别进度与提交结果
        | start_failed // M3.5 自动连接→启动失败（{phase:"connect"|"start",code,params?,why?}，daemon publish）
        | heartbeat    // M1 联调心跳（事件总线条目投递）
   连接建立时服务端不主动发初始帧，前端自拉 REST 快照（见下）
 ```
 
-**WS 背压**：每个连接独立排队。`subtask`、`heartbeat` 可丢；`connection`、`async_call`、`task_chain`、`completed`、`start_failed` 为可靠帧。满队列收到新帧时，先淘汰最旧的可丢帧；若队内全是可靠帧，关闭慢连接。客户端重连后主动拉取 REST 快照恢复当前状态，服务端不重放历史事件。
+**WS 背压**：每个连接独立排队。`subtask`、`heartbeat` 可丢；`connection`、`async_call`、`task_chain`、`completed`、`start_failed`、`depot` 为可靠帧。满队列收到新帧时，先淘汰最旧的可丢帧；若队内全是可靠帧，关闭慢连接。客户端重连后主动拉取 REST 快照恢复当前状态，服务端不重放历史事件。
 
 core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁入队。drain 线程用 `bus::EventNormalizer` 将原始消息转换为 `bus::Event`。`app` 将 `TaskRunTracker::observe(type, payload)` 作为观察回调注入归一化器，只有 `task_chain`（除 `extra`）与 `completed` 在扇出前调用它。回调更新运行状态并就地补全负载；返回 `false` 的陈旧事件不广播、不落盘、不通知监听者。
 
@@ -117,7 +119,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 
 | 方法/路径 | 请求与成功响应 | 约束与错误 |
 | --- | --- | --- |
-| `GET /api/status` | `{webui_version, core_mode, core_version, core_loaded, connected, running, starting, current_chain, active_tasks}` | `core_mode` 为 `stub` 或 `native`；空闲时 `current_chain=null`、`active_tasks=[]` |
+| `GET /api/status` | `{webui_version, core_mode, core_version, core_loaded, connected, running, starting, run_source, current_chain, active_tasks}` | `core_mode` 为 `stub` 或 `native`；空闲时 `current_chain=null`、`active_tasks=[]` |
 | `POST /api/connect` | `{adb_path, address, touch_mode?, config?, extras?}` → `202 {call_id}` | 空闲可重连，按 `async_call_id` 关联 WS 结果。400 见连接参数；`409 task_running`、`502 connect_submit_failed` |
 | `POST /api/disconnect` | `{disconnected:true}` | 仅已连接且空闲时可断开。`409 task_running`、`409 not_connected`、`502 disconnect_failed` |
 | `GET /api/tasks` | `{queue:[{type, enabled, params, name?, gui?}]}` | 读取规范化的 `task_queue`，缺席按 `[]` |
@@ -133,6 +135,10 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 | `GET /api/resources/recruit-tags` | 无参数 → `{available, source, client_type, tags:[{id, client_name, labels}], prefer_tag_ids}` | 无可用词典仍返回 200，`available:false`、`source:"none"`，两个数组均为空 |
 | `GET /api/resources/operators` | 无参数 → `{available, source, client_type, operators:[…]}` | 基础资源 `source:"base"`，无有效目录时 200、`available:false`、`source:"none"`、`operators:[]` |
 | `GET /api/resources/operators/{id}/avatar` | `image/png`，按 ID 读取本地原图 | ID 非法、目录未收录、头像文件缺失或不可读均为 `404 not_found` |
+| `GET /api/resources/items` | `{available,source,client_type,items:[…]}` | 无有效索引返回 200、`available:false`、`source:"none"`、空数组 |
+| `GET /api/resources/items/{id}/icon` | `image/png`，鉴权同头像 | 未收录、无效或不可读返回 `404 not_found` |
+| `GET /api/depot` | `{available,source,client_type,synced_at,items:{id:数量}}` | 无有效快照返回 200、`available:false`、时间为 null、空对象；core 未就绪 503 |
+| `POST /api/tools/depot/start` | 无参数，202 语义和连接、互斥、启动失败码同 `/api/start` | 仅临时执行一次 `Depot {}`，可用 `/api/stop` 取消或停止 |
 | `POST /api/copilot`、`POST /api/copilot/upload` | [作业接口规划](016-copilot-parity.md) | `501 not_implemented` |
 | `WS /ws/events` | 帧格式、负载与背压见上节事件流 | 连接后自行拉取快照 |
 
@@ -180,6 +186,13 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - 读取 `<core_dir>/resource/battle_data.json` 的 `chars`。按 MaaWpfGui `DataHelper.Operators` 保留八种干员职业，排除虚拟干员；只接收合法 `char_` ID、非空中文名和 1–6 星。按 `sort_index`、`id` 升序。探测命中即可用，含 `--skip-core`，不要求连接设备。
 - 每项 `{id, canonical_id, name, client_name, labels, rarity, profession, sub_profession, position, sort_index, available_in_client, has_avatar}`。`id` 区分同名形态；近卫、医疗阿米娅的 `canonical_id` 指向 `char_002_amiya`，其余等于 `id`。`profession`、`sub_profession`、`position` 使用原始代号。中文 `name` 与五语言 `labels` 均来自基础文件，缺译回退中文。`client_name` 取当前游戏客户端语言，外服可用性按 `name_*_unavailable` 判定；未实装条目保留。不同任务的额外候选限制由各自功能处理。
 - `OperatorCatalog` 在客户端类型、文件存在性、大小或修改时间变化时重建目录，按头像目录修改时间更新 `has_avatar`（普通文件存在，不保证能解码）。头像仅从 `template/avatar/{id}.png` 按需读取，拒绝头像文件符号链接、超过 4 MiB 或 PNG 签名无效的文件（404）；两条路由共用 API 鉴权。浏览器通过 `apiFetchBlob` 带 Bearer 获取，缺失或解码失败显示占位。
+
+### 物品目录与仓库库存
+
+- `ItemCatalog` 合并基础与四份 `global/<client>/resource/item_index.json`，`source` 优先 `base`，仅外服可用时为 `global`。按 `sort_id,id` 排序，保留所有分类。每项 `{id,name,labels,client_name,available_in_client,classify_type,rarity,sort_id,formula,has_icon,drop_candidate}`。名称缺译回退中文或首个有效译名，客户端可用性按实际索引判断；`rarity` 为原值或 null，`formula` 为合成原料 ID 到数量映射。`drop_candidate` 对齐 WPF Fight 的十进制 ID 和排除清单。索引与图标缓存失效、PNG 限制同干员；按 ID 读取 `template/items/{id}.png`，浏览器将纯黑转透明。
+- `GET /api/status.run_source` 为 `queue`、`tool` 或空闲时 null，涵盖自动连接阶段。工具运行期间 `active_tasks=[]`，不占用队列下标或热更新映射。工具的 WS `task_chain`、`completed`、`start_failed` 带 `run_source:"tool"`，队列页仅同步忙闲状态，保留队列进度和汇总。
+- 以 Depot 链启动时的客户端与 core 模式隔离库存。同一客户端的账号共用快照。`DepotInfo.details.data` 支持 JSON 字符串和对象，按 task_id 关联，只有 `done:true` 且链成功才由后台线程原子替换 `data/depot/<client>.json`（Stub 在 `data/depot/stub/`）。模板错误、停止、空结果、写盘失败均保留旧快照。`synced_at` 为 UTC ISO 8601，`source` 为 `stub` 或 `native`。有效快照缺项按 0，无快照为未知。暂不累加作战掉落。
+- WS `depot` 帧携带 `task_id,client_type,state,count`，状态为 `progress`、`saved`、`failed` 或 `stopped`，失败另带 `code`（`depot_template_error`、`depot_empty`、`depot_failed`、`depot_write_failed`）。前端收到 `saved` 或重连后重新读取库存。Debug → 材料与仓库按需加载，提供查询、详情、缺口试算与单次识别。
 
 ### 鉴权与错误
 
@@ -277,7 +290,7 @@ front/
   - **保存与同步**：`tasksSession` 显式保存队列，按 `live_indices` 标识热更新。运行中用 `task_chain`、`completed` 跟踪进度，每 3 秒拉取状态，WS 重连后刷新状态和队列。`runLog` 常驻订阅链事件与 `subtask`，单独渲染掉落和公招结果。
   - **自动连接与断开**：未连接时点击开始会自动连接，期间锁定结构与保存，可用「取消连接」取消后续启动。每 3 秒查询状态，结合 `task_chain`、`start_failed` 更新界面；缺配置时引导前往连接设置。已连接时日志面板显示「断开连接」，仅空闲时可用，断开后刷新状态。
 - **小工具页 `/tools`（M3 追加，文件路由）**：`tools/layout.svelte` 顶部工具 Tab（对齐 WPF `ToolboxView` 顺序：公招识别 / 干员识别 / 仓库识别 / 牛牛抽卡 / 牛牛监控 / 牛杂），子路由 `tools/{recruit,operbox,depot,gacha,peep,minigame}.svelte`，`/tools` 重定向 `/tools/peep`；窄屏 Tab 栏横向滚动并自动把选中项滚入可视区。首版仅 `peep` 可用：`PeepPanel` + `tools/peep.svelte.ts` 复用 `GET /api/screenshot`（Blob → `createImageBitmap` → canvas），未连接时按配置 `connection` 自动 `POST /api/connect` 并等 WS `async_call` 定音；目标 FPS 1–60 存 `localStorage["maaweb.peep.targetFps"]`；停止、切换工具或离开页面仅中止拉帧（`AbortController`），不停止任务、不断开连接；其余工具为 `tool-placeholder`。**最新 WPF 已增至 7 Tab（新增教程关卡 `TutorialChallenge`），完整对齐计划（含 `tutorial-challenge` 路由、识别三页、MiniGame/生息演算/卫戍协议、教程关与牛牛币商城）见 `017-toolbox-parity.md`；落地时同步本段与路由表。**
-- **Debug 页 `/debug`**：默认事件流，切换干员资源时才加载目录。`lib/api/operators.svelte.ts` 管理共享快照、查询与头像请求；`components/resources/operator-avatar.svelte` 展示头像；支持按多语言名称和 ID 搜索、筛选、分页、查看原始条目与刷新。
+- **Debug 页 `/debug`**：默认事件流，切换到干员资源或材料与仓库时才加载对应目录。`lib/api/{operators,items}.svelte.ts` 管理共享快照与查询；`components/resources/{operator-avatar,item-icon}.svelte` 展示头像与物品图标；支持按多语言名称和 ID 搜索、筛选、分页、查看原始条目与刷新。
 - **开发流**：`pnpm dev` 由 Vite 将 `/api`、`/ws` 代理至 webui daemon，目标地址可用环境变量 `MAAWEB_DEV_SERVER` 覆盖（默认 `http://127.0.0.1:9527`）；`pnpm build` 产物 `front/dist` 交 webui 静态挂载。
 - **发布形态（D19）**：`MAAWEB_EMBED_FRONT=ON` 构建经 CMakeRC（vcpkg `cmakerc`，OBJECT 库 PRIVATE 链入）把 `front/dist` 编入 `libMaaWebUI`（preset `vcpkg-embed`）；`front/dist` 残缺即 configure 报错。运行时来源解析序：`MAAWEB_FRONT_DIR`（env 逃生口，指向不存在即拒启）> 嵌入资源 > 目录搜索链（仅未嵌入构建可达）。嵌入模式以 catch-all GET/HEAD 处理器直读内存 FS（httplib mount 只认文件系统；注册序在 `/api` `/ws` 具体路由之后），静态路径未命中时，无扩展名的路径回退到 `index.html`，带扩展名的路径返回 404；缺少 `index.html` 时仅关闭回退；缓存头 `assets/*` immutable（文件名含内容 hash）、`index.html` 及其余 no-cache。
 - 日志流长列表使用 `@tanstack/svelte-virtual` 虚拟滚动（M3 已落地）。

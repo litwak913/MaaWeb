@@ -7,10 +7,12 @@
 #include "config/config_store.h"
 #include "core/core_native.h"
 #include "core/core_stub.h"
+#include "depot/depot_store.h"
 #include "http/http_api.h"
 #include "http/http_server.h"
 #include "main/heartbeat.h"
 #include "main/logging.h"
+#include "resources/item_catalog.h"
 #include "resources/operator_catalog.h"
 #include "resources/recruit_tag_catalog.h"
 #include "tasks/start_coordinator.h"
@@ -52,10 +54,12 @@ struct DaemonApp::Impl {
     // 声明在 http_server 之前：逆序析构保证 http_server 先于词典销毁（stop() 亦先停 http）
     std::unique_ptr<resources::RecruitTagCatalog> recruit_tag_catalog;
     std::unique_ptr<resources::OperatorCatalog> operator_catalog;
+    std::unique_ptr<resources::ItemCatalog> item_catalog;
     std::unique_ptr<http::HttpServer> http_server;
     std::unique_ptr<tasks::TaskRunTracker> task_tracker;
     std::unique_ptr<tasks::StartCoordinator> start_coordinator;
     std::unique_ptr<bus::EventBus> event_bus;
+    std::unique_ptr<depot::DepotStore> depot_store;
     std::unique_ptr<core::MaaCoreAdapter> core_adapter;
     std::jthread heartbeat;
     bool stopped = false;
@@ -108,6 +112,7 @@ struct DaemonApp::Impl {
         };
         recruit_tag_catalog = std::make_unique<resources::RecruitTagCatalog>(resource_dir, client_type);
         operator_catalog = std::make_unique<resources::OperatorCatalog>(resource_dir, client_type);
+        item_catalog = std::make_unique<resources::ItemCatalog>(resource_dir, client_type);
 
         // 运行跟踪与事件归一化（drain 线程更新 tracker；status 只读当前链）
         task_tracker = std::make_unique<tasks::TaskRunTracker>();
@@ -126,7 +131,8 @@ struct DaemonApp::Impl {
         http::bind_config_api(http_config, context, options);
         http::bind_tasks_api(http_config, context);
         http::bind_control_api(http_config, context);
-        http::bind_resources_api(http_config, *recruit_tag_catalog, *operator_catalog);
+        http::bind_resources_api(http_config, *recruit_tag_catalog, *operator_catalog, *item_catalog);
+        http::bind_depot_api(http_config, context, data_dir);
 
         http_server = std::make_unique<http::HttpServer>(std::move(http_config));
         if (!http_server->start()) {
@@ -147,6 +153,9 @@ struct DaemonApp::Impl {
         // 自动连接→启动协调器：drain 线程只喂状态机（非阻塞），发布走总线无锁入队；
         // 监听者须在 bus.start() 前注册。
         bus::EventBus* const bus_ptr = event_bus.get();
+        depot_store = std::make_unique<depot::DepotStore>(data_dir,
+            [bus_ptr](const nlohmann::json& payload) { bus_ptr->publish("depot", payload); });
+        event_bus->add_listener(std::bind_front(&depot::DepotStore::on_event, depot_store.get()));
         tasks::StartCoordinator* const coordinator_ptr = start_coordinator.get();
         event_bus->add_listener(
             [coordinator_ptr](const std::string& type, const nlohmann::json& payload) {
@@ -248,6 +257,7 @@ struct DaemonApp::Impl {
         // 限时排空残余事件以写入日志。HTTP 已停止，客户端重连后通过 REST 获取状态。
         if (event_bus) {
             event_bus->request_stop_and_drain();
+            depot_store.reset();
             spdlog::info("事件总线已停止");
         }
         if (task_tracker) {

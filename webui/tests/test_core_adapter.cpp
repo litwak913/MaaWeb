@@ -44,6 +44,7 @@ void check_task_params_contract(core::MaaCoreAdapter& adapter)
     CHECK(adapter.set_task_params(id, startup));
     CHECK(adapter.append_task("NotATask", json::object()) == core::kInvalidTaskId);
     CHECK_FALSE(adapter.set_task_params(999999, json::object()));
+    CHECK(adapter.append_task("Depot", json::object()) > 0);
 
     // 公招参数在未连接、未启动时即可通过真实 core 验证，避免消耗许可。
     json recruit = {

@@ -116,7 +116,7 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
     }
 
     const auto count = active.size();
-    tracker.register_active_tasks(std::move(active));
+    tracker.register_active_tasks(std::move(active), selection.tool, client_type, core_adapter.mode());
     if (!core_adapter.start()) {
         spdlog::warn("core 启动失败，清空本轮任务并重置跟踪状态");
         tracker.clear_active_tasks();

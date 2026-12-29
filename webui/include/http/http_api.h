@@ -7,6 +7,7 @@
 namespace maaweb::webui::resources {
 class RecruitTagCatalog;
 class OperatorCatalog;
+class ItemCatalog;
 }
 
 namespace maaweb::webui::http {
@@ -21,6 +22,9 @@ void bind_tasks_api(HttpServerConfig& config, app::DaemonContext ctx);
 void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx);
 
 void bind_resources_api(HttpServerConfig& config, resources::RecruitTagCatalog& tags,
-    resources::OperatorCatalog& operators);
+    resources::OperatorCatalog& operators, resources::ItemCatalog& items);
+
+void bind_depot_api(HttpServerConfig& config, app::DaemonContext ctx,
+    const std::filesystem::path& data_dir);
 
 } // namespace maaweb::webui::http

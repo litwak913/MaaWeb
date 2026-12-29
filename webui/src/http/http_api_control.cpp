@@ -2,6 +2,7 @@
 
 #include "config/config_store.h"
 #include "core/maa_core_adapter.h"
+#include "depot/depot_store.h"
 #include "http/http_reply.h"
 #include "main/version.h"
 #include "tasks/connect_request.h"
@@ -17,6 +18,23 @@
 
 namespace maaweb::webui::http {
 
+void bind_depot_api(HttpServerConfig& config, app::DaemonContext ctx,
+    const std::filesystem::path& data_dir)
+{
+    config.get_depot = [ctx, data_dir]() -> ApiReply {
+        std::string client;
+        std::string mode;
+        {
+            std::lock_guard lock(ctx.runtime_mutex);
+            if (!ctx.core_adapter)
+                return error_reply(503, "core_not_ready");
+            mode = ctx.core_adapter->mode();
+            client = config::doc_client_type(ctx.config_store.document());
+        }
+        return json_reply(200, depot::read_snapshot(data_dir, client, mode));
+    };
+}
+
 void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
 {
     config.get_status = [ctx]() -> ApiReply {
@@ -27,6 +45,7 @@ void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
         const bool connected = ctx.core_adapter->connected();
         const bool running = ctx.core_adapter->running();
         const bool starting = ctx.start_coordinator.pending();
+        const bool tool = starting ? ctx.start_coordinator.pending_tool() : ctx.task_tracker.tool_run();
         // 空闲语义优先于 Tracker 短暂滞后：core 已停但停止事件仍在 bus
         // 队列中时，current_chain 也必须为 null。
         const std::optional<std::string> current_chain
@@ -50,6 +69,7 @@ void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
             { "connected", connected },
             { "running", running },
             { "starting", starting },
+            { "run_source", running || starting ? nlohmann::json(tool ? "tool" : "queue") : nlohmann::json(nullptr) },
             { "current_chain", current_chain ? nlohmann::json(*current_chain) : nlohmann::json(nullptr) },
             { "active_tasks", std::move(active_tasks) },
         };
@@ -113,7 +133,7 @@ void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
         return json_reply(202, { { "call_id", call_id } });
     };
 
-    config.start = [ctx](const std::string& body) -> ApiReply {
+    const auto start = [ctx](const std::string& body, bool tool) -> ApiReply {
         std::lock_guard lock(ctx.runtime_mutex);
         if (!ctx.core_adapter) {
             return error_reply(503, "core_not_ready");
@@ -178,7 +198,11 @@ void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
         }
         const nlohmann::json doc = ctx.config_store.document();
         nlohmann::json queue;
-        if (const auto error = tasks::normalized_current_queue(doc, queue)) {
+        if (tool) {
+            selection.tool = true;
+            queue = nlohmann::json::array({ { { "type", "Depot" }, { "enabled", true },
+                { "params", nlohmann::json::object() } } });
+        } else if (const auto error = tasks::normalized_current_queue(doc, queue)) {
             return queue_error_reply(*error);
         }
         if (ctx.core_adapter->connected()) {
@@ -206,6 +230,9 @@ void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
         }
         return error_reply(500, "internal");
     };
+
+    config.start = [start](const std::string& body) { return start(body, false); };
+    config.start_depot = [start] { return start({ }, true); };
 
     // stop：立即受理 AsstStop（只发停止标记，不阻塞等 core 线程收尾）；
     // 异步收敛以 WS task_chain(stopped) 与 status.running 翻 false 为准。

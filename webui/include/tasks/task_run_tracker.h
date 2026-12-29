@@ -36,7 +36,9 @@ public:
 
     // 原子开启新一轮（在 core.start() 前调用；事件可能与 start 返回竞争，映射先就位）：
     // 清空上一轮的链状态/当前链/run 标志并写入新的下标 ↔ TaskId 映射。
-    void register_active_tasks(std::vector<ActiveTaskInfo> tasks);
+    void register_active_tasks(std::vector<ActiveTaskInfo> tasks, bool tool = false,
+        std::string_view client_type = { }, std::string_view core_mode = { });
+    bool tool_run() const;
 
     // 清空活动映射（start 失败回滚 / stop / 运行结束）
     void clear_active_tasks();
@@ -73,6 +75,9 @@ private:
     std::vector<ChainState> chains_;
     std::optional<std::size_t> current_;
     std::vector<ActiveTaskInfo> active_tasks_;
+    bool tool_ = false;
+    std::string client_type_;
+    std::string core_mode_;
 };
 
 } // namespace maaweb::webui::tasks

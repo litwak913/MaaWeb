@@ -48,6 +48,10 @@ const ERROR_KEYS: Record<string, MessageKey> = {
 	stop_failed: "Web.Error.StopFailed",
 	disconnect_failed: "Web.Error.DisconnectFailed",
 	screenshot_failed: "Web.Error.ScreenshotFailed",
+	depot_template_error: "Web.Items.TemplateError",
+	depot_empty: "Web.Items.EmptyScan",
+	depot_failed: "Web.Items.ScanFailed",
+	depot_write_failed: "Web.Items.SaveFailed",
 };
 
 /** invalid_task_entry.params.reason → 本地化文案键 */

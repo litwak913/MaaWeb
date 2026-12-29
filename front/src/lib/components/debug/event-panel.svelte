@@ -13,11 +13,13 @@
 		"subtask",
 		"async_call",
 		"completed",
+		"depot",
 		"start_failed",
 		"heartbeat",
 	];
 
 	const TYPE_STYLES: Record<WsEventType, string> = {
+		depot: "bg-primary/10 text-primary",
 		heartbeat: "bg-muted text-muted-foreground",
 		connection: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
 		task_chain: "bg-violet-500/15 text-violet-600 dark:text-violet-400",
@@ -33,6 +35,7 @@
 		subtask: true,
 		async_call: true,
 		completed: true,
+		depot: true,
 		start_failed: true,
 		heartbeat: false, // 默认折叠，只显计数
 	});

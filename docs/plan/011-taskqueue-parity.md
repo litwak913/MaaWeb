@@ -115,7 +115,7 @@
   - `DepotMaintain`/`UserDataUpdate` 字段按 P3.4 当前 WPF 配置对账。
 - [ ] **资源/数据接口**（需后端或配置提供；关卡/活动切片计划见 `014-resource-data-api.md`，工具箱/小游戏数据见 `017-toolbox-parity.md`）：
   - [ ] 关卡清单与今日开放/过期状态、活动到期信息；
-  - [ ] 材料清单与图标、仓库库存（配合掉落/目标库存）；
+  - [x] 材料清单与图标、仓库库存：`GET /api/resources/items`、`GET /api/resources/items/{id}/icon`、`GET /api/depot` 与单次识别已落地。Debug → 材料与仓库可试算目标库存缺口，见 [001](001-architecture.md#物品目录与仓库库存)。Fight 表单和掉落增量回写归 P2.3；
   - [x] 公招 Tag 字典（用于优先级/保留标签多选）：`GET /api/resources/recruit-tags` 已落地（[001](001-architecture.md) 契约已同步，2026-12-29）；前端选择器见 P2.1；
   - [x] 干员列表与头像：`GET /api/resources/operators` 和 `GET /api/resources/operators/{id}/avatar` 已落地，支持在 Debug → 干员资源测试，见 [001](001-architecture.md#干员目录与头像)。培养计划、Roguelike 开局干员、Fiammetta 目标的候选限制与表单接入分别归 P3.4、P3.3、P2.2；
   - [ ] 编队列表、基建方案文件列表、主题列表等。

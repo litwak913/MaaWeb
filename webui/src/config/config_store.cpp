@@ -1,4 +1,5 @@
 #include "config/config_store.h"
+#include "config/atomic_json.h"
 
 #include "tasks/task_queue.h"
 
@@ -423,6 +424,12 @@ struct ConfigStore::Impl {
 bool ConfigStore::Impl::write_file(
     const nlohmann::json& content, bool make_bak, std::string& error)
 {
+    return write_atomic_json(file, content, make_bak, error);
+}
+
+bool write_atomic_json(const std::filesystem::path& file, const nlohmann::json& content,
+    bool make_bak, std::string& error)
+{
     std::error_code ec;
 
     // 父目录（首建时 config/ 可能不存在）
@@ -491,7 +498,7 @@ bool ConfigStore::Impl::write_file(
         std::filesystem::remove(tmp, ec);
         return false;
     }
-    spdlog::debug("配置文件已原子写盘: {}（备份滚动={}）", file.string(), make_bak);
+    spdlog::debug("JSON 文件已原子写盘: {}（备份滚动={}）", file.string(), make_bak);
     return true;
 }
 

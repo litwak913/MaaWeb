@@ -273,9 +273,17 @@ void HttpServer::Impl::configure()
     server.Post("/api/connect", api_handler(config.connect));
     server.Post("/api/disconnect", api_handler(config.disconnect));
     server.Post("/api/start", api_handler(config.start));
+    server.Post("/api/tools/depot/start", api_handler(config.start_depot));
+    server.Get("/api/depot", api_handler(config.get_depot));
     server.Post("/api/stop", api_handler(config.stop));
     server.Get("/api/resources/recruit-tags", api_handler(config.get_resource_recruit_tags));
     server.Get("/api/resources/operators", api_handler(config.get_resource_operators));
+    server.Get("/api/resources/items", api_handler(config.get_resource_items));
+    server.Get(R"(/api/resources/items/([A-Za-z0-9_-]{1,128})/icon)",
+        [this](const httplib::Request& req, httplib::Response& res) {
+            res.set_header("Cache-Control", "private, no-cache");
+            respond(res, config.get_item_icon(req.matches[1].str()));
+        });
     server.Get(R"(/api/resources/operators/(char_[A-Za-z0-9_]+)/avatar)",
         [this](const httplib::Request& req, httplib::Response& res) {
             res.set_header("Cache-Control", "private, no-cache");

@@ -36,6 +36,7 @@ enum class StartSelectionKind {
 struct StartSelection {
     StartSelectionKind kind = StartSelectionKind::AllEnabled;
     std::size_t index = 0;
+    bool tool = false; // 仅内部工具入口设置；临时任务无配置队列下标
 };
 
 struct StartQueueResult {

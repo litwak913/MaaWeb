@@ -1,7 +1,7 @@
 # 017 · 工具箱对齐计划（对标 MaaWpfGui）
 
 > 基准：`MaaWpfGui/Views/UI/ToolboxView.xaml`、`ViewModels/UI/ToolboxViewModel.cs`、`Views/UserControl/Toolbox/*`、`ViewModels/UserControl/Toolbox/*`、`Services/StageManager.cs`、`Configuration/Single/Settings/{Peep,Gacha,MiniGame,Reclamation,Toolbox,OperBox}.cs`、`Models/TutorialChallenge/*`、`Models/MiniGameEntry.cs`。
-> 现状：`front/src/routes/tools/` 有 6 个占位子路由（`recruit/operbox/depot/gacha/peep/minigame`），仅 `peep` 可用（`GET /api/screenshot` 拉帧 + 目标 FPS 存 `localStorage`）；daemon 仅有 `GET /api/screenshot`，无工具箱任务触发/结果接口。
+> 现状：`front/src/routes/tools/` 有 6 个子路由（`recruit/operbox/depot/gacha/peep/minigame`），仅 `peep` 可用（`GET /api/screenshot` 拉帧 + 目标 FPS 存 `localStorage`）；仓库单次识别和快照接口可在 Debug 测试。
 > 关联：[backlog](003-backlog.md)、[任务队列 / 添加菜单范围](011-taskqueue-parity.md)、[全局客户端/第三方](013-task-settings-linkage.md)、[资源/关卡/活动数据](014-resource-data-api.md)、[出站 HTTP](015-outbound-http-queue.md)、[Copilot / 干员数据](016-copilot-parity.md)、[全局设置 / 第三方 / 界面](018-global-settings-parity.md)。
 > 性质：工具箱从「6 Tab 骨架 + 牛牛监控」扩展为对齐 WPF 当前 7 Tab 的独立计划；`003-backlog.md` 中工具箱条目并入本文。既有决策不变。
 
@@ -42,7 +42,8 @@
 - [ ] **公招识别（RecruitStartCalc）**：触发只计算不招募的 `Recruit` 任务（`times=0`、空 `confirm` 等 core 合法参数）；前端解析/渲染 tag 组合、星级、干员、潜能（对齐 WPF `UpdateRecruitResult`）；设置区含自动选择 3/4/5/6 星 Tag、`AutoSettingTime` 联动任务队列的 Recruit 条目；导出结果（文本/剪贴板，浏览器能力限制内）。
 - [ ] **干员识别（OperBox）**：触发 `OperBox` 任务并解析结果；有/未拥有分组、等级/精英化/技能专精/模组展示、头像模式与名称语言（依赖 [013](013-task-settings-linkage.md)/[018](018-global-settings-parity.md) 本地化偏好）；导出；识别数据落盘 `OperBoxData.json`（schema 对齐 WPF：`source`/`syncTime`/`own_opers`/技能/模组等），供 `EnableOperBoxAssist` 判定。
 - [ ] **干员数据外部来源**：接入 [018](018-global-settings-parity.md) 的第三方设置 `YituliuOpenApiToken` / `OperBoxUseYituliuApi`；通过 [015](015-outbound-http-queue.md) `HttpClient` 拉取一图流 OpenAPI 干员练度并落盘；提供「同步干员数据」动作与上次同步时间展示；本地识别/一图流来源切换与可用性提示。
-- [ ] **仓库识别（Depot）**：触发 `Depot` 任务并解析结果；物品清单/数量/详情/上次同步；导出；数据落盘供 [011](011-taskqueue-parity.md) 掉落/库存功能复用（[014](014-resource-data-api.md) 后续材料/库存接口按需合并）。
+- [x] **仓库识别（Depot）后端与 Debug 验证入口**：`POST /api/tools/depot/start` 共用自动连接、运行互斥和停止；`GET /api/depot` 与 WS `depot` 提供库存快照和识别进度，详见 [001](001-architecture.md#物品目录与仓库库存)。
+- [ ] **仓库识别正式页**：在 `/tools/depot` 复用物品清单、图标、库存与上次同步，补导出。真机比对归 [002](002-mvp.md)。
 - [ ] **与队列任务的关系**：识别结果可一键回填/联动到 `Recruit` 设置、`Fight` 掉落目标库存、`OperProgress` 等，遵循「不自动修改队列，除非用户显式动作」；变更进入 dirty/保存流程。
 
 **验收**：Stub 与 native 冒烟均可触发三类识别并显示结构化结果；干员数据来源切换后 `OperBoxData.json` 与同步时间正确；500 次以上重复打开/切换页面无事件串台与内存泄漏；导出的文本/JSON 与 WPF 语义一致（字段有差异时记入文档）。

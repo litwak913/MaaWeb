@@ -60,6 +60,10 @@ struct HttpServerConfig {
     std::function<ApiReply()> get_resource_recruit_tags;
     std::function<ApiReply()> get_resource_operators;
     std::function<ApiReply(const std::string& id)> get_operator_avatar;
+    std::function<ApiReply()> get_resource_items;
+    std::function<ApiReply(const std::string& id)> get_item_icon;
+    std::function<ApiReply()> get_depot;
+    std::function<ApiReply()> start_depot;
 
     // POST /api/shutdown 由 HttpServer 返回 202，延时 worker 只触发停机。
     std::function<void()> shutdown;

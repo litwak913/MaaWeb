@@ -16,6 +16,7 @@ add_library(
     src/core/core_native.cpp
     src/core/core_paths.cpp
     src/core/core_stub.cpp
+    src/depot/depot_store.cpp
     src/http/embedded_front.cpp
     src/http/http_api_config.cpp
     src/http/http_api_control.cpp
@@ -29,6 +30,7 @@ add_library(
     src/main/logging.cpp
     src/main/signals.cpp
     src/resources/operator_catalog.cpp
+    src/resources/item_catalog.cpp
     src/resources/recruit_tag_catalog.cpp
     src/tasks/connect_request.cpp
     src/tasks/queue_control.cpp

@@ -234,6 +234,15 @@ struct CoreStub::Impl {
 
         if (task.type == "StartUp") {
             add_subtask("StartAtHome");
+        } else if (task.type == "Depot") {
+            add_subtask("DepotBegin");
+            for (bool done : { false, true }) {
+                const auto data = done ? R"({"30012":128,"30013":42,"4001":1536000,"4006":50})"
+                                       : R"({"30012":128,"30013":42})";
+                script.push_back({ AsstMsg::SubTaskExtraInfo,
+                    extra_info(task, "DepotRecognitionTask", "DepotInfo",
+                        { { "done", done }, { "data", data } }) });
+            }
         } else if (task.type == "Fight") {
             const auto start_button = process_task_info(task, "StartButton2", 1);
             script.push_back({ AsstMsg::SubTaskStart, start_button });

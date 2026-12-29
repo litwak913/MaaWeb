@@ -1,5 +1,6 @@
 #include "resources/operator_catalog.h"
 #include "resources/file_fingerprint.h"
+#include "resources/local_png.h"
 
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
@@ -116,11 +117,6 @@ namespace {
         return rows;
     }
 
-    bool is_avatar_file(const fs::path& path)
-    {
-        std::error_code ec;
-        return fs::is_regular_file(fs::symlink_status(path, ec));
-    }
 } // namespace
 
 struct OperatorCatalog::Impl {
@@ -170,7 +166,7 @@ struct OperatorCatalog::Impl {
             return;
         }
         for (auto& row : rows) {
-            row["has_avatar"] = !ec && is_avatar_file(dir / (row.at("id").get<std::string>() + ".png"));
+            row["has_avatar"] = !ec && is_png_file(dir / (row.at("id").get<std::string>() + ".png"));
         }
         avatar_mtime = mtime;
     }
@@ -206,22 +202,7 @@ std::optional<std::string> OperatorCatalog::avatar(const std::string& id)
             return std::nullopt;
         }
     }
-    const auto path = impl_->avatar_dir() / (id + ".png");
-    if (!is_avatar_file(path)) {
-        return std::nullopt;
-    }
-    std::error_code ec;
-    const auto size = fs::file_size(path, ec);
-    constexpr std::string_view signature = "\x89PNG\r\n\x1a\n";
-    if (ec || size <= signature.size() || size > 4 * 1024 * 1024) {
-        return std::nullopt;
-    }
-    std::ifstream in(path, std::ios::binary);
-    std::string bytes(size, '\0');
-    if (!in.read(bytes.data(), static_cast<std::streamsize>(size)) || !bytes.starts_with(signature)) {
-        return std::nullopt;
-    }
-    return bytes;
+    return read_local_png(impl_->avatar_dir() / (id + ".png"));
 }
 
 } // namespace maaweb::webui::resources

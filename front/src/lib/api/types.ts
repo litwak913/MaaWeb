@@ -6,6 +6,7 @@ export type WsEventType =
 	| "subtask" // SubTask* → 日志卡片
 	| "async_call" // 异步连接/截图结果
 	| "completed" // AllTasksCompleted
+	| "depot"
 	| "start_failed" // 自动连接→启动失败（phase = connect | start）
 	| "heartbeat"; // 联调心跳（1s 一发，兼作 WS 应用层存活探测）
 
@@ -42,6 +43,7 @@ export interface StatusSnapshot {
 	core_loaded: boolean;
 	connected: boolean;
 	running: boolean;
+	run_source: "queue" | "tool" | null;
 	/** 自动连接→启动进行中（/api/start 未连接路径的 202 connecting 阶段） */
 	starting?: boolean;
 	current_chain: string | null;
@@ -119,6 +121,43 @@ export interface OperatorCatalog {
 	operators: Operator[];
 }
 
+export interface ResourceItem {
+	id: string;
+	name: string;
+	labels: Record<string, string>;
+	client_name: string;
+	available_in_client: boolean;
+	classify_type: string;
+	rarity: number | null;
+	sort_id: number;
+	formula: Record<string, number>;
+	has_icon: boolean;
+	drop_candidate: boolean;
+}
+
+export interface ItemCatalog {
+	available: boolean;
+	source: "base" | "global" | "none";
+	client_type: string;
+	items: ResourceItem[];
+}
+
+export interface DepotSnapshot {
+	available: boolean;
+	source: "native" | "stub";
+	client_type: string;
+	synced_at: string | null;
+	items: Record<string, number>;
+}
+
+export interface DepotEvent {
+	task_id: number;
+	client_type: string;
+	state: "progress" | "saved" | "failed" | "stopped";
+	count: number;
+	code?: string;
+}
+
 /** gui 随条目保存，独立于传给 core 的 params。 */
 export interface TaskEntry {
 	type: string;
@@ -154,6 +193,7 @@ export interface StopAccepted {
 
 /** WS start_failed 帧负载（自动连接→启动失败；可由任意客户端观测） */
 export interface StartFailedPayload {
+	run_source?: "tool";
 	phase: "connect" | "start";
 	code: string;
 	params?: Record<string, unknown>;
@@ -183,6 +223,7 @@ export interface SubtaskPayload {
 
 /** WS task_chain 帧负载（action 稳定；完成/错误/停止带 duration_ms，extra 展平 what/why/params） */
 export interface TaskChainPayload {
+	run_source?: "tool";
 	action: TaskChainAction;
 	task_chain: string;
 	task_id: number;
@@ -205,6 +246,7 @@ export interface CompletedChainSummary {
 
 /** WS completed 帧负载（仅在自然完成时发出；Stop 路径不伪造） */
 export interface CompletedPayload {
+	run_source?: "tool";
 	ts: number;
 	task_chain: string;
 	task_id: number;
