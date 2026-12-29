@@ -19,18 +19,11 @@
 
 # 一、代码问题清单
 
-> 已完成并归档：[C1–C3](archive/021-refactor-1-c1-c3.md)、[C4–C6](archive/021-refactor-1-c4-c6.md)、[C7 与 T8](archive/021-refactor-1-c7-t8.md)、[C8](archive/021-refactor-1-c8.md)、[C9、C10 与 C14](archive/021-refactor-1-c9-c10-c14.md)、[C15](archive/021-refactor-1-c15.md)、[C16](archive/021-refactor-1-c16.md)、[C17](archive/021-refactor-1-c17.md)、[C20–C26](archive/021-refactor-1-c20-c26.md)。上文实测证据保留审查当时基线，下文编号保留原报告序号以便交叉引用。
+> 已完成并归档：[C1–C3](archive/021-refactor-1-c1-c3.md)、[C4–C6](archive/021-refactor-1-c4-c6.md)、[C7 与 T8](archive/021-refactor-1-c7-t8.md)、[C8](archive/021-refactor-1-c8.md)、[C9、C10 与 C14](archive/021-refactor-1-c9-c10-c14.md)、[C11](archive/021-refactor-1-c11.md)、[C15](archive/021-refactor-1-c15.md)、[C16](archive/021-refactor-1-c16.md)、[C17](archive/021-refactor-1-c17.md)、[C20–C26](archive/021-refactor-1-c20-c26.md)。上文实测证据保留审查当时基线，下文编号保留原报告序号以便交叉引用。
 
 ---
 
 ## 中严重程度
-
-### C11. 运行中热更新非原子：部分下发失败或落盘失败会留下“core 已改、配置没改”
-- **严重度：中｜修复风险：中**
-- **位置**：`tasks/queue_control.cpp` 的 `apply_live_task_params` / `apply_live_param_changes`；`http_api_tasks.cpp` 和 `http_api_config.cpp` 的落盘路径。
-- **证据**：批量循环前 k-1 条 `set_task_params` 成功后第 k 条被拒，接口返回整体 `409` 且不写盘，但前几条在 core 里已生效；单条和批量路径在 core 下发成功后若写盘失败（500），同样留下运行态与配置漂移。C15 已补批量中途拒绝的回归测试，补偿逻辑仍待本项处理。
-- **减法方案**：先决策失败语义，推荐保持 001 的“失败不落盘”，用最小补偿而非事务状态机：下发前在局部保存已成功项的旧 `live_params` 快照，后续条目失败或写盘失败时逆序回滚并记录回滚失败日志。落盘/回滚错误详情只进日志。
-- **逻辑说明**：改变的是原本静默半生效的失败路径；不要把顺序简单反过来（先写盘后推 core），否则只是把不一致换到 core 拒绝场景。
 
 ### C12. `/api/connect` 与自动连接各写一套字段解析，同一参数两种结果
 - **严重度：中｜修复风险：中**
@@ -102,7 +95,7 @@
 ### T3. 真正容易出 bug 的纯逻辑反而零单测，线上缺陷在 1270 条断言全绿下存在
 - **严重度：中｜修复风险：低**
 - **位置与缺口**：
-  - `queue_control` 的队列读取与热更新（含部分下发后被拒）已随 [C15](archive/021-refactor-1-c15.md) 补入 `test_tasks.cpp`。
+  - `test_tasks.cpp` 已覆盖 [C15 队列读取与热更新](archive/021-refactor-1-c15.md)、[C11 部分下发被拒与写盘失败后的补偿](archive/021-refactor-1-c11.md)。
   - `webui/src/tasks/start_coordinator.cpp:263-292`：自动连接成功后 `start_task_queue` 失败 → WS `start_failed {phase:"start", ...}` 这一 001 明确契约完全没测；现有 `test_start_coordinator.cpp` 只测了成功、`phase:"connect"` 失败、取消、未配置。`begin` 的三个提交失败枚举分支也无断言。
   - 本报告 C1–C6、C9、C12 都已给出确定的最小复现（其中 C1、C3–C6、C9 修复时已补回归测试，其余现有测试未抓）。
 - **减法方案**：复用 `test_task_executor.cpp` 已有的注错 Stub 模式直接测 `StartCoordinator`，其余回归用例随对应修复补齐。
@@ -264,7 +257,8 @@
 2. **第二批：纯结构性减法，不改外部正常契约**
    - 已完成并归档：[C7 `EventBus` 异常边界与 T8 去 `drain_once`](archive/021-refactor-1-c7-t8.md)、[C8 `FieldKind::Json` 校验](archive/021-refactor-1-c8.md)、[C15 `queue_control` 复用](archive/021-refactor-1-c15.md)、[C16 `HttpServer` 路由与响应精简](archive/021-refactor-1-c16.md)、[C17 Adapter 参数契约与任务类型统一](archive/021-refactor-1-c17.md)。
    - [C20–C26 低风险清理](archive/021-refactor-1-c20-c26.md) 已完成并归档。
-   - C11 热更新回滚补偿、C12 connect 参数口径统一、C13 `StartCoordinator` 去缓存这三个涉及明确边界语义的改动，在动手前先确认本报告列出的口径选项（建议：C11 采用逆序补偿回滚；C12 的 `extras:null` 视为缺席、`{}` 跳过、非字符串可选字段 400；C13 按同锁提交+单 pending 结果收敛）。
+   - [C11 热更新逆序补偿](archive/021-refactor-1-c11.md) 已完成并归档。
+   - C12 connect 参数口径统一、C13 `StartCoordinator` 去缓存动手前先确认边界语义（建议：C12 的 `extras:null` 视为缺席、`{}` 跳过、非字符串可选字段 400；C13 按同锁提交+单 pending 结果收敛）。
    - 验收：除明确批准的失败边界变化外 HTTP/WS 输出等价；净删代码行显著大于新增行；curl/wscat 冒烟覆盖鉴权、SPA fallback、队列热更、Start/Stop/Disconnect、Shutdown。
 
 3. **第三批：边界与构建结构调整（风险稍高，单独 PR）**
