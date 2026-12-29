@@ -61,10 +61,10 @@
 		if (!follow || !el) {
 			return;
 		}
-		const shouldFollow = follow;
 		queueMicrotask(() => {
-			if (shouldFollow && scrollEl) {
-				scrollEl.scrollTo({ top: scrollEl.scrollHeight });
+			if (follow && scrollEl === el) {
+				// 多行标签等条目的实测高度可能超过估值，由虚拟列表在测量后校正滚动位置。
+				get(virtualizer).scrollToEnd();
 			}
 		});
 	});

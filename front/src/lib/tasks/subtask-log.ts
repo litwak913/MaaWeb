@@ -1,5 +1,6 @@
 import type { LogEntry } from "$lib/api/run-log.svelte.js";
 import { t, tm, type MessageKey } from "$lib/i18n/index.svelte.js";
+import { facilityLabelKey } from "./param-schema.js";
 
 // MaaWpfGui GetLocalizedWhy + StageDropsTaskPlugin 直接上报的两种错误。
 const WHY_KEYS = new Map<string, MessageKey>([
@@ -16,6 +17,38 @@ const WHY_KEYS = new Map<string, MessageKey>([
 
 function isCount(value: unknown, min = 0): value is number {
 	return typeof value === "number" && Number.isSafeInteger(value) && value >= min;
+}
+
+function tagNames(value: unknown): string[] {
+	return Array.isArray(value)
+		? value.filter((tag): tag is string => typeof tag === "string" && tag.trim() !== "")
+		: [];
+}
+
+export function recruitLogTags({ kind, params }: LogEntry): string[] {
+	switch (kind) {
+		case "recruit_tags_detected":
+		case "recruit_tags_selected":
+			return tagNames(params.tags);
+		case "recruit_special_tag":
+		case "recruit_preserved_tag":
+		case "recruit_robot_tag":
+			return tagNames([params.tag]);
+		case "recruit_result":
+			// Native 的 level 对应首个组合，顶层 tags 是全部识别项；Stub 直接给出组合。
+			return tagNames(Array.isArray(params.result) ? params.result[0]?.tags : params.tags);
+		default:
+			return [];
+	}
+}
+
+function formatFacility({ facility, index }: LogEntry["params"]): string {
+	if (typeof facility !== "string" || !facility) {
+		return "";
+	}
+	const key = facilityLabelKey(facility);
+	const name = key ? t(key) : facility;
+	return isCount(index) ? `${name} ${String(index + 1).padStart(2, "0")}` : name;
 }
 
 function formatFightTimes(params: LogEntry["params"]): string {
@@ -82,8 +115,28 @@ export function formatSubtask(entry: LogEntry): string {
 		}
 		case "stage_queue_unable_to_agent":
 			return [stage, tm(message)].filter(Boolean).join(" · ");
+		case "recruit_support_operator":
+			return typeof params.name === "string" && params.name.trim()
+				? t("Asst.Recruit.SupportOperator", [params.name])
+				: tm(message);
+		case "recruit_tags_refreshed":
+			return isCount(params.count)
+				? t("Web.Log.Recruit.Refreshed", { count: params.count })
+				: tm(message);
+		case "recruit_no_permit":
+			if (typeof params.continue !== "boolean") {
+				return tm(message);
+			}
+			return t(params.continue ? "Asst.Recruit.ContinueRefresh" : "Asst.Recruit.NoRecruitmentPermit");
+		case "recruit_permit_reserved":
+			return isCount(params.current)
+				? t("Asst.Recruit.PermitReserved", [params.current])
+				: tm(message);
+		case "not_enough_staff":
+			return [formatFacility(params), tm(message)].filter(Boolean).join(" · ");
 		case "penguin_upload_skipped":
 			return [stage, formatError(entry)].filter(Boolean).join(" · ");
+		case "recruit_error":
 		case "drops_recognition_error":
 		case "check_stage_invalid":
 		case "start_game_failed":

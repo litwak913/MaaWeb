@@ -43,11 +43,11 @@
 
 **Recruit**
 
-- [ ] `recruit_tags_detected`、`recruit_tags_selected`：标签列表换行 / 标签徽标逐项展示，去掉原始 `tags: [...]` 摘要
-- [ ] `recruit_support_operator`、`recruit_tags_refreshed`、`recruit_no_permit`、`recruit_permit_reserved`、`recruit_permit_count_failed`、`not_enough_staff`：消费对应参数生成完整句（如助战干员名、刷新次数、保留许可数）
-- [ ] `recruit_result`：已特化卡（`level>=5` 高亮）；保留现状并核对与 WPF 星级/标签语义一致
-- [ ] `recruit_special_tag`、`recruit_preserved_tag`、`recruit_robot_tag`：确认标签参数可见且可读（不裸显键值）
-- [ ] `recruit_error`：`why` 走本地化映射（对齐 WPF `GetLocalizedWhy`）
+- [x] `recruit_tags_detected`、`recruit_tags_selected`：按回调顺序逐项显示标签徽标；空列表分别提示识别错误、无选择。
+- [x] `recruit_support_operator`、`recruit_tags_refreshed`、`recruit_no_permit`、`recruit_permit_reserved`、`recruit_permit_count_failed`：展示助战干员、槽位刷新次数、无许可时是否继续刷新、剩余许可数及跳过 3 星招募的原因。`not_enough_staff` 来自基建，有设施信息时附设施名与序号。
+- [x] `recruit_result`：按 `level` 显示星级，5 星及以上高亮。Native 取对应的 `result[0].tags`，顶层 `tags` 是全部识别项；Stub 沿用扁平 `tags` / `opers`。实际选择另见 `recruit_tags_selected`。
+- [x] `recruit_special_tag`、`recruit_preserved_tag`、`recruit_robot_tag`：仅展示命中的 `tag`；`recruit_refresh_confirmed`、`recruit_confirmed` 隐藏 ProcessTask 参数。
+- [x] `recruit_error`：`why` 复用 WPF `GetLocalizedWhy` 映射，未知原因原样显示。
 
 **Infrast / Award / Mall**
 
@@ -64,7 +64,7 @@
 - [ ] `task_chain_*` 与 `completed` 汇总卡保留现有结构；仅统一文案语气与参数展示（耗时、错误码保持徽标）
 - [ ] `subtask_error` 通用兜底：展示 `subtask`、`what`、`why` 的可读信息；已知 `why` 走本地化映射，未知原样兜底
   > 2026-12-29 部分落地（native SwitchTheme 实测驱动）：`ProcessTask` 非 `UnknownTask` 的 `SubTaskError` 不再落入红色 `subtask_error`（对齐 WPF 过滤 core 探测/翻页未命中；`Mall` `VisitBegin` 例外发 `mall_visit_ignored` warning），非 `ProcessTask` 仍走 `subtask_error` 兜底；同时补 `SwitchTheme` 精选结果日志 `switch_theme_succeeded` / `switch_theme_already_set` / `switch_theme_locked` / `switch_theme_skipped` / `switch_theme_not_found`（复用 WPF `TaskQueue.SwitchTheme.*` 文案与插值，不裸显 `theme:` 键值摘要）。其余非 ProcessTask `why` 本地化映射仍待做。
-- [ ] 错误类 `why` 映射表：`front/src/lib/tasks/subtask-log.ts` 已覆盖 WPF `GetLocalizedWhy`，未收录值原样返回。Fight / StartUp 已接入，待 `recruit_error` 与通用 `subtask_error` 复用。
+- [ ] 错误类 `why` 映射表：`front/src/lib/tasks/subtask-log.ts` 已覆盖 WPF `GetLocalizedWhy`，未收录值原样返回。Fight / StartUp / Recruit 已接入，待通用 `subtask_error` 复用。
 
 ### P2 · 交互增强（可选，不阻塞）
 

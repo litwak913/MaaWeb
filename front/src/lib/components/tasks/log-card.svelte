@@ -8,7 +8,7 @@
 		type LogLevel,
 	} from "$lib/api/run-log.svelte.js";
 	import { formatDuration } from "$lib/tasks/log-format.js";
-	import { formatSubtask } from "$lib/tasks/subtask-log.js";
+	import { formatSubtask, recruitLogTags } from "$lib/tasks/subtask-log.js";
 
 	let { entry }: { entry: LogEntry } = $props();
 
@@ -114,12 +114,11 @@
 		return { stageCode, stats, stars, curTimes, annihilation };
 	});
 
+	const tags = $derived(recruitLogTags(entry));
 	const recruitResult = $derived.by(() => {
 		const params = entry.params;
 		const level = typeof params.level === "number" ? params.level : 0;
-		const tags = Array.isArray(params.tags)
-			? params.tags.filter((tag): tag is string => typeof tag === "string")
-			: [];
+		// 保留 Stub 的扁平干员列表；Native 组合下的候选干员详情留给 P2。
 		const rawOpers = Array.isArray(params.opers) ? params.opers : [];
 		const opers: { name: string; level?: number }[] = [];
 		for (const oper of rawOpers) {
@@ -136,10 +135,15 @@
 				}
 			}
 		}
-		const rare = level >= 5 || entry.level === "success";
-		return { level, tags, opers, rare };
+		return { level, opers, rare: level >= 5 };
 	});
 </script>
+
+{#snippet tagBadges()}
+	{#each tags as tag, index (index)}
+		<Badge variant="secondary">{tag}</Badge>
+	{/each}
+{/snippet}
 
 {#if isChain}
 	{#if isChainExtra}
@@ -278,9 +282,7 @@
 						{t("Web.Task.Field.StarLevel", { level: recruitResult.level })}
 					</span>
 				{/if}
-				{#each recruitResult.tags as tag, index (index)}
-					<Badge variant="secondary" class="h-4 px-1.5 text-[10px]">{tag}</Badge>
-				{/each}
+				{@render tagBadges()}
 			</div>
 			{#if recruitResult.opers.length > 0}
 				<div class="mt-1 flex flex-wrap gap-1 text-xs">
@@ -295,7 +297,9 @@
 						>
 							{#if oper.name}{oper.name}{/if}
 							{#if oper.level !== undefined}
-								<span class="ml-1 opacity-70">Lv.{oper.level}</span>
+								<span class="ml-1 opacity-70">
+									{t("Web.Log.Recruit.OperatorLevel", { level: oper.level })}
+								</span>
 							{/if}
 						</span>
 					{/each}
@@ -328,6 +332,15 @@
 			<div class={cn("text-sm break-words", LEVEL_TEXT[entry.level])}>
 				{formatSubtask(entry)}
 			</div>
+			{#if tags.length > 0}
+				<div class="mt-1 flex flex-wrap gap-1">
+					{@render tagBadges()}
+				</div>
+			{:else if entry.kind === "recruit_tags_detected" || entry.kind === "recruit_tags_selected"}
+				<div class="text-muted-foreground text-xs">
+					{t(entry.kind === "recruit_tags_detected" ? "Asst.Recruit.IdentifyTheMistakes" : "Asst.Drop.NoDrop")}
+				</div>
+			{/if}
 			{#if paramsSummary}
 				<div class="text-muted-foreground mt-0.5 text-xs break-words">{paramsSummary}</div>
 			{/if}

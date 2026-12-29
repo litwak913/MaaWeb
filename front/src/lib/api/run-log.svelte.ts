@@ -14,7 +14,7 @@ const BUFFER_LIMIT = 1000;
 
 export type LogLevel = "info" | "success" | "warning" | "error";
 
-/** 012 尚未迁移的条目暂留参数摘要，避免丢失标签、设施等信息。 */
+/** 012 尚未迁移的条目暂留参数摘要，避免丢失设施等信息。 */
 const LEGACY_SUMMARY_KEYS = {
 	enter_facility: "Web.Log.Kind.enter_facility",
 	product_incorrect: "Web.Log.Kind.product_incorrect",
@@ -26,24 +26,10 @@ const LEGACY_SUMMARY_KEYS = {
 	infrast_training_idle: "Web.Log.Kind.infrast_training_idle",
 	infrast_training_completed: "Web.Log.Kind.infrast_training_completed",
 	infrast_training_time_left: "Web.Log.Kind.infrast_training_time_left",
-	not_enough_staff: "Web.Log.Kind.not_enough_staff",
 	infrast_rooms_not_configured: "Web.Log.Kind.infrast_rooms_not_configured",
-	recruit_tags_detected: "Web.Log.Kind.recruit_tags_detected",
-	recruit_special_tag: "Web.Log.Kind.recruit_special_tag",
-	recruit_preserved_tag: "Web.Log.Kind.recruit_preserved_tag",
-	recruit_robot_tag: "Web.Log.Kind.recruit_robot_tag",
-	recruit_support_operator: "Web.Log.Kind.recruit_support_operator",
-	recruit_tags_selected: "Web.Log.Kind.recruit_tags_selected",
-	recruit_tags_refreshed: "Web.Log.Kind.recruit_tags_refreshed",
-	recruit_no_permit: "Web.Log.Kind.recruit_no_permit",
-	recruit_permit_reserved: "Web.Log.Kind.recruit_permit_reserved",
-	recruit_permit_count_failed: "Web.Log.Kind.recruit_permit_count_failed",
 	credit_full_only_buy_discount: "Web.Log.Kind.credit_full_only_buy_discount",
-	recruit_error: "Web.Log.Kind.recruit_error",
 	unknown_task: "Web.Log.Kind.unknown_task",
 	subtask_error: "Web.Log.Kind.subtask_error",
-	recruit_refresh_confirmed: "Web.Log.Kind.recruit_refresh_confirmed",
-	recruit_confirmed: "Web.Log.Kind.recruit_confirmed",
 	dorm_double_confirmed: "Web.Log.Kind.dorm_double_confirmed",
 	credit_fight_completed: "Web.Log.Kind.credit_fight_completed",
 	visit_completed: "Web.Log.Kind.visit_completed",
@@ -57,7 +43,21 @@ export function usesParamsSummary(kind: string): boolean {
 /** 后端 EventNormalizer 精选的 subtask kind → 文案键。 */
 export const SUBTASK_KIND_KEYS = {
 	...LEGACY_SUMMARY_KEYS,
+	recruit_tags_detected: "Web.Log.Kind.recruit_tags_detected",
+	recruit_special_tag: "Web.Log.Kind.recruit_special_tag",
+	recruit_preserved_tag: "Web.Log.Kind.recruit_preserved_tag",
+	recruit_robot_tag: "Web.Log.Kind.recruit_robot_tag",
 	recruit_result: "Web.Log.Kind.recruit_result",
+	recruit_support_operator: "Web.Log.Kind.recruit_support_operator",
+	recruit_tags_selected: "Web.Log.Kind.recruit_tags_selected",
+	recruit_tags_refreshed: "Asst.Recruit.LabelsRefreshed",
+	recruit_no_permit: "Web.Log.Kind.recruit_no_permit",
+	recruit_permit_reserved: "Web.Log.Kind.recruit_permit_reserved",
+	recruit_permit_count_failed: "Asst.Recruit.PermitCountRecognitionFailed",
+	recruit_error: "Web.Log.Kind.recruit_error",
+	recruit_refresh_confirmed: "Web.Log.Kind.recruit_refresh_confirmed",
+	recruit_confirmed: "Web.Log.Kind.recruit_confirmed",
+	not_enough_staff: "Asst.Recruit.NotEnoughStaff",
 	stage_drops: "Web.Log.Kind.stage_drops",
 	sanity_before_stage: "Web.Log.Kind.sanity_before_stage",
 	fight_times: "Web.Log.Kind.fight_times",
