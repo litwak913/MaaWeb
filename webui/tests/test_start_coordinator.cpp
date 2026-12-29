@@ -322,7 +322,9 @@ TEST_CASE("StartCoordinator：连接失败上报 start_failed(connect) 且不启
     core::AsyncCallId call_id = 0;
     REQUIRE(harness.coordinator->begin(enabled_queue(), tasks::StartSelection { }, call_id)
         == tasks::AutoStartError::None);
-    CHECK(eventually_true([&] { return !harness.coordinator->pending(); }));
+    REQUIRE(eventually_true([&] {
+        return !harness.coordinator->pending() && !harness.log.by_type("start_failed").empty();
+    }));
     CHECK_FALSE(harness.stub->connected());
     CHECK(harness.stub->appended_types().empty());
     CHECK_FALSE(harness.stub->running());

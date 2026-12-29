@@ -41,36 +41,36 @@ namespace {
         return it->get<std::int64_t>();
     }
 
-    json details_object(const json& raw)
+    const json& details_object(const json& raw)
     {
+        static const json empty = json::object();
         const auto it = raw.find("details");
-        if (it != raw.end() && it->is_object()) {
-            return *it;
-        }
-        return json::object();
+        return it != raw.end() && it->is_object() ? *it : empty;
     }
 
-    bool mapped_msg(AsstMsg msg)
-    {
-        switch (msg) {
-        case AsstMsg::ConnectionInfo:
-        case AsstMsg::TaskChainError:
-        case AsstMsg::TaskChainStart:
-        case AsstMsg::TaskChainCompleted:
-        case AsstMsg::TaskChainExtraInfo:
-        case AsstMsg::TaskChainStopped:
-        case AsstMsg::SubTaskError:
-        case AsstMsg::SubTaskStart:
-        case AsstMsg::SubTaskCompleted:
-        case AsstMsg::SubTaskExtraInfo:
-        case AsstMsg::SubTaskStopped:
-        case AsstMsg::AsyncCallInfo:
-        case AsstMsg::AllTasksCompleted:
-            return true;
-        default:
-            return false;
-        }
-    }
+    enum class Category { PassThrough, Completed, Chain, SubError, SubExtra, Process, Filtered };
+
+    struct MessageRule {
+        AsstMsg msg;
+        Category category;
+        const char* name = nullptr; // 透传事件名或任务链 action
+    };
+
+    constexpr MessageRule kMessages[] = {
+        { AsstMsg::ConnectionInfo, Category::PassThrough, "connection" },
+        { AsstMsg::AsyncCallInfo, Category::PassThrough, "async_call" },
+        { AsstMsg::AllTasksCompleted, Category::Completed },
+        { AsstMsg::TaskChainError, Category::Chain, "error" },
+        { AsstMsg::TaskChainStart, Category::Chain, "start" },
+        { AsstMsg::TaskChainCompleted, Category::Chain, "completed" },
+        { AsstMsg::TaskChainExtraInfo, Category::Chain, "extra" },
+        { AsstMsg::TaskChainStopped, Category::Chain, "stopped" },
+        { AsstMsg::SubTaskError, Category::SubError },
+        { AsstMsg::SubTaskStart, Category::Process },
+        { AsstMsg::SubTaskCompleted, Category::Process },
+        { AsstMsg::SubTaskExtraInfo, Category::SubExtra },
+        { AsstMsg::SubTaskStopped, Category::Filtered },
+    };
 
     json with_ts(json payload, std::int64_t ts)
     {
@@ -112,106 +112,54 @@ namespace {
         const char* level;
     };
 
-    std::optional<KindLevel> classify_extra(const std::string& what, const json& parsed)
+    struct ExtraRule {
+        std::string_view what;
+        KindLevel result;
+    };
+
+    constexpr ExtraRule kExtras[] = {
+        { "StageDrops", { "stage_drops", "info" } },
+        { "SanityBeforeStage", { "sanity_before_stage", "info" } },
+        { "FightTimes", { "fight_times", "info" } },
+        { "StageQueueMissionCompleted", { "stage_queue_mission_completed", "info" } },
+        { "AnnihilationEntryNotFound", { "annihilation_entry_not_found", "info" } },
+        { "StageQueueUnableToAgent", { "stage_queue_unable_to_agent", "info" } },
+        { "EnterFacility", { "enter_facility", "info" } },
+        { "ProductIncorrect", { "product_incorrect", "error" } },
+        { "ProductUnknown", { "product_unknown", "error" } },
+        { "ProductChanged", { "product_changed", "info" } },
+        { "ProductChangeFail", { "product_change_fail", "error" } },
+        { "InfrastRecycleProduct", { "infrast_recycle_product", "info" } },
+        { "InfrastConfirmButton", { "infrast_confirm_button", "info" } },
+        { "InfrastTrainingIdle", { "infrast_training_idle", "info" } },
+        { "InfrastTrainingCompleted", { "infrast_training_completed", "success" } },
+        { "InfrastTrainingTimeLeft", { "infrast_training_time_left", "info" } },
+        { "NotEnoughStaff", { "not_enough_staff", "error" } },
+        { "CustomInfrastRoomsNotConfigured", { "infrast_rooms_not_configured", "warning" } },
+        { "RecruitTagsDetected", { "recruit_tags_detected", "info" } },
+        { "RecruitSpecialTag", { "recruit_special_tag", "info" } },
+        { "RecruitPreservedTag", { "recruit_preserved_tag", "info" } },
+        { "RecruitRobotTag", { "recruit_robot_tag", "info" } },
+        { "RecruitSupportOperator", { "recruit_support_operator", "info" } },
+        { "RecruitTagsSelected", { "recruit_tags_selected", "info" } },
+        { "RecruitTagsRefreshed", { "recruit_tags_refreshed", "info" } },
+        { "RecruitNoPermit", { "recruit_no_permit", "info" } },
+        { "RecruitPermitReserved", { "recruit_permit_reserved", "info" } },
+        { "RecruitPermitCountRecognitionFailed", { "recruit_permit_count_failed", "warning" } },
+        { "CreditFullOnlyBuyDiscount", { "credit_full_only_buy_discount", "info" } },
+        { "SwitchThemeSkipped", { "switch_theme_skipped", "info" } },
+        { "SwitchThemeNotFound", { "switch_theme_not_found", "error" } },
+    };
+
+    std::optional<KindLevel> classify_extra(std::string_view what, const json& details)
     {
-        if (what == "StageDrops") {
-            return KindLevel { "stage_drops", "info" };
-        }
-        if (what == "SanityBeforeStage") {
-            return KindLevel { "sanity_before_stage", "info" };
-        }
-        if (what == "FightTimes") {
-            return KindLevel { "fight_times", "info" };
-        }
-        if (what == "StageQueueMissionCompleted") {
-            return KindLevel { "stage_queue_mission_completed", "info" };
-        }
-        if (what == "AnnihilationEntryNotFound") {
-            return KindLevel { "annihilation_entry_not_found", "info" };
-        }
-        if (what == "StageQueueUnableToAgent") {
-            return KindLevel { "stage_queue_unable_to_agent", "info" };
-        }
-        if (what == "EnterFacility") {
-            return KindLevel { "enter_facility", "info" };
-        }
-        if (what == "ProductIncorrect") {
-            return KindLevel { "product_incorrect", "error" };
-        }
-        if (what == "ProductUnknown") {
-            return KindLevel { "product_unknown", "error" };
-        }
-        if (what == "ProductChanged") {
-            return KindLevel { "product_changed", "info" };
-        }
-        if (what == "ProductChangeFail") {
-            return KindLevel { "product_change_fail", "error" };
-        }
-        if (what == "InfrastRecycleProduct") {
-            return KindLevel { "infrast_recycle_product", "info" };
-        }
-        if (what == "InfrastConfirmButton") {
-            return KindLevel { "infrast_confirm_button", "info" };
-        }
-        if (what == "InfrastTrainingIdle") {
-            return KindLevel { "infrast_training_idle", "info" };
-        }
-        if (what == "InfrastTrainingCompleted") {
-            return KindLevel { "infrast_training_completed", "success" };
-        }
-        if (what == "InfrastTrainingTimeLeft") {
-            return KindLevel { "infrast_training_time_left", "info" };
-        }
-        if (what == "NotEnoughStaff") {
-            return KindLevel { "not_enough_staff", "error" };
-        }
-        if (what == "CustomInfrastRoomsNotConfigured") {
-            return KindLevel { "infrast_rooms_not_configured", "warning" };
-        }
-        if (what == "RecruitTagsDetected") {
-            return KindLevel { "recruit_tags_detected", "info" };
-        }
-        if (what == "RecruitSpecialTag") {
-            return KindLevel { "recruit_special_tag", "info" };
-        }
-        if (what == "RecruitPreservedTag") {
-            return KindLevel { "recruit_preserved_tag", "info" };
-        }
-        if (what == "RecruitRobotTag") {
-            return KindLevel { "recruit_robot_tag", "info" };
-        }
         if (what == "RecruitResult") {
-            const auto details = parsed.find("details");
-            const std::int64_t level
-                = details != parsed.end() ? int_field(*details, "level") : 0;
-            return KindLevel { "recruit_result", level >= 5 ? "success" : "info" };
+            return KindLevel { "recruit_result", int_field(details, "level") >= 5 ? "success" : "info" };
         }
-        if (what == "RecruitSupportOperator") {
-            return KindLevel { "recruit_support_operator", "info" };
-        }
-        if (what == "RecruitTagsSelected") {
-            return KindLevel { "recruit_tags_selected", "info" };
-        }
-        if (what == "RecruitTagsRefreshed") {
-            return KindLevel { "recruit_tags_refreshed", "info" };
-        }
-        if (what == "RecruitNoPermit") {
-            return KindLevel { "recruit_no_permit", "info" };
-        }
-        if (what == "RecruitPermitReserved") {
-            return KindLevel { "recruit_permit_reserved", "info" };
-        }
-        if (what == "RecruitPermitCountRecognitionFailed") {
-            return KindLevel { "recruit_permit_count_failed", "warning" };
-        }
-        if (what == "CreditFullOnlyBuyDiscount") {
-            return KindLevel { "credit_full_only_buy_discount", "info" };
-        }
-        if (what == "SwitchThemeSkipped") {
-            return KindLevel { "switch_theme_skipped", "info" };
-        }
-        if (what == "SwitchThemeNotFound") {
-            return KindLevel { "switch_theme_not_found", "error" };
+        for (const auto& rule : kExtras) {
+            if (rule.what == what) {
+                return rule.result;
+            }
         }
         return std::nullopt;
     }
@@ -343,7 +291,8 @@ EventNormalizer::EventNormalizer(tasks::TaskRunTracker& tracker, NormalizerClock
 NormalizeOutput EventNormalizer::normalize(const RawEvent& raw)
 {
     const auto msg = static_cast<AsstMsg>(raw.msg);
-    if (!mapped_msg(msg)) {
+    const auto rule = std::ranges::find(kMessages, msg, &MessageRule::msg);
+    if (rule == std::end(kMessages)) {
         return make_plain(NormalizeKind::Unmapped);
     }
 
@@ -354,14 +303,11 @@ NormalizeOutput EventNormalizer::normalize(const RawEvent& raw)
 
     const std::int64_t ts = clock_ ? clock_() : system_now_ms();
 
-    switch (msg) {
-    case AsstMsg::ConnectionInfo:
-        return make_event(Event { "connection", with_ts(std::move(parsed), ts) });
+    switch (rule->category) {
+    case Category::PassThrough:
+        return make_event(Event { rule->name, with_ts(std::move(parsed), ts) });
 
-    case AsstMsg::AsyncCallInfo:
-        return make_event(Event { "async_call", with_ts(std::move(parsed), ts) });
-
-    case AsstMsg::AllTasksCompleted: {
+    case Category::Completed: {
         json payload = {
             { "ts", ts },
             { "task_chain", string_field(parsed, "taskchain") },
@@ -375,70 +321,47 @@ NormalizeOutput EventNormalizer::normalize(const RawEvent& raw)
         if (!tracker_.observe(event)) {
             return make_plain(NormalizeKind::Filtered);
         }
+        switch_theme_targets_.clear();
         return make_event(std::move(event));
     }
 
-    case AsstMsg::TaskChainError:
-    case AsstMsg::TaskChainStart:
-    case AsstMsg::TaskChainCompleted:
-    case AsstMsg::TaskChainExtraInfo:
-    case AsstMsg::TaskChainStopped: {
-        const char* action = "start";
-        switch (msg) {
-        case AsstMsg::TaskChainCompleted:
-            action = "completed";
-            break;
-        case AsstMsg::TaskChainError:
-            action = "error";
-            break;
-        case AsstMsg::TaskChainStopped:
-            action = "stopped";
-            break;
-        case AsstMsg::TaskChainExtraInfo:
-            action = "extra";
-            break;
-        default:
-            break;
-        }
+    case Category::Chain: {
+        const auto task_id = int_field(parsed, "taskid");
         json payload = {
-            { "action", action },
+            { "action", rule->name },
             { "task_chain", string_field(parsed, "taskchain") },
-            { "task_id", int_field(parsed, "taskid") },
+            { "task_id", task_id },
             { "ts", ts },
         };
         if (msg == AsstMsg::TaskChainError) {
-            const auto details = parsed.find("details");
-            if (details != parsed.end() && details->is_object()) {
-                const std::string error_kind = string_field(*details, "error");
-                if (!error_kind.empty()) {
-                    payload["error_kind"] = error_kind;
-                }
+            const auto error_kind = string_field(details_object(parsed), "error");
+            if (!error_kind.empty()) {
+                payload["error_kind"] = error_kind;
             }
         } else if (msg == AsstMsg::TaskChainExtraInfo) {
             payload["what"] = string_field(parsed, "what");
             payload["why"] = string_field(parsed, "why");
-            json params = json::object();
-            for (const auto& [key, value] : parsed.items()) {
-                if (key == "taskchain" || key == "taskid" || key == "what" || key == "why") {
-                    continue;
-                }
-                params[key] = value;
+            for (const auto* key : { "taskchain", "taskid", "what", "why", "uuid" }) {
+                parsed.erase(key);
             }
-            payload["params"] = std::move(params);
+            payload["params"] = std::move(parsed);
+            return make_event(Event { "task_chain", std::move(payload) });
         }
-        if (msg == AsstMsg::TaskChainCompleted || msg == AsstMsg::TaskChainError
-            || msg == AsstMsg::TaskChainStopped) {
-            switch_theme_targets_.erase(int_field(parsed, "taskid"));
+        if (msg != AsstMsg::TaskChainStart) {
+            switch_theme_targets_.erase(task_id);
         }
         Event event { "task_chain", std::move(payload) };
-        if (msg != AsstMsg::TaskChainExtraInfo && !tracker_.observe(event)) {
+        if (!tracker_.observe(event)) {
             // 跨轮残留或陈旧终态：归一化阶段直接 Filtered，不广播到前端触发误停
             return make_plain(NormalizeKind::Filtered);
+        }
+        if (msg == AsstMsg::TaskChainStopped && task_id <= 0) {
+            switch_theme_targets_.clear();
         }
         return make_event(std::move(event));
     }
 
-    case AsstMsg::SubTaskError: {
+    case Category::SubError: {
         const std::string subtask = string_field(parsed, "subtask");
         const std::string what = string_field(parsed, "what");
         if (subtask == "ProcessTask" && what != "UnknownTask") {
@@ -489,12 +412,12 @@ NormalizeOutput EventNormalizer::normalize(const RawEvent& raw)
         return make_event(Event { "subtask", std::move(payload) });
     }
 
-    case AsstMsg::SubTaskExtraInfo: {
+    case Category::SubExtra: {
         const std::string what = string_field(parsed, "what");
-        if (const auto curated = classify_extra(what, parsed)) {
-            json params = details_object(parsed);
+        const auto& details = details_object(parsed);
+        if (const auto curated = classify_extra(what, details)) {
             json payload = make_subtask_payload(
-                raw, parsed, ts, curated->kind, curated->level, std::move(params));
+                raw, parsed, ts, curated->kind, curated->level, details);
             return make_event(Event { "subtask", std::move(payload) });
         }
         // 未知 SubTaskExtraInfo：通用兜底（保留原始 details），避免新 core 事件不可见
@@ -512,17 +435,16 @@ NormalizeOutput EventNormalizer::normalize(const RawEvent& raw)
             params["why"] = why;
         }
         json payload = make_subtask_payload(raw, parsed, ts, "core_event", "info", std::move(params));
-        payload["details"] = details_object(parsed);
+        payload["details"] = details;
         return make_event(Event { "subtask", std::move(payload) });
     }
 
-    case AsstMsg::SubTaskStart:
-    case AsstMsg::SubTaskCompleted: {
+    case Category::Process: {
         const std::string subtask = string_field(parsed, "subtask");
         if (subtask != "ProcessTask") {
             return make_plain(NormalizeKind::Filtered);
         }
-        const json details = details_object(parsed);
+        const json& details = details_object(parsed);
         const std::string chain = string_field(parsed, "taskchain");
         const std::string task = string_field(details, "task");
         if (msg == AsstMsg::SubTaskCompleted && chain == "SwitchTheme") {
@@ -565,13 +487,11 @@ NormalizeOutput EventNormalizer::normalize(const RawEvent& raw)
         return make_event(Event { "subtask", std::move(payload) });
     }
 
-    case AsstMsg::SubTaskStopped:
+    case Category::Filtered:
         // 停止反馈由 task_chain(stopped) 承担，SubTaskStopped 不单独出日志卡片
-        return make_plain(NormalizeKind::Filtered);
-
-    default:
-        return make_plain(NormalizeKind::Unmapped);
+        break;
     }
+    return make_plain(NormalizeKind::Filtered);
 }
 
 } // namespace maaweb::webui::bus

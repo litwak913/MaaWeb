@@ -116,6 +116,7 @@ TEST_CASE("task_chain 归一化：action / ts / duration_ms / error_kind / extra
     out = h.raw(AsstMsg::TaskChainExtraInfo,
         {
             { "what", "RoutingRestart" },
+            { "uuid", "DEVICE" },
             { "why", "TooManyBattlesAhead" },
             { "node_cost", 30 },
         });
@@ -124,6 +125,7 @@ TEST_CASE("task_chain 归一化：action / ts / duration_ms / error_kind / extra
     CHECK(out.event.payload.at("what") == "RoutingRestart");
     CHECK(out.event.payload.at("why") == "TooManyBattlesAhead");
     CHECK(out.event.payload.at("params").at("node_cost") == 30);
+    CHECK_FALSE(out.event.payload.at("params").contains("uuid"));
 }
 
 TEST_CASE("SubTaskExtraInfo 精选 kind：params 结构化、source 诊断、不重复带 details")
@@ -248,7 +250,7 @@ TEST_CASE("SubTaskError：ProcessTask 非 UnknownTask 探测失败过滤，Mall 
     CHECK(out.event.payload.at("kind") == "unknown_task");
 }
 
-TEST_CASE("SwitchTheme：记录 SelectTheme 目标主题并输出结果日志，链结束清理缓存")
+TEST_CASE("SwitchTheme：记录 SelectTheme 目标主题并输出结果日志")
 {
     Harness h;
 
@@ -277,11 +279,6 @@ TEST_CASE("SwitchTheme：记录 SelectTheme 目标主题并输出结果日志，
     CHECK(out.event.payload.at("kind") == "switch_theme_locked");
     CHECK(out.event.payload.at("level") == "error");
     CHECK(out.event.payload.at("params").at("theme") == "远山");
-
-    h.raw(AsstMsg::TaskChainCompleted, chain_details("SwitchTheme", 7));
-    out = h.raw(AsstMsg::SubTaskCompleted,
-        process_details("SwitchTheme", 7, "SwitchThemeByNameConfirmTheme"));
-    CHECK(out.event.payload.at("params").at("theme") == "");
 
     nlohmann::json skipped = subtask_details(
         "SwitchTheme", 9, "SwitchThemeTask", "SwitchThemeSkipped", nlohmann::json::object());
@@ -498,7 +495,7 @@ TEST_CASE("connection/async_call 补 ts；unmapped 与 invalid 分派")
     CHECK(out.event.type == "async_call");
     CHECK(out.event.payload.at("ts") == 777);
 
-    CHECK(h.raw(AsstMsg::ReportRequest, { { "x", 1 } }).kind == bus::NormalizeKind::Unmapped);
+    CHECK(h.raw_string(AsstMsg::ReportRequest, "{not-json").kind == bus::NormalizeKind::Unmapped);
     CHECK(h.raw_string(AsstMsg::ConnectionInfo, "{not-json").kind == bus::NormalizeKind::Invalid);
     CHECK(h.raw_string(AsstMsg::ConnectionInfo, "[]").kind == bus::NormalizeKind::Invalid);
 }

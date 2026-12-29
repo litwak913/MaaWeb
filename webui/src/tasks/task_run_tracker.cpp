@@ -23,20 +23,6 @@ namespace {
         return it->get<std::int64_t>();
     }
 
-    std::string status_for_action(const std::string& action)
-    {
-        if (action == "completed") {
-            return "completed";
-        }
-        if (action == "error") {
-            return "error";
-        }
-        if (action == "stopped") {
-            return "stopped";
-        }
-        return "running";
-    }
-
 } // namespace
 
 bool TaskRunTracker::observe(bus::Event& event)
@@ -182,10 +168,7 @@ bool TaskRunTracker::observe_task_chain(nlohmann::json& payload)
         }
         std::optional<std::size_t> index = find_chain(task_id);
         if (!index) {
-            ChainState chain;
-            chain.task_id = task_id;
-            chain.task_chain = task_chain;
-            chains_.push_back(std::move(chain));
+            chains_.emplace_back();
             index = chains_.size() - 1;
         }
         ChainState& chain = chains_[*index];
@@ -252,53 +235,39 @@ bool TaskRunTracker::observe_task_chain(nlohmann::json& payload)
         }
     }
 
-    const std::int64_t resolved_task_id
-        = task_id > 0 ? task_id : chains_[*index].task_id;
-    update_active_status(resolved_task_id, status_for_action(action));
-
-    {
-        ChainState& chain = chains_[*index];
-        if (action == "stopped" && task_chain.empty() && payload.value("task_chain", std::string { }).empty()) {
+    ChainState& chain = chains_[*index];
+    if (!chain.duration_ms) {
+        chain.duration_ms = now >= chain.started_ms ? now - chain.started_ms : 0;
+    }
+    payload["duration_ms"] = *chain.duration_ms;
+    if (action == "stopped") {
+        if (task_chain.empty()) {
             spdlog::debug("stopped 事件缺少 task_chain，按当前链补全: chain={}", chain.task_chain);
             payload["task_chain"] = chain.task_chain;
         }
-        if (action == "stopped" && int_or_zero(payload, "task_id") <= 0) {
+        if (task_id <= 0) {
             spdlog::debug("stopped 事件缺少 task_id，按当前链补全: task_id={}", chain.task_id);
             payload["task_id"] = chain.task_id;
         }
 
-        const bool keep_completed = action == "stopped" && chain.status == "completed";
-        if (keep_completed) {
-            spdlog::debug("任务链已完成后再收到 stopped，保留 completed 状态: chain={}",
-                chain.task_chain);
-        }
-        if (!keep_completed) {
-            chain.status = status_for_action(action);
-        }
-        if (!chain.duration_ms) {
-            chain.duration_ms = now >= chain.started_ms ? now - chain.started_ms : 0;
-        }
-        payload["duration_ms"] = *chain.duration_ms;
-
-        if (action == "error") {
-            const auto error_it = payload.find("error_kind");
-            if (error_it != payload.end() && error_it->is_string()) {
-                chain.error_kind = error_it->get<std::string>();
-            }
-        }
-
-        if (current_ && *current_ == *index) {
-            current_.reset();
-        }
-    }
-
-    if (action == "stopped") {
         // Stop 路径不发 AllTasksCompleted（001 语义）：结束本轮 run，避免残留到下一轮
         run_active_ = false;
         run_started_ms_ = 0;
         current_.reset();
         chains_.clear();
         active_tasks_.clear();
+        return true;
+    }
+    chain.status = action;
+    update_active_status(chain.task_id, action);
+    if (action == "error") {
+        const auto error_it = payload.find("error_kind");
+        if (error_it != payload.end() && error_it->is_string()) {
+            chain.error_kind = error_it->get<std::string>();
+        }
+    }
+    if (current_ == index) {
+        current_.reset();
     }
     return true;
 }
