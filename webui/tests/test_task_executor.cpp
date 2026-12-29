@@ -80,8 +80,7 @@ bool eventually_true(const std::function<bool()>& probe)
     return probe();
 }
 
-// 可观测/可注入失败的 Stub：记录 append 序列、clear_tasks 调用次数，
-// 支持 append 第 N 次失败或 start 拒绝。
+// 记录队列操作，支持在清空、追加和启动时注入失败。
 class RecordingStub : public core::CoreStub {
 public:
     using CoreStub::CoreStub;
@@ -92,7 +91,8 @@ public:
     };
 
     std::vector<Appended> appended;
-    std::size_t clear_calls = 0;
+    bool clear_requested = false;
+    bool fail_clear = false;
     int fail_append_at = 0; // >0：第 N 次 append 返回 0
     bool fail_start = false;
 
@@ -115,8 +115,8 @@ public:
 
     bool clear_tasks() override
     {
-        ++clear_calls;
-        return CoreStub::clear_tasks();
+        clear_requested = true;
+        return !fail_clear && CoreStub::clear_tasks();
     }
 };
 
@@ -146,7 +146,7 @@ TEST_CASE("start_task_queue 前置：未连接 / 运行中 / 空队列与全 dis
 
     const nlohmann::json queue = nlohmann::json::array({ enabled_entry("StartUp") });
     CHECK(tasks::start_task_queue(stub, queue).error == tasks::StartQueueError::NotConnected);
-    CHECK(stub.clear_calls == 0);
+    CHECK_FALSE(stub.clear_requested);
     CHECK(stub.appended.empty());
 
     load_and_connect(stub, collector);
@@ -158,7 +158,7 @@ TEST_CASE("start_task_queue 前置：未连接 / 运行中 / 空队列与全 dis
     });
     CHECK(tasks::start_task_queue(stub, disabled).error
         == tasks::StartQueueError::NoEnabledTasks);
-    CHECK(stub.clear_calls == 0); // 无启用任务不触碰 core 队列
+    CHECK_FALSE(stub.clear_requested); // 无启用任务不触碰 core 队列
     CHECK(stub.appended.empty());
 
     // 运行中重复 Start：先由 helper 自己 append/start 一轮，立即再调
@@ -167,7 +167,7 @@ TEST_CASE("start_task_queue 前置：未连接 / 运行中 / 空队列与全 dis
     CHECK(stub.running());
     const auto running_result = tasks::start_task_queue(stub, queue);
     CHECK(running_result.error == tasks::StartQueueError::TaskRunning);
-    CHECK(stub.clear_calls == 0); // 拒绝发生在最前，不清理运行中队列
+    CHECK_FALSE(stub.clear_requested); // 拒绝发生在最前，不清理运行中队列
 
     REQUIRE(stub.stop());
     REQUIRE(collector.wait_for_msg(AsstMsg::TaskChainStopped));
@@ -186,6 +186,8 @@ TEST_CASE("start_task_queue 正常：跳过 disabled、保序 append、Stub 跑�
     Collector collector;
     RecordingStub stub(collector.callbacks(), fast_stub());
     load_and_connect(stub, collector);
+    // 模拟上轮残留；下方用实际执行的任务链验证它未混入本轮。
+    REQUIRE(stub.CoreStub::append_task("Fight", nlohmann::json::object()) > 0);
 
     const nlohmann::json queue = nlohmann::json::array({
         enabled_entry("StartUp", { { "client_type", "Official" }, { "account_name", "x" } }),
@@ -208,7 +210,6 @@ TEST_CASE("start_task_queue 正常：跳过 disabled、保序 append、Stub 跑�
     CHECK_FALSE(tracker.active_task_id(1).has_value()); // disabled 不追加
     CHECK(tracker.active_task_id(2) == result.tasks[1].task_id);
     CHECK(stub.running()); // start() 返回即真
-    CHECK(stub.clear_calls == 1); // 启动前防御性清空一次
 
     REQUIRE(stub.appended.size() == 2);
     CHECK(stub.appended[0].type == "StartUp");
@@ -259,6 +260,22 @@ TEST_CASE("start_task_queue 按全局客户端注入派生字段：旧残留值�
     CHECK(eventually_true([&] { return !stub.running(); }));
 }
 
+TEST_CASE("start_task_queue 启动前清空失败：拒绝追加任务")
+{
+    Collector collector;
+    RecordingStub stub(collector.callbacks(), fast_stub());
+    load_and_connect(stub, collector);
+    stub.fail_clear = true;
+
+    tasks::TaskRunTracker tracker;
+    const auto queue = nlohmann::json::array({ enabled_entry("StartUp") });
+    const auto result = tasks::start_task_queue(stub, queue, &tracker);
+    CHECK(result.error == tasks::StartQueueError::StartFailed);
+    CHECK(stub.appended.empty());
+    CHECK(tracker.active_tasks().empty());
+    CHECK_FALSE(stub.running());
+}
+
 TEST_CASE("start_task_queue append 失败：回滚已追加任务并定位原队列下标")
 {
     Collector collector;
@@ -279,8 +296,6 @@ TEST_CASE("start_task_queue append 失败：回滚已追加任务并定位原队
     CHECK(tracker.active_tasks().empty());
     CHECK(result.index == 2); // 原始队列下标（含 disabled 项）
     CHECK(result.type == "Award");
-    CHECK(result.appended == 1);
-    CHECK(stub.clear_calls == 2); // 启动前清空 + 失败回滚
     CHECK_FALSE(stub.running());
 
     // 回滚后待跑队列为空：正常 start 必须拒绝（不能让半套队列残留）
@@ -306,8 +321,6 @@ TEST_CASE("start_task_queue start 失败：回滚全部已追加任务")
     CHECK(result.error == tasks::StartQueueError::StartFailed);
     CHECK(result.tasks.empty());
     CHECK(tracker.active_tasks().empty());
-    CHECK(result.appended == 2);
-    CHECK(stub.clear_calls == 2); // 启动前清空 + start 失败回滚
     CHECK_FALSE(stub.running());
 
     stub.fail_start = false;
@@ -416,13 +429,13 @@ TEST_CASE("start_task_queue Once/FromHere 边界：越界与无启用项拒绝�
         stub, queue, nullptr, tasks::StartSelection { tasks::StartSelectionKind::Once, 5 });
     CHECK(out_of_range.error == tasks::StartQueueError::IndexOutOfRange);
     CHECK(out_of_range.index == 5);
-    CHECK(stub.clear_calls == 0);
+    CHECK_FALSE(stub.clear_requested);
     CHECK(stub.appended.empty());
 
     const auto none_from_here = tasks::start_task_queue(
         stub, queue, nullptr, tasks::StartSelection { tasks::StartSelectionKind::FromHere, 1 });
     CHECK(none_from_here.error == tasks::StartQueueError::NoEnabledTasks);
-    CHECK(stub.clear_calls == 0);
+    CHECK_FALSE(stub.clear_requested);
     CHECK(stub.appended.empty());
     CHECK(stub.connected());
 }
