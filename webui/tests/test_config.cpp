@@ -21,8 +21,8 @@
 namespace {
 
 namespace cfg = maaweb::webui::config;
-using maaweb::webui::ListenSpec;
 using maaweb::webui::kDefaultListen;
+using maaweb::webui::ListenSpec;
 
 std::filesystem::path make_temp_dir()
 {
@@ -158,6 +158,52 @@ TEST_CASE("version 缺失/非整数/不识别 → 拒启")
         const auto init = store.load_and_init();
         CHECK_FALSE(init.ok);
         CHECK_FALSE(init.error.empty());
+    }
+}
+
+TEST_CASE("listen 显式非 object → 结构化拒启不崩溃；缺失/null → 补默认 listen 骨架")
+{
+    for (const char* content : {
+             R"({"version":1,"listen":123})",
+             R"({"version":1,"listen":"abc"})",
+             R"({"version":1,"listen":[1]})",
+         }) {
+        TempDir tmp;
+        const auto file = tmp.path / "maaweb.json";
+        write_text(file, content);
+        cfg::ConfigStore store { file };
+        const auto init = store.load_and_init();
+        CHECK_FALSE(init.ok);
+        CHECK_FALSE(init.error.empty());
+    }
+
+    // 主文件损坏且 .bak 的 listen 为非 object → 不采纳坏 .bak，同样拒启
+    {
+        TempDir tmp;
+        const auto file = tmp.path / "maaweb.json";
+        write_text(file, "{ corrupted");
+        write_text(file.string() + ".bak", R"({"version":1,"listen":true})");
+        cfg::ConfigStore store { file };
+        const auto init = store.load_and_init();
+        CHECK_FALSE(init.ok);
+        CHECK(init.error.find("备份不可用") != std::string::npos);
+    }
+
+    // listen 缺失或为 null → 补默认 host/port + 生成 token 落盘，不写残缺对象
+    for (const char* content : { R"({"version":1})", R"({"version":1,"listen":null})" }) {
+        TempDir tmp;
+        const auto file = tmp.path / "maaweb.json";
+        write_text(file, content);
+        cfg::ConfigStore store { file };
+        REQUIRE(store.load_and_init().ok);
+        const auto doc = store.document();
+        CHECK(doc["listen"].is_object());
+        CHECK(doc["listen"]["host"] == kDefaultListen.host);
+        CHECK(doc["listen"]["port"] == kDefaultListen.port);
+        CHECK(is_hex32(doc["listen"]["token"].get<std::string>()));
+
+        const auto disk = nlohmann::json::parse(read_text(file));
+        CHECK(disk["listen"] == doc["listen"]);
     }
 }
 
@@ -362,9 +408,9 @@ TEST_CASE("restart_hint：无 CLI 时按有效值变化判定（Q15）")
     const auto before = make_doc("127.0.0.1", 9527, "aaa");
 
     CHECK(cfg::restart_hint(std::nullopt, "", before, make_doc("127.0.0.1", 9528, "aaa"))
-              .restart_required); // listen 变
+            .restart_required); // listen 变
     CHECK(cfg::restart_hint(std::nullopt, "", before, make_doc("127.0.0.1", 9527, "bbb"))
-              .restart_required); // token 变
+            .restart_required); // token 变
 
     const auto unchanged = cfg::restart_hint(std::nullopt, "", before, before);
     CHECK_FALSE(unchanged.restart_required);
@@ -388,8 +434,7 @@ TEST_CASE("restart_hint：CLI 覆盖 → 不生效提示（Q15）")
     CHECK(both.warning.find("--token") != std::string::npos);
 
     // CLI 覆盖存在但相关字段未改 → 无提示
-    const auto untouched =
-        cfg::restart_hint(ListenSpec { "9.9.9.9", 1 }, "cli-token", before, before);
+    const auto untouched = cfg::restart_hint(ListenSpec { "9.9.9.9", 1 }, "cli-token", before, before);
     CHECK_FALSE(untouched.restart_required);
     CHECK(untouched.warning.empty());
 }

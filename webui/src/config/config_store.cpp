@@ -123,6 +123,17 @@ namespace {
         return result;
     }
 
+    // 启动装载对 listen 的最低约束：显式非 object 且非 null 拒绝（否则补写 token 触发 type_error）；
+    // 缺失或 null 由后续补齐默认 host/port 骨架。
+    std::optional<std::string> check_startup_listen(const nlohmann::json& doc)
+    {
+        const auto listen = doc.find("listen");
+        if (listen == doc.end() || listen->is_null() || listen->is_object()) {
+            return std::nullopt;
+        }
+        return "listen 字段必须为 JSON object（缺失或 null 时使用默认监听）";
+    }
+
     std::optional<nlohmann::json> read_json_object_file(
         const std::filesystem::path& path, std::string& error)
     {
@@ -462,6 +473,10 @@ InitResult ConfigStore::load_and_init()
             result.error = version_check.detail + "（" + impl_->file.string() + "）";
             return result;
         }
+        if (auto listen_error = check_startup_listen(*parsed)) {
+            result.error = *listen_error + "（" + impl_->file.string() + "）";
+            return result;
+        }
         impl_->doc = std::move(*parsed);
         disk_doc_ok = true;
         spdlog::debug("已读取现有配置: {}", impl_->file.string());
@@ -475,12 +490,17 @@ InitResult ConfigStore::load_and_init()
         std::string bak_error;
         auto bak_doc = impl_->read_document(bak, bak_error);
         VersionCheck bak_version;
+        std::optional<std::string> bak_listen_error;
         if (bak_doc) {
             bak_version = check_version(*bak_doc);
+            if (bak_version.ok) {
+                bak_listen_error = check_startup_listen(*bak_doc);
+            }
         }
-        if (!bak_doc || !bak_version.ok) {
+        if (!bak_doc || !bak_version.ok || bak_listen_error) {
             result.error = "配置文件损坏: " + error + "；备份不可用: "
-                + (bak_doc ? bak_version.detail : bak_error);
+                + (bak_doc ? (bak_listen_error ? *bak_listen_error : bak_version.detail)
+                           : bak_error);
             return result;
         }
         impl_->doc = std::move(*bak_doc);
@@ -491,6 +511,14 @@ InitResult ConfigStore::load_and_init()
         } else {
             spdlog::error("恢复内容回写主配置失败: {}", write_error);
         }
+    }
+
+    // listen 缺失/null → 先补默认 host/port 骨架（避免写出只有 token 的残缺 listen）
+    if (!impl_->doc.contains("listen") || impl_->doc["listen"].is_null()) {
+        impl_->doc["listen"] = nlohmann::json {
+            { "host", kDefaultListen.host },
+            { "port", kDefaultListen.port },
+        };
     }
 
     // Q3：token 缺失/为空 → 无条件生成补写。

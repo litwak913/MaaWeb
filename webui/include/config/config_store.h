@@ -88,9 +88,11 @@ public:
 
     // 启动装载（进程生命周期调一次）：
     //  文件不存在 → 生成 token + 写完整骨架（Q14a；Q3 无条件生成）
-    //  存在 → 解析 + version 校验：version 不识别 → 拒启（不碰 .bak——静默猜测比拒绝更危险）；
-    //        解析失败 → .bak 采纳回写，.bak 缺失/同坏 → 拒启（Q5a）
-    //  listen.token 缺失/为空 → 生成补写（写盘失败按 Q13a：error 日志、token 留内存继续）
+    //  存在 → 解析 + version/listen 类型校验：version 不识别或 listen 显式非 object → 拒启
+    //        （不碰 .bak——静默猜测比拒绝更危险）；解析失败 → .bak 采纳回写，
+    //        .bak 缺失/同坏/listen 非法 → 拒启（Q5a）
+    //  listen 缺失/null → 补默认 host/port；listen.token 缺失/为空 → 生成补写
+    //  （写盘失败按 Q13a：error 日志、token 留内存继续）
     // 约束：成功返回后文档 token 恒非空（Q3）。
     InitResult load_and_init();
 
