@@ -24,10 +24,12 @@ inline constexpr std::string_view kLoadCodeCreateFailed = "create_failed";
 //   （resource_root = resource/ 上级目录）→ AsstCreateEx（回关注入一次完成）
 //   → AsstGetVersion 缓存
 //
-// 线程模型：Asst* 调用可从任意线程进入（mutex 只保护 handle/loaded 生命周期，
-// 核内调用不持锁做耗时事）；回调 trampoline 在 core 内部线程触发，只访问
-// 构造期冻结的 callbacks、不加锁——规则 3 的"回调零阻塞"由调用方保证
-// on_message 轻量（daemon 侧 = bus publish_raw，拷贝 + 无锁入队）。
+// 线程模型：Asst* 调用可从任意线程进入。mutex 保护 handle/loaded/version_ 读写，
+// handle_mutex（shared_mutex）保护句柄生命周期：screencap 持共享锁跨慢截图调用，
+// load/disconnect/析构持独占锁销毁或重建句柄；锁序固定 handle_mutex → mutex。
+// 回调 trampoline 在 core 内部线程触发，只访问构造期冻结的 callbacks、不加锁——
+// 规则 3 的"回调零阻塞"由调用方保证 on_message 轻量（daemon 侧 = bus publish_raw，
+// 拷贝 + 无锁入队）。
 //
 // 卸载策略（M2 裁决 D-b）：析构只 AsstStop + AsstDestroy，不 dlclose——
 // MaaCore 全局静态状态多、teardown 顺序不可控，GUI 先例（MaaWpfGui /

@@ -242,10 +242,10 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
                     "POST /api/start：尚未连接，已用保存的 connection 配置提交自动连接 call_id={}",
                     call_id);
                 return json_reply(202, nlohmann::json {
-                                        { "started", false },
-                                        { "connecting", true },
-                                        { "call_id", call_id },
-                                    });
+                                           { "started", false },
+                                           { "connecting", true },
+                                           { "call_id", call_id },
+                                       });
             case tasks::AutoStartError::NotConfigured:
                 spdlog::warn("POST /api/start 拒绝：尚未连接且未配置 connection");
                 return error_reply(409, "connection_not_configured");
@@ -369,6 +369,10 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
         }
         const auto image = adapter->screencap(/*force_refresh=*/true);
         if (!image || image->empty()) {
+            // 截图期间被并发 disconnect：CoreNative 已等截图与断开来去有序，此处按未连接如实报
+            if (!adapter->connected()) {
+                return error_reply(409, "not_connected");
+            }
             spdlog::warn("截图失败：core 未返回有效图像");
             return error_reply(502, "screenshot_failed");
         }

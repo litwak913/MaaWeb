@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <mutex>
+#include <shared_mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -126,6 +127,10 @@ struct CoreNative::Impl {
     // 构造期冻结：回调线程无锁访问（trampoline 只读此对象）
     CoreCallbacks callbacks;
 
+    // 句柄生命周期锁：screencap 持共享锁跨慢截图调用；load/disconnect/析构持独占锁
+    // 销毁或重建句柄。锁序固定 handle_mutex → mutex（禁止持 mutex 后再取 handle_mutex），
+    // 使 status/stop 等只取 mutex 的接口不被慢截图阻塞。
+    mutable std::shared_mutex handle_mutex;
     mutable std::mutex mutex; // 只保护 handle / loaded / version
 
     // ---- 锁内状态 ----
@@ -158,6 +163,7 @@ CoreNative::CoreNative(CoreCallbacks callbacks)
 
 CoreNative::~CoreNative()
 {
+    std::unique_lock handle_lock(impl_->handle_mutex);
     std::lock_guard lock(impl_->mutex);
     // 卸载序列（D-b）：先停再销毁实例；lib 句柄不关闭（类注释）
     if (impl_->handle != nullptr) {
@@ -173,6 +179,7 @@ CoreNative::~CoreNative()
 
 CoreLoadResult CoreNative::load(const CorePaths& paths)
 {
+    std::unique_lock handle_lock(impl_->handle_mutex);
     std::lock_guard lock(impl_->mutex);
     if (impl_->loaded) {
         return CoreLoadResult::success(); // 幂等：重复 load 直接成功（对齐 Stub）
@@ -341,6 +348,8 @@ AsyncCallId CoreNative::async_connect(const ConnectParams& params)
 
 bool CoreNative::disconnect()
 {
+    // 独占句柄锁：等待在途 screencap 完成后再销毁重建，杜绝销毁后被慢截图继续使用
+    std::unique_lock handle_lock(impl_->handle_mutex);
     std::lock_guard lock(impl_->mutex);
     if (!impl_->loaded || impl_->handle == nullptr) {
         return false;
@@ -487,6 +496,9 @@ bool CoreNative::clear_tasks()
 
 std::optional<std::vector<std::uint8_t>> CoreNative::screencap(bool force_refresh)
 {
+    // 共享句柄锁跨整个慢截图（async_screencap 可能阻塞数百毫秒到数秒）：阻止 disconnect
+    // 中途销毁句柄；同时不持 impl_->mutex，不阻塞 status/stop/connected 等查询。
+    std::shared_lock handle_lock(impl_->handle_mutex);
     AsstHandle handle = nullptr;
     Impl::Api api;
     {
@@ -495,9 +507,6 @@ std::optional<std::vector<std::uint8_t>> CoreNative::screencap(bool force_refres
             spdlog::debug("CoreNative screencap 跳过：core 未装载");
             return std::nullopt;
         }
-        // 快照函数表与 handle 后释放锁：强制刷新经 core 异步调用线程执行，
-        // 可能耗时数百毫秒到数秒；不持 adapter 锁避免拖住 status/stop。
-        // handle 生命周期由停机序保证（HTTP 停止并 join handler 后才析构 adapter）。
         handle = impl_->handle;
         api = impl_->api;
     }
