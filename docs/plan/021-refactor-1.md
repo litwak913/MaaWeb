@@ -19,7 +19,7 @@
 
 # 一、代码问题清单
 
-> C1–C10、C14–C16 及测试项 T8 已于 2026-12-29 修复并归档：[C1–C3](archive/021-refactor-1-c1-c3.md)、[C4–C6](archive/021-refactor-1-c4-c6.md)、[C7 与 T8](archive/021-refactor-1-c7-t8.md)、[C8](archive/021-refactor-1-c8.md)、[C9、C10 与 C14](archive/021-refactor-1-c9-c10-c14.md)、[C15](archive/021-refactor-1-c15.md)、[C16](archive/021-refactor-1-c16.md)。上文实测证据保留审查当时基线，下文编号保留原报告序号以便交叉引用。
+> C1–C10、C14–C17 及测试项 T8 已于 2026-12-29 修复并归档：[C1–C3](archive/021-refactor-1-c1-c3.md)、[C4–C6](archive/021-refactor-1-c4-c6.md)、[C7 与 T8](archive/021-refactor-1-c7-t8.md)、[C8](archive/021-refactor-1-c8.md)、[C9、C10 与 C14](archive/021-refactor-1-c9-c10-c14.md)、[C15](archive/021-refactor-1-c15.md)、[C16](archive/021-refactor-1-c16.md)、[C17](archive/021-refactor-1-c17.md)。上文实测证据保留审查当时基线，下文编号保留原报告序号以便交叉引用。
 
 ---
 
@@ -51,18 +51,6 @@
   - 为接住这段窗口内早到的结果，`on_event` 把**所有** `what=="Connect"` 的结果（包括手动 connect）塞进 `results_` map + `result_order_` deque，满 8 条淘汰。若 pending 结果尚未被 worker 取走就被后续 8 个无关 Connect 结果挤出，`cv_.wait` 条件永不成立，`starting` 永久卡住。
   - `ConnectResult.why` 入缓存时恒为 `{}`，导致 `:217 if (result.why.empty())` 恒真；`cancel_pending`/`clear_pending_locked` 中的 `notify_all()` 对当前 wait 谓词无效；`clear_pending_locked` 名字带 `_locked` 却自己加锁。
 - **减法方案**：把非阻塞的 `submit_connect_request` 与 `pending_`/`pending_call_id_` 的发布放在同一个 `state_mutex_` 临界区（回调经 EventBus 异步投递，drain 线程只短暂等这把锁，无锁反转），直接只保存匹配 `pending_call_id_` 的单个 `std::optional<bool> pending_result_`。删除 `results_`、`result_order_`、`ConnectResult`、8 条淘汰和无效 `notify_all()`，`_locked` 函数改名。锁序仍保持 `state_mutex_` 释放后再取 `runtime_mutex_`。
-
-### C17. Stub 与 Native 的 Adapter 契约双向漂移，测试只把 Stub 局部规则当公共契约
-- **严重度：中｜修复风险：中**
-- **位置**：
-  - `append_task`：`webui/src/core/core_stub.cpp:672-679` vs `webui/src/core/core_native.cpp:405-412`（Native 做 null→`{}`，Stub 原样存 null）。
-  - `set_task_params`：`core_stub.cpp:682-705` vs `core_native.cpp:421-430`（Stub 额外拒绝非 object，Native 直接透传）。
-  - Stub 死写：`core_stub.cpp:447-459`、`:701-703` 把运行中改参写进 `active_task->params`，之后该 `params` **从不被读取**，脚本在链首已用旧副本建好——返回 `true` 但实际无效果。
-  - 类型名单双源：`core_stub.cpp:21-42` 手写 20 型 `kKnownTaskTypes`，`task_registry.cpp` 又维护同 20 型表。
-- **减法方案**：
-  - 先统一 `maa_core_adapter.h` 上的 `params` 契约（建议 null/`discarded` → `{}`，非 object 两实现均拒绝），Native/Stub 用同一个 3 行 `normalize_params_object` 小函数。`append_task` 只透传 object 给 core 既符合现有上层调用，也避开 core 对非 object 参数的不确定性。
-  - 删除 `active_task` 整个 `PendingTask` 深拷贝，改为只存 `active_task_id`（或 `optional<TaskId>`）；接口注释如实说明 Stub 已生成的回放脚本不随运行中改参重排，不要继续假装改了 params 就生效。
-  - 20 个发布类型名收为一份常量表（如放 `core/maa_core_adapter.h`，由注册表规格表引用或校验覆盖），删掉 Stub 私有副本。
 
 ### C18. `bus` 与 `tasks` 双向耦合，`EventNormalizer` 名义纯转换、实则暗改 tracker
 - **严重度：中｜修复风险：中**
@@ -120,7 +108,7 @@
   - `core_native.h:10-11` 声称 6 个 `kLoadCode*` 供“daemon 分派、契约测试断言”，实际 daemon 只按 `core_dir_explicit` 分派，测试从不读它们；它们只在 cpp 内被转成 `std::string` 放进 `CoreLoadResult.code` 再打日志。删除 6 个多余常量、直接保留契约要求的 code 字面量，或改为测试真正断言 `code`（二选一，别维持假注释）。
   - `CoreDirProbe.missing` 生产无人读取，只服务测试里 `missing.size()` 断言，而同一内容已拼进 `detail` 又重复打日志；删字段，测试改验 `detail` 中的关键缺失项。
   - `find_core_lib` 三个平台分支各造一个只有 1 个元素的数组再 range-for；直接定义单个 `kCoreLibName` 后做一次 `is_regular_file`（函数缩到约 8 行）。
-  - `load` 内 10 处带 `elapsed_ms()` 的 debug 进度日志信息密度低，失败原因最终又在调用方重打；保留装载开始/完成和失败日志即可。`append_task`/`set_task_params` 共用 `normalize_params_object`（见 C17），去掉一次性局部 lambda 和重复三元。
+  - `load` 内 10 处带 `elapsed_ms()` 的 debug 进度日志信息密度低，失败原因最终又在调用方重打；保留装载开始/完成和失败日志即可。任务参数归一化已随 [C17](archive/021-refactor-1-c17.md) 合并。
   - 重写 `core_native.h:27-30`“核内调用不持锁做耗时事”的失实线程模型注释（`load`、`disconnect` 都持锁）。
 
 ### C24. 已规范化队列上的“非布尔 enabled 视为 true”与派生字段重复拷贝
@@ -185,13 +173,12 @@
   - 本报告 C1–C6、C9、C12 都已给出确定的最小复现（其中 C1、C3–C6、C9 修复时已补回归测试，其余现有测试未抓）。
 - **减法方案**：复用 `test_task_executor.cpp` 已有的注错 Stub 模式直接测 `StartCoordinator`，其余回归用例随对应修复补齐。
 
-### T4. 把 `CoreStub` 私有行为和演示脚本当成“公共 Adapter 契约”，且注释与上游事实相反
+### T4. 把 `CoreStub` 私有行为和演示脚本当成“公共 Adapter 契约”
 - **严重度：中｜修复风险：低**
 - **位置**：`webui/include/core/maa_core_adapter.h:74-75`；`webui/tests/test_core_adapter.cpp:121,142-160,186-193,246-306,325-366,613-618`。
 - **证据与减法**：
-  - 头注释说“契约测试同套用例跑两实现”，实际 Stub 跑 16 个用例、Native 另写一套不同断言。`test:253` 断言数组 params 被拒只符合 Stub（见 C17），`start` 前置检查也只是 Stub 行为。
+  - 任务参数公共断言、Stub 运行中改参回放验证和参数校验注释已随 [C17](archive/021-refactor-1-c17.md) 修复。`start` 的连接和非空队列前置检查仍是 Stub 行为，需在接口注释与测试中区分。
   - `test:325-366` 锁死演示回放脚本精确 `3+12=15` 个事件和第 0～11 下标的消息类型，`version()=="stub"`、`"STUB-DEVICE"` 也逐字对拍——Stub 演示脚本加一个事件就大面积红，对真 core 零防漂移作用。保留 1 条粗粒度回放冒烟 + 跨实现不变量（如 `TaskChainStart` 先于对应 Completed、`finished_tasks` 覆盖提交 id）即可。
-  - `test:613-614` 注释写“参数级校验在执行期，append 不拒绝”，与上游 `Assistant.cpp` 中 `if (!ptr->set_params(json)) return 0;` 的事实相反；`test:246` 标题写“运行中可改”，实际改参在 `start()` 之前；运行中改参测试只验 `true` 未验生效（对应 C17 死写）。
   - `test:186-193` 未装载调 `async_connect` 已同步返回 `<=0`，却再 `sleep_for(50ms)` 断言无事件，纯自证耗时，删 sleep 并入同步返回值用例。
 
 ### T5. 显然测试与常量镜像断言占比高，维护时只增“改表必红”噪声
@@ -200,7 +187,7 @@
   - `webui/tests/test_smoke.cpp:4-7`：`CHECK(true)`。删除该用例；把全局唯一的 `DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN` 移到 `test_main.cpp`（或测试 target 编译定义），不要连 main 一起误删。
   - `webui/tests/test_tasks.cpp:70-209`：约 100 多行把 `task_registry.cpp` 静态表的 20 数量、8 个结构化类型名单、`default/enum/min` 原样抄进断言。保留 `describe_task_types` 1 个代表类型/字段验证 JSON 键与类型序列化，以及 `:327-458` 真正测校验分支的用例。
   - `test_tasks.cpp:656-658`：由同一个 `b` 构造两份完全相同对象再断言 `same_queue_structure` 为真，纯自反恒真测试，删。
-  - `test_tasks.cpp:668-679`：循环给 Stub 传空 `{}` 验证 20 型；Stub 根本不查 params，这个循环只是在比对 C17 的两份手抄字符串名单。合并成单一来源后删除该测试。
+  - Stub 与注册表的类型名单对照测试已随 [C17](archive/021-refactor-1-c17.md) 删除。
   - `webui/tests/test_recruit_tags.cpp:176-188`：`expected_prefer` 由生产常量 `kPreferCandidateTagIds` 生成，再去断言由同一常量生成的 `prefer_tag_ids`，纯同义反复，根本没独立验证 WPF 16 个 Tag 的内容和顺序。把期望改成独立字面量数组，并补一个“客户端缺其中 2 个候选 Tag 时按原顺序剔除”用例。`:131-141` 对 4 行路径字面量的对拍信号极低，可并入主快照测试。
 
 ### T6. 自证性假想时序与“暖缓存伪并发”测试给人虚假信心
@@ -343,8 +330,8 @@
 1. ~~**第一批：修已复现的正确性 bug**~~（C1–C6、C9、C10、C14 及 `/api/shutdown` detach 线程补充项全部完成、复核与验收通过，已归档至 `archive/021-refactor-1-batch-1.md`）。
 
 2. **第二批：纯结构性减法，不改外部正常契约**
-   - 已完成并归档：[C7 `EventBus` 异常边界与 T8 去 `drain_once`](archive/021-refactor-1-c7-t8.md)、[C8 `FieldKind::Json` 校验](archive/021-refactor-1-c8.md)、[C15 `queue_control` 复用](archive/021-refactor-1-c15.md)、[C16 `HttpServer` 路由与响应精简](archive/021-refactor-1-c16.md)。
-   - 其余：C17 的 Stub 单槽与参数校验统一部分、C20–C26 低风险清理。
+   - 已完成并归档：[C7 `EventBus` 异常边界与 T8 去 `drain_once`](archive/021-refactor-1-c7-t8.md)、[C8 `FieldKind::Json` 校验](archive/021-refactor-1-c8.md)、[C15 `queue_control` 复用](archive/021-refactor-1-c15.md)、[C16 `HttpServer` 路由与响应精简](archive/021-refactor-1-c16.md)、[C17 Adapter 参数契约与任务类型统一](archive/021-refactor-1-c17.md)。
+   - 其余：C20–C26 低风险清理。
    - C11 热更新回滚补偿、C12 connect 参数口径统一、C13 `StartCoordinator` 去缓存这三个涉及明确边界语义的改动，在动手前先确认本报告列出的口径选项（建议：C11 采用逆序补偿回滚；C12 的 `extras:null` 视为缺席、`{}` 跳过、非字符串可选字段 400；C13 按同锁提交+单 pending 结果收敛）。
    - 验收：除明确批准的失败边界变化外 HTTP/WS 输出等价；净删代码行显著大于新增行；curl/wscat 冒烟覆盖鉴权、SPA fallback、队列热更、Start/Stop/Disconnect、Shutdown。
 
