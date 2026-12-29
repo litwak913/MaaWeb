@@ -19,7 +19,7 @@
 
 # 一、代码问题清单
 
-> C1–C10、C14–C17 及测试项 T8 已于 2026-12-29 修复并归档：[C1–C3](archive/021-refactor-1-c1-c3.md)、[C4–C6](archive/021-refactor-1-c4-c6.md)、[C7 与 T8](archive/021-refactor-1-c7-t8.md)、[C8](archive/021-refactor-1-c8.md)、[C9、C10 与 C14](archive/021-refactor-1-c9-c10-c14.md)、[C15](archive/021-refactor-1-c15.md)、[C16](archive/021-refactor-1-c16.md)、[C17](archive/021-refactor-1-c17.md)。上文实测证据保留审查当时基线，下文编号保留原报告序号以便交叉引用。
+> 已完成并归档：[C1–C3](archive/021-refactor-1-c1-c3.md)、[C4–C6](archive/021-refactor-1-c4-c6.md)、[C7 与 T8](archive/021-refactor-1-c7-t8.md)、[C8](archive/021-refactor-1-c8.md)、[C9、C10 与 C14](archive/021-refactor-1-c9-c10-c14.md)、[C15](archive/021-refactor-1-c15.md)、[C16](archive/021-refactor-1-c16.md)、[C17](archive/021-refactor-1-c17.md)、[C20–C26](archive/021-refactor-1-c20-c26.md)。上文实测证据保留审查当时基线，下文编号保留原报告序号以便交叉引用。
 
 ---
 
@@ -74,71 +74,6 @@
 
 ## 低严重程度
 
-### C20. `EventNormalizer` 用 29 连字符串 `if` 代替静态表，msg 分派写两遍，且有重复深拷贝与清理漏网
-- **严重度：低｜修复风险：低**
-- **位置**：`webui/src/bus/event_normalizer.cpp:44-73`、`:110-217`、`:343-356`、`:364-435`、`:497-512`、`:522,561`；`webui/src/tasks/task_run_tracker.cpp:210-239`。
-- **证据与减法**：
-  - `classify_extra` 约 90 行里 28 项只是固定 `what → {kind, level}`，改成静态数组/哈希表 + 6~8 行查找，仅 `RecruitResult` 的 `level>=5` 保留一段特判，净删约 70–80 行。
-  - `mapped_msg` 13 项和后面 `switch(msg)` 13 项完全重复，删掉不可达的 `default` 分支路径。用一张 `AsstMsg → Category` 表先查类别（未命中直接 `Unmapped`，**再 parse JSON**），既消一次 switch 又严格保留“未映射 msg 即使带坏 JSON 也记 `unmapped` 而非 `invalid`”的现行契约。
-  - `details_object` 返回 `const json&`（缺失返回函数内 static 空对象），消掉多处整棵 `details` 深拷贝（如 `:522` 与 `:561` 的两次拷贝）。
-  - `TaskChainExtraInfo` 过滤信封字段时把上游自动注入的 `uuid` 一并排除；`switch_theme_targets_` 在收到无 `taskid` 的 `{}` `TaskChainStopped`（此时 `erase(0)` 擦不到真实 id）或 `AllTasksCompleted` 时清空兜底。
-  - `TaskRunTracker` 删掉重复三次的 `int_or_zero`、同条件重复的 `payload.value("task_chain",...).empty()`、两个分支完全相同的 `update_active_status`，以及算完写进 `chain.status` 后马上 `chains_.clear()` 根本无人读的 `keep_completed` 死计算。
-
-### C21. `ConfigStore` 写盘错误码被清理动作覆盖，0600 权限设置时机过晚，`.bak` 恢复逻辑复制两份
-- **严重度：低｜修复风险：低**
-- **位置**：`webui/src/config/config_store.cpp:290-325`、`:347-358`、`:375-423`、`:454-494`。
-- **证据与减法**：
-  - `rename(tmp,file,ec)` 失败后 `remove(tmp,ec)` 成功会把 `ec` 清成 0，最终报 `"原子替换失败: Success"`（`:416-420`）。先保存 `rename_ec` 或用独立 `rm_ec`。
-  - 含 token 的 `.tmp` 先按默认 umask（常是 0644）写完全文再 `chmod 0600`（`:389-413`），同机其他用户存在读取窗口；打开文件后、写内容前设置权限即可。
-  - `Impl::read_document` 是一行透传包装，内联删除。
-  - `read_config_readonly` 与 `load_and_init` 复制了约 35 行主文件/`.bak` 解析与错误拼接。抽一个内部纯读取函数共用，但必须保留“主文件 JSON 合法而 version 不支持时**不采纳 `.bak`**”这一特殊分支与现有日志语义。
-
-### C22. `RecruitTagCatalog` 同一文件解析两遍，多层重复兜底和只为假想场景存在的缓存分支
-- **严重度：低｜修复风险：低**
-- **位置**：`webui/src/resources/recruit_tag_catalog.cpp:39-75`、`:96-113`、`:129-189`、`:219-248`。
-- **证据与减法**：
-  - Official/Bilibili 时客户端词条文件与 `kLabelSources[0]` 是同一个 `recruitment.json`，却解析两遍；直接复用解析结果（顺带动 `TagTable` 只为 label 表构建从未读取的 `entries` vector）。
-  - `cache.size() >= 8` 清缓存以 `client_type` 为键，而生产 provider 只会返回 6 个合法客户端之一，正常最多 6 个键；删掉该伪容量管理，并明确 provider 返回合法 `client_type` 的前置约定。空 provider 现在还会拿 `""` 去拼 `global//resource/...` 读盘，改为开头直接返回 `unavailable`。
-  - 内层 `parse_tags_file` 已包 `try/catch` 且 parse 用了 `allow_exceptions=false`、字段都判了 `is_string()`，外层又包一层；`is_directory` 预检、`has_tags_object` 内层判空、`is_regular_file || ec` 都有冗余分支。保留一层异常边界和真实判空即可。
-
-### C23. `CoreNative` / `core_paths` 有一批只服务旧注释或未读字段的结构
-- **严重度：低｜修复风险：低**
-- **位置**：`webui/include/core/core_native.h:10-17,27-30`；`webui/src/core/core_native.cpp:190-261,407-412,428-430`；`webui/include/core/core_paths.h:16`；`webui/src/core/core_paths.cpp:12-77`。
-- **证据与减法**：
-  - `core_native.h:10-11` 声称 6 个 `kLoadCode*` 供“daemon 分派、契约测试断言”，实际 daemon 只按 `core_dir_explicit` 分派，测试从不读它们；它们只在 cpp 内被转成 `std::string` 放进 `CoreLoadResult.code` 再打日志。删除 6 个多余常量、直接保留契约要求的 code 字面量，或改为测试真正断言 `code`（二选一，别维持假注释）。
-  - `CoreDirProbe.missing` 生产无人读取，只服务测试里 `missing.size()` 断言，而同一内容已拼进 `detail` 又重复打日志；删字段，测试改验 `detail` 中的关键缺失项。
-  - `find_core_lib` 三个平台分支各造一个只有 1 个元素的数组再 range-for；直接定义单个 `kCoreLibName` 后做一次 `is_regular_file`（函数缩到约 8 行）。
-  - `load` 内 10 处带 `elapsed_ms()` 的 debug 进度日志信息密度低，失败原因最终又在调用方重打；保留装载开始/完成和失败日志即可。任务参数归一化已随 [C17](archive/021-refactor-1-c17.md) 合并。
-  - 重写 `core_native.h:27-30`“核内调用不持锁做耗时事”的失实线程模型注释（`load`、`disconnect` 都持锁）。
-
-### C24. 已规范化队列上的“非布尔 enabled 视为 true”与派生字段重复拷贝
-- **严重度：低｜修复风险：低**
-- **位置**：`webui/src/tasks/task_queue.cpp:131-158`、`webui/src/tasks/task_executor.cpp:26,34-42,100-104`、`webui/src/tasks/task_registry.cpp:369-407`；`SwitchTheme` 默认值在 `task_queue.cpp:82-91`。
-- **证据与减法**：
-  - `task_queue` 和 `task_executor` 仍将非法非布尔值当成启用。按规范化契约直接 `.at("enabled").get<bool>()`、`.at("params")`，`same_queue_structure` 用 `value("name", std::string{})` 可删掉一半迭代器查找和 `entry_name` 辅助。
-  - `with_derived_task_params(type, json params, ...)` 调用方传参时拷一次、按值参数又拷一次，且非 object 重置 `{}` 掩盖上游错误。改为 `void apply_derived_task_params(type, json& params, client_type)` 原地覆盖写（覆盖写已足够，不必先 strip），`strip`/`apply` 共用规则判断。`server_for_client_type` 收入匿名命名空间，删掉只为它准备的 `"unknown" → "CN"` 防御测试。
-  - `SwitchTheme.themes` 的默认值已经存在 descriptor 的 `default_value` 里，却又在通用队列规范化器里按类型字符串硬编码补一次，且放在参数校验之后（依赖 `required=false` 才碰巧生效）。移到 `task_registry` 的参数规范化小步骤并在校验前执行，保持“只补这一项默认、不注入其他字段”的契约。
-
-### C25. 一批可直接删的死字段、单次包装与重复声明（适合一个小 commit）
-- **严重度：低｜修复风险：低**
-- **清单与位置**：
-  - `WsFrameQueue::empty()` 全仓零调用；构造默认参数 `limit=256` 无人省略使用且与 `http_server.cpp:29` 重复，`limit==0?1:limit` 钳制也无真实输入来源（`ws_frame_queue.h/.cpp`）。删 `empty()`、默认参数和零值钳制。
-  - `DaemonProbeResult::status` 只写不读；`ShellTarget::base_url` 生产只在内部拼 `window_url`，改成局部变量；`webui_version/core_mode` 若生产诊断不读可一并收窄（`main/shell_target.h/.cpp`）。
-  - `http_server.cpp` 的 `make_ws_frame`、`read_file` 各只调用一次，内联（`read_file` 保留非空语义）；`heartbeat.cpp` 的 `now_epoch_ms` 单次包装可内联。
-  - `task_registry.h` 的 `field_kind_name` 只在同 cpp 内使用，移入匿名命名空间并从公开头删掉；`find_task_type` 的 `type.empty()` 特判冗余（表内无空串）。
-  - 重复声明：`connect_request.h:3,10-12` 已 include 又前向声明 `MaaCoreAdapter`。
-  - `DaemonContext` 使用不一致：`http_api_control.cpp:22-23` 与 `http_api_tasks.cpp:18-20` 写 `ctx_ref` 形参再立即拷成 `ctx`；`bind_*_api` 统一按值接收轻量视图。停机回调已随 C16 改为只捕获 `request_shutdown`。
-  - `DaemonApp` 里 `core_mode` 字符串引用与 `core_adapter` 双源同步维护，全生产只有一处读取；可改成由已发布 adapter 或启动期固定值推导，删 `std::string&` 成员。
-
-### C26. `signals` 与 `logging` 的小型错误处理与死锁块
-- **严重度：低｜修复风险：低**
-- **位置**：`webui/src/main/signals.cpp:18-74`、`:81-133`；`webui/src/main/logging.cpp:31-45,68-98`。
-- **证据与减法**：
-  - `signals`：`pipe2`/`fcntl` 不检查返回值，管道创建失败时 `wait()` 的 `read(-1)` 立即失败，按“宁可误停”分支让 daemon 装配完成后立刻退出并返回 0。`pipe2` 失败状态应让 `install_shutdown_handler` 返回 false，走已有拒启出口。
-  - `ShutdownSignal` 析构只 close fd，不恢复 `SIG_DFL`/注销 Windows handler、不清全局 `g_shutdown`；栈对象析构后到进程退出前来信号存在 UAF 窗口。先注销 handler、再置空指针、最后 close fd；`install_shutdown_handler` 部分注册失败也应回滚。
-  - Windows `request()` 中 `{ const lock_guard lock(mutex_); }` 空块锁完立即释放，纯摆设，删。
-  - `logging`：`fs::is_directory`（`:42`）与 `if (ec || !fs::is_directory(debug_dir))`（`:95`）使用抛异常重载且在 `try` 外，权限/ENAMETOOLONG 会绕过“返回 false/nullptr”的契约；改用已存在的 `error_code ec`。删掉第二个手抄 `level_name` switch，直接用 `spdlog::level::to_string_view`（核实输出字面量为 `"error"`）。
-
 ### C27. `StartQueueError`/`AutoStartError` 多套平行枚举与映射，返回值带着只给日志和测试用的字段
 - **严重度：低｜修复风险：中**
 - **位置**：
@@ -151,10 +86,9 @@
 
 # 二、测试问题清单（与代码分开）
 
-### T1. 目录探测测试硬编码 Linux 库名与固定 `/tmp` 路径，Windows 优先项目下跨平台必挂
+### T1. 目录探测与 Native 测试使用固定临时目录
 - **严重度：高｜修复风险：低**
-- **位置**：`webui/tests/test_core_adapter.cpp:515-557`（`:522,525,533` 写死 `libMaaCore.so`）、`:578-580`（Native 固定 `user_dir` 且不清理）。
-- **减法方案**：平台库名用 `#if _WIN32 / __APPLE__ / Linux` 选择，与 `core_paths.cpp` 一致；全部临时目录改用随机唯一、RAII 自动清理的 `TempDir`（Native 的 `user_dir` 也一样，避免并发测试共享 core `cache/`、`debug/`）。
+- **减法方案**：`test_core_adapter.cpp` 的平台库名已随 C23 统一。探测目录和 Native 的 `user_dir` 仍应改用随机唯一、RAII 自动清理的 `TempDir`，避免并发测试共享 core `cache/`、`debug/`。
 
 ### T2. 环境门控“跳过即 PASS”，连环境变量给错路径也静默 PASS，制造假绿
 - **严重度：高｜修复风险：低**
@@ -193,8 +127,7 @@
 ### T6. 自证性假想时序与“暖缓存伪并发”测试给人虚假信心
 - **严重度：中｜修复风险：低**
 - **位置**：
-  - `webui/tests/test_event_normalizer.cpp:281-285`：先发 `TaskChainCompleted(task_id=7)`，再发同一 task 的 `ConfirmTheme`，只为观察私有 `switch_theme_targets_` 已清空——真实 core 不会在链完成后再发该链的子任务完成事件。内存清理改由 C20 的正常生命周期保证即可，删这条不可能序列断言。
-  - `webui/tests/test_recruit_tags.cpp:432-448`：线程启动前缓存已暖好、线程内命中缓存分支、client_type 不变，名字叫“并发读取”却完全没测冷缓存并发重建；改为多线程同时冷读未缓存客户端键并校验每次完整快照，否则改名如实描述。`:451-460` 空目录 `available=false` 又与 `:321-337` 重复，可删。
+  - `webui/tests/test_recruit_tags.cpp`：线程启动前缓存已暖好、线程内命中缓存分支、client_type 不变，名字叫“并发读取”却完全没测冷缓存并发重建；改为多线程同时冷读未缓存客户端键并校验每次完整快照，否则改名如实描述。
   - `webui/tests/test_start_coordinator.cpp:351-355`：取消后固定 sleep 80ms 再断言未启动——若未来出现延迟 100ms 的错误启动 bug 测试照样绿。用可控 worker 同步屏障/在协调器处理完该 call_id 后确认再断言，不靠魔法时长证阴性。
 
 ### T7. `test_shell_target.cpp` 复制粘贴多，却没测鉴权头和关键分类分支
@@ -205,12 +138,11 @@
 
 ### T9. 断言钉死内部实现次数、纯测试字段和仅供人读的中文日志文案
 - **严重度：低｜修复风险：低**
-- **位置**：`webui/tests/test_task_executor.cpp:211,278-283,305-310`；`webui/tests/test_config.cpp:175,215`；`webui/tests/test_core_adapter.cpp:538,548`；`webui/tests/test_tasks.cpp:469`。
+- **位置**：`webui/tests/test_task_executor.cpp`、`webui/tests/test_config.cpp`。
 - **证据与减法**：
   - 启动失败路径断言 `result.appended == 1/2`（见 C27）和 `clear_calls == 1/2`：业务契约是“失败后 core 待跑队列已清空”，同测试后两行用 `stub.start()==false` 已经验证了行为；精确清空次数断言只会妨碍简化回滚代码。删次数断言、保留状态断言。
   - `test_config` 断言 `error` 包含 `"不支持的配置版本"`、`"备份不可用"`，而 001 明确 `error` 仅供日志。改为断言稳定的 `InitResult.ok == false`（或在 InitResult 引入稳定 reason 时断言它），不要为测试增加新 wire 码。
-  - `missing.size()` 改为断言对外有用的 `detail` 内容（见 C23）；删掉 `server_for_client_type("unknown")` 假想输入断言（见 C24）。
-- **顺手补低成本高价值小断言**：非 Windows 下配置文件权限确为 `0600`；注错 Stub 增加 `fail_clear` 补一条启动前 `clear_tasks()` 失败不追加任务的用例。
+- **补测**：注错 Stub 增加 `fail_clear` 补一条启动前 `clear_tasks()` 失败不追加任务的用例。
 
 ### T10. 测试辅助设施五份复制、用例块复制粘贴，淹没真正的业务断言
 - **严重度：低｜修复风险：低**
@@ -331,13 +263,13 @@
 
 2. **第二批：纯结构性减法，不改外部正常契约**
    - 已完成并归档：[C7 `EventBus` 异常边界与 T8 去 `drain_once`](archive/021-refactor-1-c7-t8.md)、[C8 `FieldKind::Json` 校验](archive/021-refactor-1-c8.md)、[C15 `queue_control` 复用](archive/021-refactor-1-c15.md)、[C16 `HttpServer` 路由与响应精简](archive/021-refactor-1-c16.md)、[C17 Adapter 参数契约与任务类型统一](archive/021-refactor-1-c17.md)。
-   - 其余：C20–C26 低风险清理。
+   - [C20–C26 低风险清理](archive/021-refactor-1-c20-c26.md) 已完成并归档。
    - C11 热更新回滚补偿、C12 connect 参数口径统一、C13 `StartCoordinator` 去缓存这三个涉及明确边界语义的改动，在动手前先确认本报告列出的口径选项（建议：C11 采用逆序补偿回滚；C12 的 `extras:null` 视为缺席、`{}` 跳过、非字符串可选字段 400；C13 按同锁提交+单 pending 结果收敛）。
    - 验收：除明确批准的失败边界变化外 HTTP/WS 输出等价；净删代码行显著大于新增行；curl/wscat 冒烟覆盖鉴权、SPA fallback、队列热更、Start/Stop/Disconnect、Shutdown。
 
 3. **第三批：边界与构建结构调整（风险稍高，单独 PR）**
    - C18 `bus ↔ tasks` 解耦、C19 内部实现库与导出 `MaaWebUI` 分离 + `BUILD_TESTING`。
-   - 验收：Linux 隐藏内部符号后 `nm -D` 只剩预期入口；重点做一次 **Windows MSVC 构建验证**（确认测试链接与库名用例通过，顺带覆盖 T1）。
+   - 验收：Linux 隐藏内部符号后 `nm -D` 只剩预期入口；重点做一次 **Windows MSVC 构建验证**（确认测试链接与库名用例通过）。
 
 4. **第四批：测试信噪比整治**
    - 顺序：T1/T2（跨平台与门控假绿）→ T3（补关键缺口）→ T4/T5/T6（删 Stub 剧本锁死、常量镜像、自证时序）→ T7/T9/T10（合并样板到 `tests/test_util.h`）。

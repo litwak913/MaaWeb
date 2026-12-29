@@ -249,7 +249,7 @@ public:
 
 - 现状：`webui/src/main/shell_target.cpp` 直接 `#include <httplib.h>`，用 `httplib::Client` 调 `GET /api/status`（探测）与 `POST /api/shutdown`（优雅停机）；`test_shell_target.cpp` 用 `httplib::Server` 起假 daemon。入口 `entry/src/main.cpp` 只调 `webui::*` 导出函数，不含 HTTP 代码。
 - 迁移：`probe_daemon` / `request_daemon_shutdown` 内部改用 `net::HttpClient`（同步请求，不进队列）：
-  - URL 拼装沿用 `target.base_url`（`http://host:port`，IPv6 已带方括号）；`Authorization: Bearer <token>` 头按现有 `auth_headers` 逻辑仅在 token 非空时附带。
+  - 用 `url_host(target.probe_host)` 与 `target.listen.port` 拼装 `http://host:port`（IPv6 带方括号）；`Authorization: Bearer <token>` 头按现有 `auth_headers` 逻辑仅在 token 非空时附带。
   - 超时：`connect_timeout_ms = total_timeout_ms = max(timeout_ms, 1)`（与现状「连接/读/写都按同一值」的探测语义对齐；本地回环无害）。不跟随重定向；响应体上限默认（256 KB 足够 `/api/status`）。
   - 错误分类：libcurl 的 `CURLE_COULDNT_CONNECT`（连接被拒/无服务）→ `DaemonProbeKind::Absent`（沿用现文案）；其余传输错误 → `Failed`，detail 用 `curl_easy_strerror` 类短文本，不含 URL/头；HTTP 401/403 → Unauthorized；200 校验 JSON 字段（同现状）；503 等保持现有分类；`POST /api/shutdown` 失败文案同现状。
   - 不做重试/回退：探测是短超时同步调用，由 entry 的等待循环负责重试；停机请求保持单次。
