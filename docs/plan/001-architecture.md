@@ -49,54 +49,25 @@ webui/
 
 ## MaaCoreAdapter
 
-接口面收敛为 AsstCaller.h 中 webui 实际需要的子集（异步优先）。M2 定稿签名：
+接口签名、参数类型与 `InstanceOptionKey` 以 [maa_core_adapter.h](../../webui/include/core/maa_core_adapter.h) 为准。消息常量见 [asst_msg.h](../../webui/include/core/asst_msg.h)，上游 C API 声明见 [asst/](../../webui/include/core/asst/)。
 
-```cpp
-struct CoreCallbacks {
-    std::function<void(AsstMsgId, std::string_view details_json)> on_message;
-};
+| 方法 | 调用约束与结果 |
+| --- | --- |
+| `load` | Native 设置用户目录，向 `AsstLoadResource` 传入 `resource/` 的上级目录，再创建实例。失败返回 `code` 与 `detail`，不发布半初始化实例。 |
+| `mode`、`version` | 用 `mode` 区分 `native` 与 `stub`，`version` 仅提供版本信息。 |
+| `connected`、`running` | 连接与运行状态独立查询。 |
+| `set_instance_option`、`set_connection_extras` | daemon 在连接前设置触控模式和客户端类型；可选 extras 以触控模式为名，必须是对象。透传成功不保证 core 接受配置。 |
+| `async_connect` | 非阻塞提交，返回正数表示受理。按 `AsyncCallInfo.async_call_id` 关联结果，用 `details.ret` 判断成败。 |
+| `disconnect` | 仅已连接且空闲时允许。Native 重建实例并保留已加载资源；Stub 清除连接状态与待跑队列。 |
+| `append_task`、`set_task_params` | 追加失败返回 `0`；按任务 ID 整份替换参数，失败返回 `false`。两者将 `null` 和 `discarded` 视为 `{}`，其余只接受对象。 |
+| `start` | daemon 先确认已连接且有待执行任务。追加或启动失败时用 `clear_tasks` 回滚。 |
+| `stop` | 仅运行时受理，状态异步收敛。手动停止当前链发 `TaskChainStopped`，只有自然完成才发 `AllTasksCompleted`。 |
+| `clear_tasks` | 仅空闲时清待跑队列，保留连接，不发任务链事件。Native 调用 `AsstStop`，绕过 `stop` 的运行态检查。 |
+| `screencap` | 返回 PNG 字节或空值。Native 默认先阻塞刷新再取图，`force_refresh=false` 仅读缓存；刷新失败时 core 可能返回旧帧或黑帧。 |
 
-// 实例选项键数值不在公开 AsstCaller.h 中（core 内部 AsstTypes.h 定义），
-// 各 GUI 前端均自带常量副本——本项目同款，见 core/asst_msg.h
-enum class InstanceOptionKey : std::int32_t { TouchMode = 2, ClientType = 6 };
-
-struct ConnectParams {                              // 纯透传 AsstAsyncConnect 三参；
-    std::string adb_path;                           // client_type / touch_mode 属实例选项，
-    std::string address;                            // 经 set_instance_option 在连接前设置，
-    std::string config = "General";                 // "先选项后连接"编排归 daemon
-};
-
-struct CoreLoadResult {                             // 结构化报错（002 条目③）：
-    bool ok;                                        // 禁止半初始化状态
-    std::string code;                               // 机器可读（"lib_missing" 等）
-    std::string detail;                             // 人读：哪个路径、缺什么、怎么修
-};
-
-class MaaCoreAdapter {
-public:
-    virtual ~MaaCoreAdapter() = default;
-    virtual CoreLoadResult load(const CorePaths&) = 0;  // SetUserDir + LoadResource(上级目录)
-    virtual std::string version() const = 0;            // AsstGetVersion（Stub 返回 "stub"）
-    virtual bool connected() const = 0;                 // AsstConnected（与 running 分立）
-    virtual bool running() const = 0;                   // AsstRunning
-    virtual AsyncCallId async_connect(const ConnectParams&) = 0; // AsstAsyncConnect(block=0)，≤0 = 提交失败
-    virtual bool set_instance_option(InstanceOptionKey, std::string_view) = 0; // TouchMode / ClientType
-    virtual bool set_connection_extras(std::string_view, const json&) = 0; // AsstSetConnectionExtras（M2 Native 轮）：name = touch mode 取值，extras 须为对象；连接前调用
-    virtual TaskId append_task(TaskType, json params) = 0;  // AsstAppendTask，0 = 拒绝
-    virtual bool set_task_params(TaskId, json) = 0;
-    virtual bool start() = 0;                         // AsstStart
-    virtual bool stop() = 0;                          // AsstStop（非运行中返回 false）
-    virtual bool clear_tasks() = 0;                   // M3：空闲态清待跑队列（运行中拒绝）；Start 失败回滚
-    virtual std::optional<Image> screencap(bool force_refresh = true) = 0; // 默认 AsstAsyncScreencap(block=1) → AsstGetImage；false 只读缓存帧
-};
-```
-
-- **类型事实来源**：vendored `AsstCaller.h`/`AsstPort.h` 原样副本位于 `webui/include/core/asst/`（出处与许可证见同目录 README）；`AsstMsg` 数值常量与 `InstanceOptionKey` 数值不在公开头内（core 内部 `AsstMsg.h`/`AsstTypes.h`），由 `core/asst_msg.h` 自带副本。
-- **任务参数**：两种 Adapter 的 `append_task` / `set_task_params` 都将 `null` 和 `discarded` 视为 `{}`，对象原样传递，其他类型分别返回 `0` / `false`。Native 还由 MaaCore 校验任务类型和字段。Stub 与任务注册表共用 `core/task_contract.h` 的发布类型表；排队时替换的参数在出队时生效，运行中受理改参但当前链按出队时的参数回放。
+- **改参生效时机**：Native 由 MaaCore 校验类型、字段并决定运行中哪些参数可生效。Stub 与任务注册表共用 `core/task_contract.h` 的发布类型表，按出队时的参数回放当前链。
 - **Native 实现**：`dlopen`/`LoadLibrary` + 函数指针表（参考 MaaUtils `LibraryHolder.hpp`、MAAUnified `MaaCoreBridgeNative` 的符号解析顺序），回调注册在 `AsstCreateEx` 时一次完成。装载序列每步结构化报错（`lib_missing` / `dlopen_failed` / `symbol_missing` / `set_user_dir_failed` / `resource_load_failed` / `create_failed`，禁止半初始化）。**不 dlclose**（M2 裁决）：析构只 `AsstStop` + `AsstDestroy`，句柄泄漏至进程退出——MaaCore 全局静态状态多、teardown 顺序不可控，MaaWpfGui / MAAUnified 先例均为永不卸载；daemon 生命周期 = 进程生命周期，泄漏量恒定。回调 trampoline 只读构造期冻结的 callbacks、不加锁（规则 3 线程边界在 Native 下同样成立）。
 - **Stub 实现**：无 core 环境下的全功能假体（假连接、任务进度事件回放），驱动前端开发与 doctest。单回调线程 + 可注入步进间隔（`StubConfig::step_interval`，默认 150ms，测试注 1ms），回放序列对齐真 core 的事实结构（`Assistant.cpp`/`AdbController.cpp`/`AbstractTask.cpp`）；`address == "__fail__"` 为模拟连接失败开关。构建产物两种都带，运行时按"找不到 core 自动降级 + 明确警告"切换。
-- **异步结果回传**：统一走回调里的 `AsyncCallInfo` 消息（`async_call_id` 关联调用、`details.ret` 判定成功——MaaMacGui continuation 同款语义），但不在 Adapter 层建 pending 表/轮询：结果原样流出，daemon 侧状态查询走 `connected()`/`running()`。
-- **stop 语义**（对齐 `Assistant.cpp:707-744`）：手动 Stop → 在飞 subtask `SubTaskStopped` + 当前链 `TaskChainStopped`，**不发** `AllTasksCompleted`；自然跑完全部链才发 `AllTasksCompleted`（含 `finished_tasks`）。**clear_tasks**（M3）：仅空闲态生效（Native 绕过 stop 守卫调 `AsstStop` 清 `m_tasks_list`；Stub 清 pending），不产生任务链事件；`POST /api/start` 在任何 `append_task` / `start` 失败时用其回滚已追加任务，避免半套队列残留。
 
 ## 事件流（回调 → WS）
 
@@ -125,7 +96,7 @@ WS 消息（M1/M2 已落地，前端消费契约；M3 扩展 task_chain/subtask/
   连接建立时服务端不主动发初始帧，前端自拉 REST 快照（见下）
 ```
 
-背压原则：日志类事件可丢（前端重连即清），状态类事件（connection/task_chain/completed/start_failed）必达且当前值通过 REST 快照接口补发。
+**WS 背压**：每个连接独立排队。`subtask`、`heartbeat` 可丢；`connection`、`async_call`、`task_chain`、`completed`、`start_failed` 为可靠帧。满队列收到新帧时，先淘汰最旧的可丢帧；若队内全是可靠帧，关闭慢连接。客户端重连后主动拉取 REST 快照恢复当前状态，服务端不重放历史事件。
 
 core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁入队。drain 线程用 `bus::EventNormalizer` 将原始消息转换为 `bus::Event`。`app` 将 `TaskRunTracker::observe(type, payload)` 作为观察回调注入归一化器，只有 `task_chain`（除 `extra`）与 `completed` 在扇出前调用它。回调更新运行状态并就地补全负载；返回 `false` 的陈旧事件不广播、不落盘、不通知监听者。
 
@@ -135,7 +106,6 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - `completed`：`AllTasksCompleted` 汇总 `{ts, task_chain, task_id, finished_tasks, duration_ms, chains:[{task_id, task_chain, status, duration_ms, error_kind}]}`；仅在自然完成时发，Stop 路径只有 `task_chain(stopped)`。
 - `GET /api/status` 从 `TaskRunTracker` 读取 `current_chain`（空闲为 `null`）和 `active_tasks`。
 - **映射表外 msg**（ReportRequest/InternalError/InitFailed/Destroyed…）与**解析失败/非对象 JSON** → 仅落盘 events.log（`unmapped`/`invalid` 留痕），不广播；有意过滤的噪声不落盘。
-- WS 背压按类型分类（M3）：`subtask`/`heartbeat` 可丢，队列满时淘汰最旧可丢帧；`connection`/`async_call`/`task_chain`/`completed`/`start_failed` 为可靠帧，永不静默丢弃；可靠帧积压触及 256 上限时关闭慢连接，客户端重连后按 REST 快照恢复。
 
 ## REST API
 
@@ -156,7 +126,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 | `GET /api/config` / `PUT /api/config` | M1 已实现；M3 增 `task_queue` 联动校验、运行中改参与 config 错误码；013 S1 增 `game` 校验与客户端类型切换策略 | 配置读写（含 listen 地址、token、全局 `game.client_type`）；PUT 整份替换，响应含 `restart_required`、CLI 覆盖 `warning` 与 `live_indices`；若文档含 `game` 则校验 `client_type` 取值（`Official/Bilibili/YoStarEN/YoStarJP/YoStarKR/txwy`）；若含 `task_queue` 则按任务注册表逐条校验并规范化后落盘（派生字段清理；非数组报 `invalid_task_queue`，`ConfigStore::apply` 同样拒绝）。所有 schema 纯校验（`config::validate_config`）先于断连、热更新等副作用执行，校验失败零副作用。切换 `game.client_type`：运行中或自动连接启动中 → `409 client_type_locked`；空闲已连接 → 先断开旧连接（失败 `502 disconnect_failed` 且不落盘），下次连接/启动按新客户端生效。运行中 `task_queue` 结构变化（含缺席等价空队列）→ `409 task_structure_locked`；仅 params 变化按 `/api/tasks` 同款热更新（活动条目注入派生字段后 `AsstSetTaskParams`，disabled/已完成仅保存；core 拒绝 `409 task_params_rejected` 且不落盘）。错误：`400 invalid_json` / `400 config_not_object` / `400 config_version_invalid {supported}` / `400 config_version_unsupported {version,supported}` / `400 config_listen_missing` / `400 config_listen_invalid` / `400 config_token_invalid` / `400 config_game_invalid` / `400 config_client_type_invalid` / `400 invalid_task_queue` / `400 invalid_task_entry {index,field,reason}` / `409 task_structure_locked` / `409 task_params_rejected {index,type}` / `409 client_type_locked` / `502 disconnect_failed` / `500 config_write_failed` |
 | `GET /api/resources/recruit-tags` | P2.0 已实现（011 公招 Tag 字典切片） | 公招 Tag 词典（P2.1 `Recruit` 自动公招及后续公招识别共用候选源；前端 UI 接入留 P2.1）；无请求参数，鉴权沿用 `/api`。按请求时全局 `game.client_type`（经 `config::doc_client_type`）选择本地 `<core_dir>/resource/recruitment.json`（`Official`/`Bilibili`）或 `<core_dir>/resource/global/<client_type>/resource/recruitment.json`（其余客户端）——`resource_dir` 取 `core_probe.found` 时的 `core_probe.dir / "resource"`（`--skip-core` 命中探测目录时同样可用），与 core 进程内实际装载哪份资源解耦。200 → `{ available, source: "base"\|"global"\|"none", client_type, tags: [{ id, client_name, labels: { "zh-cn", "zh-tw", "en-us", "ja-jp", "ko-kr" } }], prefer_tag_ids }`：`tags` 只收客户端 `tags` 对象中 key 非空、value 为非空字符串的条目（按 key 序输出）；`id` = 中文 canonical TagId（`preserve_tags` 元素存值）；`client_name` = 该文件 `tags[id]`（`first_tags` 元素存值，core 按 `get_tag_name` 子串匹配，对齐 WPF `ClientName`）；`labels` 按 WPF `DataHelper.InitRecruitTag` 从 base / `txwy` / `YoStarEN` / `YoStarJP` / `YoStarKR` 五份文件解析，任一语言文件缺失/损坏/缺 key/空值只使该词条该 locale 回退 `client_name`。`prefer_tag_ids` 为 WPF 固定 16 个倾向候选的中文 `id`（`_autoRecruitTagList` 顺序，按 `tags` 过滤）。客户端词条文件缺失/损坏/有效词条为空或 `resource_dir` 不可用 → **HTTP 200 降级** `{ available:false, source:"none", client_type, tags:[], prefer_tag_ids:[] }`，不返回 5xx、无新增错误码；标签文件单独缺失不影响 `available`。缓存：纯同步本地小文件读取（无网络/无后台线程/不写缓存目录），按 5 个相关文件的存在性 + size + mtime 指纹做 per-`client_type` 内存缓存（互斥保护），文件热更或客户端类型切换下一次请求自动生效；纯构建函数 `resources::build_recruit_tags_snapshot` 与带缓存的 `RecruitTagCatalog` 位于 `webui/include/resources/recruit_tag_catalog.h` + `src/resources/recruit_tag_catalog.cpp`。外服 `first_tags` 的 `client_name` 在 core 内匹配 `get_tag_name` 依赖 `003` 的 global 资源叠加（当前 `CoreNative` 只装载基础 `resource/`，见下方说明）；国服 `client_name == id` 不受影响 |
 | `POST /api/copilot`、`POST /api/copilot/upload` | 占位 501 `not_implemented` | 计划由 upload 接收并校验作业 JSON，落盘后由 copilot 通过 `{ filename }` 引用。详见 016 |
-| `WS /ws/events` | M1/M2 已实现；M3 扩展事件负载与背压分类 | 上节事件流（`task_chain`/`subtask`/`completed` 语义负载；`subtask`/`heartbeat` 可丢、状态类可靠） |
+| `WS /ws/events` | 已实现 | 帧格式、负载与背压见上节事件流 |
 
 **连接参数规则**：`POST /api/connect` 的请求体与 `POST /api/start` 自动连接读取的 `connection` 块共用以下规则。手动连接字段非法返回 `400` 和下列错误码；自动连接遇到缺失或无效的配置返回 `409 connection_not_configured`。解析不改写已保存的配置。
 
