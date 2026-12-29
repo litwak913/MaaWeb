@@ -11,6 +11,7 @@
 #include "http/http_server.h"
 #include "main/heartbeat.h"
 #include "main/logging.h"
+#include "resources/recruit_tag_catalog.h"
 #include "tasks/start_coordinator.h"
 #include "tasks/task_run_tracker.h"
 
@@ -46,6 +47,8 @@ struct DaemonApp::Impl {
     // heartbeat → core_adapter → event_bus → http_server → config_store。
     // 正常停机顺序由 stop() 显式固定。
     std::unique_ptr<config::ConfigStore> config_store;
+    // 声明在 http_server 之前：逆序析构保证 http_server 先于词典销毁（stop() 亦先停 http）
+    std::unique_ptr<resources::RecruitTagCatalog> recruit_tag_catalog;
     std::unique_ptr<http::HttpServer> http_server;
     std::unique_ptr<tasks::TaskRunTracker> task_tracker;
     std::unique_ptr<tasks::StartCoordinator> start_coordinator;
@@ -94,6 +97,16 @@ struct DaemonApp::Impl {
         http_config.listen = listen;
         http_config.token = token;
 
+        // 只读资源数据目录（014 同规则）：core 探测命中（含 --skip-core）即可用；
+        // 与 core 进程内实际加载哪份资源解耦，不触发任何 core 资源重载。
+        const std::filesystem::path resource_dir = core_probe.found
+            ? (core_probe.dir / "resource")
+            : std::filesystem::path { };
+        recruit_tag_catalog = std::make_unique<resources::RecruitTagCatalog>(
+            resource_dir, [store = config_store.get()] {
+                return config::doc_client_type(store->document());
+            });
+
         // M3：运行跟踪与事件归一化（drain 线程更新 tracker；status 只读当前链）
         task_tracker = std::make_unique<tasks::TaskRunTracker>();
         start_coordinator = std::make_unique<tasks::StartCoordinator>(
@@ -113,6 +126,7 @@ struct DaemonApp::Impl {
         http::bind_config_api(http_config, context, options);
         http::bind_tasks_api(http_config, context);
         http::bind_control_api(http_config, context);
+        http::bind_resources_api(http_config, *recruit_tag_catalog);
 
         http_server = std::make_unique<http::HttpServer>(std::move(http_config));
         if (!http_server->start()) {

@@ -7,6 +7,7 @@ add_executable(
     test_ws_frame_queue.cpp
     test_config.cpp
     test_core_adapter.cpp
+    test_recruit_tags.cpp
     test_tasks.cpp
     test_task_executor.cpp
     test_start_coordinator.cpp

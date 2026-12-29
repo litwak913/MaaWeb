@@ -74,6 +74,9 @@ struct HttpServerConfig {
 
     // M3：GET /api/screenshot（成功 image/png 二进制，错误 JSON；未注入保持 501）
     std::function<ConfigReply()> get_screenshot;
+
+    // P2.0：GET /api/resources/recruit-tags（公招 Tag 词典；未注入保持 501）
+    std::function<ConfigReply()> get_resource_recruit_tags;
 };
 
 // cpp-httplib 封装：REST 路由表、静态挂载、/ws/events 升级、token 校验。

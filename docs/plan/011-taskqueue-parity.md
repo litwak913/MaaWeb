@@ -116,11 +116,13 @@
 - [ ] **资源/数据接口**（需后端或配置提供；本轮按要求不做；关卡/活动切片计划见 `014-resource-data-api.md`，工具箱/小游戏数据见 `017-toolbox-parity.md`）：
   - [ ] 关卡清单与今日开放/过期状态、活动到期信息；
   - [ ] 材料清单与图标、仓库库存（配合掉落/目标库存）；
-  - [ ] 公招 Tag 字典（用于优先级/保留标签多选）；
+  - [x] 公招 Tag 字典（用于优先级/保留标签多选）：`GET /api/resources/recruit-tags` 已落地（001 契约已同步，2026-12-29）；前端选择器接入留 P2.1；
   - [ ] 干员列表与头像（培养计划、Roguelike 开局干员、Fiammetta 目标）；
   - [ ] 编队列表、基建方案文件列表、主题列表等。
 
 > 实施记录：展示/联动元数据放前端 `param-layout.ts`（`(type, field)` 注册表），descriptor 只保留数据形态与校验事实；新增常规设置/高级设置 Tabs 分区（替换原高级折叠区；无高级字段时保留并禁用高级 Tab、条目切换回常规、错误分区自动跳转并在 Tab 上计错）、联动显隐/禁用、tooltip 图标及非空 descriptor 的「高级：编辑原始 JSON」折叠区（复用 `RawParamsEditor`，收进高级 Tab，无高级 Tab 时回退到常规 Tab）。新增 descriptor 字段：`Recruit.preserve_tags`；`Roguelike` 补 `roles`、`core_char`、`use_support`、`core_char_list`、`stop_at_max_level`、`investment_with_more_score`、`investments_count`、`stop_when_investment_full`、`use_nonfriend_support`、`collectible_mode_start_list`、`collectible_mode_roles`、`collectible_mode_core_char_list`、`expected_collapsal_paradigms`、`monthly_squad_auto_iterate`、`monthly_squad_check_comms`、`deep_exploration_auto_iterate`、`start_with_seed`、`blackflow_strategy`、`blackflow_start_animals`、`blackflow_start_rewards`、`blackflow_start_utopia`、`blackflow_start_reward_priority`。核对结论：core 只有 `start_with_seed`（无 `seed` 参数）；`blackflow_cultivation_target` / `blackflow_diagnostics` 等当前 WPF 不发送，仍可经原始 JSON 透传。`Recruit.extra_tags_mode` / `Infrast.drones` / `Roguelike.mode` 严格枚举校验（旧配置非法值会以 `invalid_field` 提示并可在表单中改选，不静默迁移）；`Roguelike.difficulty` 保持 int，由前端按主题静态最大难度表生成 Select；`Roguelike.mode` 前端按主题过滤候选项（保留当前旧值回显）；`Mall.formation_index` 保留数字输入。tooltip 复用 WPF `.Tip`（含 `{key=}` 引用闭环），WPF 无说明的高危字段补 `Web.Task.Help.*`。
+
+> 公招 Tag 词典切片实施记录（2026-12-29）：新增 `webui/include/resources/recruit_tag_catalog.h` + `src/resources/recruit_tag_catalog.cpp`（`RecruitTagCatalog` 带文件 mtime/size 指纹缓存 + `client_type` 分桶，`build_recruit_tags_snapshot` 纯函数便于测试），经 `http/http_api_resources.cpp` 的 `bind_resources_api` 挂载 `GET /api/resources/recruit-tags`（001 已同步）。只读本地 `recruitment.json` 的 `tags`（不要求 `operators`），`resource_dir` 在 `core_probe.found` 时取 `core_probe.dir / "resource"`（`--skip-core` 命中探测目录亦可用，不读 core 运行时状态）。每个词条给 `id`（中文 canonical TagId）/`client_name`（客户端词条文本）/`labels`（`zh-cn`/`zh-tw`/`en-us`/`ja-jp`/`ko-kr` 五语言显示名，缺失回退 `client_name`），顶层 `prefer_tag_ids` 为 WPF 16 个倾向候选的有序 `id` 子集。客户端文件缺失/损坏降级 HTTP 200 `available:false` 空集，显示文件缺失仅单语言标签回退。doctest 9 个用例（合成 fixture + 并发/指纹缓存 + `MAAWEB_TEST_CORE_DIR` 门控）与双 preset ctest 通过；Stub curl 冒烟验证 Official/`YoStarEN`/`txwy` 切换、损坏降级与恢复、无资源目录降级。**注意**：`labels` 是界面语言无关的多语言表（浏览器直接按本地 `i18n.getLocale()` 取值，无需传 `lang`）；海外服 `first_tags` 的 `client_name` 在 core 内匹配 `get_tag_name` 依赖 003 global 资源叠加（当前 `CoreNative` 未叠加 `global/<client>/resource`），`preserve_tags` 的中文 `id` 不受影响。
 
 **验收**：主要任务面板不再出现需要用户手记 core 常量的自由文本/裸 JSON；字段有分组、说明与必要联动；descriptor 与 WPF 发送参数清单对齐（差异有文档说明）。
 
@@ -129,8 +131,8 @@
 - [ ] **星级招募时间**：用结构化时:分选择器替换 `recruitment_time` JSON 文本域，按 3/4/5 星启用、默认 9:00（对齐 WPF `ChooseLevel3Hour/Min` 等）；6 星固定默认提示。
 - [ ] **3 星保留招聘许可**：启用 checkbox + 步进数联动（`level3_recruitment_permit_reserve`），并仅在 3 星自动选择开启时可用。
 - [ ] **多选 Tag 策略**：`extra_tags_mode` 改为带文案的下拉（对齐 WPF `AutoRecruitSelectExtraTagsList`）。
-- [ ] **3 星 Tag 倾向**：`first_tags` 改为 Tag 字典多选/可搜索选择（偏好标签），而非自由字符串数组；保留用户已存未知值的回显方式。
-- [ ] **保留 Tags**：`preserve_tags`（需先补 descriptor）+ 多选 Tag 选择器；`skip_robot` 标注弃用/隐藏（或仅保留兼容展示）；补齐 WPF `PreserveTagEnabled` 开关语义（关闭时是否清空/不发送）。
+- [ ] **3 星 Tag 倾向**：`first_tags` 改为 Tag 字典多选/可搜索选择（偏好标签，词典 `GET /api/resources/recruit-tags` 已就绪：候选取 `prefer_tag_ids` 按 `id` 索引出的词条，选项 value 取 `client_name`、显示取 `labels[getLocale()]`），而非自由字符串数组；匹配不到当前候选的已存值（自定义串/切换客户端后遗留旧 `client_name`）保留原样 chip 回显、不静默丢弃，仅在用户编辑时按 `trim → 去空白 → 区分大小写保序去重` 规范化。
+- [ ] **保留 Tags**：`preserve_tags`（descriptor 已补）+ 多选 Tag 选择器（词典候选取 `tags`，选项 value 取中文 `id`、显示取 `labels[getLocale()]`）；`skip_robot` 标注弃用/隐藏（或仅保留兼容展示）；补齐 WPF `PreserveTagEnabled` 开关语义（关闭时发送 `[]` 还是入任务级 GUI 状态容器随 P2.5 定案，core `preserve_tags` 本身恒存 canonical `id`）。
 - [ ] **3 星 Tag 倾向开关**：对齐 `PreferTagEnabled`（开启才启用偏好标签），与 `first_tags` 多选联动。
 - [ ] **3 星许可保留开关**：`Level3RecruitmentPermitReserveEnabled` + 步进值联动，仅在 3 星自动选择开启时可用；核对 `Level3Choose/Level4Choose/Level5Choose/Level6Choose` 与 3/4 星时间选择器（5/6 星固定 9:00 提示）的显隐规则。
 - [ ] 其余字段/联动：`refresh` 启用 `force_refresh`；`times`/`expedite`/`expedite_times`/`set_time` 已有；补 tooltip；WPF GUI-only 开关不得透传 core（见 P2.5）。

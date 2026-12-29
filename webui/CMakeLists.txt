@@ -15,6 +15,7 @@ add_library(
     src/http/embedded_front.cpp
     src/http/http_api_config.cpp
     src/http/http_api_control.cpp
+    src/http/http_api_resources.cpp
     src/http/http_api_tasks.cpp
     src/http/http_reply.cpp
     src/http/http_server.cpp
@@ -26,6 +27,7 @@ add_library(
     src/main/paths.cpp
     src/main/shell_target.cpp
     src/main/signals.cpp
+    src/resources/recruit_tag_catalog.cpp
     src/tasks/connect_request.cpp
     src/tasks/queue_control.cpp
     src/tasks/start_coordinator.cpp

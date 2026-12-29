@@ -11,11 +11,11 @@
 
 #include <atomic>
 #include <cstdint>
-#include <limits>
 #include <cstdio>
 #include <ctime>
-#include <exception>
 #include <deque>
+#include <exception>
+#include <limits>
 #include <mutex>
 #include <string_view>
 #include <thread>
@@ -358,6 +358,18 @@ void HttpServer::Impl::configure()
         res.set_header("Cache-Control", "no-store");
         res.set_content(reply.body, reply.content_type);
     });
+
+    // P2.0：公招 Tag 词典（本地 recruitment.json 只读资源数据；缺失降级 200 available=false）
+    server.Get("/api/resources/recruit-tags",
+        [this](const httplib::Request& req, httplib::Response& res) {
+            if (!config.get_resource_recruit_tags) {
+                placeholder(req, res);
+                return;
+            }
+            const ConfigReply reply = config.get_resource_recruit_tags();
+            res.status = reply.status;
+            res.set_content(reply.body, reply.content_type);
+        });
 
     // M3.5：断开当前设备连接（同步；空闲且已连接才受理）
     server.Post("/api/disconnect", [this](const httplib::Request& req, httplib::Response& res) {

@@ -196,9 +196,9 @@
 ## 后续资源接口（同族，按需另立项）
 
 - `GET /api/resources/items`（材料清单/图标/仓库库存，P2.3 掉落目标、P3 仓库维护依赖）；
-- `GET /api/resources/recruit-tags`（公招 Tag 字典，P2.1 依赖）；
+- [已落地] `GET /api/resources/recruit-tags`（公招 Tag 字典，P2.1 依赖；2026-12-29 落地）：契约见 `001-architecture.md` REST 表，实现位于 `webui/include/resources/recruit_tag_catalog.h` + `src/resources/recruit_tag_catalog.cpp`（`RecruitTagCatalog` + 纯函数 `build_recruit_tags_snapshot`），HTTP 装配在 `webui/src/http/http_api_resources.cpp` 的 `bind_resources_api(HttpServerConfig&, RecruitTagCatalog&)` 与 `HttpServerConfig::get_resource_recruit_tags`（路由在 `http_server.cpp`，未注入钩子 501）。它只读本地 `recruitment.json` 的 `tags`，按全局 `game.client_type` 取 base 或 `global/<client>/resource/recruitment.json`；每项给 `id`（中文 TagId，`preserve_tags` 存值）、`client_name`（客户端词条文本，`first_tags` 存值）、五语言 `labels`，附 WPF 16 个 `prefer_tag_ids`；客户端文件缺失/损坏返回 200 `available:false` 空集；按 5 个相关文件的 mtime/size 指纹缓存（纯本地文件、无出站 HTTP/无后台线程）。后续 `stages` 落地时把 `get_resource_stages` 并入同一个 `bind_resources_api` 与 `http_api_resources.cpp`（`DaemonApp` 已按 `core_probe.found` 计算好 `resource_dir` 并持有词典实例），不要另建第二套路由装配文件。
 - `GET /api/resources/operators`（干员列表/头像，P2.2 Fiammetta / P3 Roguelike/OperProgress 依赖）；
 - `GET /api/resources/minigames`（`StageActivityV2.miniGame` 动态条目 + 内置常驻条目，017 工具箱/牛杂依赖；需含分类/开放过期/`MinimumRequired`）；
 - 编队、基建方案文件、主题列表等（P2.2/P2.4/P3）。
 
-以上共用 `/api/resources/*` 命名空间与 `resources/` 模块，后续切片分别补 001 契约与数据来源说明。`StageActivityV2` 的解析、缓存与失败回落应保持单一实现，供 `stages` 与 `minigames` 共用（见 017）。
+以上共用 `/api/resources/*` 命名空间与 `resources/` 模块，后续切片分别补 001 契约与数据来源说明。`StageActivityV2` 的解析、缓存与失败回落应保持单一实现，供 `stages` 与 `minigames` 共用（见 017）。公招 Tag 词典切片已先落地并建立 `bind_resources_api` / `http_api_resources.cpp` 入口（详见上节 `[已落地]` 项）；`resource_dir` 派生规则（`core_probe.found ? core_probe.dir / "resource" : 空`）与本计划一致。
