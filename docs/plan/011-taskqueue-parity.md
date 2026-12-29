@@ -2,7 +2,7 @@
 
 > 基准：`MaaWpfGui/Views/UI/TaskQueueView.xaml`、`Views/UserControl/TaskQueue/*`、`ViewModels/UI/TaskQueueViewModel.cs`、`ViewModels/UserControl/TaskQueue/*`；参考实现版本为当前 `~/Repo/MaaAssistantArknights`。
 > 现状：`front/src/routes/index.svelte`、`front/src/lib/components/tasks/*`、`front/src/lib/api/tasks.svelte.ts`、`front/src/lib/tasks/param-schema.ts`、`webui/src/tasks/task_registry.cpp`。
-> 关联文档：009（日志流）、010（M3 收尾）、012（日志展示可读性对齐）、013（任务配置与设置页联动收敛）、003（backlog）、004（连接设置页）、001（API/配置契约）。
+> 关联文档：009（日志流）、010（M3 收尾）、012（日志展示可读性对齐）、013（任务配置与设置页联动收敛）、014（资源/数据接口：关卡与活动）、003（backlog）、004（连接设置页）、001（API/配置契约）。
 > 本文是**缺口盘点与优先级排序**，不改变既有决策（Q1–Q13 / D1–D21）。动工前把对应条目移入当前里程碑并补验收标准；涉及新 API / 配置 schema / 任务类型注册的条目先同步 001。
 
 ## 原则
@@ -107,7 +107,7 @@
   - [x] `Roguelike` 缺失的核心参数：`investment_with_more_score`、`core_char`、`core_char_list`、`use_support`、`collectible_mode_roles`、`collectible_mode_core_char_list`，以及 WPF 当前发送的 `blackflow_*` / `start_with_seed` / `seed` / `stop_at_max_level` / `stop_when_investment_full` 等（按 WPF 实际序列化清单核对）。
   - [x] 枚举化：`Recruit.extra_tags_mode` 补 values 与文案；`Infrast.drones` 改为 enum（对齐 core 合法取值）；`Roguelike.mode` / `difficulty` 提供可选值与展示。
   - [ ] `Mall.formation_index` 提供编队候选数据源（归资源/数据接口，未做）。
-- [ ] **资源/数据接口**（需后端或配置提供；本轮按要求不做）：
+- [ ] **资源/数据接口**（需后端或配置提供；本轮按要求不做；关卡/活动切片计划见 `014-resource-data-api.md`）：
   - [ ] 关卡清单与今日开放/过期状态、活动到期信息；
   - [ ] 材料清单与图标、仓库库存（配合掉落/目标库存）；
   - [ ] 公招 Tag 字典（用于优先级/保留标签多选）；
