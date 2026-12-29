@@ -10,11 +10,9 @@
 
 #include <spdlog/spdlog.h>
 
-#include <chrono>
 #include <mutex>
 #include <optional>
 #include <string>
-#include <thread>
 #include <utility>
 
 namespace maaweb::webui::http {
@@ -63,17 +61,13 @@ void bind_control_api(HttpServerConfig& config, const app::DaemonContext& ctx_re
         return { 200, body.dump() };
     };
     // M4：POST /api/shutdown —— 壳/托盘退出通知 daemon 优雅停机。
-    // 先返回 202 并让响应线程写回，再由短延迟异步触发 ShutdownSignal，
-    // 避免 main 线程立即 stop HTTP 服务打断本次响应。
+    // 202 先返回与 80ms 延时去重调度由 HttpServer 唯一可 join worker 执行；
+    // 此钩子只在延时结束后被调用一次，同步触发 ShutdownSignal 即可安全返回。
     config.shutdown = [ctx]() -> ConfigReply {
         if (ctx.request_shutdown) {
-            auto callback = ctx.request_shutdown;
-            std::thread([callback = std::move(callback)] {
-                std::this_thread::sleep_for(std::chrono::milliseconds(80));
-                callback();
-            }).detach();
+            ctx.request_shutdown();
         }
-        spdlog::info("POST /api/shutdown 已受理，daemon 将优雅停机");
+        spdlog::info("POST /api/shutdown 已触发优雅停机");
         return json_reply(202, nlohmann::json { { "shutting_down", true } });
     };
 

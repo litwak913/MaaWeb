@@ -13,6 +13,7 @@ add_executable(
     test_start_coordinator.cpp
     test_shell_target.cpp
     test_token_equal.cpp
+    test_http_server.cpp
 )
 find_package(httplib CONFIG REQUIRED)
 target_link_libraries(

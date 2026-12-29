@@ -11,6 +11,8 @@
 #include <spdlog/spdlog.h>
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
@@ -126,6 +128,8 @@ struct HttpServer::Impl {
     {
     }
 
+    ~Impl() { join_shutdown_worker(); }
+
     HttpServerConfig config;
 
     httplib::Server server;
@@ -149,6 +153,55 @@ struct HttpServer::Impl {
     void drain(WsSession& session);
     std::shared_ptr<WsSession> register_session(httplib::ws::WebSocket& ws);
     void unregister_session(const std::shared_ptr<WsSession>& session);
+
+    // POST /api/shutdown：单 worker 延时触发 config.shutdown（先让 202 响应写回）。
+    // 并发/重复请求去重只跑一次；stop()/析构取消未触发任务并 join worker，
+    // 杜绝 detach 线程在 ShutdownSignal 等被捕获对象析构后醒来调用（第一批补充项）。
+    std::mutex shutdown_mutex;
+    std::condition_variable shutdown_cv;
+    std::thread shutdown_thread;
+    bool shutdown_scheduled = false;
+    bool shutdown_cancelled = false;
+
+    void schedule_shutdown()
+    {
+        std::lock_guard<std::mutex> lock(shutdown_mutex);
+        if (shutdown_scheduled || shutdown_cancelled) {
+            return;
+        }
+        shutdown_scheduled = true;
+        shutdown_thread = std::thread([this] {
+            {
+                std::unique_lock<std::mutex> lock(shutdown_mutex);
+                shutdown_cv.wait_for(lock, std::chrono::milliseconds(80),
+                    [this] { return shutdown_cancelled; });
+                if (shutdown_cancelled) {
+                    return;
+                }
+            }
+            // config 自构造后只读；stop() 会 join 本线程，回调期间 Impl 与捕获对象均存活
+            if (config.shutdown) {
+                (void)config.shutdown();
+            }
+        });
+    }
+
+    void join_shutdown_worker()
+    {
+        std::thread to_join;
+        {
+            std::lock_guard<std::mutex> lock(shutdown_mutex);
+            shutdown_cancelled = true;
+            shutdown_cv.notify_all();
+            if (shutdown_thread.joinable()) {
+                to_join = std::move(shutdown_thread);
+            }
+        }
+        // join 时不持 shutdown_mutex（worker 退出前还会短暂取该锁）
+        if (to_join.joinable()) {
+            to_join.join();
+        }
+    }
 };
 
 // ---- 装配 ----
@@ -387,15 +440,15 @@ void HttpServer::Impl::configure()
         res.set_content(reply.body, "application/json");
     });
 
-    // M4：优雅停机（壳/托盘退出通知 daemon；响应写出后由 app 回调触发停机）
+    // M4：优雅停机（壳/托盘退出通知 daemon；202 先返回，延时后由唯一 joinable worker 触发 config.shutdown）
     server.Post("/api/shutdown", [this](const httplib::Request& req, httplib::Response& res) {
         if (!config.shutdown) {
             placeholder(req, res);
             return;
         }
-        const ConfigReply reply = config.shutdown();
-        res.status = reply.status;
-        res.set_content(reply.body, "application/json");
+        schedule_shutdown();
+        res.status = httplib::StatusCode::Accepted_202;
+        res.set_content(nlohmann::json { { "shutting_down", true } }.dump(), "application/json");
     });
 
     // 占位端点：M3 其余能力落地前统一 501（tasks/start/stop/screenshot/disconnect 已落地，见上）
@@ -636,6 +689,8 @@ bool HttpServer::start()
 
 void HttpServer::stop()
 {
+    // 先收拢延时停机 worker（即使本函数曾被调用过，析构路径也不再有后台回调线程）
+    impl_->join_shutdown_worker();
     if (!impl_->running.exchange(false)) {
         return;
     }
