@@ -31,35 +31,13 @@
   - `AutoStartError` 1:1 翻译 `ConnectSubmitError`：`start_coordinator.h:27-33`、`start_coordinator.cpp:74-85`、`http_api_control.cpp:249-260`。
   - `StartQueueError` 映射写三份：`http_api_control.cpp:278-297` 与 `start_coordinator.cpp:265-288` 映射完全相同；HTTP 还在 `:223` 先 `validate_start_selection` 预规划一次，随后 `start_task_queue` 在 `task_executor.cpp:85` 对同一输入再 `plan_start_selection` 一次，并把已预检的 `NoEnabledTasks`/`IndexOutOfRange` 再写一遍分支。
   - `StartQueueResult` 携带 `AppendedTask` vector、`tasks`、`appended` 只为让 HTTP 和 Coordinator 拼两段一模一样的 `type#id` 成功日志（`http_api_control.cpp:267-276`、`start_coordinator.cpp:250-259`）；失败时的 `tasks.clear()` 也只是维护内部不变量。`tracker=nullptr`、`client_type="Official"` 默认参数仅测试在用，默认 client_type 有漏传误注风险。
-- **减法方案**：把 `NotConfigured` 并入 `ConnectSubmitError`，删除 `AutoStartError` 和 `begin` 内的翻译 switch；导出纯函数 `start_queue_error_code(StartQueueError)` 供 HTTP 与 Coordinator 共用，HTTP 预检和启动结果复用同一个错误响应 lambda；选区预检只做越界/启用计数扫描、不分配指针 vector；成功日志（含任务列表）收进 `task_executor` 内打一次，返回值瘦成错误码 + 失败定位 `{index,type}`，`tracker` 改引用并删除 `client_type` 默认值。同步删测试对失败 `appended` 的断言。
+- **减法方案**：把 `NotConfigured` 并入 `ConnectSubmitError`，删除 `AutoStartError` 和 `begin` 内的翻译 switch；导出纯函数 `start_queue_error_code(StartQueueError)` 供 HTTP 与 Coordinator 共用，HTTP 预检和启动结果复用同一个错误响应 lambda；选区预检只做越界/启用计数扫描、不分配指针 vector；成功日志（含任务列表）收进 `task_executor` 内打一次，返回值瘦成错误码 + 失败定位 `{index,type}`，`tracker` 改引用并删除 `client_type` 默认值。失败路径的 `appended` 断言已随 [T9](archive/021-refactor-1-t7-t9-t10.md) 删除。
 
 ---
 
 # 二、测试问题清单（与代码分开）
 
-> 已完成并归档：[T1–T2 临时目录隔离与 Native 测试门控](archive/021-refactor-1-t1-t2.md)、[T3 自动启动失败与慢截图并发回归](archive/021-refactor-1-t3.md)、[T4–T6 Stub 回放、任务描述符、公招候选与并发测试](archive/021-refactor-1-t4-t6.md)、[T8](archive/021-refactor-1-c7-t8.md)。
-
-### T7. `test_shell_target.cpp` 复制粘贴多，却没测鉴权头和关键分类分支
-- **严重度：中｜修复风险：低**
-- **位置**：`webui/tests/test_shell_target.cpp:65-73,204-293`；被测 `webui/src/main/shell_target.cpp:62-69,126-175,190-195`。
-- **证据与减法**：5 段几乎相同的 `ProbeServer` 构造代码各测一个响应，而 `direct_target` 永远 `token=""`，导致 `Authorization: Bearer` 分支从未被测；`403`、合法 JSON 但缺 `webui_version`/`core_mode` 的 `Foreign`、非 `core_not_ready` 的 503、`/api/shutdown` 返回 4xx/5xx、IPv6 `::` URL 方括号也都未测。`:204-212` 单测 `read_config_readonly` 缺失路径又被前面的 `resolve_shell_target` 缺失用例重复覆盖。
-- **减法方案**：5 段合成 `{status, body, expected_kind}` 表驱动循环，用省下的行数补齐上述分支并断言服务端收到的 `Authorization` 头；删掉 `:204-212` 重复用例。
-
-### T9. 断言钉死内部实现次数、纯测试字段和仅供人读的中文日志文案
-- **严重度：低｜修复风险：低**
-- **位置**：`webui/tests/test_task_executor.cpp`、`webui/tests/test_config.cpp`。
-- **证据与减法**：
-  - 启动失败路径断言 `result.appended == 1/2`（见 C27）和 `clear_calls == 1/2`：业务契约是“失败后 core 待跑队列已清空”，同测试后两行用 `stub.start()==false` 已经验证了行为；精确清空次数断言只会妨碍简化回滚代码。删次数断言、保留状态断言。
-  - `test_config` 断言 `error` 包含 `"不支持的配置版本"`、`"备份不可用"`，而 001 明确 `error` 仅供日志。改为断言稳定的 `InitResult.ok == false`（或在 InitResult 引入稳定 reason 时断言它），不要为测试增加新 wire 码。
-- **补测**：注错 Stub 增加 `fail_clear` 补一条启动前 `clear_tasks()` 失败不追加任务的用例。
-
-### T10. 测试辅助设施五份复制、用例块复制粘贴，淹没真正的业务断言
-- **严重度：低｜修复风险：低**
-- **位置与减法**：
-  - `test_config.cpp`、`test_shell_target.cpp`、`test_tasks.cpp`、`test_start_coordinator.cpp` 仍各自定义 `TempDir`/`make_temp_dir`，可复用 [T1](archive/021-refactor-1-t1-t2.md) 提取的 `webui/tests/test_util.h`。
-  - `Collector` 在 `test_core_adapter.cpp` 与 `test_task_executor.cpp` 近乎逐字重复；`eventually_true` 三份、`fast_stub` 两份、`write_text/make_doc` 两份。共用辅助函数也收进 `test_util.h`。C6 修复后可删掉 Stub 连接成功路径上的 `eventually_true(connected)`，但 `running()` 异步收敛仍保留 condvar 等待。
-  - `test_tasks.cpp:254-295`、`:327-458` 十几个手抄 `{}` 块压成 `{type, params, field, reason}` 表驱动循环（`test_config.cpp:250-297` 已有现成范式）。
-  - 单可执行文件保留即可（避免 Native 全局状态被多进程反复装载），无需为了 `ctest -R` 盲目接 `doctest_discover_tests`。
+> T1–T10 已全部完成并归档：[T1–T2 临时目录隔离与 Native 测试门控](archive/021-refactor-1-t1-t2.md)、[T3 自动启动失败与慢截图并发回归](archive/021-refactor-1-t3.md)、[T4–T6 Stub 回放、任务描述符、公招候选与并发测试](archive/021-refactor-1-t4-t6.md)、[T7、T9、T10 壳探测、队列回滚与共用测试工具](archive/021-refactor-1-t7-t9-t10.md)、[T8](archive/021-refactor-1-c7-t8.md)。
 
 ---
 
@@ -157,10 +135,9 @@
 3. **静态 SPA 壳放开、只鉴权 `/api` 与 `/ws` 是既定 D15 决策**，不是安全漏洞；手动 Stop 异步收敛、不发 `AllTasksCompleted`，以及 `clear_tasks` 回滚语义也都是明确契约，不要为了“同步状态整齐”改成阻塞 Stop 或伪造完成事件。
 4. **高信噪比测试应保留**：
    - `test_ws_frame_queue.cpp` 全部 3 例；
-   - `test_tasks.cpp:327-458` 的参数校验分支测试；
-   - `test_config.cpp` 的 `.bak` 恢复、`version` 不支持不采纳备份、写盘失败内存不变测试（只需去掉中文日志子串耦合）；
-   - `test_task_executor.cpp` 的选区顺序与 append/start 回滚主流程测试（只删精确内部调用次数和失败 `appended` 断言）。
-   - 本次审查未发现典型的“验证已删除旧行为不存在”的虚空测试，`test_tasks.cpp:203-209` 这类“descriptor 不含派生字段”守护的是**现行契约**，不要误删。
+   - `test_tasks.cpp` 的参数校验分支和描述符不含派生字段的断言；
+   - `test_config.cpp` 的 `.bak` 恢复、`version` 不支持不采纳备份、写盘失败内存不变测试；
+   - `test_task_executor.cpp` 的选区顺序、启动前清空失败与 append/start 回滚测试。
 
 ---
 
@@ -176,9 +153,7 @@
    - [C18 `bus` 与 `tasks` 解耦](archive/021-refactor-1-c18.md)、[C19 共享库导出与测试构建分离](archive/021-refactor-1-c19.md) 已完成，Linux 验收通过。
    - [ ] C19 Windows MSVC 验收：确认默认构建可链接测试，平台库名用例通过。
 
-4. **第四批：测试信噪比整治**
-   - [T1/T2](archive/021-refactor-1-t1-t2.md)、[T3](archive/021-refactor-1-t3.md)、[T4–T6](archive/021-refactor-1-t4-t6.md) 已完成。
-   - 剩余：T7（壳探测与鉴权）、T9（回滚与配置失败断言）、T10（共用测试辅助函数与表驱动用例）。
+4. ~~**第四批：测试信噪比整治**~~（T1–T10 全部完成，归档索引见第二节；[T7、T9、T10 验收记录](archive/021-refactor-1-t7-t9-t10.md)）。
 
 5. **第五批：文档与注释一次性对齐**
    - D1–D5 先修会误导行为的错事实与过期清单（其中 D2 的 SHARED 库加载、D4 的 M3 关闭口径需你拍板后再落笔）；D6 做文件改名消歧和全代码/CMake/测试的 `Q*` 编号清洗；D7–D9 做长段拆分、去四份重复和上游符号名替换。
