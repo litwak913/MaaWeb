@@ -37,30 +37,7 @@
 
 # 二、测试问题清单（与代码分开）
 
-> 已完成并归档：[T1–T2 临时目录隔离与 Native 测试门控](archive/021-refactor-1-t1-t2.md)、[T3 自动启动失败与慢截图并发回归](archive/021-refactor-1-t3.md)、[T8](archive/021-refactor-1-c7-t8.md)。
-
-### T4. 把 `CoreStub` 私有行为和演示脚本当成“公共 Adapter 契约”
-- **严重度：中｜修复风险：低**
-- **位置**：`webui/include/core/maa_core_adapter.h:74-75`；`webui/tests/test_core_adapter.cpp:121,142-160,186-193,246-306,325-366,613-618`。
-- **证据与减法**：
-  - 任务参数公共断言、Stub 运行中改参回放验证和参数校验注释已随 [C17](archive/021-refactor-1-c17.md) 修复。`start` 的连接和非空队列前置检查仍是 Stub 行为，需在接口注释与测试中区分。
-  - `test:325-366` 锁死演示回放脚本精确 `3+12=15` 个事件和第 0～11 下标的消息类型，`version()=="stub"`、`"STUB-DEVICE"` 也逐字对拍——Stub 演示脚本加一个事件就大面积红，对真 core 零防漂移作用。保留 1 条粗粒度回放冒烟 + 跨实现不变量（如 `TaskChainStart` 先于对应 Completed、`finished_tasks` 覆盖提交 id）即可。
-  - `test:186-193` 未装载调 `async_connect` 已同步返回 `<=0`，却再 `sleep_for(50ms)` 断言无事件，纯自证耗时，删 sleep 并入同步返回值用例。
-
-### T5. 显然测试与常量镜像断言占比高，维护时只增“改表必红”噪声
-- **严重度：中｜修复风险：低**
-- **位置与减法**：
-  - 测试入口已随 [T2](archive/021-refactor-1-t1-t2.md) 移至 `test_main.cpp`，同时删除了 `CHECK(true)` 冒烟用例。
-  - `webui/tests/test_tasks.cpp:70-209`：约 100 多行把 `task_registry.cpp` 静态表的 20 数量、8 个结构化类型名单、`default/enum/min` 原样抄进断言。保留 `describe_task_types` 1 个代表类型/字段验证 JSON 键与类型序列化，以及 `:327-458` 真正测校验分支的用例。
-  - `test_tasks.cpp:656-658`：由同一个 `b` 构造两份完全相同对象再断言 `same_queue_structure` 为真，纯自反恒真测试，删。
-  - Stub 与注册表的类型名单对照测试已随 [C17](archive/021-refactor-1-c17.md) 删除。
-  - `webui/tests/test_recruit_tags.cpp:176-188`：`expected_prefer` 由生产常量 `kPreferCandidateTagIds` 生成，再去断言由同一常量生成的 `prefer_tag_ids`，纯同义反复，根本没独立验证 WPF 16 个 Tag 的内容和顺序。把期望改成独立字面量数组，并补一个“客户端缺其中 2 个候选 Tag 时按原顺序剔除”用例。`:131-141` 对 4 行路径字面量的对拍信号极低，可并入主快照测试。
-
-### T6. 自证性假想时序与“暖缓存伪并发”测试给人虚假信心
-- **严重度：中｜修复风险：低**
-- **位置**：
-  - `webui/tests/test_recruit_tags.cpp`：线程启动前缓存已暖好、线程内命中缓存分支、client_type 不变，名字叫“并发读取”却完全没测冷缓存并发重建；改为多线程同时冷读未缓存客户端键并校验每次完整快照，否则改名如实描述。
-  - `webui/tests/test_start_coordinator.cpp:351-355`：取消后固定 sleep 80ms 再断言未启动——若未来出现延迟 100ms 的错误启动 bug 测试照样绿。用可控 worker 同步屏障/在协调器处理完该 call_id 后确认再断言，不靠魔法时长证阴性。
+> 已完成并归档：[T1–T2 临时目录隔离与 Native 测试门控](archive/021-refactor-1-t1-t2.md)、[T3 自动启动失败与慢截图并发回归](archive/021-refactor-1-t3.md)、[T4–T6 Stub 回放、任务描述符、公招候选与并发测试](archive/021-refactor-1-t4-t6.md)、[T8](archive/021-refactor-1-c7-t8.md)。
 
 ### T7. `test_shell_target.cpp` 复制粘贴多，却没测鉴权头和关键分类分支
 - **严重度：中｜修复风险：低**
@@ -200,8 +177,8 @@
    - [ ] C19 Windows MSVC 验收：确认默认构建可链接测试，平台库名用例通过。
 
 4. **第四批：测试信噪比整治**
-   - [T1/T2（临时目录隔离与 Native 测试门控）](archive/021-refactor-1-t1-t2.md)、[T3（自动启动失败与慢截图并发回归）](archive/021-refactor-1-t3.md) 已完成。
-   - 剩余顺序：T4/T5/T6（删 Stub 剧本锁死、常量镜像、自证时序）→ T7/T9/T10（合并样板到 `tests/test_util.h`）。
+   - [T1/T2](archive/021-refactor-1-t1-t2.md)、[T3](archive/021-refactor-1-t3.md)、[T4–T6](archive/021-refactor-1-t4-t6.md) 已完成。
+   - 剩余：T7（壳探测与鉴权）、T9（回滚与配置失败断言）、T10（共用测试辅助函数与表驱动用例）。
 
 5. **第五批：文档与注释一次性对齐**
    - D1–D5 先修会误导行为的错事实与过期清单（其中 D2 的 SHARED 库加载、D4 的 M3 关闭口径需你拍板后再落笔）；D6 做文件改名消歧和全代码/CMake/测试的 `Q*` 编号清洗；D7–D9 做长段拆分、去四份重复和上游符号名替换。
