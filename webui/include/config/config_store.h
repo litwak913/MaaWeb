@@ -72,8 +72,10 @@ struct ApplyResult {
     std::string error; // 人读详情（写入日志，不直接返回给客户端）
 };
 
-// game 块校验（HTTP 层在触发断连/热更新前先校验；ConfigStore::apply 内部复用）。
-ApplyResult validate_game_block(const nlohmann::json& body);
+// PUT /api/config 完整纯校验（object/version/listen/token/game/task_queue），无副作用。
+// HTTP 在断连/热更新前调用，ConfigStore::apply 落盘前复用同一校验顺序。
+// 只校验不规范化：task_queue 规范化由 tasks::validate_task_queue 另行产出。
+ApplyResult validate_config(const nlohmann::json& body);
 
 // config/maaweb.json 读写（001 配置 schema）。持有完整 JSON 文档——未知字段
 // 原样保留透传（Q7：向前兼容，避免旧版本写坏新版本配置）。

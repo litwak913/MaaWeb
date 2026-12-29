@@ -344,6 +344,72 @@ TEST_CASE("PUT 校验拒绝：400 且内存不变（Q4a/Q13b）")
     CHECK(store.document() == before); // 校验失败不落内存
 }
 
+TEST_CASE("validate_config：完整纯校验与 apply 一致，覆盖 task_queue（C9）")
+{
+    TempDir tmp;
+    const auto file = tmp.path / "maaweb.json";
+    cfg::ConfigStore store { file };
+    REQUIRE(store.load_and_init().ok);
+    const auto before = store.document();
+
+    nlohmann::json valid = before;
+    valid["game"] = { { "client_type", "Bilibili" } };
+    valid["task_queue"] = nlohmann::json::array(
+        { { { "type", "Fight" }, { "enabled", true }, { "params", nlohmann::json::object() } } });
+    CHECK(cfg::validate_config(valid).ok);
+    CHECK(cfg::validate_config(before).ok);
+
+    nlohmann::json non_array_queue = before;
+    non_array_queue["task_queue"] = nlohmann::json::object();
+
+    nlohmann::json bad_entry_queue = before;
+    bad_entry_queue["task_queue"] = nlohmann::json::array(
+        { nlohmann::json { { "type", "NoSuchTaskType" } } });
+
+    nlohmann::json bad_game = before;
+    bad_game["game"] = nlohmann::json::array();
+
+    struct BadCase {
+        nlohmann::json body;
+        const char* code;
+    };
+    const std::vector<BadCase> bad_cases = {
+        { nlohmann::json::array({ 1 }), "config_not_object" },
+        { nlohmann::json { { "version", 99 } }, "config_version_unsupported" },
+        { nlohmann::json { { "version", 1 } }, "config_listen_missing" },
+        { nlohmann::json { { "version", 1 },
+              { "listen", { { "host", "h" }, { "port", 99999 } } } },
+            "config_listen_invalid" },
+        { non_array_queue, "invalid_task_queue" },
+        { bad_entry_queue, "invalid_task_entry" },
+        { bad_game, "config_game_invalid" },
+    };
+    for (const auto& bad : bad_cases) {
+        const auto checked = cfg::validate_config(bad.body);
+        CHECK_FALSE(checked.ok);
+        CHECK(checked.status == 400);
+        CHECK(checked.code == bad.code);
+        CHECK(checked.params.is_object());
+
+        const auto applied = store.apply(bad.body);
+        CHECK_FALSE(applied.ok);
+        CHECK(applied.status == checked.status);
+        CHECK(applied.code == checked.code);
+        CHECK(applied.params == checked.params);
+        CHECK(store.document() == before);
+    }
+
+    const auto entry_err = cfg::validate_config(bad_entry_queue);
+    CHECK(entry_err.params.at("index") == 0);
+    CHECK(entry_err.params.at("field") == "type");
+    CHECK(entry_err.params.at("reason") == "unknown_type");
+
+    // 多个错误并存时按固定顺序返回首个错误码
+    nlohmann::json multi = bad_game;
+    multi["listen"]["port"] = 0;
+    CHECK(cfg::validate_config(multi).code == "config_listen_invalid");
+}
+
 TEST_CASE(".bak 每次落盘前滚动（Q6）")
 {
     TempDir tmp;

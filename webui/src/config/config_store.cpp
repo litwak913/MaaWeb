@@ -1,5 +1,7 @@
 #include "config/config_store.h"
 
+#include "tasks/task_queue.h"
+
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
@@ -220,31 +222,78 @@ std::string doc_client_type(const nlohmann::json& doc)
     return std::string(kDefaultClientType);
 }
 
-ApplyResult validate_game_block(const nlohmann::json& body)
+ApplyResult validate_config(const nlohmann::json& body)
 {
+    // ---- 校验（Q4a 严格 schema；未知字段放行透传，Q7）----
+    // 校验顺序固定：object → version → listen → token → game → task_queue。
+    if (!body.is_object()) {
+        return make_apply_error(400, "config_not_object", nlohmann::json::object(),
+            "配置必须为 JSON object");
+    }
+    const VersionCheck version_check = check_version(body);
+    if (!version_check.ok) {
+        if (version_check.unsupported) {
+            return make_apply_error(400, "config_version_unsupported",
+                nlohmann::json {
+                    { "version", version_check.actual },
+                    { "supported", kSchemaVersion },
+                },
+                version_check.detail);
+        }
+        return make_apply_error(400, "config_version_invalid",
+            nlohmann::json { { "supported", kSchemaVersion } }, version_check.detail);
+    }
+    const auto listen = body.find("listen");
+    if (listen == body.end() || !listen->is_object()) {
+        return make_apply_error(400, "config_listen_missing", nlohmann::json::object(),
+            "缺少 listen object（host/port/token）");
+    }
+    if (!parse_listen(*listen)) {
+        return make_apply_error(400, "config_listen_invalid", nlohmann::json::object(),
+            "listen 字段无效（host 需非空字符串，port 需 1-65535 整数）");
+    }
+    const auto token = listen->find("token");
+    if (token != listen->end() && !token->is_string()) {
+        return make_apply_error(400, "config_token_invalid", nlohmann::json::object(),
+            "listen.token 必须为字符串");
+    }
+
+    if (const auto game = body.find("game"); game != body.end()) {
+        if (!game->is_object()) {
+            return make_apply_error(400, "config_game_invalid", nlohmann::json::object(),
+                "game 字段必须为 JSON object");
+        }
+        if (const auto client_type = game->find("client_type"); client_type != game->end()) {
+            if (!client_type->is_string()
+                || !is_valid_client_type(client_type->get_ref<const std::string&>())) {
+                return make_apply_error(400, "config_client_type_invalid",
+                    nlohmann::json::object(),
+                    "game.client_type 取值无效（Official/Bilibili/YoStarEN/YoStarJP/YoStarKR/txwy）");
+            }
+        }
+    }
+
+    if (const auto task_queue = body.find("task_queue"); task_queue != body.end()) {
+        if (!task_queue->is_array()) {
+            return make_apply_error(400, "invalid_task_queue", nlohmann::json::object(),
+                "task_queue 必须为 JSON 数组");
+        }
+        const tasks::QueueValidation validation = tasks::validate_task_queue(*task_queue);
+        if (!validation.ok) {
+            return make_apply_error(400, "invalid_task_entry",
+                nlohmann::json {
+                    { "index", validation.index },
+                    { "field", validation.field },
+                    { "reason", validation.reason },
+                },
+                "task_queue 条目无效: index=" + std::to_string(validation.index)
+                    + " field=" + validation.field + " reason=" + validation.reason);
+        }
+    }
+
     ApplyResult ok;
     ok.ok = true;
     ok.status = 200;
-    if (!body.is_object()) {
-        return ok;
-    }
-    const auto game = body.find("game");
-    if (game == body.end()) {
-        return ok;
-    }
-    if (!game->is_object()) {
-        return make_apply_error(400, "config_game_invalid", nlohmann::json::object(),
-            "game 字段必须为 JSON object");
-    }
-    const auto client_type = game->find("client_type");
-    if (client_type != game->end()) {
-        if (!client_type->is_string()
-            || !is_valid_client_type(client_type->get_ref<const std::string&>())) {
-            return make_apply_error(400, "config_client_type_invalid",
-                nlohmann::json::object(),
-                "game.client_type 取值无效（Official/Bilibili/YoStarEN/YoStarJP/YoStarKR/txwy）");
-        }
-    }
     return ok;
 }
 
@@ -548,41 +597,9 @@ ApplyResult ConfigStore::apply(const nlohmann::json& body)
     std::lock_guard<std::mutex> lock(impl_->mutex);
     ApplyResult result;
 
-    // ---- 校验（Q4a 严格 schema；未知字段放行透传，Q7）----
-    // M3 错误体 code 化：每个分支稳定 code + 必要参数；error 仅作日志详情。
-    if (!body.is_object()) {
-        return make_apply_error(400, "config_not_object", nlohmann::json::object(),
-            "配置必须为 JSON object");
-    }
-    const VersionCheck version_check = check_version(body);
-    if (!version_check.ok) {
-        if (version_check.unsupported) {
-            return make_apply_error(400, "config_version_unsupported",
-                nlohmann::json {
-                    { "version", version_check.actual },
-                    { "supported", kSchemaVersion },
-                },
-                version_check.detail);
-        }
-        return make_apply_error(400, "config_version_invalid",
-            nlohmann::json { { "supported", kSchemaVersion } }, version_check.detail);
-    }
-    const auto listen = body.find("listen");
-    if (listen == body.end() || !listen->is_object()) {
-        return make_apply_error(400, "config_listen_missing", nlohmann::json::object(),
-            "缺少 listen object（host/port/token）");
-    }
-    if (!parse_listen(*listen)) {
-        return make_apply_error(400, "config_listen_invalid", nlohmann::json::object(),
-            "listen 字段无效（host 需非空字符串，port 需 1-65535 整数）");
-    }
-    const auto token = listen->find("token");
-    if (token != listen->end() && !token->is_string()) {
-        return make_apply_error(400, "config_token_invalid", nlohmann::json::object(),
-            "listen.token 必须为字符串");
-    }
-    if (ApplyResult game_check = validate_game_block(body); !game_check.ok) {
-        return game_check;
+    // ---- 校验（与 HTTP 共用的纯校验，先于任何副作用）----
+    if (ApplyResult validation = validate_config(body); !validation.ok) {
+        return validation;
     }
 
     // ---- 落盘：.bak 滚动（Q6）→ tmp+rename 原子写；失败则内存不变（Q13b）----

@@ -31,37 +31,24 @@ void bind_config_api(HttpServerConfig& config, const app::DaemonContext& ctx,
             spdlog::warn("PUT /api/config 请求体不是合法 JSON");
             return error_reply(400, "invalid_json");
         }
-        if (const config::ApplyResult game_check = config::validate_game_block(parsed);
-            !game_check.ok) {
-            spdlog::warn("PUT /api/config game 设置无效: {}", game_check.error);
-            return error_reply(game_check.status, game_check.code, game_check.params);
+        // 完整纯校验先于一切断连/热更新副作用：校验失败严格无副作用（C9）
+        if (const config::ApplyResult validation = config::validate_config(parsed);
+            !validation.ok) {
+            spdlog::warn("PUT /api/config 配置校验失败: code={} detail={}", validation.code,
+                validation.error);
+            return error_reply(validation.status, validation.code, validation.params);
         }
-        // M3：PUT /api/config 联动校验 task_queue（缺席兼容，存在须为数组）
+        // validate_config 已保证 task_queue 合法；此处取规范化结果供运行中比对与落盘
         nlohmann::json parsed_task_queue;
         bool task_queue_present = false;
-        if (parsed.is_object()) {
-            if (const auto task_queue = parsed.find("task_queue");
-                task_queue != parsed.end()) {
-                if (!task_queue->is_array()) {
-                    spdlog::warn("PUT /api/config 的 task_queue 不是数组");
-                    return error_reply(400, "invalid_task_queue");
-                }
-                const tasks::QueueValidation validation
-                    = tasks::validate_task_queue(*task_queue);
-                if (!validation.ok) {
-                    spdlog::warn("PUT /api/config 任务队列条目无效: index={} field={} reason={}",
-                        validation.index, validation.field, validation.reason);
-                    return invalid_entry_reply(400, validation.index, validation.field,
-                        validation.reason);
-                }
-                parsed_task_queue = validation.normalized;
-                task_queue_present = true;
-                parsed["task_queue"] = parsed_task_queue;
-            }
+        if (const auto task_queue = parsed.find("task_queue"); task_queue != parsed.end()) {
+            parsed_task_queue = tasks::validate_task_queue(*task_queue).normalized;
+            task_queue_present = true;
+            parsed["task_queue"] = parsed_task_queue;
         }
         const std::string before_client_type = config::doc_client_type(before);
         const std::string after_client_type = config::doc_client_type(parsed);
-        if (parsed.is_object() && before_client_type != after_client_type) {
+        if (before_client_type != after_client_type) {
             if (ctx.core_adapter
                 && (ctx.core_adapter->running() || ctx.start_coordinator.pending())) {
                 spdlog::warn("PUT /api/config 拒绝：任务运行中或自动连接启动中不可切换客户端类型 "
@@ -83,7 +70,7 @@ void bind_config_api(HttpServerConfig& config, const app::DaemonContext& ctx,
         // 运行中：task_queue 结构变化一律拒绝（与 WPF 相似）；仅 params 变化走热更新
         // （缺席 task_queue 等价空队列，结构变化同样拒绝）。
         std::vector<std::size_t> live_indices;
-        if (parsed.is_object() && ctx.core_adapter && ctx.core_adapter->running()) {
+        if (ctx.core_adapter && ctx.core_adapter->running()) {
             nlohmann::json current_queue;
             if (const auto queue_error
                 = tasks::normalized_current_queue(ctx.config_store, current_queue)) {
@@ -103,7 +90,7 @@ void bind_config_api(HttpServerConfig& config, const app::DaemonContext& ctx,
         }
         const config::ApplyResult applied = ctx.config_store.apply(parsed);
         if (!applied.ok) {
-            // M3 错误体 code 化：人读详情只进日志，wire 返回稳定 code + params
+            // 校验已过，此处仅剩写盘失败；人读详情只进日志，wire 返回稳定 code + params
             spdlog::warn("配置写入失败: {}", applied.error);
             return error_reply(applied.status, applied.code, applied.params);
         }
