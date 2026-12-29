@@ -241,7 +241,7 @@ WPF 任务对象同时承载两类数据，MaaWeb 当前只有 `task_queue[].par
 
 ## 与现有文档的关系
 
-- P0 的日志/收尾条目与 `009-m3-frontend-log-stream.md`、`010-m3-frontend-wrapup.md` 是同一批工作：009/010 是实施规格，本文是缺口视角的汇总；完成时勾选两边并同步 002/003。
+- P0 的日志/收尾条目与 `archive/009-m3-frontend-log-stream.md`、`010-m3-frontend-wrapup.md` 是同一批工作：009/010 是实施规格，本文是缺口视角的汇总；完成时勾选两边并同步 002/003。
 - P1 的 `name` / 部分队列运行 API、P2.0 的 descriptor 与配置扩展、P2.5 任务 GUI 状态、P3.1/P3.2 的 schema 扩展，落地前需更新 `001-architecture.md` 的 API、配置与任务注册表章节及错误码目录。
 - P2.0 的关卡/活动/库存/公招 Tag/干员/编队资源接口与 `014-resource-data-api.md`、`017-toolbox-parity.md` 合并评估，避免重复立项。
 - 连接相关缺口（StartUp 内嵌的连接配置、PC 模式、结构化 extras 等）以 `004-connection-settings.md` 为准，本页只保留与本页表单/联动相关的引用。

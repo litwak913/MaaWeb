@@ -1,7 +1,7 @@
 # 012 · 一键长草日志展示与 WPF 的核心可读性对齐
 
 > 基准：`MaaWpfGui/Views/UI/TaskQueueView.xaml`、`Main/AsstProxy.cs`（`ProcSubTask*`）、`ViewModels/UserControl/TaskQueue/*.Callback.cs`、`Constants/UILogColor.cs`；现状：`webui/src/bus/event_normalizer.cpp`、`front/src/lib/api/run-log.svelte.ts`、`front/src/lib/components/tasks/log-card.svelte`、`front/src/lib/components/tasks/run-summary.svelte`。
-> 关联：`005-m3-frontend.md`（Q7/Q11）、`009-m3-frontend-log-stream.md`、`011-taskqueue-parity.md`（P0.1 后续）。
+> 关联：`005-m3-frontend.md`（Q7/Q11）、`archive/009-m3-frontend-log-stream.md`、`011-taskqueue-parity.md`（P0.1 后续）。
 > 本文只覆盖「一键长草」页 `sub_task` 日志的**可读性对齐**，不是 WPF 展示形态的逐项移植。
 
 ## 结论与边界

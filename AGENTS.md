@@ -91,5 +91,5 @@ Skill：前端涉及 shadcn-svelte 组件（新增/更新/定制/组合）时，
 
 ## 计划与决策
 
-- 现行计划：`docs/plan/000-overview.md`（定位与决策记录）、`001-architecture.md`（架构与 API）、`002-mvp.md`（里程碑与完成状态）、`003-backlog.md`（P1/P2 与非目标）、`004-connection-settings.md`（连接设置页对齐 MaaWpfGui 的 C1–C4 计划）、`005-m3-frontend.md` 总览 + `006–010` 步骤文档（M3 前端分步：会话层 / 队列编辑 / 参数表单 / 日志流 / 冒烟收尾）。
+- 现行计划：`docs/plan/000-overview.md`（定位与决策记录）、`001-architecture.md`（架构与 API）、`002-mvp.md`（里程碑与完成状态）、`003-backlog.md`（P1/P2 与非目标）、`004-connection-settings.md`（连接设置页对齐 MaaWpfGui 的 C1–C4 计划）、`005-m3-frontend.md` 总览 + `010-m3-frontend-wrapup.md`（M3 前端剩余 native 冒烟收尾）；已完成的 M3 前端步骤文档 `006–009` 已归档至 `docs/plan/archive/`。
 - 任何推翻既有决策的改动，必须同步更新对应决策记录，不许只改代码。
