@@ -23,12 +23,17 @@ class Items {
 	#depotRequest = 0;
 	#catalogRequest = 0;
 
-	async load() {
+	load() {
+		this.event = null;
+		void this.loadDepot();
+		return this.loadCatalog();
+	}
+
+	// 日志详情只需要目录，不刷新仓库或清除识别进度。
+	async loadCatalog() {
 		const request = ++this.#catalogRequest;
 		this.loading = true;
 		this.error = null;
-		this.event = null;
-		void this.loadDepot();
 		try {
 			const result = await apiFetch<ItemCatalog>("/api/resources/items", { cache: "no-store" });
 			if (request === this.#catalogRequest) this.catalog = result;

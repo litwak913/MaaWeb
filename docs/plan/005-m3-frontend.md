@@ -30,7 +30,7 @@
 | 添加菜单 | 添加任务列表对齐原版 WPF `TaskQueueViewModel.TaskTypeList`（发布可见项 ∩ 后端注册表支持：StartUp / Fight / Infrast / Recruit / Mall / Award / OperProgress / Roguelike / SwitchTheme，按 WPF 顺序平铺）；卫戍协议 / 生息演算 / 仓库识别 / 干员识别 / 自动战斗等工具箱或其它页面任务不进入添加菜单（已在配置中的条目仍可展示与编辑）；`fields: []` 的型带「JSON 高级」标识 |
 | 启动前保存 | dirty 时 Start 自动先 `PUT /api/tasks` 再 `POST /api/start`；保存失败 toast 并中止 Start |
 | 保存接口 | 空闲与运行中统一走 `PUT /api/tasks`（params-only 变化热更，读响应 `live_indices` 出反馈）；`PUT /api/tasks/{index}/params` 留给 API 消费者（M4 托盘等） |
-| 日志渲染 | 普通子任务按 `kind` 在渲染时本地化，默认隐藏原始参数；仅[012](012-subtask-log-parity.md) 尚未迁移的条目保留参数摘要。公招标签逐项展示为徽标。`stage_drops` / `recruit_result` 使用专用卡片，公招结果展示与星级对应的标签组合，5 星及以上高亮 |
+| 日志渲染 | 普通子任务按 `kind` 在渲染时本地化，默认隐藏原始参数；仅[012](012-subtask-log-parity.md) 尚未迁移的条目保留参数摘要。公招标签逐项展示为徽标。`stage_drops` / `recruit_result` 使用专用卡片，公招结果展示与星级对应的标签组合，5 星及以上高亮。悬停、点击或键盘打开掉落图标与公招候选详情，浮层独立滚动、资源按需加载，日志区同一时间只开一个浮层 |
 | 任务分节与错误 | 分节和汇总按类型描述符翻译链名，耗时、错误码共用徽标；汇总按链状态提示错误。`subtask_error` 展示子任务名和 `what`，与精选错误共用 `why` 翻译表，未知原因保留原文 |
 | 分队 | `squad` 走文本输入，分队下拉列 backlog |
 | 布局 | 桌面三栏对齐 WPF `TaskQueueView.xaml` 主网格的 `Grid.ColumnDefinitions`（左队列 + Start/Stop ｜ 中选中任务表单 ｜ 右日志），移动端上下堆叠 |

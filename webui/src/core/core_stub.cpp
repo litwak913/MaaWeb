@@ -272,12 +272,12 @@ struct CoreStub::Impl {
                         { "stars", 3 },
                         { "cur_times", 1 },
                         { "stats",
-                            nlohmann::json::array({ {
-                                { "itemId", "30011" },
-                                { "itemName", "固源岩" },
-                                { "quantity", 1 },
-                                { "addQuantity", 1 },
-                            } }) },
+                            nlohmann::json::array({
+                                { { "itemId", "30012" }, { "itemName", "固源岩" },
+                                    { "quantity", 1 }, { "addQuantity", 1 } },
+                                { { "itemId", "4001" }, { "itemName", "龙门币" },
+                                    { "quantity", 72 }, { "addQuantity", 72 } },
+                            }) },
                         { "drops", nlohmann::json::array() },
                         { "stage", { { "stageCode", stage_code } } },
                     }) });
@@ -304,7 +304,7 @@ struct CoreStub::Impl {
                 extra_info(task, "InfrastRewardRecycleProductTaskPlugin", "InfrastRecycleProduct",
                     { { "drops",
                         nlohmann::json::array({ {
-                            { "itemId", "30011" },
+                            { "itemId", "30012" },
                             { "itemName", "固源岩" },
                             { "quantity", 1 },
                         } }) } }) });
@@ -320,7 +320,12 @@ struct CoreStub::Impl {
                     {
                         { "level", 4 },
                         { "tags", nlohmann::json::array({ "近战位", "治疗" }) },
-                        { "opers", nlohmann::json::array({ { { "name", "古米" }, { "level", 30 } } }) },
+                        { "opers",
+                            nlohmann::json::array({ {
+                                { "id", "char_196_sunbr" },
+                                { "name", "古米" },
+                                { "level", 4 },
+                            } }) },
                     }) });
             script.push_back({ AsstMsg::SubTaskCompleted, recruit });
         } else {

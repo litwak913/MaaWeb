@@ -14,9 +14,9 @@
 - **纯文本 / 卡片两种日志样式切换**（`UseCardLog`）
 - **WPF 细粒度颜色体系、Bold、Toast / 成就 / 通知联动**
 - **移除虚拟滚动或 1000 条环形缓冲**（Web 端保留）
-- **Tooltip**（掉落材料、公招详情）暂缓，非阻塞阅读
+- **依赖悬停才能阅读的摘要**：掉落统计与首个公招组合始终在卡面可读，P2 详情仅补充图标和候选信息
 - **WPF 所有分支逐条移植**：肉鸽、Copilot、活动、弹窗、资源损坏流程等仍按 [003](003-backlog.md) / 各自计划，不进入本页日志流
-- **运行期上下文强绑定摘要**：如 WPF 用 `FightReport`/`SanityReport` 拼「开始行动 x 次 -n 理智 + 当前理智 + 药/石计数」；若 front 低成本可取则做，需大改后端状态才拿到的信息可降级为简洁文案，不硬追
+- **依赖前端收到完整事件序列的摘要**：WS 允许丢帧与中途加入。P2.3 仅在 daemon 能提供可靠上下文时增强，保留单条事件的降级文案
 
 原则：
 
@@ -68,9 +68,22 @@
 
 ### P2 · 交互增强（可选，不阻塞）
 
-- [ ] `stage_drops` 材料悬停详情（对齐 WPF Tooltip 信息）
-- [ ] `recruit_result` 悬停展示 tags/干员详情
-- [ ] 需要后端补字段才能实现的 WPF 上下文摘要（开始行动次数/理智/药剂汇总、次数未用完提示等），按收益单独评估并先更新 [WS 事件契约](001-architecture.md)。
+#### P2.1 / P2.2 · 掉落与公招详情
+
+共用 `log-detail-popover.svelte`。卡面悬停 300 ms 打开，鼠标可移入浮层滚动；点击固定，触屏轻触或键盘 Enter / Space 打开，Esc、关闭按钮或点外部关闭。模块级单一活动标识保证日志区同一时间只开一个详情：固定 A 后再悬停或打开 B 即关闭 A。浮层通过 Portal 渲染，随虚拟列表行卸载（滚出可视区也主动关闭）；宽屏优先从左侧弹出以免遮挡相邻日志行，窄屏回退底部并碰撞翻转。资源按打开的详情加载，使用 [014](014-resource-data-api.md) 的现有目录与鉴权图片接口，目录或图片不可用时仍可读文字。WS 契约不变。
+
+- [x] **P2.1 `stage_drops`**：卡面与详情共用 `stats` 排序；详情最多五列，展示图标、名称、累计量与正新增量（目录缺项显示占位图标与原文）。`furni` 借用 `3401` 图标，名称保留「家具」。空掉落不提供详情。仅加载材料目录（`items.loadCatalog()`），不触发仓库查询、不清除识别进度。
+- [x] **P2.2 `recruit_result`**：卡面保留首组标签和 5 星及以上高亮。详情按 Core 顺序展示 `result[]` 的星级、标签和候选数，首组默认展开，组内按 `opers[].level` 星级降序（同星级保持 Core 顺序），展开后才挂载头像。`result` 缺失、为空或行无有效标签/干员时回退扁平 `tags`/`opers`；分组缺候选时显示明确占位文案而非空白内容，单组无候选（卡面已完整展示标签）不开放浮层；兼容 Stub 扁平 `tags/opers` 与字符串干员项；不推断潜能、是否新干员或最终选择。
+
+#### P2.3 · 作战上下文增强（待实施）
+
+参考 `MaaWpfGui/Main/AsstProxy.cs` 的 `StartButton2` / `AnnihilationConfirm`、`FightTaskUserControlModel.Callback.cs` 的 `UseMedicine` / `FightTimes`，以及 MaaCore 的 `MedicineCounterTaskPlugin` 和 `FightTimesTaskPlugin`。以下为候选字段，实施每项前先更新 [001 的 WS 事件契约](001-architecture.md)，再改归一化、测试、前端映射与双语文案。
+
+1. [ ] **药剂使用日志**。将 `SubTaskExtraInfo/UseMedicine` 从 `core_event` 提升为 `medicine_used`（info），保留 `count`、`is_expiring` 和可选 `medicines[].{use,inventory,expire_days}`。分别展示本次普通药或临期药用量，有明细再列使用量和库存。缺字段不补零、不从库存反推用量。与 [019 日报](019-daily-report.md) 共用事件，日报持久化另行实现。
+2. [ ] **次数未用完告警**。按 `task_id` 记录下发给 Core 的 Fight `times` 上限；覆盖热更新成功、拒绝、回滚与回滚失败（不确定时丢弃上限）。仅在 `fight_times.finished=true`、有效正整数 `series` 且 `times_finished < times_limit < times_finished + series` 时，补 `params.times_limit` 并升为 warning，按 `Asst.Fight.TimesUnused` 显示已完成、下一轮倍率、预计合计与上限。例如 6 次已完成、下一轮 6 连战、上限 10 次，提示将超过上限而停止。正常达限、无限制或上限未知仍用 P1 结束文案。避免读取前端草稿或 `ProcessTask.max_times`。
+3. [ ] **开始行动摘要**。在 daemon 的事件消费线程按运行批次和 `task_id` 维护 Fight 上下文。配对本轮 `sanity_before_stage`、未结束的 `fight_times`，将可靠的次数区间、理智消耗、当前/上限理智与本任务累计普通药、临期药、源石次数作为 `mission_started.params` 的可选字段。次数区间为 `times_finished+1` 到 `times_finished+series`，`sanity_cost` 已含倍率。源石使用计数与 `stone_used.exec_times` 核对，避免重复累加。保留 `exec_times` 轮次兜底和各独立事件，前端只格式化当前事件。
+
+**状态与验收**：MaaCore 回调仍仅投递原始消息。每轮上下文消费后失效，识别失败、`finished`、缺失或乱序不得复用上轮数据；链结束、出错、停止及新批次启动清理任务状态。覆盖多条 Fight、参数热更新与失败补偿、Stub 先报开始行动、Native 先报理智、WS 中途加入与丢帧。补 `test_event_normalizer.cpp` 和涉及的运行跟踪/队列测试；用 Stub 与 Native 事件回放核对中英文摘要及降级文案。
 
 ## 实现约束与改动面
 

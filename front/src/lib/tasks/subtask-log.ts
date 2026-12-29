@@ -19,10 +19,101 @@ function isCount(value: unknown, min = 0): value is number {
 	return typeof value === "number" && Number.isSafeInteger(value) && value >= min;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function text(value: unknown): string {
+	return typeof value === "string" ? value.trim() : "";
+}
+
+export interface DropStat {
+	id: string;
+	name: string;
+	furniture: boolean;
+	quantity: number;
+	addQuantity: number;
+}
+
+export function stageDropStats(value: unknown): DropStat[] {
+	const stats: DropStat[] = [];
+	if (!Array.isArray(value)) return stats;
+	for (const item of value) {
+		if (!isRecord(item)) continue;
+		const name = text(item.itemName);
+		// WPF 用家具零件的图标代表家具掉落，名称仍显示「家具」。
+		const furniture = name === "furni";
+		const id = furniture ? "3401" : text(item.itemId);
+		if (!name && !id) continue;
+		stats.push({
+			id,
+			name: furniture ? t("Asst.Drop.Furniture") : name || id,
+			furniture,
+			quantity: isCount(item.quantity) ? item.quantity : 0,
+			addQuantity: isCount(item.addQuantity) ? item.addQuantity : 0,
+		});
+	}
+	return stats.sort((a, b) => b.addQuantity - a.addQuantity || b.quantity - a.quantity);
+}
+
 function tagNames(value: unknown): string[] {
 	return Array.isArray(value)
-		? value.filter((tag): tag is string => typeof tag === "string" && tag.trim() !== "")
+		? value
+				.filter((tag): tag is string => typeof tag === "string" && tag.trim() !== "")
+				.map((tag) => tag.trim())
 		: [];
+}
+
+export interface RecruitCombination {
+	tags: string[];
+	level: number;
+	opers: { id: string; name: string; level: number }[];
+}
+
+function starLevel(value: unknown): number {
+	return isCount(value, 1) && value <= 6 ? value : 0;
+}
+
+function recruitOperators(value: unknown): RecruitCombination["opers"] {
+	const opers: RecruitCombination["opers"] = [];
+	if (!Array.isArray(value)) return opers;
+	for (const oper of value) {
+		const data: Record<string, unknown> = isRecord(oper) ? oper : { name: oper };
+		const id = text(data.id);
+		const name = text(data.name) || id;
+		if (name) opers.push({ id, name, level: starLevel(data.level) });
+	}
+	// 同星级保持 Core 原始顺序（Array#sort 稳定）。
+	return opers.sort((a, b) => b.level - a.level);
+}
+
+/** Native 顶层 tags 是全部识别项，卡面只展示首组；result 缺失或不可用时退回扁平 tags/opers。 */
+export function recruitLogResult(params: LogEntry["params"]) {
+	const rows: unknown[] = Array.isArray(params.result) ? params.result : [];
+	const nativeGroups: RecruitCombination[] = [];
+	for (const row of rows) {
+		if (!isRecord(row)) continue;
+		const tags = tagNames(row.tags);
+		const opers = recruitOperators(row.opers);
+		if (tags.length || opers.length) nativeGroups.push({ tags, opers, level: starLevel(row.level) });
+	}
+	const native = nativeGroups.length > 0;
+	const groups: RecruitCombination[] = [...nativeGroups];
+	if (!native) {
+		const tags = tagNames(params.tags);
+		const opers = recruitOperators(params.opers);
+		if (tags.length || opers.length) groups.push({ tags, opers, level: starLevel(params.level) });
+	}
+	const level = starLevel(params.level) || groups[0]?.level || 0;
+	return {
+		level,
+		rare: level >= 5,
+		tags: groups[0]?.tags ?? [],
+		opers: native ? [] : groups[0]?.opers ?? [],
+		groups,
+		// 单组且无候选时详情只会重复卡面标签，不开放浮层；开放时必有分组或候选内容。
+		hasDetail: groups.length > 1 || groups.some((group) => group.opers.length > 0),
+	};
 }
 
 export function recruitLogTags({ kind, params }: LogEntry): string[] {
@@ -34,9 +125,6 @@ export function recruitLogTags({ kind, params }: LogEntry): string[] {
 		case "recruit_preserved_tag":
 		case "recruit_robot_tag":
 			return tagNames([params.tag]);
-		case "recruit_result":
-			// Native 的 level 对应首个组合，顶层 tags 是全部识别项；Stub 直接给出组合。
-			return tagNames(Array.isArray(params.result) ? params.result[0]?.tags : params.tags);
 		default:
 			return [];
 	}

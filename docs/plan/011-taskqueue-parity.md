@@ -32,7 +32,7 @@
 - [x] `run-log.svelte.ts`：订阅 WS `subtask` / `task_chain` / `completed`，生成渲染条目；环形缓冲 1000；WS 真 online 转移清空重记；App boot 启动（与 `debug-events.svelte.ts` 同点位）。
 - [x] `log-view.svelte`：虚拟列表（`@tanstack/svelte-virtual`）；near-bottom 自动跟随 + 用户上滑暂停跟随、回底恢复；level 四色。
 - [x] 日志渲染：时间戳 + 按 `kind` 格式化的双语文案；待迁移条目保留参数摘要，`core_event`/未知 kind 回退 `what`/`why` 原文。
-- [x] 两处特化：`stage_drops` 掉落统计卡、`recruit_result` 公招标签组合卡（`level>=5` 高亮）。
+- [x] 两处特化：`stage_drops` 掉落统计卡、`recruit_result` 公招标签组合卡（`level>=5` 高亮）。[012](012-subtask-log-parity.md) P2.1 / P2.2 已支持悬停、点击与键盘查看掉落图标及各公招组合的候选干员，P2.3 作战上下文增强待实施。
 - [x] 链分节（start / completed / error / stopped + `duration_ms` / `error_kind` / extra 的 `what`、`why`）与 `completed` 汇总卡（`finished_tasks` / `duration_ms` / `chains[]`）。
 - [ ] WPF 对照补充：按[日志展示计划](012-subtask-log-parity.md)推进核心六链文案可读性对齐。P1 Fight / StartUp / Recruit、TaskChain 与通用错误已完成，剩余 Infrast / Award / Mall（含 `unknown_task`）；文本/卡片样式切换、下载日志区等属于该计划的非目标。
 

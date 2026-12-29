@@ -8,8 +8,16 @@
 		type LogLevel,
 	} from "$lib/api/run-log.svelte.js";
 	import { formatChainName } from "$lib/tasks/log-format.js";
-	import { formatSubtask, recruitLogTags } from "$lib/tasks/subtask-log.js";
+	import {
+		formatSubtask,
+		recruitLogResult,
+		recruitLogTags,
+		stageDropStats,
+	} from "$lib/tasks/subtask-log.js";
 	import ChainBadges from "./chain-badges.svelte";
+	import LogDetailPopover from "./log-detail-popover.svelte";
+	import LogDropDetail from "./log-drop-detail.svelte";
+	import LogRecruitDetail from "./log-recruit-detail.svelte";
 
 	let { entry }: { entry: LogEntry } = $props();
 
@@ -78,36 +86,11 @@
 		return parts.join(" · ");
 	});
 
-	interface DropStat {
-		itemId: string;
-		itemName: string;
-		quantity: number;
-		addQuantity: number;
-	}
-
 	const stageDrops = $derived.by(() => {
 		const params = entry.params;
 		const stage = isRecord(params.stage) ? params.stage : undefined;
 		const stageCode = typeof stage?.stageCode === "string" ? stage.stageCode : "";
-		const statsRaw = Array.isArray(params.stats) ? params.stats : [];
-		const stats: DropStat[] = [];
-		for (const item of statsRaw) {
-			if (!isRecord(item)) {
-				continue;
-			}
-			const itemId = typeof item.itemId === "string" ? item.itemId : "";
-			const rawName = typeof item.itemName === "string" ? item.itemName : "";
-			const itemName =
-				rawName === "furni" ? t("Asst.Drop.Furniture") : rawName || itemId;
-			stats.push({
-				itemId,
-				itemName,
-				quantity: typeof item.quantity === "number" ? item.quantity : 0,
-				addQuantity: typeof item.addQuantity === "number" ? item.addQuantity : 0,
-			});
-		}
-		// 对齐 WPF：先按新增数量降序，再按总数量降序
-		stats.sort((a, b) => b.addQuantity - a.addQuantity || b.quantity - a.quantity);
+		const stats = stageDropStats(params.stats);
 		const stars = typeof params.stars === "number" ? params.stars : undefined;
 		const curTimes =
 			typeof params.cur_times === "number" && params.cur_times > 0 ? params.cur_times : undefined;
@@ -121,29 +104,8 @@
 		return { stageCode, stats, stars, curTimes, annihilation };
 	});
 
-	const tags = $derived(recruitLogTags(entry));
-	const recruitResult = $derived.by(() => {
-		const params = entry.params;
-		const level = typeof params.level === "number" ? params.level : 0;
-		// 保留 Stub 的扁平干员列表；Native 组合下的候选干员详情留给 P2。
-		const rawOpers = Array.isArray(params.opers) ? params.opers : [];
-		const opers: { name: string; level?: number }[] = [];
-		for (const oper of rawOpers) {
-			if (typeof oper === "string") {
-				opers.push({ name: oper });
-			} else if (isRecord(oper)) {
-				const name = typeof oper.name === "string" ? oper.name : "";
-				const operLevel = typeof oper.level === "number" ? oper.level : undefined;
-				if (name || operLevel !== undefined) {
-					opers.push({
-						name,
-						...(operLevel !== undefined ? { level: operLevel } : {}),
-					});
-				}
-			}
-		}
-		return { level, opers, rare: level >= 5 };
-	});
+	const recruitResult = $derived(recruitLogResult(entry.params));
+	const tags = $derived(entry.kind === "recruit_result" ? recruitResult.tags : recruitLogTags(entry));
 </script>
 
 {#snippet tagBadges()}
@@ -192,8 +154,11 @@
 		<span class="text-muted-foreground shrink-0 font-mono text-xs leading-5 tabular-nums">
 			{formatClock(entry.at)}
 		</span>
-		<div class="min-w-0 flex-1">
-			<div class="flex flex-wrap items-center gap-1.5 text-sm">
+		<LogDetailPopover enabled={stageDrops.stats.length > 0} title={t("Web.Log.Drop.Detail")}>
+			{#snippet detail()}
+				<LogDropDetail stats={stageDrops.stats} />
+			{/snippet}
+			<span class="flex flex-wrap items-center gap-1.5 text-sm">
 				<span class={cn("font-medium", LEVEL_TEXT[entry.level])}>{tm(entry.message)}</span>
 				{#if stageDrops.stageCode}
 					<Badge variant="secondary" class="h-4 px-1.5 font-mono text-[10px]">
@@ -218,12 +183,12 @@
 						{stageDrops.annihilation}
 					</Badge>
 				{/if}
-			</div>
-			<div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
+			</span>
+			<span class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
 				{#if stageDrops.stats.length > 0}
 					{#each stageDrops.stats as drop, index (index)}
-						<span class="whitespace-nowrap">
-							<span class="text-foreground">{drop.itemName}</span>
+						<span class="wrap-anywhere">
+							<span class="text-foreground">{drop.name}</span>
 							<span class="text-muted-foreground"> ×{drop.quantity}</span>
 							{#if drop.addQuantity > 0}
 								<span class="text-emerald-600 dark:text-emerald-400">
@@ -235,8 +200,8 @@
 				{:else}
 					<span class="text-muted-foreground">{t("Asst.Drop.NoDrop")}</span>
 				{/if}
-			</div>
-		</div>
+			</span>
+		</LogDetailPopover>
 	</div>
 {:else if entry.kind === "recruit_result"}
 	<div
@@ -250,8 +215,11 @@
 		<span class="text-muted-foreground shrink-0 font-mono text-xs leading-5 tabular-nums">
 			{formatClock(entry.at)}
 		</span>
-		<div class="min-w-0 flex-1">
-			<div class="flex flex-wrap items-center gap-1.5 text-sm">
+		<LogDetailPopover enabled={recruitResult.hasDetail} title={t("Web.Log.Recruit.Detail")}>
+			{#snippet detail()}
+				<LogRecruitDetail groups={recruitResult.groups} />
+			{/snippet}
+			<span class="flex flex-wrap items-center gap-1.5 text-sm">
 				<span
 					class={cn(
 						"font-medium",
@@ -273,9 +241,9 @@
 					</span>
 				{/if}
 				{@render tagBadges()}
-			</div>
+			</span>
 			{#if recruitResult.opers.length > 0}
-				<div class="mt-1 flex flex-wrap gap-1 text-xs">
+				<span class="mt-1 flex flex-wrap gap-1 text-xs">
 					{#each recruitResult.opers as oper, index (index)}
 						<span
 							class={cn(
@@ -286,16 +254,16 @@
 							)}
 						>
 							{#if oper.name}{oper.name}{/if}
-							{#if oper.level !== undefined}
+							{#if oper.level}
 								<span class="ml-1 opacity-70">
-									{t("Web.Log.Recruit.OperatorLevel", { level: oper.level })}
+									{t("Web.Task.Field.StarLevel", { level: oper.level })}
 								</span>
 							{/if}
 						</span>
 					{/each}
-				</div>
+				</span>
 			{/if}
-		</div>
+		</LogDetailPopover>
 	</div>
 {:else if isRawSubtask}
 	<div class="flex items-start gap-2 px-2 py-1.5">
