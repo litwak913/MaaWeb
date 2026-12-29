@@ -33,6 +33,7 @@ webui/
     ├── main/        # entry 之后的进程初始化：日志、信号、等待停机（run_daemon 入口）
     ├── http/        # cpp-httplib 封装（路由注册、静态服务、WS 升级、token 校验）+ REST 端点适配
     │                # （http_api_*：JSON 解析、错误码映射、调用应用操作）；HttpServer 本体仍只消费注入钩子
+    ├── net/         # 出站 HTTP 同步传输（HttpTransport / CurlHttpClient）
     ├── bus/         # 事件总线 + 事件归一化：MaaCore 回调 → 归一化事件 → 广播 sink / 落盘 / 监听者
     ├── core/        # MaaCoreAdapter 接口 + Native(dlopen) / Stub 两实现
     ├── tasks/       # 任务队列模型（类型、参数 schema、编排）+ TaskRunTracker + queue_control（运行中队列共享操作）+ connect_request（手动与自动连接共用字段解析和提交）+ start_coordinator（未连接 start 的自动连接→启动编排）
@@ -45,6 +46,8 @@ webui/
 依赖方向：`app` 是唯一装配点与运行时所有者，依赖并持有 `{ http, bus, tasks, core, config, resources }`；启动装配拆在 `app/daemon_boot`（配置/监听解析、core 探测、静态资源来源）。`DaemonApp` 通过 `app/daemon_context` 的非拥有视图调用各 `http::bind_*_api`，只读目录通过 `bind_resources_api` 单独注入，不持有任务运行锁。
 
 `http/http_server` 不依赖业务模块，统一按 `ApiReply` 写入状态码、响应体和 Content-Type。停机请求由服务器返回 202，再由延时线程触发停机回调。`http/http_api_*` 负责请求解析、操作编排与稳定错误码映射，通过注入的 `runtime_mutex` 串行化运行态操作。队列校验/热更新的共享策略在 `tasks/queue_control`，返回结构化 `QueueControlError`，不依赖 HTTP；HTTP 层负责将其映射为错误体。
+
+`net/http_client` 封装所有 C++ 生产代码的出站 HTTP（D23）。`MaaWebUIInternal` 私有链接 vcpkg 的 `CURL::libcurl`，仅 `net/` 使用 libcurl API。每次 `send` 同步执行一次请求，无重试；HTTP 状态与传输错误分开返回，消费完整响应体前须检查 `body_truncated`。默认验证 TLS 证书与主机名、读取环境代理、不跟随重定向。`main/shell_target` 的探测和停机始终直连，避免经代理转发 Bearer 凭据。请求日志仅含方法、协议与主机、状态、错误码、耗时。cpp-httplib 用于入站服务和测试。
 
 `bus` 通过注入的广播 sink 与事件监听者向外扇出，不感知 `http`/`tasks`；`core` 与 `config` 不感知上层；`tasks` 依赖 `core::MaaCoreAdapter` 与 `config`（持久化）。`main` 只做进程初始化并把 `DaemonOptions` 交给 `app::DaemonApp`。
 

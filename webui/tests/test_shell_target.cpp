@@ -1,6 +1,7 @@
 // shell 目标解析与 daemon 探测契约测试：
 // 只读三层解析（不写盘/不生配置）、备份只读采纳、目标 URL/token 规则、
 // GET /api/status 分类、POST /api/shutdown 调用。
+#include "loopback_server.h"
 #include "main/options.h"
 #include "main/shell_target.h"
 #include "test_util.h"
@@ -8,6 +9,8 @@
 #include <doctest/doctest.h>
 #include <httplib.h>
 
+#include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <string>
 #include <thread>
@@ -33,34 +36,20 @@ ShellTarget direct_target(int port, const char* token = "")
     return target;
 }
 
-struct ProbeServer {
-    httplib::Server server;
-    const int port = server.bind_to_any_port("127.0.0.1");
-    std::thread thread;
+struct ProbeServer : maaweb::test::LoopbackServer {
     std::string authorization;
+    std::atomic<int> calls { 0 };
 
     ~ProbeServer() { stop(); }
 
     auto reply(int status, const char* body)
     {
         return [this, status, body](const httplib::Request& req, httplib::Response& res) {
+            ++calls;
             authorization = req.get_header_value("Authorization");
             res.status = status;
             res.set_content(body, "application/json");
         };
-    }
-
-    void start()
-    {
-        REQUIRE(port > 0);
-        thread = std::thread([this] { server.listen_after_bind(); });
-        server.wait_until_ready();
-    }
-    void stop()
-    {
-        server.stop();
-        if (thread.joinable())
-            thread.join();
     }
 };
 
@@ -212,9 +201,36 @@ TEST_CASE("request_daemon_shutdown：POST 携带 Bearer token，4xx/5xx 拒绝�
         const bool ok = maaweb::webui::request_daemon_shutdown(
             direct_target(server.port, "shutdown-token"), 500, &error);
         server.stop();
+        CHECK(server.calls == 1);
         CHECK(server.authorization == "Bearer shutdown-token");
         CHECK(ok == (status == 202));
         CHECK(error.empty() == ok);
+    }
+}
+
+TEST_CASE("probe_daemon：超时为 Failed，截断的合法 JSON 前缀不能判为 Running")
+{
+    ProbeServer server;
+    SUBCASE("超时")
+    {
+        server.server.Get("/api/status", [](const auto&, auto& res) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            res.set_content("{}", "application/json");
+        });
+        server.start();
+        const auto result = maaweb::webui::probe_daemon(direct_target(server.port, "secret-token"), 30);
+        CHECK(result.kind == DaemonProbeKind::Failed);
+        CHECK(result.detail.find("secret-token") == std::string::npos);
+    }
+    SUBCASE("超限")
+    {
+        server.server.Get("/api/status", [](const auto&, auto& res) {
+            std::string json = R"({"webui_version":"0.1.0","core_mode":"stub"})";
+            json.resize(256 * 1024 + 1, ' ');
+            res.set_content(json, "application/json");
+        });
+        server.start();
+        CHECK(maaweb::webui::probe_daemon(direct_target(server.port)).kind == DaemonProbeKind::Foreign);
     }
 }
 

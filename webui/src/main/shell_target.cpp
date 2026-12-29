@@ -2,12 +2,11 @@
 
 #include "config/config_store.h"
 #include "main/paths.h"
+#include "net/http_client.h"
 
-#include <httplib.h>
 #include <nlohmann/json.hpp>
 
-#include <chrono>
-#include <cstdio>
+#include <algorithm>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -59,21 +58,16 @@ namespace {
         return out;
     }
 
-    httplib::Headers auth_headers(const ShellTarget& target)
+    net::HttpResponse daemon_request(const ShellTarget& target, int timeout_ms, const char* method, const char* path)
     {
-        httplib::Headers headers;
-        if (!target.token.empty()) {
-            headers.emplace("Authorization", "Bearer " + target.token);
-        }
-        return headers;
-    }
-
-    void configure_timeouts(httplib::Client& client, int timeout_ms)
-    {
-        const auto timeout = std::chrono::milliseconds(timeout_ms > 0 ? timeout_ms : 1);
-        client.set_connection_timeout(timeout);
-        client.set_read_timeout(timeout);
-        client.set_write_timeout(timeout);
+        net::HttpRequest request;
+        request.method = method;
+        request.url = "http://" + url_host(target.probe_host) + ":" + std::to_string(target.listen.port) + path;
+        request.connect_timeout_ms = request.total_timeout_ms = std::max(timeout_ms, 1);
+        request.use_environment_proxy = false;
+        if (!target.token.empty())
+            request.headers.emplace_back("Authorization", "Bearer " + target.token);
+        return net::CurlHttpClient { }.send(request);
     }
 
 } // namespace
@@ -115,30 +109,32 @@ ShellTarget resolve_shell_target(const DaemonOptions& options)
 DaemonProbeResult probe_daemon(const ShellTarget& target, int timeout_ms)
 {
     DaemonProbeResult result;
-    httplib::Client client { target.probe_host, target.listen.port };
-    configure_timeouts(client, timeout_ms);
-    const httplib::Result res = client.Get("/api/status", auth_headers(target));
-    if (!res) {
-        if (res.error() == httplib::Error::Connection) {
+    const auto res = daemon_request(target, timeout_ms, "GET", "/api/status");
+    if (!res.transport_ok) {
+        if (res.error_kind == net::HttpError::Connection) {
             result.kind = DaemonProbeKind::Absent;
             result.detail = "连接被拒绝（端口 " + std::to_string(target.listen.port) + " 无服务）";
         } else {
             result.kind = DaemonProbeKind::Failed;
-            result.detail = "探测 daemon 失败: " + httplib::to_string(res.error());
+            result.detail = "探测 daemon 失败: " + res.error;
         }
         return result;
     }
 
-    if (res->status == httplib::StatusCode::Unauthorized_401
-        || res->status == httplib::StatusCode::Forbidden_403) {
+    if (res.status == 401 || res.status == 403) {
         result.kind = DaemonProbeKind::Unauthorized;
-        result.detail = "daemon 拒绝访问（HTTP " + std::to_string(res->status) + "，token 不匹配）";
+        result.detail = "daemon 拒绝访问（HTTP " + std::to_string(res.status) + "，token 不匹配）";
         return result;
     }
 
+    if (res.body_truncated) {
+        result.kind = DaemonProbeKind::Foreign;
+        result.detail = "端口 " + std::to_string(target.listen.port) + " 返回的状态响应过大";
+        return result;
+    }
     const nlohmann::json body
-        = nlohmann::json::parse(res->body, nullptr, /*allow_exceptions=*/false);
-    if (res->status == httplib::StatusCode::OK_200) {
+        = nlohmann::json::parse(res.body, nullptr, /*allow_exceptions=*/false);
+    if (res.status == 200) {
         if (body.is_discarded() || !body.is_object()) {
             result.kind = DaemonProbeKind::Foreign;
             result.detail = "端口 " + std::to_string(target.listen.port) + " 返回非 MaaWeb JSON";
@@ -156,8 +152,7 @@ DaemonProbeResult probe_daemon(const ShellTarget& target, int timeout_ms)
         return result;
     }
 
-    if (res->status == httplib::StatusCode::ServiceUnavailable_503 && !body.is_discarded()
-        && body.is_object()) {
+    if (res.status == 503 && body.is_object()) {
         const auto error = body.find("error");
         if (error != body.end() && error->is_string() && error->get<std::string>() == "core_not_ready") {
             result.kind = DaemonProbeKind::Starting;
@@ -168,24 +163,22 @@ DaemonProbeResult probe_daemon(const ShellTarget& target, int timeout_ms)
 
     result.kind = DaemonProbeKind::Foreign;
     result.detail = "端口 " + std::to_string(target.listen.port) + " 上的服务不是 MaaWeb daemon（HTTP "
-        + std::to_string(res->status) + "）";
+        + std::to_string(res.status) + "）";
     return result;
 }
 
 bool request_daemon_shutdown(const ShellTarget& target, int timeout_ms, std::string* error)
 {
-    httplib::Client client { target.probe_host, target.listen.port };
-    configure_timeouts(client, timeout_ms);
-    const httplib::Result res = client.Post("/api/shutdown", auth_headers(target));
-    if (!res) {
+    const auto res = daemon_request(target, timeout_ms, "POST", "/api/shutdown");
+    if (!res.transport_ok) {
         if (error != nullptr) {
-            *error = "请求 daemon 停机失败: " + httplib::to_string(res.error());
+            *error = "请求 daemon 停机失败: " + res.error;
         }
         return false;
     }
-    if (res->status < 200 || res->status >= 300) {
+    if (res.status < 200 || res.status >= 300) {
         if (error != nullptr) {
-            *error = "daemon 拒绝停机请求（HTTP " + std::to_string(res->status) + "）";
+            *error = "daemon 拒绝停机请求（HTTP " + std::to_string(res.status) + "）";
         }
         return false;
     }

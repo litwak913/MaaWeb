@@ -2,6 +2,7 @@ option(MAAWEB_EMBED_FRONT "将 front/dist 嵌入 MaaWebUI（发布构建形态�
 
 find_package(spdlog CONFIG REQUIRED)
 find_package(httplib CONFIG REQUIRED)
+find_package(CURL CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(concurrentqueue CONFIG REQUIRED)
 
@@ -29,6 +30,7 @@ add_library(
     src/main/heartbeat.cpp
     src/main/logging.cpp
     src/main/signals.cpp
+    src/net/http_client.cpp
     src/resources/operator_catalog.cpp
     src/resources/item_catalog.cpp
     src/resources/recruit_tag_catalog.cpp
@@ -46,7 +48,7 @@ target_include_directories(MaaWebUIInternal PUBLIC include)
 target_compile_definitions(MaaWebUIInternal PRIVATE MAAWEB_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_link_libraries(MaaWebUIInternal
     PUBLIC spdlog::spdlog httplib::httplib nlohmann_json::nlohmann_json
-    PRIVATE concurrentqueue::concurrentqueue ${CMAKE_DL_LIBS}
+    PRIVATE concurrentqueue::concurrentqueue CURL::libcurl ${CMAKE_DL_LIBS}
 )
 
 # 壳探测入口也有单测，分别按 DLL 导出和普通函数编译。

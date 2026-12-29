@@ -2,6 +2,7 @@
   "dependencies": [
     "concurrentqueue",
     "cpp-httplib",
+    "curl",
     "nlohmann-json",
     "spdlog",
     "zserge-webview",
