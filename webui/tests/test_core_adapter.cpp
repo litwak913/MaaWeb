@@ -21,6 +21,7 @@
 #include <fstream>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -68,6 +69,28 @@ public:
             return std::any_of(entries_.begin(), entries_.end(),
                 [&](const Entry& e) { return e.msg == target; });
         });
+    }
+
+    // 等待指定 async_call_id 的 AsyncCallInfo 出现并返回其 details（超时返回 nullopt）
+    std::optional<nlohmann::json> wait_for_async_result(core::AsyncCallId call_id,
+        std::chrono::milliseconds timeout = std::chrono::milliseconds(5000))
+    {
+        const auto target = static_cast<AsstMsgId>(AsstMsg::AsyncCallInfo);
+        std::unique_lock lock(mutex_);
+        const bool found = cv_.wait_for(lock, timeout, [&] {
+            return std::any_of(entries_.begin(), entries_.end(), [&](const Entry& e) {
+                return e.msg == target && e.details.value("async_call_id", 0) == call_id;
+            });
+        });
+        if (!found) {
+            return std::nullopt;
+        }
+        for (const Entry& e : entries_) {
+            if (e.msg == target && e.details.value("async_call_id", 0) == call_id) {
+                return std::optional<nlohmann::json>(std::in_place, e.details);
+            }
+        }
+        return std::nullopt;
     }
 
     std::vector<Entry> entries() const
@@ -181,6 +204,58 @@ TEST_CASE("连接失败契约：保留地址 __fail__ → ConnectFailed + AsyncC
     CHECK(entries[1].details["async_call_id"] == call_id);
     CHECK(entries[1].details["details"]["ret"] == false);
     CHECK_FALSE(stub.connected());
+}
+
+TEST_CASE("连续提交 21 次 async_connect：FIFO 回放不丢任务，每个 call_id 各回一次结果")
+{
+    Collector collector;
+    core::CoreStub stub(collector.callbacks(), fast_stub());
+    REQUIRE(stub.load(core::CorePaths { }).ok);
+
+    std::vector<core::AsyncCallId> call_ids;
+    for (int i = 0; i < 21; ++i) {
+        const auto id = stub.async_connect(
+            { "adb", "127.0.0.1:" + std::to_string(5555 + i), "General" });
+        REQUIRE(id > core::kInvalidAsyncCallId);
+        call_ids.push_back(id);
+    }
+
+    const auto last = collector.wait_for_async_result(call_ids.back());
+    REQUIRE(last.has_value());
+    CHECK(last->at("details").at("ret") == true);
+    CHECK(eventually_true([&] { return stub.connected(); }));
+
+    std::vector<core::AsyncCallId> completed;
+    for (const auto& entry : collector.entries()) {
+        if (entry.msg == static_cast<AsstMsgId>(AsstMsg::AsyncCallInfo)
+            && entry.details.at("what") == "Connect") {
+            completed.push_back(entry.details.at("async_call_id").get<core::AsyncCallId>());
+        }
+    }
+    CHECK(completed == call_ids); // 无丢失、无重复、按受理顺序完成
+}
+
+TEST_CASE("任务运行中提交 async_connect：异步回 ret=false，任务与连接态不受影响")
+{
+    Collector collector;
+    core::CoreStub stub(collector.callbacks(), fast_stub());
+    connect_stub(stub, collector);
+
+    REQUIRE(stub.append_task("Fight", nlohmann::json::object()) > 0);
+    REQUIRE(stub.start());
+    REQUIRE(stub.running());
+
+    const auto call_id = stub.async_connect({ "adb", "127.0.0.1:5555", "General" });
+    REQUIRE(call_id > core::kInvalidAsyncCallId);
+    const auto result = collector.wait_for_async_result(call_id);
+    REQUIRE(result.has_value());
+    CHECK(result->at("what") == "Connect");
+    CHECK(result->at("details").at("ret") == false);
+    CHECK(stub.connected());
+
+    REQUIRE(collector.wait_for_msg(AsstMsg::AllTasksCompleted));
+    CHECK(eventually_true([&] { return !stub.running(); }));
+    CHECK(stub.connected());
 }
 
 TEST_CASE("未装载先连接：提交失败（id ≤ 0）且无任何事件")

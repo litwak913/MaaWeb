@@ -4,6 +4,7 @@
 #include <spdlog/spdlog.h>
 
 #include <condition_variable>
+#include <deque>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -150,7 +151,7 @@ struct CoreStub::Impl {
         nlohmann::json params;
     };
 
-    // 待回放作业（单 worker 串行，同一时刻至多一个 pending）
+    // 待回放作业（单 worker 按 FIFO 队列串行消费，对齐 Native m_call_queue）
     struct Job {
         enum class Kind {
             Connect,
@@ -158,6 +159,9 @@ struct CoreStub::Impl {
         } kind = Kind::Connect;
         ConnectParams connect_params;
         AsyncCallId connect_id = kInvalidAsyncCallId;
+        // 提交时 running_ 为真则锁存拒绝：对齐 Native call_proc 并发执行 ctrl_connect
+        // 时因 !m_thread_idle 回 ret=false（Stub 连接与任务共用单 worker，轮到时任务已结束）
+        bool reject_connect = false;
     };
 
     Impl(CoreCallbacks cbs, StubConfig cfg)
@@ -180,8 +184,7 @@ struct CoreStub::Impl {
     bool connected_ = false;
     bool running_ = false;
     bool cancel_requested = false; // stop() 置位，回放结束时复位
-    bool has_job = false;
-    Job pending_job;
+    std::deque<Job> jobs;
     std::vector<PendingTask> tasks;
     std::optional<PendingTask> active_task; // 运行中任务（从 tasks 弹出后保留可见，供改参）
     TaskId next_task_id = 1;
@@ -361,6 +364,23 @@ struct CoreStub::Impl {
     // ConnectFailed → AsyncCallInfo(ret=false)
     void replay_connect(const Job& job)
     {
+        if (job.reject_connect) {
+            // 运行中受理的连接：异步回 AsyncCallInfo(ret=false)，不改连接态
+            emit(AsstMsg::AsyncCallInfo, {
+                                             { "uuid", "STUB-DEVICE" },
+                                             { "what", "Connect" },
+                                             { "async_call_id", job.connect_id },
+                                             { "details", { { "ret", false }, { "cost", 0 } } },
+                                         });
+            spdlog::debug("Stub 任务运行中拒绝连接请求（异步回 ret=false）: call_id={}",
+                job.connect_id);
+            return;
+        }
+        {
+            std::lock_guard lock(mutex);
+            connected_ = false; // 本作业回放期间视作未连接
+        }
+
         const auto begin = std::chrono::steady_clock::now();
         const bool fail = job.connect_params.address == kStubFailAddress;
         spdlog::debug("Stub 开始回放连接: address={} call_id={}{}", job.connect_params.address,
@@ -551,12 +571,12 @@ struct CoreStub::Impl {
             Job job;
             {
                 std::unique_lock lock(mutex);
-                cv.wait(lock, [&] { return thread_stop || has_job; });
+                cv.wait(lock, [&] { return thread_stop || !jobs.empty(); });
                 if (thread_stop) {
                     return;
                 }
-                job = std::move(pending_job);
-                has_job = false;
+                job = std::move(jobs.front());
+                jobs.pop_front();
             }
             if (job.kind == Job::Kind::Connect) {
                 replay_connect(job);
@@ -620,9 +640,11 @@ AsyncCallId CoreStub::async_connect(const ConnectParams& params)
         return kInvalidAsyncCallId; // 对齐 Native：实例未建立即提交失败
     }
     const AsyncCallId id = impl_->next_call_id++;
-    impl_->pending_job = Impl::Job { Impl::Job::Kind::Connect, params, id };
-    impl_->has_job = true;
-    impl_->connected_ = false; // 重连语义：连接进行中视作未连接
+    const bool running = impl_->running_;
+    impl_->jobs.push_back(Impl::Job { Impl::Job::Kind::Connect, params, id, running });
+    if (!running) {
+        impl_->connected_ = false; // 重连语义：连接进行中视作未连接
+    }
     impl_->cv.notify_all();
     spdlog::debug("Stub 受理连接请求: address={} call_id={}", params.address, id);
     return id;
@@ -712,8 +734,7 @@ bool CoreStub::start()
         return false;
     }
     impl_->running_ = true; // 同步置位：start() 返回后 running() 立即为真
-    impl_->pending_job = Impl::Job { Impl::Job::Kind::Replay, { }, kInvalidAsyncCallId };
-    impl_->has_job = true;
+    impl_->jobs.push_back(Impl::Job { Impl::Job::Kind::Replay, { }, kInvalidAsyncCallId });
     impl_->cv.notify_all();
     spdlog::debug("Stub 受理启动请求: 待跑任务 {} 条", impl_->tasks.size());
     return true;
