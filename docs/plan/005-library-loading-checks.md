@@ -1,7 +1,7 @@
 # 005 · 共享库装载检查事项（对标 MaaWpfGui / MaaAppHostStub）
 
 > 基准：`MaaAssistantArknights/src/MaaWpfGui/Main/Bootstrapper.cs`、`Main/AsstProxy.cs`、`Views/Dialogs/ErrorDialogView.xaml.cs`、`Utilities/BadModules.cs`、`src/MaaAppHostStub/MaaAppHostStub.cpp`。
-> 现状：`webui/src/core/core_paths.cpp`、`webui/src/core/core_native.cpp`、`webui/src/main/daemon.cpp`、`entry/src/main.cpp`。
+> 现状：`probe_core_dir` 探测目录，`CoreNative::load` 装载动态库；`DaemonApp` 负责选择 Adapter，`entry` 选择启动模式。
 > 本文只记录检查事项与移植取舍，尚未实现；落地时同步 `001-architecture.md` / `002-mvp.md` 对应条目。
 
 ## 目标
@@ -59,8 +59,8 @@
 
 已覆盖：
 
-- [x] `probe_core_dir`：目录存在、core 动态库文件存在、`resource/` 目录存在，结构化 `missing` 清单与修复指引
-- [x] `CoreNative::load`：`LoadLibraryW` / `dlopen(RTLD_NOW | RTLD_LOCAL)`，16 个必需导出符号全量解析，缺谁报谁
+- [x] `probe_core_dir`：检查目录、平台动态库与 `resource/`，`CoreDirProbe::detail` 汇总缺件和修复指引
+- [x] [CoreNative::load](../../webui/src/core/core_native.cpp)：`LoadLibraryW` / `dlopen(RTLD_NOW | RTLD_LOCAL)`，解析 17 个必需导出符号，缺失时列出符号名
 - [x] `AsstSetUserDir` / `AsstLoadResource` / `AsstCreateEx` 每步失败返回结构化错误码（`lib_missing` / `dlopen_failed` / `symbol_missing` / `set_user_dir_failed` / `resource_load_failed` / `create_failed`），禁止半初始化
 - [x] 降级链：显式 `--core-dir` 失败拒启；自动探测命中后装载失败警告降级 Stub；`--skip-core` 显式 Stub；`GET /api/status` 上报 `core_mode`
 - [x] 永不 `dlclose`（D20），析构只 `AsstStop` + `AsstDestroy`
@@ -71,7 +71,7 @@
 - [ ] `--core-dir` / `MAA_CORE_DIR` 指向 exe 同目录以外时，Windows 默认搜索顺序不保证解析 core 同目录的兄弟依赖 DLL（Linux 依赖 `$ORIGIN` RUNPATH）
 - [ ] 数据根目录（`AsstSetUserDir` 及 core 写 `cache/`、`debug/`）无启动前可写性预检
 - [ ] 自动降级 Stub / 装载失败原因只进日志，`/api/status` 只有 `core_mode`，前端不知道“为什么降级、怎么修”
-- [ ] entry 链接期依赖 `MaaWebUI` / `MaaWebDesktop`：共享库缺失或依赖不全时在 `main` 前被 OS 加载器终止，无友好提示、无日志；`--no-gui` 也被 desktop 库依赖牵连（M4 后）
+- [ ] entry 链接期依赖 `MaaWebUI` / `MaaWebDesktop`：共享库缺失或依赖不全时在 `main` 前被 OS 加载器终止，无应用日志；`--no-gui` 同样受影响
 - [ ] entry 与共享库之间无 ABI / 版本握手，旧库残留或部分更新只能靠符号解析失败或运行时崩溃暴露
 
 ## 检查事项与移植取舍
@@ -93,12 +93,12 @@
 - [ ] 用真实 Windows core 验证装载（`--core-dir` 指向非 exe 同目录且依赖同目录的场景）
 - [ ] 不移植原版未知 DLL 白名单扫描：白名单与 .NET 运行时组成强绑定，MaaWeb 组成不同、跨平台无对应物、误报高；需要时最多非致命 warning 入日志
 
-### P0 · 数据目录可写性预检（`webui/src/main/daemon.cpp` 或 `core_paths`）
+### P0 · 数据目录可写性预检（`DaemonApp::start` 调用 `CoreNative::load` 前）
 
 - [ ] core 装载前检查数据根目录（及配置 / 日志 / `cache/` / `debug/` 所需目录）可创建临时文件并删除；失败给出“哪个路径、为什么需要写权限、怎么修”
 - [ ] 不移植原版安装位置黑名单（Windows + 更新器语境）；用可写性预检替代
 
-### P0 · 装载失败原因上报（`webui/src/main/daemon.cpp`、`GET /api/status`、前端）
+### P0 · 装载失败原因上报（`DaemonApp`、[http::bind_control_api](../../webui/src/http/http_api_control.cpp) 的 `GET /api/status`、前端）
 
 - [ ] `status` 增加降级 / 失败原因字段（如 `stub_reason` 与 `core_load_error: { code, detail } | null`），区分 `skip_core` / `core_not_found` / `load_failed` / `resource_load_failed` / `create_failed`
 - [ ] 前端 Stub 横幅展示原因与修复指引，而不是只显示“演示模式”

@@ -1,7 +1,7 @@
 # 004 · 连接设置页对齐计划（对标 MaaWpfGui）
 
 > 基准：`MaaWpfGui/Views/UserControl/Settings/ConnectSettingsUserControl.xaml` + `ConnectSettingsUserControlModel.cs`。
-> 现状：`front/src/routes/settings/connection.svelte` + `front/src/lib/api/connect.svelte.ts` + `webui/src/main/daemon.cpp` 的 `POST /api/connect`。
+> 现状：`front/src/routes/settings/connection.svelte` + `front/src/lib/api/connect.svelte.ts`；`POST /api/connect` 由 [http::bind_control_api](../../webui/src/http/http_api_control.cpp) 绑定，连接参数解析与提交由 `tasks::parse_connect_request` / `submit_connect_request` 负责。
 > 原则：只移植与 MaaWeb「跨平台 + Web + 远程访问」架构契合的部分；不追求全功能对齐（D1）。改动涉及配置 schema / 决策的条目先同步 001。
 > 任务配置与设置页的边界（开始唤醒不内嵌连接表单、全局客户端类型、派生任务字段）见 `013-task-settings-linkage.md`。
 
@@ -21,7 +21,7 @@ MaaWeb 目前是「显式连接的最小表单」：adb 路径 / 地址 / 触控
 
 | 优先级 | 功能 | 主要改动面 | 说明 |
 | --- | --- | --- | --- |
-| C1 | `ConnectConfig` 下拉（16 种） | 前端 + 配置 schema | 后端 `config` 已透传，成本最低、缺口最大 |
+| C1 | `ConnectConfig` 下拉 | 前端 + 配置 schema | 后端 `config` 已透传，成本最低、缺口最大 |
 | C1 | 地址规范化 + 地址历史 | 前端 + 配置 schema | 纯字符串处理与配置持久化 |
 | C1 | 高级选项 UI 与持久化 | 前端为主；两个实例选项需后端 | 重连策略先存配置，行为后续里程碑实现 |
 | C1 | 触控模式修正与确认 | 前端 | 动态列表、Adb/LDPlayer 确认、说明文案 |
@@ -40,7 +40,7 @@ MaaWeb 目前是「显式连接的最小表单」：adb 路径 / 地址 / 触控
 
 - [ ] **配置 schema 扩展**（同步 `docs/plan/001-architecture.md` 配置节）：
   `connection` 增 `config`（默认 `"General"`）、`address_history`（字符串数组，上限对齐 WPF `MaxHistoryCount`）、`retry_on_disconnected`、`allow_adb_restart`、`allow_adb_hard_restart`、`adb_lite`、`kill_adb_on_exit`。字段均缺席可容忍，保持现有未知字段透传语义。
-- [ ] **`ConnectConfig` 下拉**：17 项取值对齐当前 `ConnectConfig` 枚举与 WPF 顺序（General / BlueStacks / MuMuEmulator12 / LDPlayer / Androws / AVD / Nox / XYAZ / PC / WSA / Compatible / SecondResolution / GeneralWithoutScreencapErr / MuMuArm / ModAVD / ARPS / WSAOld）；提交时带 `config`，`loadForm` 预填，成功后随连接持久化。旧值/未知值按通用兜底并允许重新选择。
+- [ ] **`ConnectConfig` 下拉**：候选与顺序对齐 WPF `ConnectSettingsUserControlModel.ConnectConfigList`；提交时带 `config`，`loadForm` 预填，成功后随连接持久化。旧值/未知值回退到 `General` 并允许重新选择。
 - [ ] **地址规范化**：去空格、全角冒号/分号、半角分号统一为 `:`、trim（对齐 WPF `ConnectAddress` setter）。历史记录去重并移到最前、超限淘汰；UI 提供历史下拉/列表与逐条删除。
 - [ ] **高级选项区**：折叠面板内放 `RetryOnDisconnected`、`AllowAdbRestart`、`AllowAdbHardRestart`、`KillAdbOnExit`、`AdbLiteEnabled` 复选框（带说明）。`RetryOnDisconnected` 默认 true、`AllowAdbRestart` 默认 true、`AllowAdbHardRestart` 默认 true、后两项默认 false。
 - [ ] **触控模式**：完整取值对齐 WPF `TouchMode`：`MiniTouch`（默认）/ `MaaTouch` / `Adb` / `MumuExtras` / `ModAvdExtras` / `WsaExtras`（对应 core 数值 0/1/2/4/5/6）。`MumuExtras` 仅在 MuMu extras 启用时可选（从 `extras` JSON 解析开关/路径判定），`ModAvdExtras`/`WsaExtras` 按对应 extras/平台能力显隐；切到 `Adb` 弹确认；LDPlayer + `MaaTouch` 弹确认；补齐各模式说明与降级提示。
@@ -51,7 +51,7 @@ MaaWeb 目前是「显式连接的最小表单」：adb 路径 / 地址 / 触控
 
 ## C2 · 后端能力补齐
 
-- [ ] **截图测试**：后端 `GET /api/screenshot` 已落地（M3：强制刷新后同步返回 `image/png` 二进制，错误 JSON code 化）；前端加「截图测试」按钮、耗时、结果文本、图片预览（Stub 用内嵌 1x1 PNG 跑通），并补 `screenshot_failed` 的 `Web.Error.*` 文案。
+- [ ] **截图测试**：连接页增加「截图测试」按钮、耗时、结果文本和图片预览，复用 `GET /api/screenshot` 与现有 `screenshot_failed` → `Web.Error.ScreenshotFailed` 双语映射。
 - [ ] **实例选项扩展**：`InstanceOptionKey` 增 `AdbLiteEnabled = 4`、`KillAdbOnExit = 5`（数值事实来源 `AsstTypes.h`），`/api/connect` 在 `async_connect` 前按配置设置 `"0"/"1"`；Stub 同步实现。注意这些是实例选项，可在连接时下发，不要求每次改配置立即调用 core。
 - [ ] **结构化 extras 表单**：按所选配置/触控模式展示字段并序列化为现有 `extras` JSON 对象（连接前透传 `AsstSetConnectionExtras`；字段命名对齐 WPF `ConnectionExtra/*`）：
   - ModAVD：`root_path`

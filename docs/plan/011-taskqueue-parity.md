@@ -31,7 +31,7 @@
 
 - [x] `run-log.svelte.ts`：订阅 WS `subtask` / `task_chain` / `completed`，生成渲染条目；环形缓冲 1000；WS 真 online 转移清空重记；App boot 启动（与 `debug-events.svelte.ts` 同点位）。
 - [x] `log-view.svelte`：虚拟列表（`@tanstack/svelte-virtual`）；near-bottom 自动跟随 + 用户上滑暂停跟随、回底恢复；level 四色。
-- [x] 日志渲染：时间戳 + kind 文案（`Web.Log.Kind.*` 双语约 30 键）+ params 扁平摘要；`core_event`/未知 kind 回退 `what`/`why`（Q7）。
+- [x] 日志渲染：时间戳 + kind 文案（`Web.Log.Kind.*` 双语文案）+ params 扁平摘要；`core_event`/未知 kind 回退 `what`/`why`（Q7）。
 - [x] 两处特化（Q11）：`stage_drops` 掉落统计卡、`recruit_result` 干员结果卡（`level>=5` 高亮）。
 - [x] 链分节（start / completed / error / stopped + `duration_ms` / `error_kind` / extra 的 `what`、`why`）与 `completed` 汇总卡（`finished_tasks` / `duration_ms` / `chains[]`）。
 - [ ] WPF 对照补充（未纳入 009，留作后续）：按 `012-subtask-log-parity.md` 推进核心六链文案可读性对齐；文本/卡片样式切换、下载日志区等属于有意不对齐项（见 012 非目标）。
@@ -52,7 +52,7 @@
 
 ### P0.3 M3 收尾与文档同步（对应 010）
 
-- [x] `pnpm check`（svelte-check + tsc + i18n:check）与 `pnpm build` 绿（2026-12-23：0 error，i18n 399 键×2；2026-12-24 P1.1/P1.3 队列交互补齐后复跑：0 error，i18n 437 键×2，`pnpm build` 绿）；`cmake --preset vcpkg` / `vcpkg-embed` 双构建 ctest 绿。
+- [x] 前端类型检查、双语词典检查、生产构建和 CTest 通过，见 [010](010-m3-frontend-wrapup.md)。
 - [x] Stub 全流程通过，Native 已验证部分链。详见 [冒烟记录](010-m3-frontend-wrapup.md)，剩余真机验证由 [002](002-mvp.md) 跟踪。
 - [x] 同步 001（front 模块结构/运行态同步/`stopped` 枚举）、002（勾选 M3 前端）、003（Roguelike 分队下拉、`Fight.stage` 随资源热更、日志回放/截图归属对齐）。
 
@@ -108,7 +108,7 @@
   - [x] 枚举化：`Recruit.extra_tags_mode` 补 values 与文案；`Infrast.drones` 改为 enum（对齐 core 合法取值）；`Roguelike.mode` / `difficulty` 提供可选值与展示。
   - [ ] `Mall.formation_index` 提供编队候选数据源（归资源/数据接口，未做）。
 - [ ] **最新 WPF 序列化对账（pull 后必做）**：按当前 `MaaWpfGui/Models/AsstTasks/*` 与 `Configuration/Single/MaaTask/*` 重新核对 descriptor 与字段类型/默认值/运行中可编辑性：
-  - `Award`：新增月度兑换字段（见 P2.4），不再按 7 字段冻结；
+  - `Award`：新增月度兑换字段（见 P2.4）；
   - `Recruit`：核对 `PreferTagEnabled`/`PreserveTagEnabled`/`Level3RecruitmentPermitReserveEnabled` 等仅 GUI 开关与 core 参数的剥离关系，`recruitment_time` 键与 `first_tags`/`preserve_tags` 规范化；
   - `Fight`：核对关卡归一化后的 `stage_plan`/`IsStageManually` 等 GUI 字段与 core 字段分离（见 P2.3）；
   - `Roguelike`：核对最新 `RoguelikeTask`/`AsstRoguelikeTask` 字段（`StartingOpers` 数组、`FindPlaytimeTarget`、BlackFlow 结局/快进/开局动物、Sami 密文板、`stop_at_final_boss`/`stop_when_deposit_full`/`stop_when_level_max`、`start_with_seed`/`seed` 等），不沿用旧清单；
@@ -166,7 +166,7 @@
 ### P2.4 Mall / Award / StartUp
 
 - [ ] **Mall**：`formation_index` 改为编队下拉（需编队列表数据源/接口）；访好友与信用作战的「仅一次/天」开关及任务级存储（WPF GUI 编排字段 `CreditFightLastTime`/`VisitFriendsLastTime`，不发送 core）；`credit_fight` → 编队控件的联动启用；优先列表/黑名单（`first_list`/`blacklist` 编辑与默认值）、`OnlyBuyDiscount`/`ReserveMaxCredit`/`ShoppingIgnoreBlackListWhenFull` 等已有字段的联动与 tooltip；接收室提示块；tooltip 补全。
-- [ ] **Award（最新 pull 已扩展）**：不再保持 7 字段；对齐当前 `AwardTask`/`AsstAwardTask`：
+- [ ] **Award**：对齐上游 `AwardTask`/`AsstAwardTask`：
   - 基础：`award`/`mail`/`recruit`（标签修正为「每日免费单抽」）/`orundum`/`mining`/`specialaccess`/`signinevent`；
   - **凭证交易所月度兑换**：绿票商店（`green_ticket_store` + 第一层全部购买 `green_ticket_floor1` + 第二层寻访凭证 `green_ticket_floor2_headhunting_permit` + 招聘许可 `green_ticket_floor2_recruitment_permit`）、黄票商店（`yellow_ticket_store` + 寻访凭证 `yellow_ticket_headhunting_permit` + 模组数据块 `yellow_ticket_module_data_block`）、红票商店（`red_ticket_store` + 模组数据块 `red_ticket_module_data_block`）；子选项在总开关开启时启用并按 WPF 语义序列化（仅发送 core 实际字段）；
   - **任务级月度完成记录**：`Green/Yellow/RedTicketStoreLastDate` 存于任务 GUI 状态（见 P2.5），当月完成后续跳过；修改绿票子选项/复制任务清空记录；远程控制按任务 ID 回写（见 018 G5）；

@@ -43,7 +43,7 @@
 - `front/src/lib/api/run-log.svelte.ts` —— 日志 store（App boot 启动，环形缓冲，重连即清）
 - `front/src/lib/components/tasks/` —— queue-list / queue-item / param-form / log-view / log-card / run-summary
 - `front/src/routes/index.svelte` 重写；`lib/api/types.ts` 扩展
-- i18n 双 locale 增键约 60–80（页面文案 + 字段标签 + ~30 日志 kind 文案）
+- i18n 双语词典覆盖页面文案、字段标签与日志 kind 文案
 
 ## 验收结果
 

@@ -254,7 +254,7 @@ public:
   - 错误分类：libcurl 的 `CURLE_COULDNT_CONNECT`（连接被拒/无服务）→ `DaemonProbeKind::Absent`（沿用现文案）；其余传输错误 → `Failed`，detail 用 `curl_easy_strerror` 类短文本，不含 URL/头；HTTP 401/403 → Unauthorized；200 校验 JSON 字段（同现状）；503 等保持现有分类；`POST /api/shutdown` 失败文案同现状。
   - 不做重试/回退：探测是短超时同步调用，由 entry 的等待循环负责重试；停机请求保持单次。
   - `shell_target.cpp` 成为 `net::HttpClient` 的另一消费者，删除其 `httplib.h` 引用；`MaaWebUI` 仍 `PRIVATE` 链接 `CURL::libcurl`，entry 无需改链接，也不需要导出 `net/` 头文件给 entry。
-- 测试：`test_shell_target.cpp` 保留 `httplib::Server` 假 daemon（服务端仍是 httplib），仅客户端换 libcurl，断言不变；另可补一条本机连接被拒（未监听端口）→ `Absent` 的用例。
+- 测试：[test_shell_target.cpp](../../webui/tests/test_shell_target.cpp) 已覆盖端口关闭时探测为 `Absent`、停机请求失败。迁移时保留 `httplib::Server` 假 daemon，客户端换成 libcurl 后复跑现有断言。
 - 迁移完成后仓库内 `httplib::Client` 使用清零；`cpp-httplib` 继续作为入站服务端与测试服务端依赖保留（用途写入 `001` 依赖说明）。
 
 ### 8. 构建与装配

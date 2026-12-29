@@ -14,7 +14,7 @@
   - 今日开放 / 关闭 / 未开始 / 已过期状态；
   - 资源全开放活动（`resourceCollection`）、SideStory 活动列表与到期时间；
   - 数据来源/新鲜度信息，供前端降级展示。
-- 资源模块独立分层，端点命名空间可扩展为后续材料、公招 Tag、干员、编队等接口。
+- 沿用公招 Tag 词典的资源模块和 `/api/resources/*` 命名空间，后续可扩展材料、干员、编队等接口。
 - `Fight.stage` 仍是字符串字段，不改 `GET/PUT /api/tasks` 契约与配置 schema。
 
 非目标（本切片不做）：
@@ -30,7 +30,7 @@
 
 ### 数据源事实
 
-- `resource/stages.json`（约 807 KB，616 条）：字段为 `code / stageId / apCost / dropInfos`，**没有**开放星期、活动时间段、分组、显示文案或隐藏标记；其中混有大量历史活动关，且部分常用关（`Annihilation`、`H-12-4` 等）不在表内。适合作为精确关卡元数据/热更来源，不适合直接作为完整下拉清单。
+- `resource/stages.json`：字段为 `code / stageId / apCost / dropInfos`，**没有**开放星期、活动时间段、分组、显示文案或隐藏标记；其中混有大量历史活动关，且部分常用关（`Annihilation`、`H-12-4` 等）不在表内。适合作为精确关卡元数据/热更来源，不适合直接作为完整下拉清单。
 - 常驻关卡（含资源本/芯片本开放星期）在 MaaWpfGui 中硬编码于 `StageManager.AddPermanentStages`：
   - 主线精选：`1-7`、`R8-11`、`12-17-HARD`；
   - 资源本：`CE`（Tue/Thu/Sat/Sun）、`AP`（Mon/Thu/Sat/Sun）、`CA`（Tue/Wed/Fri/Sun）、`SK`（Mon/Wed/Fri/Sat）、`LS`（每天）；**最新 WPF 语义：常规资源关使用无编号 `CE/LS/CA/AP/SK` 表示自动最高可代理关**，旧 `CE-6`/`LS-6`/`CA-5`/`AP-5`/`SK-5` 由 `ResourceStageMigrationConverter`/`NormalizeStage` 迁移/归一化（接口按新值返回，前端 P2.3 同步处理）；
@@ -59,7 +59,7 @@
 ### MaaWeb 当前状态
 
 - 前端 `STAGE_GROUPS` 硬编码常用关卡；无开放状态、活动信息、资源热更。
-- `webui` 尚无 `resources/` 业务模块与出站 HTTP 调用；`cpp-httplib` 当前 vcpkg 构建未启用 TLS（`CPPHTTPLIB_OPENSSL_SUPPORT` 关闭）。
+- `webui/{include,src}/resources/` 已有 `RecruitTagCatalog`，通过 `GET /api/resources/recruit-tags` 提供本地公招词典。关卡目录与活动数据下载待实现，出站请求方案见 [015](015-outbound-http-queue.md)。
 - `game.client_type` 已是全局单一事实来源，`config::doc_client_type` 可直接读取；`core_probe.dir` 在 `daemon_boot` 中已定位，可派生 `resource/` 目录（即使 `--skip-core`，只要探测命中目录也可用于只读数据）。
 
 ## 待决事项（动工前确认）
@@ -69,9 +69,9 @@
    - **B**：首版不引入联网与 OpenSSL，只读取本地已有的 `cache/gui/StageActivityV2.json`（缺文件时活动数据不可用，仅返回常驻关卡）；联网刷新另行立项。
    - **C**：前端直接 fetch MAA API（不推荐：破坏 daemon 单一数据源，远程/手机客户端各自联网且无共享缓存）。
 2. **关卡列表范围**
-   - **推荐**：按 WPF 同款「常驻骨架 + 当前/未过期 SideStory 活动关」产出 `stages`；`resource/stages.json` 只用于 `stage_id/ap_cost/精确代号` 等元数据补全与资源热更，不把 616 条全量塞进选择器（旧活动关无法可靠判定过期，会污染下拉并误报开放）。
+   - **推荐**：按 WPF 同款「常驻骨架 + 当前/未过期 SideStory 活动关」产出 `stages`；`resource/stages.json` 只用于 `stage_id/ap_cost/精确代号` 等元数据补全与资源热更，不把历史关卡全部放进选择器（旧活动关无法可靠判定过期，会污染下拉并误报开放）。
    - 备选：接口同时返回 `catalog`（全量 `stages.json` 精简项），供自定义关卡校验/未来材料掉落关联；首版可暂不做。
-3. **命名**：端点 `GET /api/resources/stages`、模块 `webui/{include,src}/resources/` 是否确认（后续接口沿用 `/api/resources/*`）。
+3. **关卡端点命名**：沿用 `resources/` 模块，确认是否使用 `GET /api/resources/stages`。
 4. **临时产物**：接口读取 `cache/gui/StageActivityV2.json` 还是另设 `<data>/cache/resource_data/StageActivityV2.json`（建议与 WPF 和 MaaCore 的 `cache/` 目录结构一致，便于手工放缓存）。
 
 ## API 契约（草稿）
