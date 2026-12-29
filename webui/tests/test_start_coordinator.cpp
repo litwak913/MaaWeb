@@ -184,7 +184,6 @@ struct Harness {
                 bus_ptr->publish(type, payload);
             });
         event_bus->start();
-        coordinator->start();
     }
 
     ~Harness()
@@ -340,6 +339,7 @@ TEST_CASE("StartCoordinator：未配置连接拒绝 begin，不进入 pending")
 TEST_CASE("StartCoordinator：自动连接成功后按队列启动任务")
 {
     Harness harness;
+    harness.coordinator->start();
     harness.set_connection(connection_doc("127.0.0.1:5555"));
     auto doc = harness.store.document();
     doc["game"] = { { "client_type", "YoStarEN" } };
@@ -369,6 +369,7 @@ TEST_CASE("StartCoordinator：自动连接成功后按队列启动任务")
 TEST_CASE("StartCoordinator：连接失败上报 start_failed(connect) 且不启动任务")
 {
     Harness harness;
+    harness.coordinator->start();
     harness.set_connection(connection_doc(std::string(core::kStubFailAddress)));
 
     core::AsyncCallId call_id = 0;
@@ -388,9 +389,32 @@ TEST_CASE("StartCoordinator：连接失败上报 start_failed(connect) 且不启
     CHECK_FALSE(failures[0].value("why", std::string { }).empty());
 }
 
+TEST_CASE("StartCoordinator：worker 启动前收到的连接失败不会被后续无关连接挤掉")
+{
+    Harness harness(std::chrono::milliseconds(0));
+    harness.set_connection(connection_doc(std::string(core::kStubFailAddress)));
+    core::AsyncCallId call_id = 0;
+    constexpr int unrelated = 12;
+    {
+        std::lock_guard lock(harness.runtime_mutex);
+        REQUIRE(harness.coordinator->begin(enabled_queue(), {}, call_id)
+            == tasks::AutoStartError::None);
+        for (int i = 0; i < unrelated; ++i) {
+            REQUIRE(harness.adapter->async_connect({ "adb", "127.0.0.1:5555" }) > 0);
+        }
+    }
+    REQUIRE(eventually_true([&] { return harness.log.by_type("async_call").size() == 1 + unrelated; }));
+    harness.coordinator->start();
+    REQUIRE(eventually_true([&] { return !harness.coordinator->pending(); }));
+    REQUIRE(eventually_true([&] { return !harness.log.by_type("start_failed").empty(); }));
+    CHECK(harness.log.by_type("start_failed").front().at("phase") == "connect");
+    CHECK(harness.stub->appended_types().empty());
+}
+
 TEST_CASE("StartCoordinator：连接中取消后不启动任务（连接可能稍后自然完成）")
 {
     Harness harness(std::chrono::milliseconds(40));
+    harness.coordinator->start();
     harness.set_connection(connection_doc("127.0.0.1:5555"));
 
     core::AsyncCallId call_id = 0;

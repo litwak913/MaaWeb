@@ -51,8 +51,8 @@ void StartCoordinator::stop()
             pending_ = false;
             ++generation_;
         }
-        cv_.notify_all();
     }
+    cv_.notify_one();
     if (worker_.joinable()) {
         worker_.join();
     }
@@ -70,6 +70,9 @@ AutoStartError StartCoordinator::begin(const nlohmann::json& normalized_queue,
     if (!request) {
         return AutoStartError::NotConfigured;
     }
+    nlohmann::json queue = normalized_queue;
+    // core 回调只入队；同锁提交并登记 call_id，早到的结果由 drain 线程在解锁后处理。
+    std::lock_guard lock(state_mutex_);
     const ConnectSubmitError submit_error
         = submit_connect_request(*core_adapter_, *request, call_id);
     switch (submit_error) {
@@ -82,16 +85,13 @@ AutoStartError StartCoordinator::begin(const nlohmann::json& normalized_queue,
     case ConnectSubmitError::SubmitFailed:
         return AutoStartError::SubmitFailed;
     }
-    {
-        std::lock_guard lock(state_mutex_);
-        ++generation_;
-        pending_ = true;
-        pending_call_id_ = call_id;
-        pending_queue_ = normalized_queue;
-        pending_selection_ = selection;
-        pending_why_.clear();
-        cv_.notify_all();
-    }
+    ++generation_;
+    pending_ = true;
+    pending_call_id_ = call_id;
+    pending_queue_ = std::move(queue);
+    pending_selection_ = selection;
+    pending_why_.clear();
+    pending_result_.reset();
     return AutoStartError::None;
 }
 
@@ -103,7 +103,6 @@ bool StartCoordinator::cancel_pending()
     }
     pending_ = false;
     ++generation_;
-    cv_.notify_all();
     return true;
 }
 
@@ -113,14 +112,13 @@ bool StartCoordinator::pending() const
     return pending_;
 }
 
-void StartCoordinator::clear_pending_locked(std::uint64_t generation)
+void StartCoordinator::clear_pending(std::uint64_t generation)
 {
     std::lock_guard lock(state_mutex_);
     if (pending_ && generation_ == generation) {
         pending_ = false;
         ++generation_;
     }
-    cv_.notify_all();
 }
 
 void StartCoordinator::publish_failure(const char* phase, const std::string& code,
@@ -178,49 +176,34 @@ void StartCoordinator::on_event(const std::string& type, const nlohmann::json& p
         const auto ret_it = details_it->find("ret");
         ok = ret_it != details_it->end() && ret_it->is_boolean() && ret_it->get<bool>();
     }
-    const core::AsyncCallId call_id
-        = static_cast<core::AsyncCallId>(id_it->get<std::int64_t>());
     {
         std::lock_guard lock(state_mutex_);
-        results_[call_id] = ConnectResult { ok, { } };
-        result_order_.push_back(call_id);
-        while (result_order_.size() > 8) {
-            results_.erase(result_order_.front());
-            result_order_.pop_front();
+        if (!pending_ || *id_it != pending_call_id_) {
+            return;
         }
-        cv_.notify_all();
+        pending_result_ = ok;
     }
+    cv_.notify_one();
 }
 
 void StartCoordinator::worker_loop()
 {
     for (;;) {
         Job job;
-        ConnectResult result;
+        bool connected;
+        std::string why;
         {
             std::unique_lock lock(state_mutex_);
-            cv_.wait(lock, [&] {
-                if (stopping_) {
-                    return true;
-                }
-                return pending_ && results_.find(pending_call_id_) != results_.end();
-            });
+            cv_.wait(lock, [&] { return stopping_ || (pending_ && pending_result_.has_value()); });
             if (stopping_) {
                 return;
             }
-            const auto it = results_.find(pending_call_id_);
-            if (it == results_.end()) {
-                continue;
-            }
-            result = it->second;
-            if (result.why.empty()) {
-                result.why = pending_why_;
-            }
+            connected = *pending_result_;
+            why = std::move(pending_why_);
             job.generation = generation_;
             job.call_id = pending_call_id_;
-            job.queue = pending_queue_;
+            job.queue = std::move(pending_queue_);
             job.selection = pending_selection_;
-            results_.erase(it);
         }
 
         std::lock_guard runtime_lock(runtime_mutex_);
@@ -230,16 +213,16 @@ void StartCoordinator::worker_loop()
                 continue; // 已被 /api/stop 取消
             }
         }
-        if (!result.ok) {
+        if (!connected) {
             spdlog::warn("自动连接失败，任务未启动: call_id={} why={}", job.call_id,
-                result.why.empty() ? "(无原因)" : result.why);
-            publish_failure("connect", "connect_failed", nlohmann::json::object(), result.why);
-            clear_pending_locked(job.generation);
+                why.empty() ? "(无原因)" : why);
+            publish_failure("connect", "connect_failed", nlohmann::json::object(), why);
+            clear_pending(job.generation);
             continue;
         }
         if (!core_adapter_) {
             publish_failure("start", "core_not_ready", nlohmann::json::object(), { });
-            clear_pending_locked(job.generation);
+            clear_pending(job.generation);
             continue;
         }
         const std::string client_type
@@ -256,7 +239,7 @@ void StartCoordinator::worker_loop()
             }
             spdlog::info("自动连接成功，任务队列已启动: 启用 {} 条 [{}]", start_result.appended,
                 ids);
-            clear_pending_locked(job.generation);
+            clear_pending(job.generation);
             continue;
         }
         std::string code;
@@ -288,7 +271,7 @@ void StartCoordinator::worker_loop()
         spdlog::warn("自动连接成功但任务队列启动失败: code={} index={} type={}", code,
             start_result.index, start_result.type);
         publish_failure("start", code, params, { });
-        clear_pending_locked(job.generation);
+        clear_pending(job.generation);
     }
 }
 

@@ -5,11 +5,10 @@
 
 #include <condition_variable>
 #include <cstdint>
-#include <deque>
 #include <functional>
-#include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -74,11 +73,6 @@ public:
     void on_event(const std::string& type, const nlohmann::json& payload);
 
 private:
-    struct ConnectResult {
-        bool ok = false;
-        std::string why;
-    };
-
     struct Job {
         std::uint64_t generation = 0;
         core::AsyncCallId call_id = core::kInvalidAsyncCallId;
@@ -87,7 +81,7 @@ private:
     };
 
     void worker_loop();
-    void clear_pending_locked(std::uint64_t generation);
+    void clear_pending(std::uint64_t generation);
     void publish_failure(const char* phase, const std::string& code,
         const nlohmann::json& params, const std::string& why) const;
 
@@ -106,8 +100,7 @@ private:
     nlohmann::json pending_queue_;
     StartSelection pending_selection_;
     std::string pending_why_;
-    std::map<core::AsyncCallId, ConnectResult> results_;
-    std::deque<core::AsyncCallId> result_order_;
+    std::optional<bool> pending_result_;
     EventPublisher publisher_;
     std::thread worker_;
 };
