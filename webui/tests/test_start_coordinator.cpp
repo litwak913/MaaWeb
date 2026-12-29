@@ -147,7 +147,6 @@ struct Harness {
     TempDir dir;
     cfg::ConfigStore store;
     tasks::TaskRunTracker tracker;
-    bus::EventNormalizer normalizer;
     EventLog log;
     std::mutex runtime_mutex;
     std::unique_ptr<bus::EventBus> event_bus;
@@ -157,12 +156,11 @@ struct Harness {
 
     explicit Harness(std::chrono::milliseconds step = std::chrono::milliseconds(20))
         : store(dir.path / "maaweb.json")
-        , normalizer(tracker)
     {
         REQUIRE(store.load_and_init().ok);
         REQUIRE(store.apply(store.document()).ok);
         event_bus = std::make_unique<bus::EventBus>(log.sink(), nullptr,
-            [this](const bus::RawEvent& raw) { return normalizer.normalize(raw); });
+            bus::EventNormalizer { std::bind_front(&tasks::TaskRunTracker::observe, &tracker) });
         bus::EventBus* const bus_ptr = event_bus.get();
         auto owned = std::make_unique<RecordingStub>(
             core::CoreCallbacks { [bus_ptr](core::AsstMsgId msg, std::string_view details) {

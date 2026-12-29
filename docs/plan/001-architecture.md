@@ -137,13 +137,13 @@ WS 消息（M1/M2 已落地，前端消费契约；M3 扩展 task_chain/subtask/
 
 背压原则：日志类事件可丢（前端重连即清），状态类事件（connection/task_chain/completed/start_failed）必达且当前值通过 REST 快照接口补发。
 
-归一化落地（M2 Stub 轮 → M3 扩展）：core 回调 → `EventBus::publish_raw(msg, details_json)`（回调线程仅拷贝 + 无锁入队，规则 3），drain 线程经注入的 `EventNormalizer`（`bus/event_normalizer`）+ `TaskRunTracker`（`tasks/task_run_tracker`）转换后扇出：
+core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁入队。drain 线程用 `bus::EventNormalizer` 将原始消息转换为 `bus::Event`。`app` 将 `TaskRunTracker::observe(type, payload)` 作为观察回调注入归一化器，只有 `task_chain`（除 `extra`）与 `completed` 在扇出前调用它。回调更新运行状态并就地补全负载；返回 `false` 的陈旧事件不广播、不落盘、不通知监听者。
 
 - 所有归一化事件 payload 补 `ts`（daemon 归一化时刻 epoch 毫秒）；`connection`/`async_call` 语义不变。
 - `task_chain`：稳定 `action`（`start|completed|error|stopped|extra`）+ `task_chain/task_id/ts`；完成/错误/停止带 tracker 计算的 `duration_ms`，错误带 `error_kind`（core `details.error`），extra 展平 `what/why/params`。空 payload 的 `TaskChainStopped`（core 异常兜底 `{}`）由 tracker 补齐当前链。
 - `subtask`：只承载用户可见日志卡片（不再透传全部 raw SubTask*）。负载 `{ts, task_chain, task_id, kind, level, params, source?, details?}`；`kind` 为稳定语义名（如 `stage_drops`、`recruit_result`、`enter_facility`、`mission_started`），前端后续按 `kind` 映射 `Asst.*` 文案与渲染；精选 kind 只发结构化 `params`，未知 `SubTaskExtraInfo` 走 `kind:"core_event"` 并保留 `details`。`SubTaskError` 有精选 `kind` 与通用 `subtask_error` 兜底（`ProcessTask` 子任务失败对齐 WPF：非 `what=="UnknownTask"` 一律过滤不出错误卡——其多为 core 分支探测/翻页未命中如 `SwitchThemeByNameSelectTheme`；例外仅 `Mall` 链且顶层 `first` 含 `VisitBegin` 时发 `mall_visit_ignored`（`warning`）；`UnknownTask` 保持 `unknown_task`）；高频 `ProcessTask` 非精选 `SubTaskStart/Completed` 及 `SubTaskStopped` 过滤，不广播不落盘。`SwitchTheme` 精选日志：`SubTaskCompleted` 在归一化器内按 `taskid` 暂存 `SwitchThemeByNameSelectTheme` 的 `details.result.text`（自身过滤，链结束事件清理），到 `SwitchThemeByNameConfirmTheme` / `AlreadySet` / `Locked` 分别发 `switch_theme_succeeded`（`success`）/ `switch_theme_already_set`（`success`）/ `switch_theme_locked`（`error`），`params` 为 `{theme}`；`SubTaskExtraInfo` 的 `SwitchThemeSkipped` / `SwitchThemeNotFound` 映射为 `switch_theme_skipped`（`info`，空 `params`）/ `switch_theme_not_found`（`error`，`params.theme`）。
 - `completed`：`AllTasksCompleted` 汇总 `{ts, task_chain, task_id, finished_tasks, duration_ms, chains:[{task_id, task_chain, status, duration_ms, error_kind}]}`；仅在自然完成时发，Stop 路径只有 `task_chain(stopped)`。
-- `TaskRunTracker` 在 drain 线程串行更新当前链/各链状态/起止时间/错误，`GET /api/status.current_chain` 从 tracker 读取（空闲 `null`）；后续 Start/Stop 状态机复用该读模型。
+- `GET /api/status` 从 `TaskRunTracker` 读取 `current_chain`（空闲为 `null`）和 `active_tasks`。
 - **映射表外 msg**（ReportRequest/InternalError/InitFailed/Destroyed…）与**解析失败/非对象 JSON** → 仅落盘 events.log（`unmapped`/`invalid` 留痕），不广播；有意过滤的噪声不落盘。
 - WS 背压按类型分类（M3）：`subtask`/`heartbeat` 可丢，队列满时淘汰最旧可丢帧；`connection`/`async_call`/`task_chain`/`completed`/`start_failed` 为可靠帧，永不静默丢弃；可靠帧积压触及 256 上限时关闭慢连接，客户端重连后按 REST 快照恢复。
 

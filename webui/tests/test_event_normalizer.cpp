@@ -1,6 +1,7 @@
 // M3 事件归一化契约测试：TaskChain*/SubTask*/AllTasksCompleted → 稳定语义负载、
 // 精选 kind / 兜底 / 高频过滤、TaskRunTracker 状态与汇总、EventBus 集成、
 // 以及 CoreStub 六链回放经归一化后的端到端事件序列。
+#include "bus/event_bus.h"
 #include "bus/event_normalizer.h"
 #include "core/core_stub.h"
 #include "tasks/task_run_tracker.h"
@@ -12,6 +13,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -29,18 +31,18 @@ using core::AsstMsg;
 struct Harness {
     tasks::TaskRunTracker tracker;
     std::int64_t now = 1000;
-    bus::EventNormalizer normalizer { tracker, [this] { return now; } };
+    bus::EventNormalizer normalizer {
+        std::bind_front(&tasks::TaskRunTracker::observe, &tracker), [this] { return now; }
+    };
 
     bus::NormalizeOutput raw(AsstMsg msg, const nlohmann::json& details)
     {
-        return normalizer.normalize(
-            bus::RawEvent { static_cast<core::AsstMsgId>(msg), details.dump() });
+        return normalizer({ static_cast<core::AsstMsgId>(msg), details.dump() });
     }
 
     bus::NormalizeOutput raw_string(AsstMsg msg, const std::string& details)
     {
-        return normalizer.normalize(
-            bus::RawEvent { static_cast<core::AsstMsgId>(msg), details });
+        return normalizer({ static_cast<core::AsstMsgId>(msg), details });
     }
 };
 
@@ -296,6 +298,25 @@ TEST_CASE("SwitchTheme：记录 SelectTheme 目标主题并输出结果日志")
     CHECK(out.event.payload.at("params").at("theme") == "不存在");
 }
 
+TEST_CASE("SwitchTheme：迟到的汇总保留本轮目标，无 ID 停止补齐当前链后清理目标")
+{
+    Harness h;
+    h.tracker.register_active_tasks({ { 0, "SwitchTheme", 7, "pending" } });
+    h.raw(AsstMsg::TaskChainStart, chain_details("SwitchTheme", 7));
+    auto select = process_details("SwitchTheme", 7, "SwitchThemeByNameSelectTheme");
+    select["details"]["result"] = { { "text", "梦乡" } };
+    h.raw(AsstMsg::SubTaskCompleted, select);
+
+    const auto confirm = process_details("SwitchTheme", 7, "SwitchThemeByNameConfirmTheme");
+    CHECK(h.raw(AsstMsg::AllTasksCompleted, chain_details("Fight", 1)).kind
+        == bus::NormalizeKind::Filtered);
+    CHECK(h.raw(AsstMsg::SubTaskCompleted, confirm).event.payload.at("params").at("theme") == "梦乡");
+
+    const auto stopped = h.raw(AsstMsg::TaskChainStopped, nlohmann::json::object());
+    REQUIRE(stopped.event.payload.at("task_id") == 7);
+    CHECK(h.raw(AsstMsg::SubTaskCompleted, confirm).event.payload.at("params").at("theme") == "");
+}
+
 TEST_CASE("ProcessTask 精选节点出日志，高频/未命中步骤过滤")
 {
     Harness h;
@@ -396,37 +417,37 @@ TEST_CASE("TaskRunTracker 活动映射：登记、状态迁移、可热更新窗
     CHECK(tracker.active_task_id(2) == 11);
     CHECK(tracker.active_tasks().size() == 2);
 
-    bus::Event e { "task_chain",
-        { { "action", "start" }, { "task_id", 10 }, { "task_chain", "StartUp" }, { "ts", 100 } } };
-    tracker.observe(e);
+    nlohmann::json payload = {
+        { "action", "start" }, { "task_id", 10 }, { "task_chain", "StartUp" }, { "ts", 100 }
+    };
+    REQUIRE(tracker.observe("task_chain", payload));
     CHECK(tracker.active_task_id(0) == 10);
     CHECK(tracker.active_tasks().at(0).status == "running");
 
-    e = bus::Event { "task_chain",
-        { { "action", "completed" }, { "task_id", 10 }, { "task_chain", "StartUp" }, { "ts", 200 } } };
-    tracker.observe(e);
+    payload["action"] = "completed";
+    payload["ts"] = 200;
+    REQUIRE(tracker.observe("task_chain", payload));
     CHECK_FALSE(tracker.active_task_id(0).has_value()); // 已完成：只落盘
     CHECK(tracker.active_task_id(2) == 11); // 排队中仍可热更新
     CHECK(tracker.active_tasks().at(0).status == "completed");
 
-    e = bus::Event { "task_chain",
-        { { "action", "start" }, { "task_id", 11 }, { "task_chain", "Fight" }, { "ts", 300 } } };
-    tracker.observe(e);
+    payload = { { "action", "start" }, { "task_id", 11 }, { "task_chain", "Fight" }, { "ts", 300 } };
+    REQUIRE(tracker.observe("task_chain", payload));
     CHECK(tracker.active_task_id(2) == 11);
     CHECK(tracker.active_tasks().at(1).status == "running");
 
     // 手动 Stop 清理活动映射与状态
-    e = bus::Event { "task_chain",
-        { { "action", "stopped" }, { "task_id", 11 }, { "task_chain", "Fight" }, { "ts", 400 } } };
-    tracker.observe(e);
+    payload["action"] = "stopped";
+    payload["ts"] = 400;
+    REQUIRE(tracker.observe("task_chain", payload));
     CHECK(tracker.active_tasks().empty());
     CHECK_FALSE(tracker.active_task_id(2).has_value());
 
     // AllTasksCompleted 同样清理
     tracker.register_active_tasks({ { 0, "Fight", 20, "pending" } });
-    e = bus::Event { "completed",
-        { { "task_chain", "Fight" }, { "task_id", 20 }, { "finished_tasks", nlohmann::json::array({ 20 }) }, { "ts", 500 } } };
-    tracker.observe(e);
+    payload = { { "task_chain", "Fight" }, { "task_id", 20 },
+        { "finished_tasks", nlohmann::json::array({ 20 }) }, { "ts", 500 } };
+    REQUIRE(tracker.observe("completed", payload));
     CHECK(tracker.active_tasks().empty());
 }
 
@@ -504,25 +525,24 @@ TEST_CASE("CoreStub 六链回放经归一化：task_chain/subtask 精选 kind/co
 {
     tasks::TaskRunTracker tracker;
     std::int64_t clock_ms = 1000;
-    bus::EventNormalizer normalizer { tracker, [&] { return clock_ms += 10; } };
-
-    struct Collected {
-        std::string type;
-        nlohmann::json payload;
-    };
     std::mutex mutex;
     std::condition_variable cv;
-    std::vector<Collected> events;
+    std::vector<bus::Event> events;
+    bus::EventBus event_bus {
+        [&](const std::string& type, const nlohmann::json& payload) {
+            std::lock_guard lock(mutex);
+            events.push_back({ type, payload });
+            cv.notify_all();
+        },
+        nullptr,
+        bus::EventNormalizer { std::bind_front(&tasks::TaskRunTracker::observe, &tracker),
+            [&] { return clock_ms += 10; } }
+    };
+    event_bus.start();
 
     const core::CoreCallbacks callbacks {
         [&](core::AsstMsgId msg, std::string_view details) {
-            const bus::NormalizeOutput out
-                = normalizer.normalize(bus::RawEvent { msg, std::string(details) });
-            if (out.kind == bus::NormalizeKind::Event) {
-                std::lock_guard lock(mutex);
-                events.push_back({ out.event.type, out.event.payload });
-                cv.notify_all();
-            }
+            event_bus.publish_raw(msg, details);
         },
     };
 
@@ -533,7 +553,7 @@ TEST_CASE("CoreStub 六链回放经归一化：task_chain/subtask 精选 kind/co
         std::unique_lock lock(mutex);
         REQUIRE(cv.wait_for(lock, std::chrono::seconds(5), [&] {
             return std::any_of(events.begin(), events.end(),
-                [](const Collected& e) { return e.type == "async_call"; });
+                [](const bus::Event& e) { return e.type == "async_call"; });
         }));
     }
 
@@ -546,10 +566,11 @@ TEST_CASE("CoreStub 六链回放经归一化：task_chain/subtask 精选 kind/co
         std::unique_lock lock(mutex);
         REQUIRE(cv.wait_for(lock, std::chrono::seconds(10), [&] {
             return std::any_of(events.begin(), events.end(),
-                [](const Collected& e) { return e.type == "completed"; });
+                [](const bus::Event& e) { return e.type == "completed"; });
         }));
     }
 
+    event_bus.request_stop_and_drain();
     bool saw_mission = false;
     bool saw_drops = false;
     bool saw_facility = false;
@@ -557,7 +578,7 @@ TEST_CASE("CoreStub 六链回放经归一化：task_chain/subtask 精选 kind/co
     bool saw_mall = false;
     bool saw_clue = false;
     std::vector<std::string> chain_starts;
-    for (const Collected& e : events) {
+    for (const bus::Event& e : events) {
         if (e.type == "task_chain" && e.payload.at("action") == "start") {
             chain_starts.push_back(e.payload.at("task_chain").get<std::string>());
         }
@@ -585,7 +606,7 @@ TEST_CASE("CoreStub 六链回放经归一化：task_chain/subtask 精选 kind/co
     CHECK(saw_clue);
 
     const auto completed = std::find_if(events.begin(), events.end(),
-        [](const Collected& e) { return e.type == "completed"; });
+        [](const bus::Event& e) { return e.type == "completed"; });
     REQUIRE(completed != events.end());
     CHECK(completed->payload.at("finished_tasks").size() == 6);
     REQUIRE(completed->payload.at("chains").size() == 6);

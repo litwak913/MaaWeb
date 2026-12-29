@@ -3,7 +3,6 @@
 // 条件变量等待精确条数，不用 sleep，也不依赖同步消费测试缝。
 #include "bus/event_bus.h"
 #include "bus/event_normalizer.h"
-#include "tasks/task_run_tracker.h"
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
@@ -17,6 +16,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -64,18 +64,13 @@ struct Collector {
     }
 };
 
-// raw 归一化测试用的装配：固定时钟 1000ms，tracker 生命周期覆盖 bus
-struct RawHarness {
-    maaweb::webui::tasks::TaskRunTracker tracker;
-    maaweb::webui::bus::EventNormalizer normalizer { tracker, [this] { return now; } };
-
-    int64_t now = 1000;
-
-    maaweb::webui::bus::RawNormalizer fn()
-    {
-        return [this](const maaweb::webui::bus::RawEvent& raw) { return normalizer.normalize(raw); };
-    }
-};
+// 拒绝所有任务状态事件，其他消息应照常分发。
+maaweb::webui::bus::EventNormalizer raw_normalizer()
+{
+    return maaweb::webui::bus::EventNormalizer {
+        [](std::string_view, nlohmann::json&) { return false; }, [] { return 1000; }
+    };
+}
 
 } // namespace
 
@@ -133,9 +128,8 @@ TEST_CASE("publish_raw 归一化：msg → type 映射，payload 经 normalizer 
 {
     std::ostringstream stream;
     Collector broadcast;
-    RawHarness harness;
     maaweb::webui::bus::EventBus bus {
-        broadcast.sink(), memory_events_log(stream), harness.fn()
+        broadcast.sink(), memory_events_log(stream), raw_normalizer()
     };
     bus.start();
 
@@ -161,9 +155,8 @@ TEST_CASE("publish_raw 未映射 msg / 非法 JSON / 过滤噪声：不广播，
     std::ostringstream stream;
     Collector broadcast;
     Collector listened;
-    RawHarness harness;
     maaweb::webui::bus::EventBus bus {
-        broadcast.sink(), memory_events_log(stream), harness.fn()
+        broadcast.sink(), memory_events_log(stream), raw_normalizer()
     };
     bus.add_listener(listened.sink());
     bus.start();
@@ -191,28 +184,38 @@ TEST_CASE("publish_raw 未映射 msg / 非法 JSON / 过滤噪声：不广播，
     CHECK(listened.snapshot() == broadcast.snapshot());
 }
 
-TEST_CASE("add_listener 收到归一化事件，与广播 sink 同序")
+TEST_CASE("观察回调拒绝的任务事件不扇出，extra 与直接发布的事件仍按序送达")
 {
     std::ostringstream stream;
     Collector broadcast;
     Collector listened;
-    RawHarness harness;
     maaweb::webui::bus::EventBus bus {
-        broadcast.sink(), memory_events_log(stream), harness.fn()
+        broadcast.sink(), memory_events_log(stream), raw_normalizer()
     };
     bus.add_listener(listened.sink());
     bus.start();
 
-    bus.publish_raw(4, R"({"what":"Connect","async_call_id":7,"details":{"ret":true}})");
+    using maaweb::webui::core::AsstMsg;
+    using maaweb::webui::core::AsstMsgId;
+    bus.publish_raw(static_cast<AsstMsgId>(AsstMsg::TaskChainStart), R"({"taskchain":"Fight","taskid":1})");
+    bus.publish_raw(static_cast<AsstMsgId>(AsstMsg::TaskChainExtraInfo),
+        R"({"taskchain":"Fight","taskid":1,"what":"RoutingRestart"})");
+    bus.publish_raw(static_cast<AsstMsgId>(AsstMsg::AllTasksCompleted), R"({"taskid":1,"finished_tasks":[1]})");
     bus.publish("task_chain", nlohmann::json { { "chain", "Fight" }, { "state", "running" } });
 
     REQUIRE(broadcast.wait_for(2));
     REQUIRE(listened.wait_for(2));
     bus.request_stop_and_drain();
 
-    CHECK(listened.snapshot() == broadcast.snapshot());
-    CHECK(listened.snapshot()[0].first == "async_call");
-    CHECK(listened.snapshot()[1] == RecordedEvent { "task_chain", { { "chain", "Fight" }, { "state", "running" } } });
+    const auto events = listened.snapshot();
+    CHECK(events == broadcast.snapshot());
+    REQUIRE(events.size() == 2);
+    CHECK(events[0].second.at("action") == "extra");
+    CHECK(events[1] == RecordedEvent { "task_chain", { { "chain", "Fight" }, { "state", "running" } } });
+    const auto logged = stream.str();
+    CHECK(logged.find("RoutingRestart") != std::string::npos);
+    CHECK(logged.find("\"start\"") == std::string::npos);
+    CHECK(logged.find("finished_tasks") == std::string::npos);
 }
 
 TEST_CASE("start 后 request_stop_and_drain 按序排空全部残余并干净停机")

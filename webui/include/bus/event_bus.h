@@ -1,6 +1,6 @@
 #pragma once
 
-#include "bus/event_normalizer.h"
+#include "bus/event.h"
 
 #include <functional>
 #include <memory>
@@ -25,8 +25,8 @@ public:
     using Listener = EventSink;
 
     // broadcast 为广播 sink（由组合根注入）；events_log 可为空
-    // （目录创建失败等），此时跳过落盘仅广播；normalizer 由组合根注入
-    // （core raw → EventNormalizer + TaskRunTracker），为空时 raw 事件被忽略。
+    // （目录创建失败等），此时跳过落盘仅广播；normalizer 由组合根注入，
+    // 为空时 raw 事件被忽略。
     explicit EventBus(EventSink broadcast, std::shared_ptr<spdlog::logger> events_log,
         RawNormalizer normalizer = { });
     ~EventBus();

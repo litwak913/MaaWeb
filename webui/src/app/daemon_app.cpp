@@ -19,6 +19,7 @@
 #include <spdlog/spdlog.h>
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -53,7 +54,6 @@ struct DaemonApp::Impl {
     std::unique_ptr<http::HttpServer> http_server;
     std::unique_ptr<tasks::TaskRunTracker> task_tracker;
     std::unique_ptr<tasks::StartCoordinator> start_coordinator;
-    std::unique_ptr<bus::EventNormalizer> event_normalizer;
     std::unique_ptr<bus::EventBus> event_bus;
     std::unique_ptr<core::MaaCoreAdapter> core_adapter;
     std::jthread heartbeat;
@@ -111,7 +111,6 @@ struct DaemonApp::Impl {
         task_tracker = std::make_unique<tasks::TaskRunTracker>();
         start_coordinator = std::make_unique<tasks::StartCoordinator>(
             *config_store, core_adapter, *task_tracker, runtime_mutex);
-        event_normalizer = std::make_unique<bus::EventNormalizer>(*task_tracker);
 
         // 端点实现拆于 http_api_*：REST 解析/编排不进入生命周期组合根。
         const DaemonContext context {
@@ -138,15 +137,13 @@ struct DaemonApp::Impl {
         // events_log 可空（目录创建失败降级为仅广播，不拒启）；
         // WS 广播以 sink 注入，总线不感知 http 模块。
         http::HttpServer* const http_ptr = http_server.get();
-        bus::EventNormalizer* const normalizer_ptr = event_normalizer.get();
         event_bus = std::make_unique<bus::EventBus>(
             [http_ptr](const std::string& type, const nlohmann::json& payload) {
                 http_ptr->broadcast_event(type, payload);
             },
             init_events_log(data_dir),
-            [normalizer_ptr](const bus::RawEvent& raw) {
-                return normalizer_ptr->normalize(raw);
-            });
+            bus::EventNormalizer {
+                std::bind_front(&tasks::TaskRunTracker::observe, task_tracker.get()) });
         // 自动连接→启动协调器：drain 线程只喂状态机（非阻塞），发布走总线无锁入队；
         // 监听者须在 bus.start() 前注册（001 事件流约定）。
         bus::EventBus* const bus_ptr = event_bus.get();

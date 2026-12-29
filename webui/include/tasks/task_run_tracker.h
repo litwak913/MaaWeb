@@ -5,13 +5,10 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <nlohmann/json_fwd.hpp>
-
-namespace maaweb::webui::bus {
-struct Event;
-}
 
 namespace maaweb::webui::tasks {
 
@@ -29,10 +26,10 @@ struct ActiveTaskInfo {
 // 后续 Start/Stop 状态机复用本读模型。
 class TaskRunTracker {
 public:
-    // 消费归一化事件并按 tracker 语义就地补全 payload
+    // 消费 task_chain（除 extra）和 completed，就地补全 payload
     // （task_chain 的 duration_ms / 空 stopped 的链补齐；completed 的 duration_ms/chains）。
-    // 返回 false = 跨轮残留或空闲期的陈旧终态/链事件，调用方应直接 Filtered 不再广播。
-    bool observe(bus::Event& event);
+    // 返回 false 表示拒绝该事件（如跨轮残留），调用方应停止分发。
+    bool observe(std::string_view type, nlohmann::json& payload);
 
     // 当前运行中的任务链名；空闲/chain 间等待返回 nullopt。
     std::optional<std::string> current_chain() const;

@@ -1,7 +1,5 @@
 #include "bus/event_normalizer.h"
 
-#include "tasks/task_run_tracker.h"
-
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
@@ -282,13 +280,13 @@ std::int64_t system_now_ms()
         .count();
 }
 
-EventNormalizer::EventNormalizer(tasks::TaskRunTracker& tracker, NormalizerClock clock)
-    : tracker_(tracker)
+EventNormalizer::EventNormalizer(TaskEventObserver observe, NormalizerClock clock)
+    : observe_(std::move(observe))
     , clock_(std::move(clock))
 {
 }
 
-NormalizeOutput EventNormalizer::normalize(const RawEvent& raw)
+NormalizeOutput EventNormalizer::operator()(const RawEvent& raw)
 {
     const auto msg = static_cast<AsstMsg>(raw.msg);
     const auto rule = std::ranges::find(kMessages, msg, &MessageRule::msg);
@@ -307,32 +305,23 @@ NormalizeOutput EventNormalizer::normalize(const RawEvent& raw)
     case Category::PassThrough:
         return make_event(Event { rule->name, with_ts(std::move(parsed), ts) });
 
-    case Category::Completed: {
-        json payload = {
-            { "ts", ts },
-            { "task_chain", string_field(parsed, "taskchain") },
-            { "task_id", int_field(parsed, "taskid") },
-            { "finished_tasks",
-                parsed.contains("finished_tasks") && parsed.at("finished_tasks").is_array()
-                    ? parsed.at("finished_tasks")
-                    : json::array() },
-        };
-        Event event { "completed", std::move(payload) };
-        if (!tracker_.observe(event)) {
-            return make_plain(NormalizeKind::Filtered);
-        }
-        switch_theme_targets_.clear();
-        return make_event(std::move(event));
-    }
-
+    case Category::Completed:
     case Category::Chain: {
+        const bool completed = rule->category == Category::Completed;
         const auto task_id = int_field(parsed, "taskid");
         json payload = {
-            { "action", rule->name },
             { "task_chain", string_field(parsed, "taskchain") },
             { "task_id", task_id },
             { "ts", ts },
         };
+        if (completed) {
+            const auto finished = parsed.find("finished_tasks");
+            payload["finished_tasks"] = finished != parsed.end() && finished->is_array()
+                ? std::move(*finished)
+                : json::array();
+        } else {
+            payload["action"] = rule->name;
+        }
         if (msg == AsstMsg::TaskChainError) {
             const auto error_kind = string_field(details_object(parsed), "error");
             if (!error_kind.empty()) {
@@ -347,15 +336,15 @@ NormalizeOutput EventNormalizer::normalize(const RawEvent& raw)
             payload["params"] = std::move(parsed);
             return make_event(Event { "task_chain", std::move(payload) });
         }
-        if (msg != AsstMsg::TaskChainStart) {
+        if (!completed && msg != AsstMsg::TaskChainStart) {
             switch_theme_targets_.erase(task_id);
         }
-        Event event { "task_chain", std::move(payload) };
-        if (!tracker_.observe(event)) {
-            // 跨轮残留或陈旧终态：归一化阶段直接 Filtered，不广播到前端触发误停
+        Event event { completed ? "completed" : "task_chain", std::move(payload) };
+        if (!observe_(event.type, event.payload)) {
             return make_plain(NormalizeKind::Filtered);
         }
-        if (msg == AsstMsg::TaskChainStopped && task_id <= 0) {
+        // 仅已接受的汇总或无 ID 停止才能清空整轮缓存；使用补全前的 ID。
+        if (completed || (msg == AsstMsg::TaskChainStopped && task_id <= 0)) {
             switch_theme_targets_.clear();
         }
         return make_event(std::move(event));

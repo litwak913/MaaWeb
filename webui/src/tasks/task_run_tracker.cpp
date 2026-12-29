@@ -1,7 +1,5 @@
 #include "tasks/task_run_tracker.h"
 
-#include "bus/event_normalizer.h"
-
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
@@ -25,17 +23,17 @@ namespace {
 
 } // namespace
 
-bool TaskRunTracker::observe(bus::Event& event)
+bool TaskRunTracker::observe(std::string_view type, nlohmann::json& payload)
 {
-    if (!event.payload.is_object()) {
+    if (!payload.is_object()) {
         return false;
     }
     std::lock_guard lock(mutex_);
-    if (event.type == "task_chain") {
-        return observe_task_chain(event.payload);
+    if (type == "task_chain") {
+        return observe_task_chain(payload);
     }
-    if (event.type == "completed") {
-        return observe_completed(event.payload);
+    if (type == "completed") {
+        return observe_completed(payload);
     }
     return true;
 }
