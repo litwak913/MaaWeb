@@ -19,31 +19,11 @@
 
 # 一、代码问题清单
 
-> 原高严重度项 C1–C3 已于 2026-12-29 修复并归档至 `docs/plan/archive/021-refactor-1-c1-c3.md`（上文实测证据保留审查当时基线）；下文编号保留原报告序号以便交叉引用。
+> 原高严重度项 C1–C3 与中严重度 C4–C6 已于 2026-12-29 修复并归档至 `docs/plan/archive/021-refactor-1-c1-c3.md`、`docs/plan/archive/021-refactor-1-c4-c6.md`（上文实测证据保留审查当时基线）；下文编号保留原报告序号以便交叉引用。
 
 ---
 
 ## 中严重程度
-
-### C4. `token_equal` 用 `unsigned char` 截断长度差，不等 token 被判相等
-- **严重度：中｜修复风险：低**
-- **位置**：`webui/src/http/http_server.cpp:60-71`。
-- **证据**：长度差为 256 的倍数时 `(unsigned char)(given.size() ^ expected.size())` 变成 0，循环只比短串长度，因此 `token + 256 字节填充` 返回 true（已实测 HTTP 200）。
-- **影响边界**：**不是免密绕过**，攻击者仍须先知道完整 token 前缀；但明确违背“精确 token 匹配”与函数名语义。
-- **减法方案**：开头 `if (given.size() != expected.size()) return false;`，随后按 `given.size()` 固定长度累计 XOR diff，删除 `min` 计算。
-
-### C5. `CoreStub` 用单槽 `pending_job` 模拟异步队列，快速重连直接丢任务
-- **严重度：中｜修复风险：低**
-- **位置**：`webui/src/core/core_stub.cpp:548-567`、`:616-629`（及成员 `pending_job` / `has_job`）。
-- **证据**：每次 `async_connect` 覆盖 `pending_job`，已受理返回 `call_id>0` 的请求可能永远没有 `AsyncCallInfo`。HTTP 又允许空闲态重复 connect，前端按 `call_id` 等结果会挂到超时。最小程序实测连续提交 21 次仅回 1 次。
-- **减法方案**：用 `std::deque<Job> jobs` 替换 `pending_job + has_job` 两个字段，worker 每次从队首取一个任务。同步明确“运行中调用 `async_connect`”的行为并与 Native 对齐（Native 入队后异步回 `ret=false`，不是静默丢请求）。
-
-### C6. `CoreStub` 先发 `AsyncCallInfo(ret=true)` 再写 `connected_`，自动启动可误报 `not_connected`
-- **严重度：中｜修复风险：低**
-- **位置**：`webui/src/core/core_stub.cpp:410-422`；竞态触发链 `webui/src/tasks/start_coordinator.cpp:234-249` → `webui/src/tasks/task_executor.cpp:81-83`。
-- **证据**：Stub `emit(AsyncCallInfo)` 入队后立即可能被 drain 线程消费并唤醒自动启动 worker，而回放线程尚未执行 `connected_ = true`，导致 `start_task_queue` 查到 `!connected()` 并发布虚假的 `start_failed`。
-- **减法方案**：把 `connected_ = !fail` 的锁内赋值移到 `emit(AsyncCallInfo)` 之前，发事件时仍不持锁（与 Native 回调前已连接的事实一致）。
-- **重要反例提醒**：**不要**为消除测试轮询而把 `running_ = false` 也挪到 `AllTasksCompleted` 之前——Native/core 本身也是在终态回调后才让 `running` 翻 false，提前改反而会放大 C3 的跨轮窗口。`running()` 的异步等待测试是合理的。
 
 ### C7. `EventBus` 只给 listener 兜异常，normalizer / 广播 / 落盘异常会直接终止进程
 - **严重度：中｜修复风险：低**
@@ -258,8 +238,8 @@
 - **位置与缺口**：
   - `webui/src/tasks/queue_control.cpp:16-91`：`normalized_current_queue` 和 `apply_live_param_changes` 无任何直接测试；部分下发后第 N 条被拒的行为完全没锁定。纯函数无需 HTTP，不违反 `AGENTS.md`“HTTP 靠冒烟、不立覆盖率 KPI”。
   - `webui/src/tasks/start_coordinator.cpp:263-292`：自动连接成功后 `start_task_queue` 失败 → WS `start_failed {phase:"start", ...}` 这一 001 明确契约完全没测；现有 `test_start_coordinator.cpp` 只测了成功、`phase:"connect"` 失败、取消、未配置。`begin` 的三个提交失败枚举分支也无断言。
-  - 本报告 C1–C6、C9、C12 都已给出确定的最小复现（其中 C1、C3 修复时已补回归测试，其余现有测试未抓）。
-- **减法方案**：不铺 HTTP 测试大网，只补约 8–10 个高信噪比用例：复用 `test_task_executor.cpp:85-121` 已有的注错 Stub 模式直接测 `queue_control` 和 `StartCoordinator`；为 C4、C5、C9 各留 1 个最小回归测试（C1、C3 已在修复提交中补齐）。
+  - 本报告 C1–C6、C9、C12 都已给出确定的最小复现（其中 C1、C3–C6 修复时已补回归测试，其余现有测试未抓）。
+- **减法方案**：不铺 HTTP 测试大网，只补约 8–10 个高信噪比用例：复用 `test_task_executor.cpp:85-121` 已有的注错 Stub 模式直接测 `queue_control` 和 `StartCoordinator`；为 C9 补最小回归测试（C1、C3–C5 已在修复提交中补齐）。
 
 ### T4. 把 `CoreStub` 私有行为和演示脚本当成“公共 Adapter 契约”，且注释与上游事实相反
 - **严重度：中｜修复风险：低**
