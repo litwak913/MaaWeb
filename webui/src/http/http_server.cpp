@@ -2,6 +2,7 @@
 
 #include "http/embedded_front.h"
 #include "http/mime_types.h"
+#include "http/token_equal.h"
 #include "http/ws_frame_queue.h"
 #include "main/version.h"
 
@@ -55,19 +56,6 @@ namespace {
     {
         return remote_addr == "127.0.0.1" || remote_addr == "::1"
             || remote_addr == "::ffff:127.0.0.1";
-    }
-
-    // 常数时间比较，防时序侧信道
-    bool token_equal(const std::string& given, const std::string& expected)
-    {
-        const auto a = reinterpret_cast<const unsigned char*>(given.data());
-        const auto b = reinterpret_cast<const unsigned char*>(expected.data());
-        const std::size_t size = given.size() < expected.size() ? given.size() : expected.size();
-        unsigned char diff = static_cast<unsigned char>(given.size() ^ expected.size());
-        for (std::size_t i = 0; i < size; ++i) {
-            diff = static_cast<unsigned char>(diff | (a[i] ^ b[i]));
-        }
-        return diff == 0;
     }
 
     // WS 帧序列化（Q9a）：{"type":"<type>","data":<payload>} 外层统一帧
