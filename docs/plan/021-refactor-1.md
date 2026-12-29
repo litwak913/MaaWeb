@@ -19,17 +19,11 @@
 
 # 一、代码问题清单
 
-> 原高严重度项 C1–C3、中严重度 C4–C6 与 C9/C10/C14 已于 2026-12-29 修复并归档至 `docs/plan/archive/021-refactor-1-c1-c3.md`、`docs/plan/archive/021-refactor-1-c4-c6.md`、`docs/plan/archive/021-refactor-1-c9-c10-c14.md`（上文实测证据保留审查当时基线）；下文编号保留原报告序号以便交叉引用。
+> 原高严重度项 C1–C3、中严重度 C4–C7 与 C9/C10/C14 及测试项 T8 已于 2026-12-29 修复并归档至 `docs/plan/archive/021-refactor-1-c1-c3.md`、`docs/plan/archive/021-refactor-1-c4-c6.md`、`docs/plan/archive/021-refactor-1-c9-c10-c14.md`、`docs/plan/archive/021-refactor-1-c7-t8.md`（上文实测证据保留审查当时基线）；下文编号保留原报告序号以便交叉引用。
 
 ---
 
 ## 中严重程度
-
-### C7. `EventBus` 只给 listener 兜异常，normalizer / 广播 / 落盘异常会直接终止进程
-- **严重度：中｜修复风险：低**
-- **位置**：`webui/src/bus/event_bus.cpp:48-116`、`:118-163`、`:212-220`。
-- **证据**：`listener` 有单独 `try/catch`，而 `normalizer(raw)`、`broadcast`、`events_log->info` 都在 drain `std::thread` 内裸奔，任何异常逃逸即 `std::terminate`。另外公开测试缝 `drain_once()` 若在 `start()` 后调用，会与 drain 线程并发跑 `process`，破坏 `EventNormalizer` 单线程假设。
-- **减法方案**：在 `process()` 外包一层统一异常日志兜底（listener 内层兜底可保留以保证后续 listener 不受影响）；结合 T8 删除测试专用的 `drain_once` 和未 `start()` 分支后，顺带消除误用面。
 
 ### C8. `FieldKind::Json` 对声明字段写死 `type_ok = true`，必填数组可被 `null` 绕过
 - **严重度：中｜修复风险：低**
@@ -250,12 +244,6 @@
 - **证据与减法**：5 段几乎相同的 `ProbeServer` 构造代码各测一个响应，而 `direct_target` 永远 `token=""`，导致 `Authorization: Bearer` 分支从未被测；`403`、合法 JSON 但缺 `webui_version`/`core_mode` 的 `Foreign`、非 `core_not_ready` 的 503、`/api/shutdown` 返回 4xx/5xx、IPv6 `::` URL 方括号也都未测。`:204-212` 单测 `read_config_readonly` 缺失路径又被前面的 `resolve_shell_target` 缺失用例重复覆盖。
 - **减法方案**：5 段合成 `{status, body, expected_kind}` 表驱动循环，用省下的行数补齐上述分支并断言服务端收到的 `Authorization` 头；删掉 `:204-212` 重复用例。
 
-### T8. `EventBus` 测试依赖测试专用同步缝 `drain_once`，真实后台 drain 反而只被弱断言
-- **严重度：中｜修复风险：中**
-- **位置**：`webui/tests/test_event_bus.cpp:56-128,209-228`；`webui/include/bus/event_bus.h:57-58`；`webui/src/bus/event_bus.cpp:207-219`。
-- **证据**：前 5 个用例全部不 `start()`、靠手动 `drain_once()` 驱动，且专门测了“未 start 时 request_stop_and_drain”这一生产不可达分支；唯一 `start()` 用例在结束时只检查日志里**出现过一次** heartbeat，没验证发了 10 条是否按序处理 10 条。`:227` 注释声称“停机后不再接受消费”，实际 `publish`/`drain_once` 仍可工作。`:105-114` 测空 `broadcast` 分支，而生产 `daemon_app.cpp:141` 恒传非空 lambda（空 `events_log` 则是真实降级，值得保留）。
-- **减法方案**：把顺序、payload 透传、listener 扇出、停机残余排空迁移到 `start()` + 条件变量 Collector（等待精确条数，禁止 sleep）；保留空 logger 降级测试，删纯假想空 broadcast 用例并修正 `:227` 注释。测试迁走后从 `EventBus` 公共接口**删掉 `drain_once()`** 和 `request_stop_and_drain` 的未启动排空分支，纯减法生产代码并消除 C7 中提到的多线程误用隐患。
-
 ### T9. 断言钉死内部实现次数、纯测试字段和仅供人读的中文日志文案
 - **严重度：低｜修复风险：低**
 - **位置**：`webui/tests/test_task_executor.cpp:211,278-283,305-310`；`webui/tests/test_config.cpp:175,215`；`webui/tests/test_core_adapter.cpp:538,548`；`webui/tests/test_tasks.cpp:469`。
@@ -384,7 +372,7 @@
 1. ~~**第一批：修已复现的正确性 bug**~~（C1–C6、C9、C10、C14 及 `/api/shutdown` detach 线程补充项全部完成、复核与验收通过，已归档至 `archive/021-refactor-1-batch-1.md`）。
 
 2. **第二批：纯结构性减法，不改外部正常契约**
-   - C7 `EventBus` 异常边界（连带 T8 去 `drain_once`）、C8 `FieldKind::Json` 校验、C15 `queue_control` 复用、C16 `HttpServer` 路由样板与死钩子清理、C17 的 Stub 单槽与参数校验统一部分、C20–C26 低风险清理。
+   - ~~C7 `EventBus` 异常边界与 T8 去 `drain_once`~~（已完成并归档至 `archive/021-refactor-1-c7-t8.md`）；其余：C8 `FieldKind::Json` 校验、C15 `queue_control` 复用、C16 `HttpServer` 路由样板与死钩子清理、C17 的 Stub 单槽与参数校验统一部分、C20–C26 低风险清理。
    - C11 热更新回滚补偿、C12 connect 参数口径统一、C13 `StartCoordinator` 去缓存这三个涉及明确边界语义的改动，在动手前先确认本报告列出的口径选项（建议：C11 采用逆序补偿回滚；C12 的 `extras:null` 视为缺席、`{}` 跳过、非字符串可选字段 400；C13 按同锁提交+单 pending 结果收敛）。
    - 验收：除明确批准的失败边界变化外 HTTP/WS 输出等价；净删代码行显著大于新增行；curl/wscat 冒烟覆盖鉴权、SPA fallback、队列热更、Start/Stop/Disconnect、Shutdown。
 
@@ -393,7 +381,7 @@
    - 验收：Linux 隐藏内部符号后 `nm -D` 只剩预期入口；重点做一次 **Windows MSVC 构建验证**（确认测试链接与库名用例通过，顺带覆盖 T1）。
 
 4. **第四批：测试信噪比整治**
-   - 顺序：T1/T2（跨平台与门控假绿）→ T3（补关键缺口）→ T4/T5/T6（删 Stub 剧本锁死、常量镜像、自证时序）→ T7/T8/T9/T10（合并样板到 `tests/test_util.h`、迁到真实 drain 线程）。
+   - 顺序：T1/T2（跨平台与门控假绿）→ T3（补关键缺口）→ T4/T5/T6（删 Stub 剧本锁死、常量镜像、自证时序）→ T7/T9/T10（合并样板到 `tests/test_util.h`）。
 
 5. **第五批：文档与注释一次性对齐**
    - D1–D5 先修会误导行为的错事实与过期清单（其中 D2 的 SHARED 库加载、D4 的 M3 关闭口径需你拍板后再落笔）；D6 做文件改名消歧和全代码/CMake/测试的 `Q*` 编号清洗；D7–D9 做长段拆分、去四份重复和上游符号名替换。
