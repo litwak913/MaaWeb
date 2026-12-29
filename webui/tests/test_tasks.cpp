@@ -324,6 +324,22 @@ TEST_CASE("SwitchTheme.themes：非必填数组，缺省规范化为 []（core s
     }
 }
 
+TEST_CASE("字段级校验：JSON 字段须匹配声明的数组或对象类型")
+{
+    using nlohmann::json;
+    const auto check_invalid = [](const char* type, const json& params, const std::string& field) {
+        CAPTURE(params);
+        const auto r = tasks::validate_task_entry({ { "type", type }, { "params", params } });
+        CHECK_FALSE(r.ok);
+        CHECK(r.field == field);
+        CHECK(r.reason == "invalid_type");
+    };
+    check_invalid("Recruit", { { "select", nullptr }, { "confirm", { 4 } } }, "params.select");
+    check_invalid("Recruit", { { "select", { 4 } }, { "confirm", "x" } }, "params.confirm");
+    check_invalid("Roguelike", { { "core_char_list", json::object() } }, "params.core_char_list");
+    check_invalid("Fight", { { "drops", json::array() } }, "params.drops");
+}
+
 TEST_CASE("字段级校验：类型 / 枚举 / 范围 / 必填，未知字段透传")
 {
     {
@@ -440,6 +456,7 @@ TEST_CASE("字段级校验：类型 / 枚举 / 范围 / 必填，未知字段透
     {
         const nlohmann::json params = {
             { "times", 2 },
+            { "drops", { { "30011", 3 } } },
             { "custom_future_key", { { "nested", true } } },
         };
         const auto r = tasks::validate_task_entry(nlohmann::json {

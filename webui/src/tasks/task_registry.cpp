@@ -293,16 +293,7 @@ ParamFailure validate_task_params(const TaskTypeSpec& spec, const nlohmann::json
         const nlohmann::json& value = *it;
         const std::string path = "params." + name;
 
-        if (field.kind == FieldKind::Enum) {
-            const bool matched = std::any_of(field.enum_values.begin(), field.enum_values.end(),
-                [&](const nlohmann::json& candidate) { return candidate == value; });
-            if (!matched) {
-                return fail(path, "invalid_field");
-            }
-            continue;
-        }
-
-        bool type_ok = true;
+        bool type_ok;
         switch (field.kind) {
         case FieldKind::String:
             type_ok = value.is_string();
@@ -316,16 +307,19 @@ ParamFailure validate_task_params(const TaskTypeSpec& spec, const nlohmann::json
         case FieldKind::Bool:
             type_ok = value.is_boolean();
             break;
+        case FieldKind::Enum:
+            if (std::find(field.enum_values.begin(), field.enum_values.end(), value)
+                == field.enum_values.end()) {
+                return fail(path, "invalid_field");
+            }
+            continue;
         case FieldKind::StringArray:
             type_ok = value.is_array()
                 && std::all_of(value.begin(), value.end(),
                     [](const nlohmann::json& item) { return item.is_string(); });
             break;
         case FieldKind::Json:
-            type_ok = true;
-            break;
-        case FieldKind::Enum:
-            type_ok = false; // 上方已提前处理
+            type_ok = value.is_structured() && value.type() == field.default_value.type();
             break;
         }
         if (!type_ok) {

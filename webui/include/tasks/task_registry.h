@@ -18,7 +18,7 @@ enum class FieldKind {
     Bool,
     Enum,
     StringArray,
-    Json,
+    Json, // 仅校验外层容器与 default_value 同为数组或同为对象
 };
 
 // 单字段描述（对齐 AsstAppendTask 已知参数；default 仅作元数据，不写入 params）
