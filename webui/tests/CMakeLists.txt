@@ -3,7 +3,7 @@ find_package(doctest CONFIG REQUIRED)
 add_executable(
     maaweb-tests
     ${MAAWEB_SHELL_SOURCES}
-    test_smoke.cpp
+    test_main.cpp
     test_event_bus.cpp
     test_event_normalizer.cpp
     test_ws_frame_queue.cpp
@@ -19,4 +19,6 @@ add_executable(
 )
 target_compile_definitions(maaweb-tests PRIVATE MAAWEB_UI_STATIC)
 target_link_libraries(maaweb-tests PRIVATE MaaWebUIInternal doctest::doctest)
-add_test(NAME maaweb-tests COMMAND maaweb-tests)
+add_test(NAME maaweb-tests COMMAND maaweb-tests --test-suite-exclude=native)
+add_test(NAME maaweb-native-tests COMMAND maaweb-tests --native)
+set_tests_properties(maaweb-native-tests PROPERTIES SKIP_RETURN_CODE 77)

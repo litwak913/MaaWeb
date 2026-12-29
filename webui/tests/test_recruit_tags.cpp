@@ -7,7 +7,6 @@
 
 #include <atomic>
 #include <chrono>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -434,17 +433,13 @@ TEST_CASE("RecruitTagCatalog 缺少客户端时不读取空路径拼出的词典
     CHECK(catalog.snapshot().at("available") == false);
 }
 
-TEST_CASE("公招 Tag 词典：真实 core 资源门控冒烟（MAAWEB_TEST_CORE_DIR）")
+TEST_CASE("公招 Tag 词典：真实 core 资源冒烟" * doctest::test_suite("native"))
 {
-    const char* env_dir = std::getenv("MAAWEB_TEST_CORE_DIR");
-    if (env_dir == nullptr || std::string(env_dir).empty()) {
-        return;
-    }
-    const std::filesystem::path resource_dir
-        = std::filesystem::path(env_dir) / "resource";
-    if (!std::filesystem::is_regular_file(resource_dir / "recruitment.json")) {
-        return;
-    }
+    const auto core_dir = maaweb::test::native_core_dir().value();
+    REQUIRE_FALSE(core_dir.empty());
+    const auto resource_dir = core_dir / "resource";
+    const auto recruitment = resource_dir / "recruitment.json";
+    REQUIRE_MESSAGE(std::filesystem::is_regular_file(recruitment), recruitment.string());
 
     const nlohmann::json cn = resources::build_recruit_tags_snapshot(resource_dir, "Official");
     REQUIRE(cn.at("available") == true);

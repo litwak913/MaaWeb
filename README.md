@@ -53,7 +53,7 @@ MAAWEB_DEVTOOLS=1 ./build/MaaWeb --skip-core  # 启用原生 DevTools
 
 默认监听 `http://127.0.0.1:9527`（loopback 免 token），浏览器打开该地址即可。其他参数：`--listen host:port|port|host`、`--token`、`--config`、`--log-level`。首次启动会在可执行文件同目录生成 `config/maaweb.json` 并写入随机 token；数据根目录（配置、`logs/` 主日志、`debug/events.log` 事件日志、`cache/`）均位于可执行文件同目录。监听非回环地址时须提供 token（`?token=` 或 `Authorization: Bearer <token>`，前端远程冷开由门页引导输入）。
 
-可选运行真实 core 的 Adapter 契约子集（未设置则跳过该用例）：
+`maaweb-native-tests` 验证真实 core 的 Adapter 契约与公招词典。未设置 `MAAWEB_TEST_CORE_DIR` 时 CTest 显示 `Skipped`；显式设置后，目录须含平台动态库和 `resource/recruitment.json`，空值或缺件会使测试失败。
 
 ```bash
 MAAWEB_TEST_CORE_DIR=/path/to/core ctest --test-dir build

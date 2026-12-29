@@ -1,7 +1,7 @@
 // M2 MaaCoreAdapter 契约测试（002 条目④）：以 Stub 驱动全接口
 // （连接 → append → start → 事件序列 → stop），回放序列断言对齐真 core 的
 // details_json 事实结构（Assistant.cpp / AdbController.cpp / AbstractTask.cpp）。
-// Native 以 env 门控安全子集同文件跑（MAAWEB_TEST_CORE_DIR，M2 裁决 D-d）；
+// Native 装载失败路径默认运行，真实 core 契约由 MAAWEB_TEST_CORE_DIR 启用；
 // 全流程（真连接 + 任务执行）防漂移走手动冒烟（002 风险表）。
 // 时序：StubConfig 注入 1ms 步进，等待一律走 condvar + 超时（5s 上界，远大于节奏）。
 #include "core/core_native.h"
@@ -16,8 +16,6 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
-#include <cstdio>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -172,6 +170,30 @@ TEST_CASE("load/version 契约：Stub 装载恒成功，版本为明确假体标
     CHECK_FALSE(stub.connected());
     CHECK_FALSE(stub.running());
     CHECK_FALSE(stub.screencap().has_value());
+}
+
+TEST_CASE("CoreNative::load：动态库不存在时返回 lib_missing")
+{
+    const TempDir tmp;
+    core::CoreNative native(core::CoreCallbacks { });
+    const auto result = native.load({ tmp.path / core::kCoreLibName, tmp.path, tmp.path });
+    CHECK_FALSE(result.ok);
+    CHECK(result.code == "lib_missing");
+}
+
+TEST_CASE("CoreNative::load：文本文件冒充动态库时返回 dlopen_failed")
+{
+    const TempDir tmp;
+    const auto lib = tmp.path / core::kCoreLibName;
+    std::ofstream file(lib);
+    file << "not a shared library";
+    file.close();
+    REQUIRE(file.good());
+
+    core::CoreNative native(core::CoreCallbacks { });
+    const auto result = native.load({ lib, tmp.path, tmp.path });
+    CHECK_FALSE(result.ok);
+    CHECK(result.code == "dlopen_failed");
 }
 
 // ---- 连接 ----
@@ -701,23 +723,11 @@ TEST_CASE("core 目录探测：齐备命中 / 缺件清单 / 人读修复指引"
     CHECK_FALSE(empty.detail.empty());
 }
 
-// ---- Native 契约（M2 Native 轮，D-d：env 门控安全子集）----
-// 门控变量 MAAWEB_TEST_CORE_DIR 指向含 core 动态库 + resource/ 的目录
-// （本地验证：~/maarepl）。不设则跳过——真实 core 全量装载秒级耗时且依赖
-// 本地环境；全流程（真连接 + 任务执行）防漂移走手动冒烟（002 风险表）。
-// 时序：AsstLoadResource 全量装载 + 假 adb 连接失败回传均放宽至 30s。
-
-TEST_CASE("Native 契约（安全子集）：装载/版本/选项值域/任务校验/连接失败异步回传")
+TEST_CASE("Native 契约（安全子集）：装载/版本/选项值域/任务校验/连接失败异步回传"
+    * doctest::test_suite("native"))
 {
-    const char* core_dir = std::getenv("MAAWEB_TEST_CORE_DIR");
-    if (core_dir == nullptr || *core_dir == '\0') {
-        std::puts("[SKIP] MAAWEB_TEST_CORE_DIR 未设置，跳过 Native 契约子集");
-        return;
-    }
-
-    namespace fs = std::filesystem;
-    const core::CoreDirProbe probe = core::probe_core_dir({ fs::path { core_dir } });
-    REQUIRE_MESSAGE(probe.found, probe.detail.c_str());
+    const auto probe = core::probe_core_dir({ maaweb::test::native_core_dir().value() });
+    REQUIRE_MESSAGE(probe.found, probe.detail);
 
     // 先声明 user_dir，确保在 Native 实例销毁后再清理 debug/ 和 cache/。
     const TempDir user_dir;
@@ -725,7 +735,7 @@ TEST_CASE("Native 契约（安全子集）：装载/版本/选项值域/任务�
     core::CoreNative native(collector.callbacks());
     const core::CoreLoadResult result
         = native.load(core::CorePaths { probe.lib_path, probe.dir, user_dir.path });
-    REQUIRE_MESSAGE(result.ok, result.detail.c_str()); // 失败时展开结构化诊断
+    REQUIRE_MESSAGE(result.ok, result.detail);
 
     // 装载/版本：真版本串（AsstGetVersion，如 "v5.x.x"），非空且区别于假体标识
     CHECK_FALSE(native.version().empty());

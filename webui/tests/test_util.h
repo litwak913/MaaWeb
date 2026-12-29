@@ -1,12 +1,22 @@
 #pragma once
 
+#include <cstdlib>
 #include <filesystem>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <string>
 #include <system_error>
 
 namespace maaweb::test {
+
+inline std::optional<std::filesystem::path> native_core_dir()
+{
+    if (const char* dir = std::getenv("MAAWEB_TEST_CORE_DIR")) {
+        return std::filesystem::path(dir);
+    }
+    return std::nullopt;
+}
 
 struct TempDir {
     const std::filesystem::path path;
