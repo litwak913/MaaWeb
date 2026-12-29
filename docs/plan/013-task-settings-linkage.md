@@ -3,7 +3,7 @@
 > 基准：`MaaWpfGui/Views/UserControl/TaskQueue/*.xaml`、`ViewModels/UserControl/TaskQueue/*.cs`、`Models/AsstTasks/*.cs`、`ViewModels/UserControl/Settings/GameSettingsUserControlModel.cs`、`ViewModels/UI/SettingsViewModel.cs`。
 > 现状：`webui/src/tasks/task_registry.cpp`、`webui/src/tasks/connect_request.cpp`、`webui/src/http/http_api_config.cpp`、`front/src/lib/tasks/param-schema.ts`、`front/src/lib/api/connect.svelte.ts`。
 > 关联：`004-connection-settings.md`（连接设置页）、`011-taskqueue-parity.md`（P2.4 StartUp / 表单完整度）、`018-global-settings-parity.md`（全局设置/第三方扩展/运行时）、`001-architecture.md`（配置 schema / API 契约）、`003-backlog.md`。
-> 性质：联动盘点 + 后续收敛计划。本文不立即改变现行 API/schema；动工时先把结论同步到 `001`，再按 S1–S4 拆分落地。
+> 进度：S1 已落地。S2–S4 涉及 API 或配置变更时先同步 [001](001-architecture.md)。
 
 ## 结论与边界
 
@@ -72,37 +72,24 @@ WPF 一键长草与设置页的联动分三类，MaaWeb 不能按「任务页上
 - `HideHoverActionButtons`、卡片日志样式、日志缩略图数量、引导、成就弹窗等：WPF 界面偏好，不属于任务执行配置。
 - 外部通知、定时任务、后处理、脚本钩子、连接重试等：各有独立计划或属队列/连接执行策略，不塞进开始唤醒参数（定时/后处理见 011 P3，外部通知/脚本/运行时见 018，连接见 004）。
 
-## 当前 MaaWeb 的偏差
+## 剩余差异
 
-1. **客户端类型存在多份**：连接页存 `connection.client_type`，任务又暴露 `StartUp.params.client_type`、`Fight.params.client_type`，可能互相矛盾。
-2. **派生字段被当成任务选项**：`Fight/Recruit` 的 `server`、`Fight/Recruit` 的 `report_to_*` 及 ID 当前出现在 descriptor/参数表单中；原版这些来自全局设置，由 WPF 在序列化时写入。
-3. **开始唤醒字段不完整**：已有 `account_name` / `start_game_enabled` / `client_type`，缺少与新版 WPF 对齐的 `AccountSwitchEnabled` 语义；账号切换也缺少按全局客户端类型和连接模式的显隐约束。
-4. `Mall` 的客户端专属黑名单、`Roguelike` 的客户端候选过滤等派生行为尚未接；`DepotMaintain` / `UserDataUpdate` 未注册，暂不处理。
-5. 当前没有独立的全局游戏设置或第三方设置；连接页的 `client_type` 事实上兼任了全局客户端类型，但任务侧又能覆盖。
+- **S2**：`StartUp` 已有 `account_name` 和 `start_game_enabled`，还缺账号切换开关语义及按客户端、连接模式控制显隐的规则。
+- **S3**：`Fight`、`Recruit` 的 `report_to_*` 和上报 ID 仍由逐任务表单维护，待统一到第三方设置。
+- **S4**：`Mall` 默认黑名单、`Roguelike` 候选过滤、关卡开放状态和资源分组加载仍需按客户端适配。
 
 ## 收敛目标与归属
 
 | 配置域 | 收敛后归属 | 存储/来源 | 消费方式 |
 | --- | --- | --- | --- |
 | 全部连接参数 | 连接设置页 | 现有 `connection`（adb/地址/配置/触控/extras 等） | `/api/connect` 与 `/api/start` 自动连接共用；任务页不保存连接字段 |
-| 全局游戏客户端类型 | 全局游戏设置 | 单一来源；建议独立于连接配置（见下） | 下发 core 实例选项；构造 StartUp/Fight/client_type、server 等；资源/候选/显示按它取 |
+| 全局游戏客户端类型 | 运行设置页 | `game.client_type` | 连接时设置 core 实例选项；派发任务时注入 `client_type`、`server`；资源与候选适配见 S4 |
 | 第三方上报（企鹅物流/一图流开关与 ID） | 全局第三方设置 | 后续新增全局配置；在落地前保留现状作为过渡 | daemon 构造 Fight/Recruit（及未来 DepotMaintain）参数时注入 |
 | 账号切换/账号名 | `StartUp` 任务 | `StartUp.params` | 仅开始唤醒；按全局客户端/PC 模式显隐与清理 |
 | 是否启动客户端 | `StartUp` 任务 | `StartUp.params.start_game_enabled` | WPF 存全局但只影响开始唤醒；MaaWeb 保留为任务参数更合理 |
 | 各任务业务参数 | 各任务条目 | `task_queue[].params` | 原样校验/保存/热更新 |
 | 服务器类型、`client_type` 派生值、客户端专属黑名单 | 不独立保存 | 由全局设置派生 | daemon 在启动/追加/热更新前覆盖生成，不作为可编辑字段暴露 |
 | 客户端类型相关候选与展示 | 全局设置 + 前端偏好 | 全局客户端类型 / 界面语言 | 资源接口/前端按全局值取数、过滤、标记 |
-
-### 全局客户端类型：建议独立于 `connection`
-
-- 理由：客户端类型不是连接目标属性，而是整个 core 实例/资源组的属性；连接、登录、作战、公招、商城黑名单、候选数据、上传服务器都要读它。
-- 建议新增/明确一个全局配置域（例如 `game.client_type`，名称落地时定），由设置页持有。`connection` 不再作为第二事实来源。
-- `/api/connect` 的 `client_type` 字段收敛为兼容输入或移除：缺省取全局值；若保留显式传入，需明确「必须与全局一致」或忽略并在 `001` 写清，不能允许两套值各自生效。
-- 客户端类型变更涉及资源重载与已连接状态，落地前必须确认策略：
-  - 运行中拒绝修改；
-  - 空闲但已连接时，是重载资源、强制重连，还是要求重启 daemon/下次启动生效；
-  - 不能只改配置字符串而让已加载的资源和任务参数继续用旧值。
-- 若首轮不想改配置结构，可过渡为「`connection.client_type` 是唯一全局值，任务参数只派生」，但需在 `001` 记录其为全局设置而非连接私有字段，后续仍建议迁出。
 
 ### 开始唤醒的任务侧边界
 
@@ -111,11 +98,11 @@ WPF 一键长草与设置页的联动分三类，MaaWeb 不能按「任务页上
 - 约束沿用 WPF：PC 连接模式或客户端类型不属于 `Official/Bilibili/Txwy/KR` 时，账号切换不可用；PC 模式下 `start_game_enabled` 视为 false。
 - 账号切换「手动执行一次」如后续需要，属于动作入口，不改变配置归属。
 
-## 收敛步骤（后续实施）
+## 收敛步骤
 
 ### S1 · 单一全局客户端类型 + 派发时注入（高优先，正确性问题）— 已落地
 
-- [x] 在 `001` 定下全局客户端类型字段与迁移方案：独立 `game.client_type`；旧 `connection.client_type` 仅作为 `game.client_type` 缺失时的只读回退，不自动迁移（本轮暂不加配置迁移）；任务内 `client_type/server` 校验时忽略并从保存值清理，派发前按全局值覆盖注入。
+- [x] `game.client_type` 是唯一来源；缺失或非法时只读回退到旧 `connection.client_type`，不自动迁移。`/api/connect` 忽略请求体中的 `client_type`。
 - [x] daemon 侧建立单一读取口（`config::doc_client_type`）；连接/自动连接读取全局值并下发 core；客户端类型切换策略：运行中/自动连接启动中拒绝（`409 client_type_locked`），空闲已连接自动断开，下次连接/启动生效（资源按客户端分组加载的后续处理记录在 001）。
 - [x] 从结构化参数表单与 descriptor 移除派生字段：`StartUp.client_type`、`CloseDown.client_type`、`Fight.client_type`/`Fight.server`、`Recruit.server`；相关前端标签不再生成这些可编辑项。
 - [x] 后端在构造任务参数时统一注入覆盖值（启动、自动连接启动、运行中热更新），保证即使旧配置或原始 JSON 里带旧值也不会与全局值冲突；旧值策略为「校验时忽略并清理，下次保存落盘」。
@@ -133,7 +120,7 @@ WPF 一键长草与设置页的联动分三类，MaaWeb 不能按「任务页上
 
 **验收**：开始唤醒面板只显示账号切换、账号名、是否启动客户端及必要说明；不再出现连接/客户端类型字段；账号切换在日服/国际服或 PC 模式下不可用。
 
-### S3 · 第三方上报全局化（可与 S1 分阶段）
+### S3 · 第三方上报全局化
 
 - [ ] 新增全局第三方设置（企鹅物流/一图流开关与 ID，以及 018 G4 的 OpenAPI/干员辅助扩展）或明确暂不支持，写入 `001`/`018` 或 003。
 - [ ] daemon 构造 `Fight` / `Recruit`（及未来 `DepotMaintain`）参数时注入上报项；`UserDataUpdate` 的一图流 token 也归第三方设置。
@@ -152,18 +139,11 @@ WPF 一键长草与设置页的联动分三类，MaaWeb 不能按「任务页上
 - [ ] **客户端资源加载规则**：当前 MaaWeb 尚未按客户端分组加载 global 资源；最新 WPF 在 PC 模式额外加载 `platform_diff/PC/resource`，外服再加载 `platform_diff/PC/global/<client>/resource`。需与 001 core 装载、020 资源更新器及 004 PC 连接联动，明确资源重载/重启策略。
 - [ ] 依赖后续资源接口的项与 011 P2 资源接口（014/017）合并评估，不单独造数据通道。
 
-## 落地前需要先定的问题
+## S2–S4 文档同步清单
 
-1. 全局客户端类型存哪：独立 `game.client_type`，还是首轮继续复用 `connection.client_type` 作为唯一事实来源？推荐前者，避免语义继续混淆。
-2. 客户端类型切换后的运行时行为：运行中拒绝；空闲已连接时是重载 core 资源、强制重连还是提示重启，需要结合 adapter 能力与 WPF 行为定。
-3. 旧任务 params 中 `client_type/server/report_*` 的兼容策略：仅派发覆盖 + 下次保存清理，还是读取时一次性迁移删除；必须同步 `001` 校验/规范化表。
-4. 第三方上报是否纳入下一里程碑；若暂不纳入，需在文档中明确现有逐任务字段是过渡形态，而不是最终设计。
-
-## 文档同步清单（动工时）
-
-- `001-architecture.md`：全局客户端类型配置字段、`/api/connect` 的 `client_type` 语义、任务参数中派生字段的校验/注入/迁移、第三方设置配置（若做）。
+- `001-architecture.md`：账号切换状态、第三方设置与旧 `report_*` 字段兼容策略，以及客户端资源加载规则。
 - `004-connection-settings.md`：连接页继续作为唯一连接配置入口；任务页不复制连接表单；连接与游戏客户端设置的分工。
-- `011-taskqueue-parity.md`：P2.4 StartUp 条目改为引用本文；移除「全局设置与任务参数语义说明」的重复描述；条目级 GUI 状态统一按 011 P2.5。
+- `011-taskqueue-parity.md`：StartUp 表单跟踪 P2.4，条目级 GUI 状态按 P2.5 处理。
 - `003-backlog.md`：若第三方全局设置或客户端派生行为暂缓，记入 backlog 或非目标；第三方扩展细节见 018。
 - `018-global-settings-parity.md`：第三方 OpenAPI/干员辅助、配置档案（`custom_config` 联动）与界面语言扩展。
 - i18n：新增的账号切换/客户端/第三方说明文案进 `front/src/lib/i18n/locales/`，双 locale 同步。

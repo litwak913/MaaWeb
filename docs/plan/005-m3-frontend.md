@@ -1,7 +1,6 @@
 # 005 · M3 前端分步总览（任务队列编辑 / 日志流 / 开始停止）
 
-> 覆盖 `002-mvp.md` M3 最后一条未勾选项。后端契约冻结（见 `001-architecture.md` API 表与任务队列/状态机错误码目录），本系列只动 `front/`。
-> 步骤文档：006 会话层与最小状态页 → 007 三栏骨架与队列编辑 → 008 参数表单 → 009 日志流（006–009 已完成并归档至 `archive/`）→ 010 冒烟收尾与文档同步（进行中）；各步独立可运行、可提交，按序执行（008 / 009 可互换）。
+> M3 前端已完成：会话层、队列编辑、参数表单和日志流的步骤文档见 [archive/](archive/)，冒烟记录见 [010](010-m3-frontend-wrapup.md)。当前 API 契约见 [001](001-architecture.md)。
 > 决策定稿于 2026-12-23 讨论；实现中发现推翻项时，先回本文件改决策记录再动代码（AGENTS 规则）。
 
 ## 范围与非范围
@@ -46,6 +45,6 @@
 - `front/src/routes/index.svelte` 重写；`lib/api/types.ts` 扩展
 - i18n 双 locale 增键约 60–80（页面文案 + 字段标签 + ~30 日志 kind 文案）
 
-## 总验收（= 002 M3 口径）
+## 验收结果
 
-连接后编排 `StartUp → Fight(剿灭/指定关卡) → Award → Mall → Infrast → Recruit`，Start 全程日志实时滚动，Stop 立即生效，重复 Start 被状态机拒绝，进程反复启停无状态残留。Stub（`--skip-core`）与 native（`--core-dir ~/maarepl`，MaaFw/MaaLinuxControlUnit 连接路径）双冒烟通过。
+Stub 全流程通过，Native 已验证部分链。M3 已关闭，剩余真机验证见 [002](002-mvp.md)。

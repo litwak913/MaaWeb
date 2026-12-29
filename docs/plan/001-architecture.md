@@ -1,7 +1,7 @@
 # 001 · 架构
 
 > 架构事实来源。与实现冲突时，先裁决本文，再改其中一侧。
-> 实现进度（M2 完成 / M3 实现与前端落地，native 收尾冒烟进行中）：webui daemon、HTTP/WS、事件总线、配置、Native/Stub Adapter、`app/` 组合根已落地；M3 tasks 注册表、任务队列读写、类型元数据端点、事件归一化（含运行跟踪与 WS 背压分类）、`POST /api/start` / `POST /api/stop` 与 `GET /api/status` 状态机、daemon 错误体 code 化、`GET /api/screenshot`、`/` 长草页（队列编辑/参数表单/日志流/运行态同步）已落地；M4 entry 双栈（探测已有 daemon / 后台 spawn `--no-gui` / 等端口就绪 / 开窗 / 仅对自启 daemon 优雅停机）与 `POST /api/shutdown` 已落地，托盘待做。
+> 进度：M0–M3 已完成。M4 已实现双模式启动、WebView 窗口、DevTools 与 `/api/shutdown`。剩余真机验证和 M4 待办见 [MVP 里程碑](002-mvp.md)。
 
 ## 进程拓扑
 

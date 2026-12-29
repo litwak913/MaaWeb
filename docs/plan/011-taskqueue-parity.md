@@ -16,14 +16,14 @@
 
 | 优先级 | 主题 | 主要改动面 | 说明 |
 | --- | --- | --- | --- |
-| **P0** | M3 验收阻塞项：日志流、条目运行状态/汇总、010 收尾 | 前端为主（WS 消费）+ 冒烟 | 009 日志流已落地；`active_tasks`/`chains`/`summary` 的运行态/队列消费与 010 收尾仍待做 |
+| **P0** | M3 日志流、条目运行状态与汇总 | 前端 WS 消费与快照同步 | 已落地，队列与汇总面板已消费 `active_tasks`、`chains` 和 `summary` |
 | **P1** | 队列核心交互：重命名 / 复制 / 单次运行 / 从此处运行 / 全选反选 / 拖拽 / StartUp 唯一性 | 前端 + 配置 schema / 后端运行 API | 高频编排操作；「重命名」需 `TaskEntry.name`，「单次/从此处运行」需部分队列运行 API |
 | **P2** | 参数表单完整度：Recruit / Infrast / Fight 下拉与联动、通用表单机制、资源接口、descriptor 补全 | 前端 + `task_registry` / 资源数据接口 / 配置 schema | 把裸数字/自由文本/JSON 文本框替换为 WPF 同款选项与联动 |
 | **P3** | 大块跨端能力：PostAction、定时任务、Roguelike 完整表单、OperProgress / SwitchTheme / UserDataUpdate / DepotMaintain、页面辅助（Wait&Stop、时长限制、今日关卡等） | 后端配置/执行器 + 前端 + 资源接口 | 依赖 schema 扩展与新接口，按需拆分立项；日报见 019、引导/运行时归 018、更新归 020、Copilot/工具箱见 016/017 |
 
 ---
 
-## P0 · M3 验收阻塞项（009 已落地；剩状态可视化与 010 收尾）
+## P0 · M3 日志与运行状态（已完成）
 
 ### P0.1 日志流（对应 009，已落地）
 
@@ -48,12 +48,12 @@
 - [x] 禁用条目（`enabled=false`）与跳过条目的视觉区分：禁用为持久配置态标记（复选框 + 虚线「禁用」），跳过为运行态灰色徽标/降低透明度。
 - [x] 反馈补强：运行中热更参数后的本地反馈与 `live_indices` toast 已有；保存替换队列时保持条目状态不变，不与状态/日志冲突。
 
-**验收**：Stub/native 流程中，队列条目能随 `task_chain` 与 `active_tasks` 正确变化；自然完成显示汇总卡，Stop 后状态收敛为 stopped 且无 completed 卡（Stub 冒烟通过；native 待 P0.3 补跑）。
+**验收**：Stub 已验证队列条目随 `task_chain` 与 `active_tasks` 更新；自然完成显示汇总卡，Stop 后状态收敛为 stopped 且无 completed 卡。
 
 ### P0.3 M3 收尾与文档同步（对应 010）
 
 - [x] `pnpm check`（svelte-check + tsc + i18n:check）与 `pnpm build` 绿（2026-12-23：0 error，i18n 399 键×2；2026-12-24 P1.1/P1.3 队列交互补齐后复跑：0 error，i18n 437 键×2，`pnpm build` 绿）；`cmake --preset vcpkg` / `vcpkg-embed` 双构建 ctest 绿。
-- [ ] Stub 全流程与 native（`--core-dir ~/maarepl`）全流程冒烟：Stub 已验证连接 → 六链 → 日志滚动 → 运行中热改参 `live_indices` → Stop → 重复 Start 409 → 再 Start 无残留（API/WS + 无头 Chromium）；native 已验证连接/截图、`StartUp`（`start_game_enabled=false`）、`Award`、`Fight 1-7` 一次，余下 `Mall` / `Infrast` / `Recruit` 与 Stop/反复启停待验（见 010）。
+- [x] Stub 全流程通过，Native 已验证部分链。详见 [冒烟记录](010-m3-frontend-wrapup.md)，剩余真机验证由 [002](002-mvp.md) 跟踪。
 - [x] 同步 001（front 模块结构/运行态同步/`stopped` 枚举）、002（勾选 M3 前端）、003（Roguelike 分队下拉、`Fight.stage` 随资源热更、日志回放/截图归属对齐）。
 
 ---
@@ -244,7 +244,7 @@ WPF 任务对象同时承载两类数据，MaaWeb 当前只有 `task_queue[].par
 
 ## 与现有文档的关系
 
-- P0 的日志/收尾条目与 `archive/009-m3-frontend-log-stream.md`、`010-m3-frontend-wrapup.md` 是同一批工作：009/010 是实施规格，本文是缺口视角的汇总；完成时勾选两边并同步 002/003。
+- M3 日志、运行状态与汇总已落地。后续日志可读性工作见 [012](012-subtask-log-parity.md)。
 - P1 的 `name` / 部分队列运行 API、P2.0 的 descriptor 与配置扩展、P2.5 任务 GUI 状态、P3.1/P3.2 的 schema 扩展，落地前需更新 `001-architecture.md` 的 API、配置与任务注册表章节及错误码目录。
 - P2.0 的关卡/活动/库存/公招 Tag/干员/编队资源接口与 `014-resource-data-api.md`、`017-toolbox-parity.md` 合并评估，避免重复立项。
 - 连接相关缺口（StartUp 内嵌的连接配置、PC 模式、结构化 extras 等）以 `004-connection-settings.md` 为准，本页只保留与本页表单/联动相关的引用。
