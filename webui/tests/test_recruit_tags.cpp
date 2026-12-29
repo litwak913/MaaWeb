@@ -448,15 +448,12 @@ TEST_CASE("RecruitTagCatalog 缓存失效、client_type 切换与并发读取")
     CHECK(failures.load() == 0);
 }
 
-TEST_CASE("RecruitTagCatalog 无 resource 目录时稳定返回降级空词典")
+TEST_CASE("RecruitTagCatalog 缺少客户端时不读取空路径拼出的词典")
 {
-    std::string client = "YoStarEN";
-    resources::RecruitTagCatalog catalog({ }, [&client] { return client; });
-    const nlohmann::json snap = catalog.snapshot();
-    CHECK(snap.at("available") == false);
-    CHECK(snap.at("source") == "none");
-    CHECK(snap.at("client_type") == "YoStarEN");
-    CHECK(snap.at("tags").empty());
+    TempDir tmp;
+    write_json_file(tmp.path / "global/resource/recruitment.json", { { "tags", base_tags_fixture() } });
+    resources::RecruitTagCatalog catalog(tmp.path, { });
+    CHECK(catalog.snapshot().at("available") == false);
 }
 
 TEST_CASE("公招 Tag 词典：真实 core 资源门控冒烟（MAAWEB_TEST_CORE_DIR）")

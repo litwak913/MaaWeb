@@ -4,20 +4,16 @@
 
 #include <cstdint>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <unordered_map>
 #include <utility>
-#include <vector>
 
 namespace maaweb::webui::resources {
 
 namespace {
 
-    struct TagTable {
-        bool has_tags_object = false;
-        std::vector<std::pair<std::string, std::string>> entries;
-        std::unordered_map<std::string, std::string> by_id;
-    };
+    using TagTable = std::map<std::string, std::string, std::less<>>;
 
     struct LabelSource {
         std::string_view locale;
@@ -39,37 +35,20 @@ namespace {
     TagTable parse_tags_file(const std::filesystem::path& path)
     {
         TagTable table;
-        try {
-            std::ifstream stream(path, std::ios::binary);
-            if (!stream) {
-                return table;
+        std::ifstream stream(path, std::ios::binary);
+        if (!stream) {
+            return table;
+        }
+        auto doc = nlohmann::json::parse(stream, nullptr, /*allow_exceptions=*/false);
+        const auto tags = doc.find("tags");
+        if (tags == doc.end() || !tags->is_object()) {
+            return table;
+        }
+        for (auto& [id, value] : tags->items()) {
+            auto* name = value.get_ptr<std::string*>();
+            if (!id.empty() && name && !name->empty()) {
+                table.emplace(id, std::move(*name));
             }
-            nlohmann::json doc = nlohmann::json::parse(
-                stream, nullptr, /*allow_exceptions=*/false);
-            if (doc.is_discarded() || !doc.is_object()) {
-                return table;
-            }
-            const auto it = doc.find("tags");
-            if (it == doc.end() || !it->is_object()) {
-                return table;
-            }
-            table.has_tags_object = true;
-            for (const auto& item : it->items()) {
-                const std::string& key = item.key();
-                const auto& value = item.value();
-                if (key.empty() || !value.is_string()) {
-                    continue;
-                }
-                std::string name = value.get<std::string>();
-                if (name.empty()) {
-                    continue;
-                }
-                table.by_id.emplace(key, name);
-                table.entries.emplace_back(key, std::move(name));
-            }
-        } catch (const std::exception& e) {
-            spdlog::warn("读取公招 Tag 文件异常（忽略该文件）: {}（{}）",
-                path.string(), e.what());
         }
         return table;
     }
@@ -96,16 +75,15 @@ namespace {
     FileFingerprint fingerprint_of(const std::filesystem::path& path)
     {
         std::error_code ec;
-        if (!std::filesystem::is_regular_file(path, ec) || ec) {
+        if (!std::filesystem::is_regular_file(path, ec)) {
             return { };
         }
         const std::uintmax_t size = std::filesystem::file_size(path, ec);
         if (ec) {
             return { };
         }
-        std::error_code mtime_ec;
-        const auto mtime = std::filesystem::last_write_time(path, mtime_ec);
-        if (mtime_ec) {
+        const auto mtime = std::filesystem::last_write_time(path, ec);
+        if (ec) {
             return { };
         }
         return { true, size,
@@ -127,39 +105,34 @@ nlohmann::json build_recruit_tags_snapshot(
     const std::filesystem::path& resource_dir, std::string_view client_type)
 {
     try {
-        if (resource_dir.empty()
-            || !std::filesystem::is_directory(resource_dir)) {
+        if (resource_dir.empty() || client_type.empty()) {
             return unavailable_snapshot(client_type);
         }
 
-        const bool is_base = client_type == "Official" || client_type == "Bilibili";
-        const TagTable client_tags
-            = parse_tags_file(resource_dir / recruit_client_tags_relative_path(client_type));
-        if (!client_tags.has_tags_object || client_tags.entries.empty()) {
+        const auto path = recruit_client_tags_relative_path(client_type);
+        const auto client_tags = parse_tags_file(resource_dir / path);
+        if (client_tags.empty()) {
             spdlog::warn("公招 Tag 词典不可用（客户端 recruitment.json 缺失或无有效 tags）: "
                          "client_type={} dir={}",
                 client_type, resource_dir.string());
             return unavailable_snapshot(client_type);
         }
 
+        // 客户端自身的语言直接使用 client_name，无需重读同一个文件。
         std::array<TagTable, kLabelSources.size()> label_tables;
         for (std::size_t i = 0; i < kLabelSources.size(); ++i) {
-            label_tables[i]
-                = parse_tags_file(resource_dir / kLabelSources[i].relative_path);
+            if (kLabelSources[i].relative_path != path) {
+                label_tables[i] = parse_tags_file(resource_dir / kLabelSources[i].relative_path);
+            }
         }
 
         nlohmann::json tags = nlohmann::json::array();
-        for (const auto& [id, client_name] : client_tags.entries) {
+        for (const auto& [id, client_name] : client_tags) {
             nlohmann::json labels = nlohmann::json::object();
             for (std::size_t i = 0; i < kLabelSources.size(); ++i) {
-                std::string display_name = client_name;
-                if (label_tables[i].has_tags_object) {
-                    if (const auto found = label_tables[i].by_id.find(id);
-                        found != label_tables[i].by_id.end()) {
-                        display_name = found->second;
-                    }
-                }
-                labels[std::string(kLabelSources[i].locale)] = std::move(display_name);
+                const auto found = label_tables[i].find(id);
+                labels[std::string(kLabelSources[i].locale)]
+                    = found == label_tables[i].end() ? client_name : found->second;
             }
             tags.push_back(nlohmann::json {
                 { "id", id },
@@ -170,14 +143,14 @@ nlohmann::json build_recruit_tags_snapshot(
 
         nlohmann::json prefer_tag_ids = nlohmann::json::array();
         for (const std::string_view candidate : kPreferCandidateTagIds) {
-            if (client_tags.by_id.contains(std::string(candidate))) {
+            if (client_tags.contains(candidate)) {
                 prefer_tag_ids.emplace_back(std::string(candidate));
             }
         }
 
         return nlohmann::json {
             { "available", true },
-            { "source", is_base ? "base" : "global" },
+            { "source", path == kLabelSources.front().relative_path ? "base" : "global" },
             { "client_type", std::string(client_type) },
             { "tags", std::move(tags) },
             { "prefer_tag_ids", std::move(prefer_tag_ids) },
@@ -219,12 +192,16 @@ RecruitTagCatalog::~RecruitTagCatalog() = default;
 nlohmann::json RecruitTagCatalog::snapshot()
 {
     std::string client_type;
-    if (impl_->client_type_provider) {
-        try {
-            client_type = impl_->client_type_provider();
-        } catch (...) {
-            return unavailable_snapshot("");
-        }
+    if (!impl_->client_type_provider) {
+        return unavailable_snapshot("");
+    }
+    try {
+        client_type = impl_->client_type_provider();
+    } catch (...) {
+        return unavailable_snapshot("");
+    }
+    if (client_type.empty() || impl_->resource_dir.empty()) {
+        return unavailable_snapshot(client_type);
     }
 
     std::array<FileFingerprint, kLabelSources.size()> fingerprint;
@@ -234,16 +211,12 @@ nlohmann::json RecruitTagCatalog::snapshot()
     }
 
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    if (const auto it = impl_->cache.find(client_type); it != impl_->cache.end()) {
-        if (it->second.fingerprint == fingerprint) {
-            return it->second.snapshot;
-        }
+    if (const auto it = impl_->cache.find(client_type);
+        it != impl_->cache.end() && it->second.fingerprint == fingerprint) {
+        return it->second.snapshot;
     }
 
     nlohmann::json built = build_recruit_tags_snapshot(impl_->resource_dir, client_type);
-    if (impl_->cache.size() >= 8) {
-        impl_->cache.clear();
-    }
     impl_->cache[client_type] = Impl::CacheEntry { fingerprint, built };
     return built;
 }

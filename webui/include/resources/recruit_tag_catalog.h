@@ -49,6 +49,7 @@ MAAWEB_UI_API nlohmann::json build_recruit_tags_snapshot(
     const std::filesystem::path& resource_dir, std::string_view client_type);
 
 // 只读公招 Tag 词典（带文件指纹缓存与 client_type 分桶缓存；线程安全）。
+// provider 应返回配置层认可的客户端类型；未提供时返回降级空词典。
 // resource_dir 为空或不存在时仍可构造，snapshot() 恒返回降级空词典；文件变化后下次调用自动重算。
 class MAAWEB_UI_API RecruitTagCatalog {
 public:
