@@ -1,5 +1,6 @@
 // 公招 Tag 词典纯构建与缓存契约测试（011 P2.0 公招 Tag 字典切片）。
 #include "resources/recruit_tag_catalog.h"
+#include "test_util.h"
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
@@ -9,7 +10,6 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <random>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -19,29 +19,7 @@ namespace {
 
 namespace resources = maaweb::webui::resources;
 
-std::filesystem::path make_temp_dir()
-{
-    static std::atomic<int> counter { 0 };
-    const auto dir = std::filesystem::temp_directory_path()
-        / ("maaweb-recruit-tags-test-"
-            + std::to_string(std::random_device { }()) + "-"
-            + std::to_string(counter.fetch_add(1)));
-    std::filesystem::create_directories(dir);
-    return dir;
-}
-
-struct TempDir {
-    std::filesystem::path path;
-    TempDir()
-        : path(make_temp_dir())
-    {
-    }
-    ~TempDir()
-    {
-        std::error_code ec;
-        std::filesystem::remove_all(path, ec);
-    }
-};
+using maaweb::test::TempDir;
 
 void write_json_file(const std::filesystem::path& path, const nlohmann::json& doc)
 {

@@ -8,6 +8,7 @@
 #include "core/core_paths.h"
 #include "core/core_stub.h"
 #include "core/maa_core_adapter.h"
+#include "test_util.h"
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
@@ -33,6 +34,7 @@ namespace core = maaweb::webui::core;
 
 using core::AsstMsg;
 using core::AsstMsgId;
+using maaweb::test::TempDir;
 
 // 回调采集器：模拟 bus 生产者侧的线程边界（回调发生在 Stub 回放线程，
 // 消费/断言在测试线程——规则 3 的并发形态在测试中同样成立）
@@ -660,16 +662,14 @@ TEST_CASE("screencap 契约：未连接 nullopt；refresh 语义与 AsyncCallInf
 TEST_CASE("core 目录探测：齐备命中 / 缺件清单 / 人读修复指引")
 {
     namespace fs = std::filesystem;
-    const fs::path base = fs::temp_directory_path() / "maaweb-test-core-probe";
-    std::error_code ec;
-    fs::remove_all(base, ec);
-    fs::create_directories(base / "hit" / "resource", ec);
-    std::ofstream lib(base / "hit" / core::kCoreLibName);
-    lib.close();
-    fs::create_directories(base / "no-res", ec);
-    std::ofstream lib2(base / "no-res" / core::kCoreLibName);
-    lib2.close();
-    fs::create_directories(base / "empty", ec);
+    const TempDir tmp;
+    const auto& base = tmp.path;
+    fs::create_directories(base / "hit" / "resource");
+    fs::create_directory(base / "no-res");
+    fs::create_directory(base / "empty");
+    for (const auto* dir : { "hit", "no-res" }) {
+        REQUIRE(std::ofstream(base / dir / core::kCoreLibName).is_open());
+    }
 
     // 命中：lib + resource/ 齐备（lib_path = dir / 平台库名，Native 装载直接消费）
     const auto hit = core::probe_core_dir({ base / "hit" });
@@ -699,8 +699,6 @@ TEST_CASE("core 目录探测：齐备命中 / 缺件清单 / 人读修复指引"
     const auto empty = core::probe_core_dir({ });
     CHECK_FALSE(empty.found);
     CHECK_FALSE(empty.detail.empty());
-
-    fs::remove_all(base, ec);
 }
 
 // ---- Native 契约（M2 Native 轮，D-d：env 门控安全子集）----
@@ -721,15 +719,12 @@ TEST_CASE("Native 契约（安全子集）：装载/版本/选项值域/任务�
     const core::CoreDirProbe probe = core::probe_core_dir({ fs::path { core_dir } });
     REQUIRE_MESSAGE(probe.found, probe.detail.c_str());
 
-    // 独立 user_dir：core 侧在其下建 debug/ cache/（不污染仓库与测试目录）
-    const fs::path user_dir = fs::temp_directory_path() / "maaweb-test-core-native-user";
-    std::error_code ec;
-    fs::create_directories(user_dir, ec);
-
+    // 先声明 user_dir，确保在 Native 实例销毁后再清理 debug/ 和 cache/。
+    const TempDir user_dir;
     Collector collector;
     core::CoreNative native(collector.callbacks());
     const core::CoreLoadResult result
-        = native.load(core::CorePaths { probe.lib_path, probe.dir, user_dir });
+        = native.load(core::CorePaths { probe.lib_path, probe.dir, user_dir.path });
     REQUIRE_MESSAGE(result.ok, result.detail.c_str()); // 失败时展开结构化诊断
 
     // 装载/版本：真版本串（AsstGetVersion，如 "v5.x.x"），非空且区别于假体标识
@@ -775,5 +770,4 @@ TEST_CASE("Native 契约（安全子集）：装载/版本/选项值域/任务�
     }
     CHECK(connect_result_seen);
     CHECK_FALSE(native.connected());
-    // user_dir 留给 core 析构期收尾（debug 日志 flush）；/tmp 由系统清理
 }
