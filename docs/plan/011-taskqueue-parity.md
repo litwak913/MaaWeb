@@ -113,11 +113,11 @@
   - `Fight`：核对关卡归一化后的 `stage_plan`/`IsStageManually` 等 GUI 字段与 core 字段分离（见 P2.3）；
   - `Roguelike`：核对最新 `RoguelikeTask`/`AsstRoguelikeTask` 字段（`StartingOpers` 数组、`FindPlaytimeTarget`、BlackFlow 结局/快进/开局动物、Sami 密文板、`stop_at_final_boss`/`stop_when_deposit_full`/`stop_when_level_max`、`start_with_seed`/`seed` 等），不沿用旧清单；
   - `DepotMaintain`/`UserDataUpdate` 字段按 P3.4 当前 WPF 配置对账。
-- [ ] **资源/数据接口**（需后端或配置提供；本轮按要求不做；关卡/活动切片计划见 `014-resource-data-api.md`，工具箱/小游戏数据见 `017-toolbox-parity.md`）：
+- [ ] **资源/数据接口**（需后端或配置提供；关卡/活动切片计划见 `014-resource-data-api.md`，工具箱/小游戏数据见 `017-toolbox-parity.md`）：
   - [ ] 关卡清单与今日开放/过期状态、活动到期信息；
   - [ ] 材料清单与图标、仓库库存（配合掉落/目标库存）；
   - [x] 公招 Tag 字典（用于优先级/保留标签多选）：`GET /api/resources/recruit-tags` 已落地（[001](001-architecture.md) 契约已同步，2026-12-29）；前端选择器见 P2.1；
-  - [ ] 干员列表与头像（培养计划、Roguelike 开局干员、Fiammetta 目标）；
+  - [x] 干员列表与头像：`GET /api/resources/operators` 和 `GET /api/resources/operators/{id}/avatar` 已落地，支持在 Debug → 干员资源测试，见 [001](001-architecture.md#干员目录与头像)。培养计划、Roguelike 开局干员、Fiammetta 目标的候选限制与表单接入分别归 P3.4、P3.3、P2.2；
   - [ ] 编队列表、基建方案文件列表、主题列表等。
 
 > 实施记录：展示/联动元数据放前端 `param-layout.ts`（`(type, field)` 注册表），descriptor 只保留数据形态与校验事实；新增常规设置/高级设置 Tabs 分区（替换原高级折叠区；无高级字段时保留并禁用高级 Tab、条目切换回常规、错误分区自动跳转并在 Tab 上计错）、联动显隐/禁用、tooltip 图标及非空 descriptor 的「高级：编辑原始 JSON」折叠区（复用 `RawParamsEditor`，收进高级 Tab，无高级 Tab 时回退到常规 Tab）。新增 descriptor 字段：`Recruit.preserve_tags`；`Roguelike` 补 `roles`、`core_char`、`use_support`、`core_char_list`、`stop_at_max_level`、`investment_with_more_score`、`investments_count`、`stop_when_investment_full`、`use_nonfriend_support`、`collectible_mode_start_list`、`collectible_mode_roles`、`collectible_mode_core_char_list`、`expected_collapsal_paradigms`、`monthly_squad_auto_iterate`、`monthly_squad_check_comms`、`deep_exploration_auto_iterate`、`start_with_seed`、`blackflow_strategy`、`blackflow_start_animals`、`blackflow_start_rewards`、`blackflow_start_utopia`、`blackflow_start_reward_priority`。核对结论：core 只有 `start_with_seed`（无 `seed` 参数）；`blackflow_cultivation_target` / `blackflow_diagnostics` 等当前 WPF 不发送，仍可经原始 JSON 透传。`Recruit.extra_tags_mode` / `Infrast.drones` / `Roguelike.mode` 严格枚举校验（旧配置非法值会以 `invalid_field` 提示并可在表单中改选，不静默迁移）；`Roguelike.difficulty` 保持 int，由前端按主题静态最大难度表生成 Select；`Roguelike.mode` 前端按主题过滤候选项（保留当前旧值回显）；`Mall.formation_index` 保留数字输入。tooltip 复用 WPF `.Tip`（含 `{key=}` 引用闭环），WPF 无说明的高危字段补 `Web.Task.Help.*`。
@@ -151,7 +151,7 @@
 - [ ] **无人机用途**：改为下拉（`_NotUse` + 各合法用途），文案对齐 WPF `UsesOfDronesList`。
 - [ ] **模式联动**：按 `mode`（Normal/Rotation/Custom）切换设施列表、无人机/阈值、Fiammetta 等区块；Rotation 补要求提示。
 - [ ] **设施选择增强**：全选 / 清空；Normal 直接勾选顺序，Rotation/Custom 顺序编辑（保留现有已选顺序徽章，可考虑拖拽）。
-- [ ] **Fiammetta 目标**：改用可选干员列表/多选（需干员资源接口）替代自由标签；补 `threshold` 百分比语义提示。
+- [ ] **Fiammetta 目标**：基于 P2.0 干员目录与 WPF 目标清单提供多选，替代自由标签；补 `threshold` 百分比语义提示。
 - [ ] **每周排班**（若纳入 P2 后半或随 Fight 一起做）：按星期勾选启用；后端需任务级 GUI 字段承载。
 - [ ] 高级项说明与仅 Normal 生效提示（pinus/perception/worldly/abyssal 等）。
 

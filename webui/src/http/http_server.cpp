@@ -275,6 +275,12 @@ void HttpServer::Impl::configure()
     server.Post("/api/start", api_handler(config.start));
     server.Post("/api/stop", api_handler(config.stop));
     server.Get("/api/resources/recruit-tags", api_handler(config.get_resource_recruit_tags));
+    server.Get("/api/resources/operators", api_handler(config.get_resource_operators));
+    server.Get(R"(/api/resources/operators/(char_[A-Za-z0-9_]+)/avatar)",
+        [this](const httplib::Request& req, httplib::Response& res) {
+            res.set_header("Cache-Control", "private, no-cache");
+            respond(res, config.get_operator_avatar(req.matches[1].str()));
+        });
     server.Get("/api/tasks/types", api_handler(config.get_task_types));
     server.Get("/api/tasks", api_handler(config.get_tasks));
     server.Put("/api/tasks", api_handler(config.put_tasks));

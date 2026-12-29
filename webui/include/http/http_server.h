@@ -24,7 +24,7 @@ enum class StaticSource {
 // 业务端点返回已序列化的响应，HttpServer 负责写入 HTTP 响应。
 struct ApiReply {
     int status = 200;
-    std::string body; // 默认已序列化的 JSON 文本；截图成功时为 PNG 二进制
+    std::string body; // 默认已序列化的 JSON 文本；截图、头像成功时为 PNG 二进制
     std::string content_type = "application/json";
 };
 
@@ -58,6 +58,8 @@ struct HttpServerConfig {
     std::function<ApiReply(std::size_t index, const std::string& body)> put_task_params;
     std::function<ApiReply()> get_screenshot;
     std::function<ApiReply()> get_resource_recruit_tags;
+    std::function<ApiReply()> get_resource_operators;
+    std::function<ApiReply(const std::string& id)> get_operator_avatar;
 
     // POST /api/shutdown 由 HttpServer 返回 202，延时 worker 只触发停机。
     std::function<void()> shutdown;

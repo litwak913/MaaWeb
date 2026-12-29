@@ -97,6 +97,28 @@ export interface RecruitTagCatalog {
 	prefer_tag_ids: string[];
 }
 
+export interface Operator {
+	id: string;
+	canonical_id: string;
+	name: string;
+	client_name: string;
+	labels: Record<string, string>;
+	profession: "CASTER" | "MEDIC" | "PIONEER" | "SNIPER" | "SPECIAL" | "SUPPORT" | "TANK" | "WARRIOR";
+	sub_profession: string;
+	position: string;
+	sort_index: number;
+	rarity: number;
+	available_in_client: boolean;
+	has_avatar: boolean;
+}
+
+export interface OperatorCatalog {
+	available: boolean;
+	source: "base" | "none";
+	client_type: string;
+	operators: Operator[];
+}
+
 /** gui 随条目保存，独立于传给 core 的 params。 */
 export interface TaskEntry {
 	type: string;

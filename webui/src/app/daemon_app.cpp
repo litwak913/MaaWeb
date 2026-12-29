@@ -8,10 +8,10 @@
 #include "core/core_native.h"
 #include "core/core_stub.h"
 #include "http/http_api.h"
-#include "http/http_reply.h"
 #include "http/http_server.h"
 #include "main/heartbeat.h"
 #include "main/logging.h"
+#include "resources/operator_catalog.h"
 #include "resources/recruit_tag_catalog.h"
 #include "tasks/start_coordinator.h"
 #include "tasks/task_run_tracker.h"
@@ -51,6 +51,7 @@ struct DaemonApp::Impl {
     std::unique_ptr<config::ConfigStore> config_store;
     // 声明在 http_server 之前：逆序析构保证 http_server 先于词典销毁（stop() 亦先停 http）
     std::unique_ptr<resources::RecruitTagCatalog> recruit_tag_catalog;
+    std::unique_ptr<resources::OperatorCatalog> operator_catalog;
     std::unique_ptr<http::HttpServer> http_server;
     std::unique_ptr<tasks::TaskRunTracker> task_tracker;
     std::unique_ptr<tasks::StartCoordinator> start_coordinator;
@@ -102,10 +103,11 @@ struct DaemonApp::Impl {
         const std::filesystem::path resource_dir = core_probe.found
             ? (core_probe.dir / "resource")
             : std::filesystem::path { };
-        recruit_tag_catalog = std::make_unique<resources::RecruitTagCatalog>(
-            resource_dir, [store = config_store.get()] {
-                return config::doc_client_type(store->document());
-            });
+        const auto client_type = [store = config_store.get()] {
+            return config::doc_client_type(store->document());
+        };
+        recruit_tag_catalog = std::make_unique<resources::RecruitTagCatalog>(resource_dir, client_type);
+        operator_catalog = std::make_unique<resources::OperatorCatalog>(resource_dir, client_type);
 
         // 运行跟踪与事件归一化（drain 线程更新 tracker；status 只读当前链）
         task_tracker = std::make_unique<tasks::TaskRunTracker>();
@@ -124,9 +126,7 @@ struct DaemonApp::Impl {
         http::bind_config_api(http_config, context, options);
         http::bind_tasks_api(http_config, context);
         http::bind_control_api(http_config, context);
-        http_config.get_resource_recruit_tags = [catalog = recruit_tag_catalog.get()] {
-            return http::json_reply(200, catalog->snapshot());
-        };
+        http::bind_resources_api(http_config, *recruit_tag_catalog, *operator_catalog);
 
         http_server = std::make_unique<http::HttpServer>(std::move(http_config));
         if (!http_server->start()) {

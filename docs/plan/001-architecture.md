@@ -37,11 +37,11 @@ webui/
     ├── core/        # MaaCoreAdapter 接口 + Native(dlopen) / Stub 两实现
     ├── tasks/       # 任务队列模型（类型、参数 schema、编排）+ TaskRunTracker + queue_control（运行中队列共享操作）+ connect_request（手动与自动连接共用字段解析和提交）+ start_coordinator（未连接 start 的自动连接→启动编排）
     ├── config/      # config/maaweb.json 同步原子落盘、.bak 滚动备份与恢复、version 校验
-    ├── resources/   # 本地资源只读服务（RecruitTagCatalog 公招 Tag 词典），不访问 core 运行时或网络
+    ├── resources/   # 本地资源只读服务（RecruitTagCatalog 公招 Tag 词典、OperatorCatalog 干员目录与头像），不访问 core 运行时或网络
     └── app/         # 组合根 / 运行时所有者：装载配置与 core、持有全部组件、安装端点、固定启动/停机顺序
 ```
 
-依赖方向：`app` 是唯一装配点与运行时所有者，依赖并持有 `{ http, bus, tasks, core, config, resources }`；启动装配拆在 `app/daemon_boot`（配置/监听解析、core 探测、静态资源来源）。`DaemonApp` 通过 `app/daemon_context` 的非拥有视图调用各 `http::bind_*_api`，直接将公招词典快照绑定到 `get_resource_recruit_tags`。
+依赖方向：`app` 是唯一装配点与运行时所有者，依赖并持有 `{ http, bus, tasks, core, config, resources }`；启动装配拆在 `app/daemon_boot`（配置/监听解析、core 探测、静态资源来源）。`DaemonApp` 通过 `app/daemon_context` 的非拥有视图调用各 `http::bind_*_api`，只读目录通过 `bind_resources_api` 单独注入，不持有任务运行锁。
 
 `http/http_server` 不依赖业务模块，统一按 `ApiReply` 写入状态码、响应体和 Content-Type。停机请求由服务器返回 202，再由延时线程触发停机回调。`http/http_api_*` 负责请求解析、操作编排与稳定错误码映射，通过注入的 `runtime_mutex` 串行化运行态操作。队列校验/热更新的共享策略在 `tasks/queue_control`，返回结构化 `QueueControlError`，不依赖 HTTP；HTTP 层负责将其映射为错误体。
 
@@ -131,6 +131,8 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 | `GET /api/config` | 原始配置文档，含监听地址与 token | 结构见配置 schema |
 | `PUT /api/config` | 整份配置 → `{config, restart_required, warning?, live_indices}` | 先完整校验再断连或改参；CLI 覆盖时提示 `warning`。400 见错误码目录；`409 client_type_locked` / `task_structure_locked`、`502 disconnect_failed` |
 | `GET /api/resources/recruit-tags` | 无参数 → `{available, source, client_type, tags:[{id, client_name, labels}], prefer_tag_ids}` | 无可用词典仍返回 200，`available:false`、`source:"none"`，两个数组均为空 |
+| `GET /api/resources/operators` | 无参数 → `{available, source, client_type, operators:[…]}` | 基础资源 `source:"base"`，无有效目录时 200、`available:false`、`source:"none"`、`operators:[]` |
+| `GET /api/resources/operators/{id}/avatar` | `image/png`，按 ID 读取本地原图 | ID 非法、目录未收录、头像文件缺失或不可读均为 `404 not_found` |
 | `POST /api/copilot`、`POST /api/copilot/upload` | [作业接口规划](016-copilot-parity.md) | `501 not_implemented` |
 | `WS /ws/events` | 帧格式、负载与背压见上节事件流 | 连接后自行拉取快照 |
 
@@ -172,6 +174,12 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - **存值**：`preserve_tags` 存中文 `id`，`first_tags` 存客户端词条 `client_name`。`prefer_tag_ids` 按 WPF 的 16 个倾向候选顺序保留可用 ID。Native 当前只加载基础资源，外服 `first_tags` 匹配仍依赖 [global 资源叠加](003-backlog.md)。
 - **显示**：`labels` 是 `zh-cn`、`zh-tw`、`en-us`、`ja-jp`、`ko-kr` 多语言表，浏览器按界面语言取值，无需传 `lang`。某语言缺词或文件损坏时相应标签回退到 `client_name`。仅当前客户端文件不可用或没有有效词条时，整个词典降级。
 - **缓存**：[RecruitTagCatalog](../../webui/src/resources/recruit_tag_catalog.cpp) 按客户端类型缓存内存快照。每次请求读取当前 `game.client_type` 并检查五份文件的存在性、大小和修改时间，文件指纹变化时重建。
+
+### 干员目录与头像
+
+- 读取 `<core_dir>/resource/battle_data.json` 的 `chars`。按 MaaWpfGui `DataHelper.Operators` 保留八种干员职业，排除虚拟干员；只接收合法 `char_` ID、非空中文名和 1–6 星。按 `sort_index`、`id` 升序。探测命中即可用，含 `--skip-core`，不要求连接设备。
+- 每项 `{id, canonical_id, name, client_name, labels, rarity, profession, sub_profession, position, sort_index, available_in_client, has_avatar}`。`id` 区分同名形态；近卫、医疗阿米娅的 `canonical_id` 指向 `char_002_amiya`，其余等于 `id`。`profession`、`sub_profession`、`position` 使用原始代号。中文 `name` 与五语言 `labels` 均来自基础文件，缺译回退中文。`client_name` 取当前游戏客户端语言，外服可用性按 `name_*_unavailable` 判定；未实装条目保留。不同任务的额外候选限制由各自功能处理。
+- `OperatorCatalog` 在客户端类型、文件存在性、大小或修改时间变化时重建目录，按头像目录修改时间更新 `has_avatar`（普通文件存在，不保证能解码）。头像仅从 `template/avatar/{id}.png` 按需读取，拒绝头像文件符号链接、超过 4 MiB 或 PNG 签名无效的文件（404）；两条路由共用 API 鉴权。浏览器通过 `apiFetchBlob` 带 Bearer 获取，缺失或解码失败显示占位。
 
 ### 鉴权与错误
 
@@ -269,6 +277,7 @@ front/
   - **保存与同步**：`tasksSession` 显式保存队列，按 `live_indices` 标识热更新。运行中用 `task_chain`、`completed` 跟踪进度，每 3 秒拉取状态，WS 重连后刷新状态和队列。`runLog` 常驻订阅链事件与 `subtask`，单独渲染掉落和公招结果。
   - **自动连接与断开**：未连接时点击开始会自动连接，期间锁定结构与保存，可用「取消连接」取消后续启动。每 3 秒查询状态，结合 `task_chain`、`start_failed` 更新界面；缺配置时引导前往连接设置。已连接时日志面板显示「断开连接」，仅空闲时可用，断开后刷新状态。
 - **小工具页 `/tools`（M3 追加，文件路由）**：`tools/layout.svelte` 顶部工具 Tab（对齐 WPF `ToolboxView` 顺序：公招识别 / 干员识别 / 仓库识别 / 牛牛抽卡 / 牛牛监控 / 牛杂），子路由 `tools/{recruit,operbox,depot,gacha,peep,minigame}.svelte`，`/tools` 重定向 `/tools/peep`；窄屏 Tab 栏横向滚动并自动把选中项滚入可视区。首版仅 `peep` 可用：`PeepPanel` + `tools/peep.svelte.ts` 复用 `GET /api/screenshot`（Blob → `createImageBitmap` → canvas），未连接时按配置 `connection` 自动 `POST /api/connect` 并等 WS `async_call` 定音；目标 FPS 1–60 存 `localStorage["maaweb.peep.targetFps"]`；停止、切换工具或离开页面仅中止拉帧（`AbortController`），不停止任务、不断开连接；其余工具为 `tool-placeholder`。**最新 WPF 已增至 7 Tab（新增教程关卡 `TutorialChallenge`），完整对齐计划（含 `tutorial-challenge` 路由、识别三页、MiniGame/生息演算/卫戍协议、教程关与牛牛币商城）见 `017-toolbox-parity.md`；落地时同步本段与路由表。**
+- **Debug 页 `/debug`**：默认事件流，切换干员资源时才加载目录。`lib/api/operators.svelte.ts` 管理共享快照、查询与头像请求；`components/resources/operator-avatar.svelte` 展示头像；支持按多语言名称和 ID 搜索、筛选、分页、查看原始条目与刷新。
 - **开发流**：`pnpm dev` 由 Vite 将 `/api`、`/ws` 代理至 webui daemon，目标地址可用环境变量 `MAAWEB_DEV_SERVER` 覆盖（默认 `http://127.0.0.1:9527`）；`pnpm build` 产物 `front/dist` 交 webui 静态挂载。
 - **发布形态（D19）**：`MAAWEB_EMBED_FRONT=ON` 构建经 CMakeRC（vcpkg `cmakerc`，OBJECT 库 PRIVATE 链入）把 `front/dist` 编入 `libMaaWebUI`（preset `vcpkg-embed`）；`front/dist` 残缺即 configure 报错。运行时来源解析序：`MAAWEB_FRONT_DIR`（env 逃生口，指向不存在即拒启）> 嵌入资源 > 目录搜索链（仅未嵌入构建可达）。嵌入模式以 catch-all GET/HEAD 处理器直读内存 FS（httplib mount 只认文件系统；注册序在 `/api` `/ws` 具体路由之后），静态路径未命中时，无扩展名的路径回退到 `index.html`，带扩展名的路径返回 404；缺少 `index.html` 时仅关闭回退；缓存头 `assets/*` immutable（文件名含内容 hash）、`index.html` 及其余 no-cache。
 - 日志流长列表使用 `@tanstack/svelte-virtual` 虚拟滚动（M3 已落地）。

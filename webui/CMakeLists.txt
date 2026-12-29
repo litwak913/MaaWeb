@@ -19,6 +19,7 @@ add_library(
     src/http/embedded_front.cpp
     src/http/http_api_config.cpp
     src/http/http_api_control.cpp
+    src/http/http_api_resources.cpp
     src/http/http_api_tasks.cpp
     src/http/http_reply.cpp
     src/http/http_server.cpp
@@ -27,6 +28,7 @@ add_library(
     src/main/heartbeat.cpp
     src/main/logging.cpp
     src/main/signals.cpp
+    src/resources/operator_catalog.cpp
     src/resources/recruit_tag_catalog.cpp
     src/tasks/connect_request.cpp
     src/tasks/queue_control.cpp

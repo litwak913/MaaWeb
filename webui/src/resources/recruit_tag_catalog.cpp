@@ -1,8 +1,8 @@
 #include "resources/recruit_tag_catalog.h"
+#include "resources/file_fingerprint.h"
 
 #include <spdlog/spdlog.h>
 
-#include <cstdint>
 #include <fstream>
 #include <map>
 #include <mutex>
@@ -62,32 +62,6 @@ namespace {
             { "tags", nlohmann::json::array() },
             { "prefer_tag_ids", nlohmann::json::array() },
         };
-    }
-
-    struct FileFingerprint {
-        bool exists = false;
-        std::uintmax_t size = 0;
-        std::int64_t mtime_ticks = 0;
-
-        bool operator==(const FileFingerprint&) const = default;
-    };
-
-    FileFingerprint fingerprint_of(const std::filesystem::path& path)
-    {
-        std::error_code ec;
-        if (!std::filesystem::is_regular_file(path, ec)) {
-            return { };
-        }
-        const std::uintmax_t size = std::filesystem::file_size(path, ec);
-        if (ec) {
-            return { };
-        }
-        const auto mtime = std::filesystem::last_write_time(path, ec);
-        if (ec) {
-            return { };
-        }
-        return { true, size,
-            static_cast<std::int64_t>(mtime.time_since_epoch().count()) };
     }
 
 } // namespace
