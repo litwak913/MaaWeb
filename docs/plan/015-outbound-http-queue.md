@@ -1,7 +1,7 @@
 # 015 · 出站 HTTP 与 HttpQueue（libcurl）
 
 > 基准：`MaaWpfGui/Main/AsstProxy.cs`（`ProcReportRequest`）、`Services/Web/GameDataReportService.cs`、`Services/Web/HttpService.cs`、`Services/ExternalNotification/*`、`Services/RemoteControl/RemoteControlService.cs`、`Services/Web/YituliuApiService.cs`、`Helper/CopilotHelper.cs`；MaaCore `Task/ReportDataTask.cpp`、`Task/Fight/StageDropsTaskPlugin.cpp`、`Task/Miscellaneous/AutoRecruitTask.cpp`。
-> 进度（2026-12-30）：**015-A 已完成**（libcurl 同步传输、壳探测与停机）；015-B 待做（HttpQueue）；015-C 待做（ReportRequest、配置与事件）。
+> 进度（2026-12-30）：**015-A 已完成**（libcurl 同步传输、壳探测与停机）；**015-B 已完成**（HttpQueue）；015-C 待做（ReportRequest、配置与事件）。
 > 关联：`001-architecture.md`（模块、事件流、配置 schema）、`003-backlog.md`、`011-taskqueue-parity.md`、`013-task-settings-linkage.md`、`016-copilot-parity.md`、`017-toolbox-parity.md`、`018-global-settings-parity.md`（外部通知/远程控制/第三方 OpenAPI）、`019-daily-report.md`、`020-update-parity.md`（更新/资源下载）。
 > 性质：出站 HTTP 基础设施计划（模块 `net/` + 队列 + 首个业务消费者 `ReportRequest`）。**本切片只做 daemon 侧**：`net/HttpClient`、`net/HttpQueue`、`ReportRequest` 接入、第三方 id 回写与测试；不实现通知渠道、远程控制、设置页 UI 与前端渲染。
 
@@ -62,7 +62,7 @@
 ```text
 webui/include/net/
   http_client.h      # HttpRequest / HttpResponse / HttpTransport / CurlHttpClient
-  http_queue.h       # HttpJob / HttpResult / HttpQueue
+  http_queue.h       # HttpJob / HttpJobResult / HttpQueue
 webui/src/net/
   http_client.cpp
   http_queue.cpp
@@ -73,7 +73,8 @@ webui/src/tasks/
 webui/src/main/
   shell_target.cpp     # daemon 探测/停机使用 net::CurlHttpClient
 webui/tests/
-  loopback_server.h    # 两组集成测试共用的 httplib::Server
+  loopback_server.h    # 集成测试共用的 httplib::Server
+  capture_log.h        # HttpClient / HttpQueue 日志脱敏断言
   test_http_client.cpp
   test_http_queue.cpp
   test_report_handler.cpp
@@ -96,64 +97,14 @@ webui/tests/
 
 ### 3. `HttpQueue`（副作用投递队列）
 
-```cpp
-struct RetryPolicy {
-    int max_attempts_per_target = 3;      // 含首次
-    int backoff_base_ms = 3000;
-    double backoff_factor = 1.5;
-    int backoff_max_ms = 30000;
-    bool jitter = true;                   // ±20% 均匀抖动
-    bool retry_on_429 = true;             // 尊重 Retry-After（上限 backoff_max_ms）
-    bool fallback_on_client_error = false; // 4xx 是否继续尝试后续目标（企鹅域回退设为 true，对齐 WPF）
-};
-
-struct HttpJob {
-    std::string source;                   // "report" / "notification" / ...（日志与统计用）
-    std::string subtask;                  // 如 "ReportToPenguinStats"
-    std::string method = "POST";
-    std::vector<std::string> targets;     // 按序尝试；空/非 http(s) → 拒绝入队并告警
-    std::vector<std::pair<std::string, std::string>> headers; // 原样透传，不改写
-    std::string body;
-    RetryPolicy retry;
-    int connect_timeout_ms = 5000;
-    int total_timeout_ms = 15000;
-    std::size_t max_response_bytes = 16 * 1024;
-    // 结果回调在队列 worker 线程调用：必须非阻塞；可空（结果只进日志/计数）
-    std::function<void(const HttpJobResult&)> on_result;
-};
-
-struct HttpJobResult {
-    std::string source;
-    std::string subtask;
-    bool ok = false;
-    long status = 0;                      // 最后一次 HTTP 状态
-    std::vector<std::pair<std::string, std::string>> response_headers; // 最后一次响应头（小写化）
-    int attempts = 0;
-    int target_index = -1;                // 命中的目标下标（成功时）
-    std::string error;                    // 摘要（已脱敏）
-};
-
-class HttpQueue {
-public:
-    HttpQueue(HttpTransport& transport, QueueOptions opts); // capacity=64, workers=1
-    ~HttpQueue();
-    // 线程安全、非阻塞；队列满：丢弃最旧并记 warning（返回 false 表示拒绝/丢弃）
-    bool enqueue(HttpJob job);
-    // 停机：置停机位 → 停止接收 → 在途任务最多排空 drain_budget_ms（默认 2s）→ 取消剩余并 join
-    void stop(std::chrono::milliseconds drain_budget = std::chrono::milliseconds(2000));
-    // 只读快照（可选诊断/测试）：queued/in_flight/succeeded/failed/dropped 计数
-    QueueStats stats() const;
-};
-```
-
-语义细节：
+接口与默认值见 [http_queue.h](../../webui/include/net/http_queue.h)，实现见 [http_queue.cpp](../../webui/src/net/http_queue.cpp)。构造时启动 worker，注入的 `HttpTransport` 须覆盖队列整个生命周期。
 
 - **成功判定**：`200 <= status < 300` 且 `transport_ok`。response body 不参与判定。
-- **重试判定**：`transport_ok == false`（网络错误 / 超时 / TLS 失败）或 `status >= 500` 或 `429` 可重试；其余 4xx 终态；`Retry-After`（秒或 HTTP-date）优先于退避计算，但不超过 `backoff_max_ms`。重试使用**同一份 body 与 headers**（含 core 给的 `X-Penguin-Idempotency-Key`），不重新生成。
-- **目标回退**：当前目标用尽重试后（或因 4xx 终态且 `fallback_on_client_error=true`）切下一个目标，其重试计数重新开始；全部失败 → 终态失败并回调。
-- **并发模型**：默认 1 个 worker 线程，保证上报顺序与串行、不并发压第三方；`workers` 为可配选项（默认 1，当前不暴露配置）。`enqueue` 只入队，永不在调用线程做网络 I/O。
-- **背压**：容量默认 64；满时丢最旧任务（记 warning + dropped 计数）；停机后 `enqueue` 返回 false 并 debug 日志。
-- **停机**：`DaemonApp` 固定停机顺序中在“core 停止 + 事件总线排空（不再产生新 ReportRequest）”之后调用 `HttpQueue::stop()`，再停 bus/http_server；在途任务有限排空，超时由 cancel 中断 easy handle，未开始任务丢弃并汇总日志。
+- **重试判定**：网络错误、超时、TLS 失败、`status >= 500` 和启用 `retry_on_429` 时的 429 可重试。每目标默认最多 3 次（含首次），退避 3000ms × 1.5，均匀抖动 ±20%。`Retry-After`（秒或 HTTP-date）优先且不加抖动，两种延迟都受 `backoff_max_ms` 限制（默认 30s）。重试和回退复用同一份 body 与 headers（含 core 给的 `X-Penguin-Idempotency-Key`）。
+- **目标回退**：可重试错误用尽次数后立即切下一目标，重置退避和单目标次数。其他 4xx 仅在 `fallback_on_client_error=true` 时直接回退。3xx、非法请求、初始化失败、取消均直接结束。`attempts` 跨目标累计，`target_index` 仅成功时有效。
+- **并发与背压**：默认 1 个 worker 串行消费 FIFO，退避中的任务仍占用 worker。`QueueOptions` 可调 worker 数和待发容量（默认 64），两者均须大于零。`enqueue` 不等待网络或空位；满时淘汰最旧待发项并返回 true。非法目标、非法重试参数或停机后提交返回 false。目标校验复用 `valid_http_url`，任一不合法即整项拒绝。
+- **停机**：`stop()` 拒收并丢弃待发项，默认给在途任务 2 秒排空；超时通过 `stop_token` 中断退避并请求取消传输。预算不含取消生效和 join 等待；所有线程退出后才返回。允许重复调用，析构自动调用。015-C 装配时需协调事件总线排空与回调发布的顺序，当前 `DaemonApp` 先停 HTTP，`EventBus::request_stop_and_drain` 会同时排空并停止总线。
+- **回调与统计**：已开始的任务在 worker 线程锁外回调一次，回调须非阻塞且不得停止或销毁队列。回调异常只记日志。`failed` 包含在途取消（`cancelled=true`），`dropped` 只计满载淘汰和停机丢弃的待发项，这些任务不回调。未接收的提交不计入统计。
 - **不持久化**：进程退出/崩溃丢失未发任务。
 - **响应头保留**：只保留最后一次请求的响应头（小写键名）供回调读取；不保存 body。
 
@@ -176,6 +127,7 @@ public:
      - `targets`：`ReportToPenguinStats` 且 URL 以 `https://penguin-stats.io` 开头 → `[原 URL, https://penguin-stats.cn + 原路径与查询]`；否则 `[原 URL]`。
      - `retry.fallback_on_client_error = true`（企鹅，对齐 WPF 的域名回退）；一图流 `false`。
      - `on_result`：
+       - `cancelled`：停机取消，跳过失败提示。
        - 成功：若 `subtask == ReportToPenguinStats` 且响应头 `x-penguin-set-penguinid` 非空，且当前 `third_party.penguin_id` 为空 → 调用 `ConfigStore` 字段级更新写回（见下）。
        - 失败：企鹅 → warning 日志 + 发布 `report_failed` 事件（见下）；一图流 → 仅 warning 日志（对齐 WPF「一图流失败不提示」）。
   4. `HttpQueue::enqueue(job)`（非阻塞）。
@@ -215,7 +167,7 @@ public:
 
 ### 8. 构建与装配
 
-- 015-A 已完成传输层接线；后续在 `MaaWebUIInternal` 加入 `src/net/http_queue.cpp`、`src/tasks/report_handler.cpp`，在 `webui/tests/CMakeLists.txt` 加入对应测试。
+- 015-A/B 已完成传输层、队列和测试接线；015-C 在 `MaaWebUIInternal` 加入 `src/tasks/report_handler.cpp`，在 `webui/tests/CMakeLists.txt` 加入对应测试。
 - `DaemonApp::Impl` 持有 `CurlHttpClient`、`HttpQueue`、`ReportHandler`；声明顺序/析构顺序保证先停 core 再停队列；`event_bus->add_listener` 注册 report handler（必须在 `bus.start()` 前）；`ReportHandler` 通过 `ConfigStore` 写回、通过总线发布 `report_failed`。
 - 失败路径：`curl_global_init` 失败 → 启动时 warning 并禁用上报（队列拒绝入队），**不拒启 daemon**（上报非核心功能）。
 
@@ -236,26 +188,28 @@ public:
 - [x] `vcpkg.json` 增 `curl`，CMake 接线；`curl_global_init` 生命周期封装在 `CurlHttpClient`。
 - [x] 实现 `net/http_client`：请求/响应结构、超时、响应截断、TLS 校验、取消回调、脱敏日志；可注入 `HttpTransport`。
 - [x] 迁移 `shell_target.cpp` 的 `probe_daemon` / `request_daemon_shutdown` 到 `net::CurlHttpClient`；`test_shell_target.cpp` 通过。
-- [ ] 实现 `net/http_queue`：有界队列、单 worker、重试/退避/`Retry-After`/目标回退、结果回调、`stop()` 有限排空与取消、计数统计。
+- [x] 实现 `net/http_queue`：有界队列、默认单 worker、重试/退避/`Retry-After`/目标回退、结果回调、`stop()` 有限排空与取消、计数统计。
 - [ ] 015-C 前确认待决事项 1–3，同步 `001-architecture.md` 事件与配置。
 - [ ] 配置：`third_party` schema 校验/默认骨架/读取辅助/`update_third_party_id_if_empty`；`test_config.cpp` 补用例。
 - [ ] 事件：`NormalizeKind::Internal` + `ReportRequest` 归一化 + `EventBus` 内部分发 + 脱敏 events.log；更新 `test_event_normalizer.cpp` / `test_event_bus.cpp`。
 - [ ] 实现 `tasks/report_handler`：前置策略、目标列表、回调里的 penguin id 回写、失败日志与 `report_failed` 事件。
 - [ ] `DaemonApp` 装配与停机顺序；错误路径降级（curl 初始化失败禁上报不拒启）。
-- [ ] 测试与冒烟：doctest + 本机 `httplib::Server` 临时端口做真实传输集成测试（重试/回退/超时/取消/响应截断），不访问外网；Stub core 下手工验证一次假上报（可临时注入）或仅靠集成测试覆盖。
+- [x] 015-B 测试：doctest + 本机 `httplib::Server` 临时端口做真实传输集成测试（重试/回退/超时/取消/响应截断），不访问外网。
+- [ ] 015-C 冒烟：Stub core 下手工验证一次假上报（可临时注入）或仅靠集成测试覆盖。
 - [ ] 文档收尾：[001](001-architecture.md)（模块/依赖/事件/配置）、[003](003-backlog.md)（外部通知/远程控制条目注明复用 HttpQueue）、[013](013-task-settings-linkage.md)（第三方设置落地边界）、[014](014-resource-data-api.md)（联网实现改经 `HttpClient`）。
 
 ## 测试清单
 
 - [x] `HttpClient`：方法/头/体透传；UA 默认与显式覆盖；2xx/3xx/4xx/5xx 状态返回；超时；连接失败；定长与分块截断；重定向开关；取消中断；并发隔离；脱敏日志不含路径/body/头/查询串。
 - [x] entry 探测/停机（`test_shell_target.cpp`）：连接被拒 → `Absent`；401/403 → `Unauthorized`；200 合法 JSON → `Running`（版本/模式解析）；非 MaaWeb JSON → `Foreign`；503 分类；超时 → `Failed`；`POST /api/shutdown` 带 Bearer 头且单次调用；现有断言全量通过。
-- [ ] `HttpQueue` 重试：5xx 重试至上限；4xx 不重试；429 尊重 `Retry-After`（含上限）；网络错误重试；退避序列可注入时钟/缩短基数；重试复用同一 body/headers（幂等键不变）。
-- [ ] 目标回退：主目标耗尽后切备用；`fallback_on_client_error=true` 时 4xx 也回退、false 时直接终态；成功记录命中的目标下标与响应头。
-- [ ] 队列边界：容量满丢最旧并计数；停机后入队拒绝；`stop()` 排空在途、取消超时任务、丢弃未开始任务、不泄漏线程；空/非法 URL 入队拒绝。
+- [x] `HttpQueue` 重试：5xx 重试至上限；4xx 不重试；429 尊重 `Retry-After`（含上限）；网络错误重试；缩短基数验证退避；重试复用同一 body/headers（幂等键不变）。
+- [x] 目标回退：主目标耗尽后切备用；`fallback_on_client_error=true` 时 4xx 也回退、false 时直接终态；成功记录命中的目标下标与响应头。
+- [x] 队列边界：容量满丢最旧并计数；停机后入队拒绝；`stop()` 排空在途、取消超时任务、丢弃未开始任务、不泄漏线程；空/非法 URL 入队拒绝。
 - [ ] report handler：txwy 跳过企鹅；未知 subtask 忽略；空 body/url 忽略；企鹅目标列表含备用域且 4xx 回退；一图流单目标且失败无事件；`x-penguin-set-penguinid` 仅在 `penguin_id` 为空时写回、已有值不覆盖；写盘失败不影响成功结果；回调不阻塞（只做配置写回/发布事件）。
 - [ ] 事件：`ReportRequest` → `report.request` 仅监听者可见、不广播 WS、events.log 无 body/headers；unmapped 样例改用其它 msg。
 - [ ] 配置：`third_party` 缺失默认值、类型错误拒绝、字段级写回保留未知字段与并发安全、`PUT /api/config` 后写回仍一致。
 - [x] 015-A Linux 开发与嵌入构建、CTest（含 Native）；手工验证公开 HTTPS 成功、本机自签证书被拒绝、壳探测和停机不受环境代理影响。
+- [x] 015-B Linux 开发与嵌入构建、CTest（含 Native）；回环集成测试覆盖脱敏日志、重试与回退、超时、取消和响应截断。
 - [ ] Windows、macOS 构建与 TLS 信任链验证。
 
 ## 非目标（后续另立项）

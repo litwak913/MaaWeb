@@ -1,16 +1,13 @@
+#include "capture_log.h"
 #include "loopback_server.h"
 #include "main/version.h"
 #include "net/http_client.h"
 
 #include <doctest/doctest.h>
-#include <spdlog/sinks/ostream_sink.h>
-#include <spdlog/spdlog.h>
 
 #include <atomic>
 #include <chrono>
 #include <future>
-#include <memory>
-#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -42,21 +39,6 @@ std::vector<std::string> values(const HttpResponse& response, const std::string&
     }
     return result;
 }
-
-struct CaptureLog {
-    std::ostringstream output;
-    std::shared_ptr<spdlog::logger> previous = spdlog::default_logger();
-
-    CaptureLog()
-    {
-        auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(output);
-        auto logger = std::make_shared<spdlog::logger>("test-http", sink);
-        logger->set_level(spdlog::level::debug);
-        spdlog::set_default_logger(std::move(logger));
-    }
-
-    ~CaptureLog() { spdlog::set_default_logger(previous); }
-};
 
 } // namespace
 
@@ -252,7 +234,7 @@ TEST_CASE("HttpClient：同一客户端并发请求互不影响")
 
 TEST_CASE("HttpClient：日志和错误摘要不包含路径、查询、头或正文")
 {
-    CaptureLog log;
+    maaweb::test::CaptureLog log;
     LoopbackServer server;
     server.server.Post("/secret-path", [](const auto&, auto& res) {
         res.set_header("X-Id", "secret-id");

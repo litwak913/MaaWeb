@@ -23,6 +23,7 @@ add_executable(
     test_shell_target.cpp
     test_token_equal.cpp
     test_http_client.cpp
+    test_http_queue.cpp
     test_http_server.cpp
 )
 target_compile_definitions(maaweb-tests PRIVATE MAAWEB_UI_STATIC)

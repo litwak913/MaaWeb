@@ -24,6 +24,12 @@ namespace {
         }
     };
 
+    CURLcode curl_runtime()
+    {
+        static const CurlRuntime runtime;
+        return runtime.result;
+    }
+
     std::string error_summary(CURLcode code, const std::string& origin)
     {
         // curl 的详细错误缓冲可能包含完整 URL，摘要仅用固定错误文本和已解析的主机。
@@ -77,6 +83,24 @@ namespace {
         return value.get();
     }
 
+    using UrlHandle = std::unique_ptr<CURLU, decltype(&curl_url_cleanup)>;
+
+    CURLcode parse_url(CURLU* url, const std::string& text, std::string& scheme, std::string& host)
+    {
+        const auto colon = text.find(':');
+        if (colon == std::string::npos || text.compare(colon, 3, "://") != 0
+            || text.find_first_of("/?#", colon + 3) == colon + 3
+            || text.find('\0') != std::string::npos
+            || curl_url_set(url, CURLUPART_URL, text.c_str(), CURLU_DISALLOW_USER) != CURLUE_OK) {
+            return CURLE_URL_MALFORMAT;
+        }
+        scheme = url_part(url, CURLUPART_SCHEME);
+        host = url_part(url, CURLUPART_HOST);
+        if ((scheme != "http" && scheme != "https") || host.empty())
+            return CURLE_UNSUPPORTED_PROTOCOL;
+        return CURLE_OK;
+    }
+
     struct Transfer {
         std::size_t limit;
         HttpResponse response;
@@ -123,12 +147,19 @@ namespace {
 
 } // namespace
 
+bool valid_http_url(const std::string& text)
+{
+    if (curl_runtime() != CURLE_OK)
+        return false;
+    UrlHandle url(curl_url(), curl_url_cleanup);
+    std::string scheme, host;
+    return url && parse_url(url.get(), text, scheme, host) == CURLE_OK;
+}
+
 HttpResponse CurlHttpClient::send(const HttpRequest& request, std::stop_token stop)
 {
-    // 函数局部静态对象只初始化一次；并发 send 各自拥有 easy handle。
-    static const CurlRuntime runtime;
-    if (runtime.result != CURLE_OK)
-        return failure(HttpError::Initialization, runtime.result);
+    if (const auto code = curl_runtime(); code != CURLE_OK)
+        return failure(HttpError::Initialization, code);
     if (stop.stop_requested())
         return failure(HttpError::Cancelled, CURLE_ABORTED_BY_CALLBACK);
 
@@ -140,17 +171,12 @@ HttpResponse CurlHttpClient::send(const HttpRequest& request, std::stop_token st
         return failure(HttpError::InvalidRequest, CURLE_BAD_FUNCTION_ARGUMENT);
     }
 
-    std::unique_ptr<CURLU, decltype(&curl_url_cleanup)> url(curl_url(), curl_url_cleanup);
+    UrlHandle url(curl_url(), curl_url_cleanup);
     if (!url)
         return failure(HttpError::Initialization, CURLE_OUT_OF_MEMORY);
-    if (request.url.find('\0') != std::string::npos
-        || curl_url_set(url.get(), CURLUPART_URL, request.url.c_str(), CURLU_DISALLOW_USER) != CURLUE_OK) {
-        return failure(HttpError::InvalidRequest, CURLE_URL_MALFORMAT);
-    }
-    const auto scheme = url_part(url.get(), CURLUPART_SCHEME);
-    const auto host = url_part(url.get(), CURLUPART_HOST);
-    if ((scheme != "http" && scheme != "https") || host.empty())
-        return failure(HttpError::InvalidRequest, CURLE_UNSUPPORTED_PROTOCOL);
+    std::string scheme, host;
+    if (const auto code = parse_url(url.get(), request.url, scheme, host); code != CURLE_OK)
+        return failure(HttpError::InvalidRequest, code);
     const auto origin = scheme + "://" + host;
 
     std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(nullptr, curl_slist_free_all);

@@ -10,6 +10,9 @@ namespace maaweb::webui::net {
 
 using HttpHeaders = std::vector<std::pair<std::string, std::string>>;
 
+// 与 CurlHttpClient 共用解析规则；仅检查绝对 HTTP(S) URL，不发起网络请求。
+bool valid_http_url(const std::string& url);
+
 struct HttpRequest {
     std::string method = "POST"; // GET、HEAD 不带正文；POST、PUT、PATCH、DELETE 可带正文。
     std::string url;
