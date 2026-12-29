@@ -114,6 +114,11 @@ struct HttpServer::Impl {
         std::uint64_t id = 0;
         std::mutex mutex;
         WsFrameQueue queue;
+
+        // ws 是 httplib 连接 handler 的栈对象；close_mutex + ws_valid 保证锁外 close 期间
+        // handler 不会退出析构 ws（否则快照后 handler 先注销退出会造成悬垂引用）。
+        std::mutex close_mutex;
+        bool ws_valid = true;
     };
 
     explicit Impl(HttpServerConfig cfg)
@@ -557,20 +562,22 @@ void HttpServer::Impl::handle_ws(httplib::ws::WebSocket& ws)
     spdlog::debug("WS #{} 连接建立", session->id);
 
     std::string msg;
+    bool closed_for_slow_consumer = false;
     for (;;) {
         const auto result = ws.read(msg);
-        drain(*session);
-        if (result == httplib::ws::ReadResult::Fail) {
-            break;
-        }
         bool close_requested = false;
         {
             std::lock_guard<std::mutex> lock(session->mutex);
             close_requested = session->queue.close_requested();
         }
         if (close_requested) {
-            // 状态帧积压触及队列上限：主动关闭慢连接，客户端重连后拉 REST 快照
+            // 状态帧积压触及队列上限：直接关闭慢连接让其重连拉快照，不再排空积压帧
             ws.close();
+            closed_for_slow_consumer = true;
+            break;
+        }
+        drain(*session);
+        if (result == httplib::ws::ReadResult::Fail) {
             break;
         }
         if (result == httplib::ws::ReadResult::Text) {
@@ -580,10 +587,17 @@ void HttpServer::Impl::handle_ws(httplib::ws::WebSocket& ws)
         // Binary / Timeout：无语义，继续循环
     }
 
-    drain(*session); // 收尾尽力清空在途事件
+    if (!closed_for_slow_consumer) {
+        drain(*session); // 收尾尽力清空在途事件（已主动关闭的慢连接 socket 不再收尾）
+    }
     spdlog::debug(
         "WS #{} 连接结束（close_status={}）", session->id, static_cast<int>(ws.close_status()));
-    unregister_session(session);
+    {
+        // 先注销并标记 ws_valid=false（持 close_mutex），之后 ws 析构与 stop() 锁外 close 互斥
+        std::lock_guard<std::mutex> close_lock(session->close_mutex);
+        unregister_session(session);
+        session->ws_valid = false;
+    }
 }
 
 // ---- 对外接口 ----
@@ -627,12 +641,18 @@ void HttpServer::stop()
     }
 
     // Q7a：先逐个礼貌关闭 WS，再 stop() 打断 accept 与阻塞 read（v0.71 修复已含）
+    std::vector<std::shared_ptr<Impl::WsSession>> active_sessions;
     {
         std::lock_guard<std::mutex> lock(impl_->sessions_mutex);
-        if (!impl_->sessions.empty()) {
-            spdlog::info("停止 HTTP/WS 服务：关闭 {} 个活跃 WS 会话", impl_->sessions.size());
+        active_sessions = impl_->sessions;
+        if (!active_sessions.empty()) {
+            spdlog::info("停止 HTTP/WS 服务：关闭 {} 个活跃 WS 会话", active_sessions.size());
         }
-        for (const auto& session : impl_->sessions) {
+    }
+    // 锁外逐个 close：慢连接的 ws.close() 阻塞不再拖住其他会话注册/注销与广播
+    for (const auto& session : active_sessions) {
+        std::lock_guard<std::mutex> close_lock(session->close_mutex);
+        if (session->ws_valid) {
             session->ws.close();
         }
     }
