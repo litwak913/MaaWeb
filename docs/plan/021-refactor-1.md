@@ -19,7 +19,7 @@
 
 # 一、代码问题清单
 
-> C1–C10、C14 及测试项 T8 已于 2026-12-29 修复并归档：[C1–C3](archive/021-refactor-1-c1-c3.md)、[C4–C6](archive/021-refactor-1-c4-c6.md)、[C7 与 T8](archive/021-refactor-1-c7-t8.md)、[C8](archive/021-refactor-1-c8.md)、[C9、C10 与 C14](archive/021-refactor-1-c9-c10-c14.md)。上文实测证据保留审查当时基线，下文编号保留原报告序号以便交叉引用。
+> C1–C10、C14、C15 及测试项 T8 已于 2026-12-29 修复并归档：[C1–C3](archive/021-refactor-1-c1-c3.md)、[C4–C6](archive/021-refactor-1-c4-c6.md)、[C7 与 T8](archive/021-refactor-1-c7-t8.md)、[C8](archive/021-refactor-1-c8.md)、[C9、C10 与 C14](archive/021-refactor-1-c9-c10-c14.md)、[C15](archive/021-refactor-1-c15.md)。上文实测证据保留审查当时基线，下文编号保留原报告序号以便交叉引用。
 
 ---
 
@@ -27,8 +27,8 @@
 
 ### C11. 运行中热更新非原子：部分下发失败或落盘失败会留下“core 已改、配置没改”
 - **严重度：中｜修复风险：中**
-- **位置**：`webui/src/tasks/queue_control.cpp:44-91`；`webui/src/http/http_api_tasks.cpp:83-93`、`:146-176`；`webui/src/http/http_api_config.cpp:85-104`。
-- **证据**：批量循环前 k-1 条 `set_task_params` 成功后第 k 条被拒，接口返回整体 `409` 且不写盘，但前几条在 core 里已生效；单条和批量路径在 core 下发成功后若写盘失败（500），同样留下运行态与配置漂移。现有测试对这块纯逻辑零直接覆盖（见 T3）。
+- **位置**：`tasks/queue_control.cpp` 的 `apply_live_task_params` / `apply_live_param_changes`；`http_api_tasks.cpp` 和 `http_api_config.cpp` 的落盘路径。
+- **证据**：批量循环前 k-1 条 `set_task_params` 成功后第 k 条被拒，接口返回整体 `409` 且不写盘，但前几条在 core 里已生效；单条和批量路径在 core 下发成功后若写盘失败（500），同样留下运行态与配置漂移。C15 已补批量中途拒绝的回归测试，补偿逻辑仍待本项处理。
 - **减法方案**：先决策失败语义，推荐保持 001 的“失败不落盘”，用最小补偿而非事务状态机：下发前在局部保存已成功项的旧 `live_params` 快照，后续条目失败或写盘失败时逆序回滚并记录回滚失败日志。落盘/回滚错误详情只进日志。
 - **逻辑说明**：改变的是原本静默半生效的失败路径；不要把顺序简单反过来（先写盘后推 core），否则只是把不一致换到 core 拒绝场景。
 
@@ -51,17 +51,6 @@
   - 为接住这段窗口内早到的结果，`on_event` 把**所有** `what=="Connect"` 的结果（包括手动 connect）塞进 `results_` map + `result_order_` deque，满 8 条淘汰。若 pending 结果尚未被 worker 取走就被后续 8 个无关 Connect 结果挤出，`cv_.wait` 条件永不成立，`starting` 永久卡住。
   - `ConnectResult.why` 入缓存时恒为 `{}`，导致 `:217 if (result.why.empty())` 恒真；`cancel_pending`/`clear_pending_locked` 中的 `notify_all()` 对当前 wait 谓词无效；`clear_pending_locked` 名字带 `_locked` 却自己加锁。
 - **减法方案**：把非阻塞的 `submit_connect_request` 与 `pending_`/`pending_call_id_` 的发布放在同一个 `state_mutex_` 临界区（回调经 EventBus 异步投递，drain 线程只短暂等这把锁，无锁反转），直接只保存匹配 `pending_call_id_` 的单个 `std::optional<bool> pending_result_`。删除 `results_`、`result_order_`、`ConnectResult`、8 条淘汰和无效 `notify_all()`，`_locked` 函数改名。锁序仍保持 `state_mutex_` 释放后再取 `runtime_mutex_`。
-
-### C15. 热更与队列读取已有共享层，HTTP 又平行手抄了一遍
-- **严重度：中｜修复风险：中**
-- **位置**：
-  - 重复读队列：`webui/src/http/http_api_tasks.cpp:25-41`、`:72-76`、`:128-132`，`webui/src/http/http_api_control.cpp:205-220`；现成函数 `webui/src/tasks/queue_control.cpp:16-42`。
-  - 单条热更平行实现：`http_api_tasks.cpp:146-170` 对照 `queue_control.cpp:44-91`。
-- **证据**：`normalized_current_queue` 已存在，但 `get_tasks` 和 `/api/start` 又手写同样的 `task_queue` 提取、`validate_task_queue` 与 500 映射。`put_task_params` 又手写单条版热更，`apply_live_param_changes` 内部还重复做调用方已查过的 `running()`/`core_adapter != nullptr` 检查，并对已规范化队列写 `.contains("params")` / `!is_boolean() 视为 true` 三重兜底（同样三份“非布尔视为 true”见 `task_queue.cpp:149`、`task_executor.cpp:40-42`）。
-- **减法方案**：
-  - 三处读取统一走 `normalized_current_queue` + `queue_error_reply(500, ...)`（输出逐字节相同）。
-  - 在 `queue_control` 提取单条热更内部步骤供单条接口和批量循环共用；批量独有的 `params == current_params` 跳过留在批量外层，**保留**单条接口“参数未变也下发并返回 `live:true`”的现状。
-  - `apply_live_param_changes` 改为 `MaaCoreAdapter&`，去掉 `client_type = "Official"` 默认参数，直接读规范化字段；`queue_error_reply` 的状态码由错误类型/上下文明确映射，不让 5 个调用点各自传常数。
 
 ### C16. `HttpServer` 14 个可选钩子是早期“冻结占位契约”遗留，路由表大面积机械复制
 - **严重度：中｜修复风险：低**
@@ -147,9 +136,9 @@
 
 ### C24. 已规范化队列上的“非布尔 enabled 视为 true”与派生字段重复拷贝
 - **严重度：低｜修复风险：低**
-- **位置**：`webui/src/tasks/task_queue.cpp:131-158`、`webui/src/tasks/task_executor.cpp:26,34-42,100-104`、`webui/src/tasks/queue_control.cpp:56-65`、`webui/src/tasks/task_registry.cpp:369-407`；`SwitchTheme` 默认值在 `task_queue.cpp:82-91`。
+- **位置**：`webui/src/tasks/task_queue.cpp:131-158`、`webui/src/tasks/task_executor.cpp:26,34-42,100-104`、`webui/src/tasks/task_registry.cpp:369-407`；`SwitchTheme` 默认值在 `task_queue.cpp:82-91`。
 - **证据与减法**：
-  - `enabled_it == end || !is_boolean() || get<bool>()` 在同一语义下复制三份，且非法非布尔值会被悄悄当成启用。按规范化契约直接 `.at("enabled").get<bool>()`、`.at("params")`，`same_queue_structure` 用 `value("name", std::string{})` 可删掉一半迭代器查找和 `entry_name` 辅助。
+  - `task_queue` 和 `task_executor` 仍将非法非布尔值当成启用。按规范化契约直接 `.at("enabled").get<bool>()`、`.at("params")`，`same_queue_structure` 用 `value("name", std::string{})` 可删掉一半迭代器查找和 `entry_name` 辅助。
   - `with_derived_task_params(type, json params, ...)` 调用方传参时拷一次、按值参数又拷一次，且非 object 重置 `{}` 掩盖上游错误。改为 `void apply_derived_task_params(type, json& params, client_type)` 原地覆盖写（覆盖写已足够，不必先 strip），`strip`/`apply` 共用规则判断。`server_for_client_type` 收入匿名命名空间，删掉只为它准备的 `"unknown" → "CN"` 防御测试。
   - `SwitchTheme.themes` 的默认值已经存在 descriptor 的 `default_value` 里，却又在通用队列规范化器里按类型字符串硬编码补一次，且放在参数校验之后（依赖 `required=false` 才碰巧生效）。移到 `task_registry` 的参数规范化小步骤并在校验前执行，保持“只补这一项默认、不注入其他字段”的契约。
 
@@ -160,7 +149,7 @@
   - `DaemonProbeResult::status` 只写不读；`ShellTarget::base_url` 生产只在内部拼 `window_url`，改成局部变量；`webui_version/core_mode` 若生产诊断不读可一并收窄（`main/shell_target.h/.cpp`）。
   - `http_server.cpp` 的 `make_ws_frame`、`read_file` 各只调用一次，内联（`read_file` 保留非空语义）；`heartbeat.cpp` 的 `now_epoch_ms` 单次包装可内联。
   - `task_registry.h` 的 `field_kind_name` 只在同 cpp 内使用，移入匿名命名空间并从公开头删掉；`find_task_type` 的 `type.empty()` 特判冗余（表内无空串）。
-  - 重复声明/include：`connect_request.h:3,10-12` 已 include 又前向声明 `MaaCoreAdapter`；`http_api_tasks.cpp:6,8` 重复 include `task_registry.h`。
+  - 重复声明：`connect_request.h:3,10-12` 已 include 又前向声明 `MaaCoreAdapter`。
   - `DaemonContext` 使用不一致：`http_api_control.cpp:22-23` 与 `http_api_tasks.cpp:18-20` 写 `ctx_ref` 形参再立即拷成 `ctx`；四个 `bind_*_api` 统一按值接收轻量视图（内部本来就是引用成员），shutdown lambda 只捕获用到的 `request_shutdown`。
   - `DaemonApp` 里 `core_mode` 字符串引用与 `core_adapter` 双源同步维护，全生产只有一处读取；可改成由已发布 adapter 或启动期固定值推导，删 `std::string&` 成员。
 
@@ -202,10 +191,10 @@
 ### T3. 真正容易出 bug 的纯逻辑反而零单测，线上缺陷在 1270 条断言全绿下存在
 - **严重度：中｜修复风险：低**
 - **位置与缺口**：
-  - `webui/src/tasks/queue_control.cpp:16-91`：`normalized_current_queue` 和 `apply_live_param_changes` 无任何直接测试；部分下发后第 N 条被拒的行为完全没锁定。纯函数无需 HTTP，不违反 `AGENTS.md`“HTTP 靠冒烟、不立覆盖率 KPI”。
+  - `queue_control` 的队列读取与热更新（含部分下发后被拒）已随 [C15](archive/021-refactor-1-c15.md) 补入 `test_tasks.cpp`。
   - `webui/src/tasks/start_coordinator.cpp:263-292`：自动连接成功后 `start_task_queue` 失败 → WS `start_failed {phase:"start", ...}` 这一 001 明确契约完全没测；现有 `test_start_coordinator.cpp` 只测了成功、`phase:"connect"` 失败、取消、未配置。`begin` 的三个提交失败枚举分支也无断言。
   - 本报告 C1–C6、C9、C12 都已给出确定的最小复现（其中 C1、C3–C6、C9 修复时已补回归测试，其余现有测试未抓）。
-- **减法方案**：不铺 HTTP 测试大网，只补约 8–10 个高信噪比用例：复用 `test_task_executor.cpp:85-121` 已有的注错 Stub 模式直接测 `queue_control` 和 `StartCoordinator`（C1、C3–C6、C9 的回归测试已在修复提交中补齐）。
+- **减法方案**：复用 `test_task_executor.cpp` 已有的注错 Stub 模式直接测 `StartCoordinator`，其余回归用例随对应修复补齐。
 
 ### T4. 把 `CoreStub` 私有行为和演示脚本当成“公共 Adapter 契约”，且注释与上游事实相反
 - **严重度：中｜修复风险：低**
@@ -366,8 +355,8 @@
 1. ~~**第一批：修已复现的正确性 bug**~~（C1–C6、C9、C10、C14 及 `/api/shutdown` detach 线程补充项全部完成、复核与验收通过，已归档至 `archive/021-refactor-1-batch-1.md`）。
 
 2. **第二批：纯结构性减法，不改外部正常契约**
-   - 已完成并归档：[C7 `EventBus` 异常边界与 T8 去 `drain_once`](archive/021-refactor-1-c7-t8.md)、[C8 `FieldKind::Json` 校验](archive/021-refactor-1-c8.md)。
-   - 其余：C15 `queue_control` 复用、C16 `HttpServer` 路由样板与死钩子清理、C17 的 Stub 单槽与参数校验统一部分、C20–C26 低风险清理。
+   - 已完成并归档：[C7 `EventBus` 异常边界与 T8 去 `drain_once`](archive/021-refactor-1-c7-t8.md)、[C8 `FieldKind::Json` 校验](archive/021-refactor-1-c8.md)、[C15 `queue_control` 复用](archive/021-refactor-1-c15.md)。
+   - 其余：C16 `HttpServer` 路由样板与死钩子清理、C17 的 Stub 单槽与参数校验统一部分、C20–C26 低风险清理。
    - C11 热更新回滚补偿、C12 connect 参数口径统一、C13 `StartCoordinator` 去缓存这三个涉及明确边界语义的改动，在动手前先确认本报告列出的口径选项（建议：C11 采用逆序补偿回滚；C12 的 `extras:null` 视为缺席、`{}` 跳过、非字符串可选字段 400；C13 按同锁提交+单 pending 结果收敛）。
    - 验收：除明确批准的失败边界变化外 HTTP/WS 输出等价；净删代码行显著大于新增行；curl/wscat 冒烟覆盖鉴权、SPA fallback、队列热更、Start/Stop/Disconnect、Shutdown。
 
