@@ -428,18 +428,19 @@ struct CoreStub::Impl {
             return;
         }
         // AsyncCallInfo（Assistant.cpp:854：what=调用类型，async_call_id 关联，details.ret 判定）
+        // connected_ 须先于回调更新（与 Native 回调前已建立连接一致），且发事件时不持锁
         const auto cost = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - begin);
+        {
+            std::lock_guard lock(mutex);
+            connected_ = !fail;
+        }
         emit(AsstMsg::AsyncCallInfo, {
                                          { "uuid", fail ? "" : "STUB-DEVICE" },
                                          { "what", "Connect" },
                                          { "async_call_id", job.connect_id },
                                          { "details", { { "ret", !fail }, { "cost", cost.count() } } },
                                      });
-        {
-            std::lock_guard lock(mutex);
-            connected_ = !fail;
-        }
         spdlog::debug("Stub 连接回放结束: address={} connected={} cost={}ms",
             job.connect_params.address, !fail, cost.count());
     }

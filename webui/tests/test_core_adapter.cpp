@@ -181,7 +181,52 @@ TEST_CASE("连接成功契约：UuidGot → Connected → AsyncCallInfo(ret=true
     CHECK(entries[2].details["async_call_id"] == call_id);
     CHECK(entries[2].details["details"]["ret"] == true);
 
-    CHECK(eventually_true([&] { return stub.connected(); }));
+    CHECK(stub.connected()); // AsyncCallInfo 投递前 connected_ 已就位，无需轮询等待
+}
+
+TEST_CASE("连接状态先于结果回调可见：AsyncCallInfo 回调内即查到对应 connected()")
+{
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::vector<std::pair<core::AsyncCallId, bool>> observed;
+    const core::CoreStub* stub_ptr = nullptr;
+
+    core::CoreStub stub(
+        core::CoreCallbacks { [&](core::AsstMsgId msg, std::string_view details) {
+            const auto parsed = nlohmann::json::parse(details);
+            if (msg != static_cast<AsstMsgId>(AsstMsg::AsyncCallInfo)
+                || parsed.value("what", std::string { }) != "Connect") {
+                return;
+            }
+            // emit 不持锁，可在回调线程安全重入查询；同步验证事件到达瞬间的状态
+            const bool connected_now = stub_ptr->connected();
+            std::lock_guard lock(mutex);
+            observed.emplace_back(parsed.at("async_call_id").get<core::AsyncCallId>(),
+                connected_now);
+            cv.notify_all();
+        } },
+        fast_stub());
+    stub_ptr = &stub;
+    REQUIRE(stub.load(core::CorePaths { }).ok);
+
+    const auto ok_id = stub.async_connect({ "adb", "127.0.0.1:5555", "General" });
+    REQUIRE(ok_id > core::kInvalidAsyncCallId);
+    {
+        std::unique_lock lock(mutex);
+        REQUIRE(cv.wait_for(lock, std::chrono::milliseconds(5000),
+            [&] { return observed.size() >= 1; }));
+        CHECK(observed[0] == std::make_pair(ok_id, true));
+    }
+
+    const auto fail_id
+        = stub.async_connect({ "adb", std::string(core::kStubFailAddress), "General" });
+    REQUIRE(fail_id > core::kInvalidAsyncCallId);
+    {
+        std::unique_lock lock(mutex);
+        REQUIRE(cv.wait_for(lock, std::chrono::milliseconds(5000),
+            [&] { return observed.size() >= 2; }));
+        CHECK(observed[1] == std::make_pair(fail_id, false));
+    }
 }
 
 TEST_CASE("连接失败契约：保留地址 __fail__ → ConnectFailed + AsyncCallInfo(ret=false)")
