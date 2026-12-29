@@ -2,7 +2,7 @@
 
 > 基准：`MaaWpfGui/Services/StageManager.cs`、`Models/StageInfo.cs`、`Models/StageActivityInfo.cs`、`Models/MaaApi/SideStoryActivity.cs`、`Extensions/DateTimeExtension.cs`、`Services/Web/MaaApiService.cs`、`ViewModels/UserControl/TaskQueue/FightTaskUserControlModel.cs`；本地资源样本 `resource/stages.json`、`resource/item_index.json`。
 > 现状：`front/src/lib/tasks/param-schema.ts`（硬编码 `STAGE_GROUPS`）、`front/src/lib/components/tasks/param-stage-field.svelte`、`webui/src/app/daemon_boot.cpp`（`core_probe.dir` 可定位 `resource/`）、`webui/include/config/config_store.h`（`doc_client_type` 单一客户端类型读取口）。
-> 关联：`011-taskqueue-parity.md`（P2.0 资源/数据接口、P2.3 Fight 关卡选择器）、`003-backlog.md`（Fight.stage 随资源热更）、`001-architecture.md`（REST API / core 装载 / front 结构）、`013-task-settings-linkage.md`（全局客户端类型）。
+> 关联：`011-taskqueue-parity.md`（P2.0 资源/数据接口、P2.3 Fight 关卡选择器）、`017-toolbox-parity.md`（工具箱/小游戏资源依赖）、`003-backlog.md`（Fight.stage 随资源热更）、`001-architecture.md`（REST API / core 装载 / front 结构）、`013-task-settings-linkage.md`（全局客户端类型）。
 > 性质：资源/数据接口系列第一片（关卡 + 活动）。**本切片只做 daemon 数据接口、测试与文档**；前端接入（替换 `STAGE_GROUPS`、隐藏不可用开关、今日开放 Tip 等）归 P2.3。动工前先确认「待决事项」，落地时同步 001 契约。
 
 ## 范围与非目标
@@ -22,7 +22,7 @@
 - 不重写前端关卡选择器与 Tip 区（P2.3，后续消费本 API）；
 - 不做材料清单/图标、仓库库存、公招 Tag、干员列表、编队/基建方案/主题列表（P2.0 后续切片）；
 - 不做资源更新器（002/003 已有决策），不实现自动下载/解压资源包；
-- 不移植 `StageActivityV2.json` 里的 `miniGame` 条目（工具箱/小游戏后续按需另立）；
+- 不移植 `StageActivityV2.json` 里的 `miniGame` 条目——本切片不实现，但由 `017-toolbox-parity.md` 作为后续切片消费：需复用本切片的 `StageActivityV2` 解析/缓存/`MinimumRequired` 字段能力，新增 `GET /api/resources/minigames`（或等价接口），不得另建第二套下载与缓存实现；
 - 不移植 WPF `MinimumRequired` 低版本提示文案的完整逻辑（首版按客户端返回全部活动阶段；若 core 版本解析能力就绪再补）；
 - 不做 `HideUnavailableStage` / 备选关卡 / 每周排班 / 临期药等 UI 与任务参数行为（属 P2.3）。
 
@@ -33,7 +33,7 @@
 - `resource/stages.json`（约 807 KB，616 条）：字段为 `code / stageId / apCost / dropInfos`，**没有**开放星期、活动时间段、分组、显示文案或隐藏标记；其中混有大量历史活动关，且部分常用关（`Annihilation`、`H-12-4` 等）不在表内。适合作为精确关卡元数据/热更来源，不适合直接作为完整下拉清单。
 - 常驻关卡（含资源本/芯片本开放星期）在 MaaWpfGui 中硬编码于 `StageManager.AddPermanentStages`：
   - 主线精选：`1-7`、`R8-11`、`12-17-HARD`；
-  - 资源本：`CE`（Tue/Thu/Sat/Sun）、`AP`（Mon/Thu/Sat/Sun）、`CA`（Tue/Wed/Fri/Sun）、`SK`（Mon/Wed/Fri/Sat）、`LS`（每天）；
+  - 资源本：`CE`（Tue/Thu/Sat/Sun）、`AP`（Mon/Thu/Sat/Sun）、`CA`（Tue/Wed/Fri/Sun）、`SK`（Mon/Wed/Fri/Sat）、`LS`（每天）；**最新 WPF 语义：常规资源关使用无编号 `CE/LS/CA/AP/SK` 表示自动最高可代理关**，旧 `CE-6`/`LS-6`/`CA-5`/`AP-5`/`SK-5` 由 `ResourceStageMigrationConverter`/`NormalizeStage` 迁移/归一化（接口按新值返回，前端 P2.3 同步处理）；
   - 芯片本：`PR-A-1/2`（Mon/Thu/Fri/Sun）、`PR-B-1/2`（Mon/Tue/Fri/Sat）、`PR-C-1/2`（Wed/Thu/Sat/Sun）、`PR-D-1/2`（Tue/Wed/Sat/Sun）；
   - `Annihilation`；隐藏项 `OF-1`、`OF-F3`；
   - 空值 `""` 为「当前/上次」占位，不进入接口。
@@ -189,7 +189,7 @@
 - [ ] 活动解析：样例 `StageActivityV2` 的 `TimeZone` 时间换算、`open/upcoming/expired` 边界（等于 start/expire 时）。
 - [ ] 客户端映射：`Bilibili → Official` 分节；各客户端时区与鹰历 04:00 换日（跨日前后 `day_of_week` 正确变化）。
 - [ ] 状态计算：SideStory 进行/未开始/过期；`resourceCollection` 开放时资源/芯片本每天开放、过期后按 `open_days` 回落；常驻关始终开放；隐藏项标记。
-- [ ] 资源联动：`stages.json` 缺失/损坏降级常驻骨架；文件 mtime/size 变化后刷新元数据；精确资源关代号映射（如 `CE-6` 可查 `ap_cost/stage_id`）若实现。
+- [ ] 资源联动：`stages.json` 缺失/损坏降级常驻骨架；文件 mtime/size 变化后刷新元数据；无编号资源关归一化（`CE`/`LS` 等）与旧代号 `CE-6` 等兼容映射/迁移。
 - [ ] 缓存容错：活动缓存损坏不崩溃且保留旧内存数据；无效活动条目被跳过；响应无 5xx。
 - [ ] HTTP：`GET /api/resources/stages` 返回结构/字段类型正确；鉴权沿用；`curl` 冒烟记录在实施记录。
 
@@ -198,6 +198,7 @@
 - `GET /api/resources/items`（材料清单/图标/仓库库存，P2.3 掉落目标、P3 仓库维护依赖）；
 - `GET /api/resources/recruit-tags`（公招 Tag 字典，P2.1 依赖）；
 - `GET /api/resources/operators`（干员列表/头像，P2.2 Fiammetta / P3 Roguelike/OperProgress 依赖）；
+- `GET /api/resources/minigames`（`StageActivityV2.miniGame` 动态条目 + 内置常驻条目，017 工具箱/牛杂依赖；需含分类/开放过期/`MinimumRequired`）；
 - 编队、基建方案文件、主题列表等（P2.2/P2.4/P3）。
 
-以上共用 `/api/resources/*` 命名空间与 `resources/` 模块，后续切片分别补 001 契约与数据来源说明。
+以上共用 `/api/resources/*` 命名空间与 `resources/` 模块，后续切片分别补 001 契约与数据来源说明。`StageActivityV2` 的解析、缓存与失败回落应保持单一实现，供 `stages` 与 `minigames` 共用（见 017）。

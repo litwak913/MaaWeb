@@ -2,7 +2,7 @@
 
 > 基准：`MaaWpfGui/Views/UserControl/TaskQueue/*.xaml`、`ViewModels/UserControl/TaskQueue/*.cs`、`Models/AsstTasks/*.cs`、`ViewModels/UserControl/Settings/GameSettingsUserControlModel.cs`、`ViewModels/UI/SettingsViewModel.cs`。
 > 现状：`webui/src/tasks/task_registry.cpp`、`webui/src/tasks/connect_request.cpp`、`webui/src/http/http_api_config.cpp`、`front/src/lib/tasks/param-schema.ts`、`front/src/lib/api/connect.svelte.ts`。
-> 关联：`004-connection-settings.md`（连接设置页）、`011-taskqueue-parity.md`（P2.4 StartUp / 表单完整度）、`001-architecture.md`（配置 schema / API 契约）、`003-backlog.md`。
+> 关联：`004-connection-settings.md`（连接设置页）、`011-taskqueue-parity.md`（P2.4 StartUp / 表单完整度）、`018-global-settings-parity.md`（全局设置/第三方扩展/运行时）、`001-architecture.md`（配置 schema / API 契约）、`003-backlog.md`。
 > 性质：联动盘点 + 后续收敛计划。本文不立即改变现行 API/schema；动工时先把结论同步到 `001`，再按 S1–S4 拆分落地。
 
 ## 结论与边界
@@ -21,7 +21,7 @@ WPF 一键长草与设置页的联动分三类，MaaWeb 不能按「任务页上
 - **不在任务页复制连接表单**：MaaWeb 继续走「连接设置页保存 → Start 自动连接」路径（M3.5 已落地）。
 - **MaaWeb 未注册的 WPF 任务不纳入本轮**：`DepotMaintain` / `UserDataUpdate` 等只记录影响，不提前实现。
 
-非目标：不移植 WPF 界面个性化设置（卡片日志、悬浮按钮、引导、Overlay 等）；不为客户端类型引入逐任务覆盖；不因本次收敛重写第三方服务能力。
+非目标：本文不移植 WPF 界面个性化设置（卡片日志、悬浮按钮、引导、Overlay 等；分级规划见 018 P3，Overlay 仍按 003 P2）；不为客户端类型引入逐任务覆盖；不因本次收敛重写第三方服务能力（一图流 OpenAPI/干员辅助归 018 G4）。
 
 ## WPF 联动清单
 
@@ -70,7 +70,7 @@ WPF 一键长草与设置页的联动分三类，MaaWeb 不能按「任务页上
 
 - 任务禁用三态 `IsEnable = null` 与 `MainTasksInvertNullFunction`：WPF 全局开关决定未显式勾选任务的执行语义；MaaWeb 已决定不采用三态（见 011 P1.3），不迁移。
 - `HideHoverActionButtons`、卡片日志样式、日志缩略图数量、引导、成就弹窗等：WPF 界面偏好，不属于任务执行配置。
-- 外部通知、定时任务、后处理、脚本钩子、连接重试等：各有独立计划或属队列/连接执行策略，不塞进开始唤醒参数。
+- 外部通知、定时任务、后处理、脚本钩子、连接重试等：各有独立计划或属队列/连接执行策略，不塞进开始唤醒参数（定时/后处理见 011 P3，外部通知/脚本/运行时见 018，连接见 004）。
 
 ## 当前 MaaWeb 的偏差
 
@@ -127,7 +127,7 @@ WPF 一键长草与设置页的联动分三类，MaaWeb 不能按「任务页上
 ### S2 · 开始唤醒表单收敛
 
 - [ ] 保持长草页不内嵌连接表单；连接未配置或失效时引导去 `/settings/connection`，Start 仍走自动连接。
-- [ ] 补齐 `AccountSwitchEnabled`（或等价状态）与 `account_name` 的联动校验；按全局连接模式/客户端类型显隐禁用。注意它只是 WPF 侧是否发送账号名的开关，**不得透传给 core**：MaaWeb 可采用「账号名非空即启用」的简化语义，或引入条目级 GUI 字段并在 append/hot-update 前剥离；选定后同步 `001` 的任务 params 契约。
+- [ ] 补齐 `AccountSwitchEnabled`（或等价状态）与 `account_name` 的联动校验；按全局连接模式/客户端类型显隐禁用。注意它只是 WPF 侧是否发送账号名的开关，**不得透传给 core**：MaaWeb 可采用「账号名非空即启用」的简化语义，或复用 011 P2.5 的条目级 GUI 状态字段并在 append/hot-update 前剥离；选定后同步 `001` 的任务 params/状态契约。
 - [ ] `start_game_enabled` 默认 false，PC 模式禁用/置 false；运行中热更规则以 core 受理为准。
 - [ ] 账号切换手动执行只作为可选动作，不引入新的配置存储。
 
@@ -135,10 +135,11 @@ WPF 一键长草与设置页的联动分三类，MaaWeb 不能按「任务页上
 
 ### S3 · 第三方上报全局化（可与 S1 分阶段）
 
-- [ ] 新增全局第三方设置（企鹅物流/一图流开关与 ID）或明确暂不支持，写入 `001`/`004` 或 003。
+- [ ] 新增全局第三方设置（企鹅物流/一图流开关与 ID，以及 018 G4 的 OpenAPI/干员辅助扩展）或明确暂不支持，写入 `001`/`018` 或 003。
 - [ ] daemon 构造 `Fight` / `Recruit`（及未来 `DepotMaintain`）参数时注入上报项；`UserDataUpdate` 的一图流 token 也归第三方设置。
 - [ ] 过渡期：全局设置落地前，现有逐任务 `report_*` 字段是唯一可用入口，可暂时保留但标注为过渡；全局设置落地后逐任务字段降级/移除，并明确以全局值为准，避免双源。
 - [ ] 前端设置页补对应表单与 i18n；更新 `Fight/Recruit` descriptor、表单标签与测试。
+- [ ] 最新 WPF 第三方设置扩展（一图流 OpenAPI token/校验、`OperBoxUseYituliuApi`、`EnableOperBoxAssist`、干员数据可用性）归 `018-global-settings-parity.md` G4，与 015/016/017 共用配置域与出站层；本步骤只负责上报开关/ID 的全局化。
 
 **验收**：上报配置只需设置一次，对该任务类型全部生效；任务表单不再要求逐任务填写上报开关/ID；旧配置迁移后行为一致。
 
@@ -147,8 +148,9 @@ WPF 一键长草与设置页的联动分三类，MaaWeb 不能按「任务页上
 - [ ] `Mall`：按全局客户端类型追加对应语言的默认黑名单（对齐 WPF 三人映射），不显示为可编辑项。
 - [ ] `Roguelike`：干员候选按全局客户端过滤，主题按客户端显示「未适配」；名称本地化跟随界面偏好。
 - [ ] `Fight` / 关卡与活动数据：开放状态、时区、资源版本跟随全局客户端；不在任务 params 存派生状态。
-- [ ] `OperProgress` 等名称本地化跟随界面语言，不进入任务参数。
-- [ ] 依赖后续资源接口的项与 011 P2 资源接口合并评估，不单独造数据通道。
+- [ ] `OperProgress` 等名称本地化跟随界面语言，不进入任务参数（语言/OperNameLanguage 扩展归 018 G9）。
+- [ ] **客户端资源加载规则**：当前 MaaWeb 尚未按客户端分组加载 global 资源；最新 WPF 在 PC 模式额外加载 `platform_diff/PC/resource`，外服再加载 `platform_diff/PC/global/<client>/resource`。需与 001 core 装载、020 资源更新器及 004 PC 连接联动，明确资源重载/重启策略。
+- [ ] 依赖后续资源接口的项与 011 P2 资源接口（014/017）合并评估，不单独造数据通道。
 
 ## 落地前需要先定的问题
 
@@ -161,6 +163,7 @@ WPF 一键长草与设置页的联动分三类，MaaWeb 不能按「任务页上
 
 - `001-architecture.md`：全局客户端类型配置字段、`/api/connect` 的 `client_type` 语义、任务参数中派生字段的校验/注入/迁移、第三方设置配置（若做）。
 - `004-connection-settings.md`：连接页继续作为唯一连接配置入口；任务页不复制连接表单；连接与游戏客户端设置的分工。
-- `011-taskqueue-parity.md`：P2.4 StartUp 条目改为引用本文；移除「全局设置与任务参数语义说明」的重复描述。
-- `003-backlog.md`：若第三方全局设置或客户端派生行为暂缓，记入 backlog 或非目标。
+- `011-taskqueue-parity.md`：P2.4 StartUp 条目改为引用本文；移除「全局设置与任务参数语义说明」的重复描述；条目级 GUI 状态统一按 011 P2.5。
+- `003-backlog.md`：若第三方全局设置或客户端派生行为暂缓，记入 backlog 或非目标；第三方扩展细节见 018。
+- `018-global-settings-parity.md`：第三方 OpenAPI/干员辅助、配置档案（`custom_config` 联动）与界面语言扩展。
 - i18n：新增的账号切换/客户端/第三方说明文案进 `front/src/lib/i18n/locales/`，双 locale 同步。

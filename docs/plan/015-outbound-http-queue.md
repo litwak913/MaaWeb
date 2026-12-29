@@ -2,7 +2,7 @@
 
 > 基准：`MaaWpfGui/Main/AsstProxy.cs`（`ProcReportRequest`）、`Services/Web/GameDataReportService.cs`、`Services/Web/HttpService.cs`、`Services/ExternalNotification/*`、`Services/RemoteControl/RemoteControlService.cs`、`Services/Web/YituliuApiService.cs`、`Helper/CopilotHelper.cs`；MaaCore `Task/ReportDataTask.cpp`、`Task/Fight/StageDropsTaskPlugin.cpp`、`Task/Miscellaneous/AutoRecruitTask.cpp`。
 > 现状：`webui/src/bus/event_normalizer.cpp`（`ReportRequest` 为 `Unmapped`）、`webui/src/app/daemon_app.cpp`、`webui/src/tasks/task_registry.cpp`、`webui/include/config/config_store.h`、`webui/src/main/shell_target.cpp`（entry 侧 daemon 探测/停机当前用 `httplib::Client`）、`vcpkg.json`（无出站 HTTP 依赖）、`docs/plan/013-task-settings-linkage.md`（第三方全局设置）、`docs/plan/014-resource-data-api.md`（资源接口联网拉取）。
-> 关联：`001-architecture.md`（模块、事件流、配置 schema）、`003-backlog.md`（外部通知、远程控制增强）、`011-taskqueue-parity.md`、`013-task-settings-linkage.md`。
+> 关联：`001-architecture.md`（模块、事件流、配置 schema）、`003-backlog.md`、`011-taskqueue-parity.md`、`013-task-settings-linkage.md`、`016-copilot-parity.md`、`017-toolbox-parity.md`、`018-global-settings-parity.md`（外部通知/远程控制/第三方 OpenAPI）、`019-daily-report.md`、`020-update-parity.md`（更新/资源下载）。
 > 性质：出站 HTTP 基础设施计划（模块 `net/` + 队列 + 首个业务消费者 `ReportRequest`）。**本切片只做 daemon 侧**：`net/HttpClient`、`net/HttpQueue`、`ReportRequest` 接入、第三方 id 回写与测试；不实现通知渠道、远程控制、设置页 UI 与前端渲染。
 
 ## 结论与边界
@@ -43,10 +43,10 @@
 
 | 场景 | 位置 | 接入方式 |
 | --- | --- | --- |
-| 外部通知（ServerChan / Telegram / Discord / DingTalk / Bark / Qmsg / Gotify / SMTP / 自定义 Webhook） | `Services/ExternalNotification/*` | 走 `HttpQueue`（P2 通知渠道落地时） |
-| 远程控制状态上报 / 拉任务 | `Services/RemoteControl/RemoteControlService.cs` | 状态上报走队列；拉任务/WS 推送后续另行设计 |
-| 作业评分 | `Helper/CopilotHelper.cs:105` | 用户动作需即时结果 → `HttpClient` 同步，不进队列 |
-| MAA API / 更新检查 / 资源下载 / 一图流 OpenAPI / prts.plus 作业拉取 | `MaaApiService`、`MirrorChyanUpdateHelper`、`ResourceUpdater`、`YituliuApiService`、`CopilotHelper` | `HttpClient` 同步 / 下载（含 ETag 缓存由调用方处理） |
+| 外部通知（ServerChan / Telegram / Discord / DingTalk / Bark / Qmsg / Gotify / SMTP / 自定义 Webhook） | `Services/ExternalNotification/*` | 走 `HttpQueue`（计划见 `018` G3；SMTP 传输按需单独评估） |
+| 远程控制状态上报 / 拉任务 | `Services/RemoteControl/RemoteControlService.cs` | 状态上报走队列；拉任务/WS 推送后续见 `018` G5 |
+| 作业评分 / prts.plus 作业拉取 | `Helper/CopilotHelper.cs` | 评分/短请求 `HttpClient` 同步或按 `016` 设计；详见 016 |
+| MAA API / 更新检查 / 资源下载 / 一图流 OpenAPI / prts.plus 作业拉取 | `MaaApiService`、`MirrorChyanUpdateHelper`、`ResourceUpdater`、`YituliuApiService`、`CopilotHelper` | `HttpClient` 同步 / 下载（含 ETag 缓存由调用方处理）；更新/资源下载见 `020`、工具箱/干员数据见 `017/018` |
 
 ### MaaWeb 当前状态
 
