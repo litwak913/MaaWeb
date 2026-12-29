@@ -37,15 +37,7 @@
 
 # 二、测试问题清单（与代码分开）
 
-> 已完成并归档：[T1–T2 临时目录隔离与 Native 测试门控](archive/021-refactor-1-t1-t2.md)、[T8](archive/021-refactor-1-c7-t8.md)。
-
-### T3. 真正容易出 bug 的纯逻辑反而零单测，线上缺陷在 1270 条断言全绿下存在
-- **严重度：中｜修复风险：低**
-- **位置与缺口**：
-  - `test_tasks.cpp` 已覆盖 [C15 队列读取与热更新](archive/021-refactor-1-c15.md)、[C11 部分下发被拒与写盘失败后的补偿](archive/021-refactor-1-c11.md)。
-  - `webui/src/tasks/start_coordinator.cpp:263-292`：自动连接成功后 `start_task_queue` 失败 → WS `start_failed {phase:"start", ...}` 这一 001 明确契约完全没测；现有 `test_start_coordinator.cpp` 只测了成功、`phase:"connect"` 失败、取消、未配置。`begin` 的三个提交失败枚举分支也无断言。
-  - C1–C6、C9、C12 的最小复现中，C1、C3–C6、C9 和 [C12 连接字段校验](archive/021-refactor-1-c12.md) 已补回归测试，C2 仍缺覆盖。
-- **减法方案**：复用 `test_task_executor.cpp` 已有的注错 Stub 模式直接测 `StartCoordinator`，其余回归用例随对应修复补齐。
+> 已完成并归档：[T1–T2 临时目录隔离与 Native 测试门控](archive/021-refactor-1-t1-t2.md)、[T3 自动启动失败与慢截图并发回归](archive/021-refactor-1-t3.md)、[T8](archive/021-refactor-1-c7-t8.md)。
 
 ### T4. 把 `CoreStub` 私有行为和演示脚本当成“公共 Adapter 契约”
 - **严重度：中｜修复风险：低**
@@ -208,8 +200,8 @@
    - [ ] C19 Windows MSVC 验收：确认默认构建可链接测试，平台库名用例通过。
 
 4. **第四批：测试信噪比整治**
-   - [T1/T2（临时目录隔离与 Native 测试门控）](archive/021-refactor-1-t1-t2.md) 已完成。
-   - 剩余顺序：T3（补关键缺口）→ T4/T5/T6（删 Stub 剧本锁死、常量镜像、自证时序）→ T7/T9/T10（合并样板到 `tests/test_util.h`）。
+   - [T1/T2（临时目录隔离与 Native 测试门控）](archive/021-refactor-1-t1-t2.md)、[T3（自动启动失败与慢截图并发回归）](archive/021-refactor-1-t3.md) 已完成。
+   - 剩余顺序：T4/T5/T6（删 Stub 剧本锁死、常量镜像、自证时序）→ T7/T9/T10（合并样板到 `tests/test_util.h`）。
 
 5. **第五批：文档与注释一次性对齐**
    - D1–D5 先修会误导行为的错事实与过期清单（其中 D2 的 SHARED 库加载、D4 的 M3 关闭口径需你拍板后再落笔）；D6 做文件改名消歧和全代码/CMake/测试的 `Q*` 编号清洗；D7–D9 做长段拆分、去四份重复和上游符号名替换。
