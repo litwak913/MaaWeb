@@ -6,20 +6,17 @@
 #include "tasks/task_queue.h"
 #include "tasks/task_registry.h"
 #include "tasks/task_run_tracker.h"
+#include "test_util.h"
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
 
 #include <filesystem>
-#include <fstream>
 #include <functional>
-#include <iterator>
 #include <memory>
 #include <mutex>
-#include <random>
 #include <set>
 #include <string>
-#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -30,28 +27,9 @@ namespace core = maaweb::webui::core;
 namespace cfg = maaweb::webui::config;
 namespace http = maaweb::webui::http;
 
-std::filesystem::path make_temp_dir()
-{
-    static int counter = 0;
-    const auto dir = std::filesystem::temp_directory_path()
-        / ("maaweb-tasks-test-" + std::to_string(std::random_device { }()) + "-"
-            + std::to_string(++counter));
-    std::filesystem::create_directories(dir);
-    return dir;
-}
-
-struct TempDir {
-    std::filesystem::path path;
-    TempDir()
-        : path(make_temp_dir())
-    {
-    }
-    ~TempDir()
-    {
-        std::error_code ec;
-        std::filesystem::remove_all(path, ec);
-    }
-};
+using maaweb::test::read_text;
+using maaweb::test::TempDir;
+using maaweb::test::write_text;
 
 const nlohmann::json* find_field_in_desc(
     const nlohmann::json& desc, const std::string& type, const std::string& field_name)
@@ -120,7 +98,7 @@ TEST_CASE("有效条目：缺省 enabled=true / params={}，输出规范化为�
           });
 }
 
-TEST_CASE("name 可选：规范化 trim/去换行，空名省略；非字符串拒绝")
+TEST_CASE("name 可选：规范化 trim/去换行，空名省略")
 {
     {
         const auto r = tasks::validate_task_entry(nlohmann::json {
@@ -141,235 +119,109 @@ TEST_CASE("name 可选：规范化 trim/去换行，空名省略；非字符串�
         REQUIRE(r.ok);
         CHECK_FALSE(r.normalized.contains("name"));
     }
-    {
-        const auto r = tasks::validate_task_entry(
-            nlohmann::json { { "type", "Fight" }, { "name", 42 } });
-        CHECK_FALSE(r.ok);
-        CHECK(r.field == "name");
-        CHECK(r.reason == "invalid_type");
-    }
 }
 
-TEST_CASE("条目结构错误：缺 type / 未知类型 / enabled 非布尔 / params 非对象 / 未知条目键")
-{
-    {
-        const auto r = tasks::validate_task_entry(nlohmann::json::object());
-        CHECK_FALSE(r.ok);
-        CHECK(r.field == "type");
-        CHECK(r.reason == "missing_field");
-    }
-    {
-        const auto r = tasks::validate_task_entry(nlohmann::json { { "type", "" } });
-        CHECK_FALSE(r.ok);
-        CHECK(r.field == "type");
-        CHECK(r.reason == "invalid_type");
-    }
-    {
-        const auto r = tasks::validate_task_entry(nlohmann::json { { "type", "Nope" } });
-        CHECK_FALSE(r.ok);
-        CHECK(r.field == "type");
-        CHECK(r.reason == "unknown_type");
-    }
-    {
-        const auto r = tasks::validate_task_entry(
-            nlohmann::json { { "type", "Fight" }, { "enabled", "yes" } });
-        CHECK_FALSE(r.ok);
-        CHECK(r.field == "enabled");
-        CHECK(r.reason == "invalid_enabled");
-    }
-    {
-        const auto r = tasks::validate_task_entry(
-            nlohmann::json { { "type", "Fight" }, { "params", nlohmann::json::array() } });
-        CHECK_FALSE(r.ok);
-        CHECK(r.field == "params");
-        CHECK(r.reason == "invalid_params_type");
-    }
-    {
-        const auto r = tasks::validate_task_entry(nlohmann::json {
-            { "type", "Fight" }, { "params", nlohmann::json::object() }, { "extra", 1 } });
-        CHECK_FALSE(r.ok);
-        CHECK(r.field == "extra");
-        CHECK(r.reason == "invalid_field");
-    }
-}
-
-TEST_CASE("SwitchTheme.themes：非必填数组，缺省规范化为 []（core set_params 要求键存在）")
-{
-    {
-        const auto r = tasks::validate_task_entry(nlohmann::json { { "type", "SwitchTheme" } });
-        REQUIRE(r.ok);
-        CHECK(r.normalized.at("params").at("themes") == nlohmann::json::array());
-    }
-    {
-        const auto r = tasks::validate_task_entry(nlohmann::json {
-            { "type", "SwitchTheme" }, { "params", { { "themes", nlohmann::json::array() } } } });
-        REQUIRE(r.ok);
-        CHECK(r.normalized.at("params").at("themes") == nlohmann::json::array());
-    }
-    {
-        const auto r = tasks::validate_task_entry(nlohmann::json {
-            { "type", "SwitchTheme" },
-            { "params", { { "themes", { "蚀雨", "蚀雨", "NightTheme" } } } } });
-        REQUIRE(r.ok);
-        CHECK(r.normalized.at("params").at("themes")
-            == nlohmann::json({ "蚀雨", "蚀雨", "NightTheme" }));
-    }
-    for (const auto& bad : { nlohmann::json("x"), nlohmann::json::array({ 1 }) }) {
-        const auto r = tasks::validate_task_entry(
-            nlohmann::json { { "type", "SwitchTheme" }, { "params", { { "themes", bad } } } });
-        CHECK_FALSE(r.ok);
-        CHECK(r.field == "params.themes");
-        CHECK(r.reason == "invalid_type");
-    }
-}
-
-TEST_CASE("字段级校验：JSON 字段须匹配声明的数组或对象类型")
+TEST_CASE("条目结构错误：定位字段和拒绝原因")
 {
     using nlohmann::json;
-    const auto check_invalid = [](const char* type, const json& params, const std::string& field) {
+    struct BadEntry {
+        json entry;
+        const char* field;
+        const char* reason;
+    };
+    const BadEntry cases[] = {
+        { json::object(), "type", "missing_field" },
+        { { { "type", "" } }, "type", "invalid_type" },
+        { { { "type", "Nope" } }, "type", "unknown_type" },
+        { { { "type", "Fight" }, { "name", 42 } }, "name", "invalid_type" },
+        { { { "type", "Fight" }, { "enabled", "yes" } }, "enabled", "invalid_enabled" },
+        { { { "type", "Fight" }, { "params", json::array() } }, "params", "invalid_params_type" },
+        { { { "type", "Fight" }, { "params", json::object() }, { "extra", 1 } },
+            "extra", "invalid_field" },
+    };
+    for (const auto& [entry, field, reason] : cases) {
+        CAPTURE(entry);
+        const auto r = tasks::validate_task_entry(entry);
+        CHECK_FALSE(r.ok);
+        CHECK(r.field == field);
+        CHECK(r.reason == reason);
+    }
+}
+
+TEST_CASE("SwitchTheme.themes：缺省规范化为 []（core set_params 要求键存在）")
+{
+    const auto r = tasks::validate_task_entry({ { "type", "SwitchTheme" } });
+    REQUIRE(r.ok);
+    CHECK(r.normalized.at("params").at("themes") == nlohmann::json::array());
+}
+
+TEST_CASE("字段级校验：类型 / 枚举 / 范围 / 必填")
+{
+    using nlohmann::json;
+    struct BadParams {
+        const char* type;
+        json params;
+        const char* field;
+        const char* reason;
+    };
+    const BadParams cases[] = {
+        { "SwitchTheme", { { "themes", "x" } }, "params.themes", "invalid_type" },
+        { "SwitchTheme", { { "themes", { 1 } } }, "params.themes", "invalid_type" },
+        { "Fight", { { "times", "many" } }, "params.times", "invalid_type" },
+        { "Fight", { { "drops", json::array() } }, "params.drops", "invalid_type" },
+        { "Fight", { { "medicine_expire_days", -1 } }, "params.medicine_expire_days", "invalid_range" },
+        { "Fight", { { "series", 11 } }, "params.series", "invalid_range" },
+        { "Infrast", json::object(), "params.facility", "missing_field" },
+        { "Infrast", { { "mode", 123 } }, "params.mode", "invalid_field" },
+        { "Infrast", { { "facility", { "Power" } }, { "drones", "Unknown" } },
+            "params.drones", "invalid_field" },
+        { "Recruit", json::object(), "params.select", "missing_field" },
+        { "Recruit", { { "select", nullptr }, { "confirm", { 4 } } }, "params.select", "invalid_type" },
+        { "Recruit", { { "select", { 4 } }, { "confirm", "x" } }, "params.confirm", "invalid_type" },
+        { "Recruit", { { "select", { 4 } }, { "confirm", { 4 } }, { "extra_tags_mode", 3 } },
+            "params.extra_tags_mode", "invalid_field" },
+        { "Recruit", { { "select", { 4 } }, { "confirm", { 4 } }, { "preserve_tags", { 1 } } },
+            "params.preserve_tags", "invalid_type" },
+        { "Roguelike", { { "mode", 3 } }, "params.mode", "invalid_field" },
+        { "Roguelike", { { "core_char_list", json::object() } }, "params.core_char_list", "invalid_type" },
+        { "Roguelike", { { "blackflow_start_rewards", 4096 } }, "params.blackflow_start_rewards",
+            "invalid_range" },
+    };
+    for (const auto& [type, params, field, reason] : cases) {
+        CAPTURE(type);
         CAPTURE(params);
         const auto r = tasks::validate_task_entry({ { "type", type }, { "params", params } });
         CHECK_FALSE(r.ok);
         CHECK(r.field == field);
-        CHECK(r.reason == "invalid_type");
-    };
-    check_invalid("Recruit", { { "select", nullptr }, { "confirm", { 4 } } }, "params.select");
-    check_invalid("Recruit", { { "select", { 4 } }, { "confirm", "x" } }, "params.confirm");
-    check_invalid("Roguelike", { { "core_char_list", json::object() } }, "params.core_char_list");
-    check_invalid("Fight", { { "drops", json::array() } }, "params.drops");
+        CHECK(r.reason == reason);
+    }
 }
 
-TEST_CASE("字段级校验：类型 / 枚举 / 范围 / 必填，未知字段透传")
+TEST_CASE("合法参数原样保留：枚举、嵌套数组、未知字段，不补默认值")
 {
-    {
-        const auto r = tasks::validate_task_entry(nlohmann::json {
-            { "type", "Fight" }, { "params", { { "times", "many" } } } });
-        CHECK_FALSE(r.ok);
-        CHECK(r.field == "params.times");
-        CHECK(r.reason == "invalid_type");
-    }
-    {
-        const auto r = tasks::validate_task_entry(nlohmann::json {
-            { "type", "Fight" }, { "params", { { "medicine_expire_days", -1 } } } });
-        CHECK_FALSE(r.ok);
-        CHECK(r.field == "params.medicine_expire_days");
-        CHECK(r.reason == "invalid_range");
-    }
-    {
-        const auto r = tasks::validate_task_entry(nlohmann::json {
-            { "type", "Fight" }, { "params", { { "series", 11 } } } });
-        CHECK_FALSE(r.ok);
-        CHECK(r.field == "params.series");
-        CHECK(r.reason == "invalid_range");
-    }
-    {
-        const auto r = tasks::validate_task_entry(nlohmann::json {
-            { "type", "Infrast" }, { "params", { { "mode", 123 } } } });
-        CHECK_FALSE(r.ok);
-        CHECK(r.field == "params.mode");
-        CHECK(r.reason == "invalid_field");
-    }
-    {
-        const auto r = tasks::validate_task_entry(nlohmann::json {
-            { "type", "Infrast" },
-            { "params", { { "facility", { "Power" } }, { "drones", "Unknown" } } } });
-        CHECK_FALSE(r.ok);
-        CHECK(r.field == "params.drones");
-        CHECK(r.reason == "invalid_field");
-    }
-    {
-        const auto r = tasks::validate_task_entry(nlohmann::json {
-            { "type", "Infrast" },
-            { "params", { { "facility", { "Power" } }, { "drones", "CombatRecord" } } } });
-        CHECK(r.ok);
-    }
-    {
-        const auto r = tasks::validate_task_entry(nlohmann::json {
-            { "type", "Recruit" },
-            { "params",
-                { { "select", { 4 } }, { "confirm", { 4 } }, { "extra_tags_mode", 3 } } } });
-        CHECK_FALSE(r.ok);
-        CHECK(r.field == "params.extra_tags_mode");
-        CHECK(r.reason == "invalid_field");
-    }
-    {
-        const auto r = tasks::validate_task_entry(nlohmann::json {
-            { "type", "Recruit" },
-            { "params", { { "select", { 4 } }, { "confirm", { 4 } }, { "extra_tags_mode", 2 },
-                            { "preserve_tags", { "支援机械" } } } } });
-        CHECK(r.ok);
-        CHECK(r.normalized.at("params").at("preserve_tags")
-            == nlohmann::json::array({ "支援机械" }));
-    }
-    {
-        const auto r = tasks::validate_task_entry(nlohmann::json {
-            { "type", "Recruit" },
-            { "params", { { "select", { 4 } }, { "confirm", { 4 } },
-                            { "preserve_tags", { 1 } } } } });
-        CHECK_FALSE(r.ok);
-        CHECK(r.field == "params.preserve_tags");
-        CHECK(r.reason == "invalid_type");
-    }
-    {
-        const auto r = tasks::validate_task_entry(nlohmann::json {
-            { "type", "Roguelike" }, { "params", { { "mode", 3 } } } });
-        CHECK_FALSE(r.ok);
-        CHECK(r.field == "params.mode");
-        CHECK(r.reason == "invalid_field");
-    }
-    {
-        const auto r = tasks::validate_task_entry(nlohmann::json {
-            { "type", "Roguelike" },
-            { "params",
-                { { "mode", 1 }, { "investment_with_more_score", true }, { "investments_count", 999 },
-                    { "stop_when_investment_full", true },
-                    { "core_char_list", { { { "name", "清流" }, { "use_support", false } } } },
-                    { "blackflow_start_rewards", 4095 },
-                    { "preserve_unknown", { { "k", "v" } } } } } });
-        CHECK(r.ok);
-        CHECK(r.normalized.at("params").at("mode") == 1);
-        CHECK(r.normalized.at("params").at("core_char_list").size() == 1);
-        CHECK(r.normalized.at("params").at("preserve_unknown").at("k") == "v");
-    }
-    {
-        const auto r = tasks::validate_task_entry(nlohmann::json {
-            { "type", "Roguelike" }, { "params", { { "blackflow_start_rewards", 4096 } } } });
-        CHECK_FALSE(r.ok);
-        CHECK(r.field == "params.blackflow_start_rewards");
-        CHECK(r.reason == "invalid_range");
-    }
-    {
-        const auto r = tasks::validate_task_entry(nlohmann::json {
-            { "type", "Recruit" }, { "params", nlohmann::json::object() } });
-        CHECK_FALSE(r.ok);
-        CHECK(r.field == "params.select");
-        CHECK(r.reason == "missing_field");
-    }
-    {
-        const auto r = tasks::validate_task_entry(nlohmann::json {
-            { "type", "Infrast" }, { "params", nlohmann::json::object() } });
-        CHECK_FALSE(r.ok);
-        CHECK(r.field == "params.facility");
-        CHECK(r.reason == "missing_field");
-    }
-    {
-        const nlohmann::json params = {
-            { "times", 2 },
-            { "drops", { { "30011", 3 } } },
-            { "custom_future_key", { { "nested", true } } },
-        };
-        const auto r = tasks::validate_task_entry(nlohmann::json {
-            { "type", "Fight" }, { "params", params } });
+    struct ValidParams {
+        const char* type;
+        nlohmann::json params;
+    };
+    const ValidParams cases[] = {
+        { "SwitchTheme", { { "themes", nlohmann::json::array() } } },
+        { "SwitchTheme", { { "themes", { "蚀雨", "蚀雨", "NightTheme" } } } },
+        { "Fight", { { "times", 2 }, { "drops", { { "30011", 3 } } }, { "custom_future_key", { { "nested", true } } } } },
+        { "Infrast", { { "facility", { "Power" } }, { "drones", "CombatRecord" } } },
+        { "Infrast", { { "facility", { "Manufacture", "Trade" } } } },
+        { "Recruit", { { "select", { 4 } }, { "confirm", { 4 } }, { "extra_tags_mode", 2 }, { "preserve_tags", { "支援机械" } } } },
+        { "Roguelike",
+            { { "mode", 1 }, { "investment_with_more_score", true }, { "investments_count", 999 },
+                { "stop_when_investment_full", true },
+                { "core_char_list", { { { "name", "清流" }, { "use_support", false } } } },
+                { "blackflow_start_rewards", 4095 }, { "preserve_unknown", { { "k", "v" } } } } },
+    };
+    for (const auto& [type, params] : cases) {
+        CAPTURE(type);
+        CAPTURE(params);
+        const auto r = tasks::validate_task_entry({ { "type", type }, { "params", params } });
         REQUIRE(r.ok);
         CHECK(r.normalized.at("params") == params);
-        // 未列字段保留，未提供的已知字段不补默认值
-        CHECK_FALSE(r.normalized.at("params").contains("stage"));
-    }
-    {
-        const auto r = tasks::validate_task_entry(nlohmann::json {
-            { "type", "Infrast" }, { "params", { { "facility", { "Manufacture", "Trade" } } } } });
-        REQUIRE(r.ok);
-        CHECK(r.normalized.at("params").at("facility").size() == 2);
     }
 }
 
@@ -504,12 +356,7 @@ TEST_CASE("apply_task_queue：只替换 task_queue 槽位、保留未知字段�
     CHECK(after.at("listen").at("host") == "127.0.0.1");
     CHECK(std::filesystem::exists(file.string() + ".bak"));
 
-    const auto disk = nlohmann::json::parse(
-        [&] {
-            std::ifstream in { file, std::ios::binary };
-            return std::string { std::istreambuf_iterator<char> { in },
-                std::istreambuf_iterator<char> { } };
-        }());
+    const auto disk = nlohmann::json::parse(read_text(file));
     CHECK(disk.at("task_queue") == queue);
 
     const auto bad = store.apply_task_queue(nlohmann::json::object());
@@ -524,10 +371,7 @@ TEST_CASE("apply_task_queue 写盘失败：500 config_write_failed 且内存不�
 {
     TempDir tmp;
     const auto blocker = tmp.path / "blocker";
-    {
-        std::ofstream out { blocker, std::ios::binary };
-        out << "x";
-    }
+    write_text(blocker, "x");
     const auto file = tmp.path / "blocker" / "maaweb.json";
     cfg::ConfigStore store { file };
     REQUIRE(store.load_and_init().ok); // 写失败不拒启，token 留内存
@@ -642,7 +486,7 @@ TEST_CASE("队列热更新：下发被拒或写盘失败时补偿已受理的改
 
     const auto check_unchanged = [&] {
         CHECK(store.document() == before);
-        CHECK(json::parse(std::ifstream(file)) == before);
+        CHECK(json::parse(read_text(file)) == before);
     };
     SUBCASE("批量中途拒绝：逆序恢复已受理项，回滚失败不覆盖原错误")
     {

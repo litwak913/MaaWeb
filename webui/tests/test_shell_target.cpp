@@ -3,60 +3,25 @@
 // GET /api/status 分类、POST /api/shutdown 调用。
 #include "main/options.h"
 #include "main/shell_target.h"
+#include "test_util.h"
 
 #include <doctest/doctest.h>
 #include <httplib.h>
-#include <nlohmann/json.hpp>
 
 #include <filesystem>
-#include <fstream>
-#include <random>
 #include <string>
 #include <thread>
 
 namespace {
 
+using maaweb::test::make_doc;
+using maaweb::test::read_text;
+using maaweb::test::TempDir;
+using maaweb::test::write_text;
 using maaweb::webui::DaemonOptions;
 using maaweb::webui::DaemonProbeKind;
 using maaweb::webui::ListenSpec;
 using maaweb::webui::ShellTarget;
-
-std::filesystem::path make_temp_dir()
-{
-    static int counter = 0;
-    const auto dir = std::filesystem::temp_directory_path()
-        / ("maaweb-shell-test-" + std::to_string(std::random_device { }()) + "-"
-            + std::to_string(++counter));
-    std::filesystem::create_directories(dir);
-    return dir;
-}
-
-struct TempDir {
-    std::filesystem::path path;
-    TempDir()
-        : path(make_temp_dir())
-    {
-    }
-    ~TempDir()
-    {
-        std::error_code ec;
-        std::filesystem::remove_all(path, ec);
-    }
-};
-
-void write_text(const std::filesystem::path& path, const std::string& content)
-{
-    std::ofstream out { path, std::ios::binary | std::ios::trunc };
-    out << content;
-}
-
-nlohmann::json make_doc(const char* host, int port, const char* token)
-{
-    return nlohmann::json {
-        { "version", 1 },
-        { "listen", { { "host", host }, { "port", port }, { "token", token } } },
-    };
-}
 
 ShellTarget direct_target(int port, const char* token = "")
 {
@@ -177,9 +142,7 @@ TEST_CASE("resolve_shell_target：损坏主文件只读采纳 .bak 且不回写"
     CHECK(target.listen.port == 9333);
     CHECK(target.token == "baktoken");
     // 只读：主文件保持损坏原文，不生成/恢复
-    std::ifstream in { config_file, std::ios::binary };
-    const std::string content { std::istreambuf_iterator<char> { in }, std::istreambuf_iterator<char> { } };
-    CHECK(content == broken);
+    CHECK(read_text(config_file) == broken);
 }
 
 TEST_CASE("resolve_shell_target：版本不支持/双坏拒启")

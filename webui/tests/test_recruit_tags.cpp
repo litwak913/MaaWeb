@@ -9,7 +9,6 @@
 #include <barrier>
 #include <chrono>
 #include <filesystem>
-#include <fstream>
 #include <future>
 #include <string>
 #include <system_error>
@@ -20,6 +19,7 @@ namespace {
 namespace resources = maaweb::webui::resources;
 
 using maaweb::test::TempDir;
+using maaweb::test::write_text;
 
 // MaaWpfGui RecruitTaskUserControlModel._autoRecruitTagList，按界面展示顺序。
 const std::vector<std::string> kWpfPreferTags {
@@ -29,16 +29,7 @@ const std::vector<std::string> kWpfPreferTags {
 
 void write_json_file(const std::filesystem::path& path, const nlohmann::json& doc)
 {
-    std::filesystem::create_directories(path.parent_path());
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    out << doc.dump();
-}
-
-void write_raw_file(const std::filesystem::path& path, const std::string& text)
-{
-    std::filesystem::create_directories(path.parent_path());
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    out << text;
+    write_text(path, doc.dump());
 }
 
 nlohmann::json base_tags_fixture()
@@ -211,7 +202,7 @@ TEST_CASE("公招 Tag 词典：显示语言标签独立回退 client_name")
 
     SUBCASE("ko-kr 显示文件 JSON 损坏只影响 ko-kr 标签")
     {
-        write_raw_file(resource_dir / "global/YoStarKR/resource/recruitment.json",
+        write_text(resource_dir / "global/YoStarKR/resource/recruitment.json",
             "{ broken json");
         const nlohmann::json snap
             = resources::build_recruit_tags_snapshot(resource_dir, "Official");
@@ -290,7 +281,7 @@ TEST_CASE("公招 Tag 词典：客户端词条文件不可用统一降级 availa
 
     SUBCASE("客户端 JSON 损坏")
     {
-        write_raw_file(client_path, "{\"tags\":");
+        write_text(client_path, "{\"tags\":");
         const auto s = resources::build_recruit_tags_snapshot(resource_dir, "YoStarEN");
         CHECK(s.at("available") == false);
         CHECK(s.at("source") == "none");

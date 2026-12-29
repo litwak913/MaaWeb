@@ -5,6 +5,7 @@
 #include "bus/event_normalizer.h"
 #include "core/core_stub.h"
 #include "tasks/task_run_tracker.h"
+#include "test_util.h"
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
@@ -546,7 +547,7 @@ TEST_CASE("CoreStub 六链回放经归一化：task_chain/subtask 精选 kind/co
         },
     };
 
-    core::CoreStub stub(callbacks, core::StubConfig { std::chrono::milliseconds(1) });
+    core::CoreStub stub(callbacks, maaweb::test::fast_stub());
     REQUIRE(stub.load(core::CorePaths { }).ok);
     REQUIRE(stub.async_connect({ "adb", "127.0.0.1:5555", "General" }) > 0);
     {

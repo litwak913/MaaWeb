@@ -4,18 +4,14 @@
 #include "core/core_stub.h"
 #include "tasks/task_executor.h"
 #include "tasks/task_run_tracker.h"
+#include "test_util.h"
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
 
-#include <algorithm>
-#include <chrono>
-#include <condition_variable>
-#include <functional>
-#include <mutex>
 #include <string>
 #include <string_view>
-#include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -24,61 +20,10 @@ namespace core = maaweb::webui::core;
 namespace tasks = maaweb::webui::tasks;
 
 using core::AsstMsg;
-
-core::StubConfig fast_stub()
-{
-    return core::StubConfig { std::chrono::milliseconds(1) };
-}
-
-class Collector {
-public:
-    struct Entry {
-        core::AsstMsgId msg;
-        nlohmann::json details;
-    };
-
-    core::CoreCallbacks callbacks()
-    {
-        return core::CoreCallbacks { [this](core::AsstMsgId msg, std::string_view details) {
-            std::lock_guard lock(mutex_);
-            entries_.push_back(Entry { msg, nlohmann::json::parse(details) });
-            cv_.notify_all();
-        } };
-    }
-
-    bool wait_for_msg(AsstMsg msg,
-        std::chrono::milliseconds timeout = std::chrono::milliseconds(5000))
-    {
-        const auto target = static_cast<core::AsstMsgId>(msg);
-        std::unique_lock lock(mutex_);
-        return cv_.wait_for(lock, timeout, [&] {
-            return std::any_of(entries_.begin(), entries_.end(),
-                [&](const Entry& e) { return e.msg == target; });
-        });
-    }
-
-    std::vector<Entry> entries() const
-    {
-        std::lock_guard lock(mutex_);
-        return entries_;
-    }
-
-private:
-    mutable std::mutex mutex_;
-    std::condition_variable cv_;
-    std::vector<Entry> entries_;
-};
-
-bool eventually_true(const std::function<bool()>& probe)
-{
-    for (int i = 0; i < 500; ++i) {
-        if (probe()) {
-            return true;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
-    return probe();
-}
+using maaweb::test::Collector;
+using maaweb::test::connect_stub;
+using maaweb::test::eventually_true;
+using maaweb::test::fast_stub;
 
 // 记录队列操作，支持在清空、追加和启动时注入失败。
 class RecordingStub : public core::CoreStub {
@@ -123,9 +68,7 @@ public:
 void load_and_connect(RecordingStub& stub, Collector& collector)
 {
     REQUIRE(stub.load(core::CorePaths { }).ok);
-    REQUIRE(stub.async_connect({ "adb", "127.0.0.1:5555", "General" }) > 0);
-    REQUIRE(collector.wait_for_msg(AsstMsg::AsyncCallInfo));
-    REQUIRE(eventually_true([&] { return stub.connected(); }));
+    connect_stub(stub, collector);
 }
 
 nlohmann::json enabled_entry(const char* type, nlohmann::json params = nlohmann::json::object())

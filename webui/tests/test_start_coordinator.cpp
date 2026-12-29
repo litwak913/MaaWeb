@@ -8,19 +8,17 @@
 #include "tasks/connect_request.h"
 #include "tasks/start_coordinator.h"
 #include "tasks/task_run_tracker.h"
+#include "test_util.h"
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
 
 #include <chrono>
-#include <filesystem>
 #include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
-#include <random>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -32,41 +30,8 @@ namespace cfg = maaweb::webui::config;
 namespace bus = maaweb::webui::bus;
 namespace http = maaweb::webui::http;
 
-std::filesystem::path make_temp_dir()
-{
-    static int counter = 0;
-    const auto dir = std::filesystem::temp_directory_path()
-        / ("maaweb-autostart-test-" + std::to_string(std::random_device { }()) + "-"
-            + std::to_string(++counter));
-    std::filesystem::create_directories(dir);
-    return dir;
-}
-
-struct TempDir {
-    std::filesystem::path path;
-    TempDir()
-        : path(make_temp_dir())
-    {
-    }
-    ~TempDir()
-    {
-        std::error_code ec;
-        std::filesystem::remove_all(path, ec);
-    }
-};
-
-bool eventually_true(const std::function<bool()>& probe,
-    std::chrono::milliseconds timeout = std::chrono::milliseconds(5000))
-{
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < deadline) {
-        if (probe()) {
-            return true;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
-    return probe();
-}
+using maaweb::test::eventually_true;
+using maaweb::test::TempDir;
 
 struct RecordingStub : public core::CoreStub {
     using CoreStub::CoreStub;

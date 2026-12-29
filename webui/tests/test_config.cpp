@@ -5,73 +5,29 @@
 #include "config/config_store.h"
 
 #include "main/options.h"
+#include "test_util.h"
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
 
 #include <filesystem>
-#include <fstream>
-#include <iterator>
-#include <random>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <vector>
 
 namespace {
 
 namespace cfg = maaweb::webui::config;
+using maaweb::test::make_doc;
+using maaweb::test::read_text;
+using maaweb::test::TempDir;
+using maaweb::test::write_text;
 using maaweb::webui::kDefaultListen;
 using maaweb::webui::ListenSpec;
-
-std::filesystem::path make_temp_dir()
-{
-    static int counter = 0;
-    const auto dir = std::filesystem::temp_directory_path()
-        / ("maaweb-config-test-" + std::to_string(std::random_device { }()) + "-"
-            + std::to_string(++counter));
-    std::filesystem::create_directories(dir);
-    return dir;
-}
-
-// RAII：用例结束自动清场
-struct TempDir {
-    std::filesystem::path path;
-    TempDir()
-        : path(make_temp_dir())
-    {
-    }
-    ~TempDir()
-    {
-        std::error_code ec;
-        std::filesystem::remove_all(path, ec);
-    }
-};
-
-void write_text(const std::filesystem::path& path, const std::string& content)
-{
-    std::ofstream out { path, std::ios::binary | std::ios::trunc };
-    out << content;
-}
-
-std::string read_text(const std::filesystem::path& path)
-{
-    std::ifstream in { path, std::ios::binary };
-    return std::string { std::istreambuf_iterator<char> { in }, std::istreambuf_iterator<char> { } };
-}
 
 bool is_hex32(const std::string& token)
 {
     return token.size() == 32 && token.find_first_not_of("0123456789abcdef") == std::string::npos;
-}
-
-// 最小合法文档（可指定 listen 三件套）
-nlohmann::json make_doc(const char* host, int port, const char* token)
-{
-    return nlohmann::json {
-        { "version", 1 },
-        { "listen", { { "host", host }, { "port", port }, { "token", token } } },
-    };
 }
 
 } // namespace

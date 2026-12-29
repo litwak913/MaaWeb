@@ -14,14 +14,12 @@
 #include <condition_variable>
 #include <filesystem>
 #include <fstream>
-#include <functional>
 #include <future>
 #include <mutex>
-#include <optional>
 #include <semaphore>
 #include <string>
 #include <string_view>
-#include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -30,107 +28,11 @@ namespace core = maaweb::webui::core;
 
 using core::AsstMsg;
 using core::AsstMsgId;
+using maaweb::test::Collector;
+using maaweb::test::connect_stub;
+using maaweb::test::eventually_true;
+using maaweb::test::fast_stub;
 using maaweb::test::TempDir;
-
-// 回调采集器：模拟 bus 生产者侧的线程边界（回调发生在 Stub 回放线程，
-// 消费/断言在测试线程——规则 3 的并发形态在测试中同样成立）
-class Collector {
-public:
-    struct Entry {
-        AsstMsgId msg;
-        nlohmann::json details;
-    };
-
-    core::CoreCallbacks callbacks()
-    {
-        return core::CoreCallbacks { [this](AsstMsgId msg, std::string_view details) {
-            std::lock_guard lock(mutex_);
-            entries_.push_back(Entry { msg, nlohmann::json::parse(details) });
-            cv_.notify_all();
-        } };
-    }
-
-    // 等待累计事件数达到 count（超时 false）
-    bool wait_for(std::size_t count,
-        std::chrono::milliseconds timeout = std::chrono::milliseconds(5000))
-    {
-        std::unique_lock lock(mutex_);
-        return cv_.wait_for(lock, timeout, [&] { return entries_.size() >= count; });
-    }
-
-    // 等待指定 msg 出现（超时 false）
-    bool wait_for_msg(AsstMsg msg, std::chrono::milliseconds timeout = std::chrono::milliseconds(5000))
-    {
-        const auto target = static_cast<AsstMsgId>(msg);
-        std::unique_lock lock(mutex_);
-        return cv_.wait_for(lock, timeout, [&] {
-            return std::any_of(entries_.begin(), entries_.end(),
-                [&](const Entry& e) { return e.msg == target; });
-        });
-    }
-
-    // 等待指定 async_call_id 的 AsyncCallInfo 出现并返回其 details（超时返回 nullopt）
-    std::optional<nlohmann::json> wait_for_async_result(core::AsyncCallId call_id,
-        std::chrono::milliseconds timeout = std::chrono::milliseconds(5000))
-    {
-        const auto target = static_cast<AsstMsgId>(AsstMsg::AsyncCallInfo);
-        std::unique_lock lock(mutex_);
-        const bool found = cv_.wait_for(lock, timeout, [&] {
-            return std::any_of(entries_.begin(), entries_.end(), [&](const Entry& e) {
-                return e.msg == target && e.details.value("async_call_id", 0) == call_id;
-            });
-        });
-        if (!found) {
-            return std::nullopt;
-        }
-        for (const Entry& e : entries_) {
-            if (e.msg == target && e.details.value("async_call_id", 0) == call_id) {
-                return std::optional<nlohmann::json>(std::in_place, e.details);
-            }
-        }
-        return std::nullopt;
-    }
-
-    std::vector<Entry> entries() const
-    {
-        std::lock_guard lock(mutex_);
-        return entries_;
-    }
-
-private:
-    mutable std::mutex mutex_;
-    std::condition_variable cv_;
-    std::vector<Entry> entries_;
-};
-
-// 测试专用快速步进（daemon 装配用默认 150ms）
-core::StubConfig fast_stub()
-{
-    return core::StubConfig { std::chrono::milliseconds(1) };
-}
-
-// 轮询等待状态位翻转（允许回放线程与断言线程的微小竞态）
-bool eventually_true(const std::function<bool()>& probe)
-{
-    for (int i = 0; i < 500; ++i) { // 500 x 2ms = 1s 上界
-        if (probe()) {
-            return true;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
-    return probe();
-}
-
-void connect_stub(core::CoreStub& stub, Collector& collector)
-{
-    const auto id = stub.async_connect({ "adb", "127.0.0.1:5555", "General" });
-    REQUIRE(id > 0);
-    const auto result = collector.wait_for_async_result(id);
-    REQUIRE(result.has_value());
-    REQUIRE(result->at("what") == "Connect");
-    REQUIRE(result->at("details").at("ret") == true);
-    REQUIRE(stub.connected());
-}
 
 // 两种实现都能在未连接时验证队列参数，无需启动任务。
 void check_task_params_contract(core::MaaCoreAdapter& adapter)
