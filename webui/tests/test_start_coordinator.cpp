@@ -13,9 +13,9 @@
 #include <nlohmann/json.hpp>
 
 #include <chrono>
-#include <condition_variable>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <random>
@@ -171,7 +171,8 @@ struct Harness {
     std::unique_ptr<core::MaaCoreAdapter> adapter;
     RecordingStub* stub = nullptr;
 
-    explicit Harness(std::chrono::milliseconds step = std::chrono::milliseconds(20))
+    explicit Harness(std::chrono::milliseconds step = std::chrono::milliseconds(20),
+        bool start_bus = true)
         : store(dir.path / "maaweb.json")
     {
         REQUIRE(store.load_and_init().ok);
@@ -198,7 +199,9 @@ struct Harness {
             [bus_ptr](const std::string& type, const nlohmann::json& payload) {
                 bus_ptr->publish(type, payload);
             });
-        event_bus->start();
+        if (start_bus) {
+            event_bus->start();
+        }
     }
 
     ~Harness()
@@ -508,23 +511,52 @@ TEST_CASE("StartCoordinator：worker 启动前收到的连接失败不会被后�
     CHECK(harness.stub->appended_types().empty());
 }
 
-TEST_CASE("StartCoordinator：连接中取消后不启动任务（连接可能稍后自然完成）")
+TEST_CASE("StartCoordinator：取消自动启动后，即使连接成功也不执行队列")
 {
-    Harness harness(std::chrono::milliseconds(40));
+    using namespace std::chrono_literals;
+    std::promise<bool> handled;
+    Harness harness(0ms, /*start_bus=*/false);
     harness.coordinator->start();
     harness.set_connection(connection_doc("127.0.0.1:5555"));
 
-    core::AsyncCallId call_id = 0;
-    REQUIRE(harness.coordinator->begin(enabled_queue(), tasks::StartSelection { }, call_id)
-        == tasks::AutoStartError::None);
-    CHECK(harness.coordinator->pending());
-    CHECK(harness.coordinator->cancel_pending());
-    CHECK_FALSE(harness.coordinator->pending());
-    CHECK_FALSE(harness.coordinator->cancel_pending());
+    {
+        // 与 HTTP 处理器一样持有 runtime_mutex，直到取消完成，阻止 worker 提前启动。
+        std::lock_guard lock(harness.runtime_mutex);
+        core::AsyncCallId call_id = 0;
+        REQUIRE(harness.coordinator->begin(enabled_queue(), {}, call_id)
+            == tasks::AutoStartError::None);
+        REQUIRE(harness.coordinator->pending());
 
-    // 连接请求仍在 core 后台完成，但协调器丢弃结果、不追加/启动任务
-    CHECK(eventually_true([&] { return harness.stub->connected(); }));
-    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+        // 广播先于监听者。排在 on_event 之后，确认协调器已处理本次连接结果。
+        harness.event_bus->add_listener([call_id, &handled](const auto& type, const auto& payload) {
+            if (type == "async_call" && payload.at("what") == "Connect"
+                && payload.at("async_call_id") == call_id) {
+                handled.set_value(payload.at("details").at("ret") == true);
+            }
+        });
+        const auto deliver_result = [&] {
+            auto result = handled.get_future();
+            harness.event_bus->start();
+            REQUIRE(result.wait_for(5s) == std::future_status::ready);
+            REQUIRE(result.get());
+        };
+        SUBCASE("先取消，随后收到成功回调")
+        {
+            REQUIRE(harness.coordinator->cancel_pending());
+            deliver_result();
+        }
+        SUBCASE("先收到成功回调，worker 取得运行锁前取消")
+        {
+            deliver_result();
+            REQUIRE(harness.coordinator->cancel_pending());
+        }
+        CHECK_FALSE(harness.coordinator->pending());
+        CHECK_FALSE(harness.coordinator->cancel_pending());
+    }
+
+    harness.coordinator->stop();
+    harness.event_bus->request_stop_and_drain();
+    CHECK(harness.stub->connected());
     CHECK(harness.stub->appended_types().empty());
     CHECK_FALSE(harness.stub->running());
     CHECK(harness.log.by_type("start_failed").empty());

@@ -5,14 +5,14 @@
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
 
-#include <algorithm>
-#include <atomic>
+#include <array>
+#include <barrier>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <string>
 #include <system_error>
-#include <thread>
 #include <vector>
 
 namespace {
@@ -320,7 +320,7 @@ TEST_CASE("公招 Tag 词典：客户端词条文件不可用统一降级 availa
     }
 }
 
-TEST_CASE("RecruitTagCatalog 缓存失效、client_type 切换与并发读取")
+TEST_CASE("RecruitTagCatalog 缓存失效与 client_type 切换")
 {
     TempDir tmp;
     const auto resource_dir = tmp.path / "resource";
@@ -338,7 +338,6 @@ TEST_CASE("RecruitTagCatalog 缓存失效、client_type 切换与并发读取")
     // 先写入新增字段建立基准，再对相同字节长度内容仅推进 mtime，验证指纹不只看 size
     nlohmann::json edited_base = base_tags;
     edited_base["测试英文"] = "AlphaOne";
-    base_tags["测试英文"] = "AlphaOne";
     write_json_file(resource_dir / "recruitment.json", { { "tags", edited_base } });
 
     nlohmann::json step2 = catalog.snapshot();
@@ -370,24 +369,33 @@ TEST_CASE("RecruitTagCatalog 缓存失效、client_type 切换与并发读取")
     current_client = "Official";
     const nlohmann::json back_snap = catalog.snapshot();
     CHECK(back_snap == step3);
+}
 
-    // 多线程并发 snapshot 读取（无 client_type 并发写）
-    std::atomic<int> failures { 0 };
-    std::vector<std::thread> workers;
-    for (int t = 0; t < 8; ++t) {
-        workers.emplace_back([&catalog, &failures] {
-            for (int i = 0; i < 50; ++i) {
-                const nlohmann::json snap = catalog.snapshot();
-                if (!snap.at("available").get<bool>() || snap.at("tags").empty()) {
-                    failures.fetch_add(1);
-                }
-            }
-        });
+TEST_CASE("RecruitTagCatalog：多个线程首次读取同一客户端时均返回完整快照")
+{
+    TempDir tmp;
+    make_full_fixture(tmp.path, base_tags_fixture());
+    std::string current_client;
+    resources::RecruitTagCatalog catalog(tmp.path, [&] { return current_client; });
+
+    for (const auto* client : { "Official", "YoStarEN" }) {
+        current_client = client;
+        CAPTURE(current_client);
+        // 直接从文件构建参照，不预热 catalog。所有读取结束后才切换客户端。
+        const auto expected = resources::build_recruit_tags_snapshot(tmp.path, current_client);
+        REQUIRE(expected.at("available") == true);
+        std::array<std::future<nlohmann::json>, 8> readers;
+        std::barrier start(readers.size());
+        for (auto& reader : readers) {
+            reader = std::async(std::launch::async, [&] {
+                start.arrive_and_wait();
+                return catalog.snapshot();
+            });
+        }
+        for (auto& reader : readers) {
+            CHECK(reader.get() == expected);
+        }
     }
-    for (auto& w : workers) {
-        w.join();
-    }
-    CHECK(failures.load() == 0);
 }
 
 TEST_CASE("RecruitTagCatalog 缺少客户端时不读取空路径拼出的词典")
