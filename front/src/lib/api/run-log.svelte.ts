@@ -14,17 +14,8 @@ const BUFFER_LIMIT = 1000;
 
 export type LogLevel = "info" | "success" | "warning" | "error";
 
-/**
- * 后端 EventNormalizer 精选的 subtask kind → 文案键。
- * 未知 kind / core_event 不走此表，由日志卡片直显 what/why 原文。
- */
-export const SUBTASK_KIND_KEYS = {
-	stage_drops: "Web.Log.Kind.stage_drops",
-	sanity_before_stage: "Web.Log.Kind.sanity_before_stage",
-	fight_times: "Web.Log.Kind.fight_times",
-	stage_queue_mission_completed: "Web.Log.Kind.stage_queue_mission_completed",
-	annihilation_entry_not_found: "Web.Log.Kind.annihilation_entry_not_found",
-	stage_queue_unable_to_agent: "Web.Log.Kind.stage_queue_unable_to_agent",
+/** 012 尚未迁移的条目暂留参数摘要，避免丢失标签、设施等信息。 */
+const LEGACY_SUMMARY_KEYS = {
 	enter_facility: "Web.Log.Kind.enter_facility",
 	product_incorrect: "Web.Log.Kind.product_incorrect",
 	product_unknown: "Web.Log.Kind.product_unknown",
@@ -41,7 +32,6 @@ export const SUBTASK_KIND_KEYS = {
 	recruit_special_tag: "Web.Log.Kind.recruit_special_tag",
 	recruit_preserved_tag: "Web.Log.Kind.recruit_preserved_tag",
 	recruit_robot_tag: "Web.Log.Kind.recruit_robot_tag",
-	recruit_result: "Web.Log.Kind.recruit_result",
 	recruit_support_operator: "Web.Log.Kind.recruit_support_operator",
 	recruit_tags_selected: "Web.Log.Kind.recruit_tags_selected",
 	recruit_tags_refreshed: "Web.Log.Kind.recruit_tags_refreshed",
@@ -49,39 +39,55 @@ export const SUBTASK_KIND_KEYS = {
 	recruit_permit_reserved: "Web.Log.Kind.recruit_permit_reserved",
 	recruit_permit_count_failed: "Web.Log.Kind.recruit_permit_count_failed",
 	credit_full_only_buy_discount: "Web.Log.Kind.credit_full_only_buy_discount",
-	start_game_failed: "Web.Log.Kind.start_game_failed",
-	stop_game_failed: "Web.Log.Kind.stop_game_failed",
 	recruit_error: "Web.Log.Kind.recruit_error",
-	drops_recognition_error: "Web.Log.Kind.drops_recognition_error",
 	unknown_task: "Web.Log.Kind.unknown_task",
-	check_stage_invalid: "Web.Log.Kind.check_stage_invalid",
-	penguin_upload_skipped: "Web.Log.Kind.penguin_upload_skipped",
 	subtask_error: "Web.Log.Kind.subtask_error",
-	switch_theme_succeeded: "TaskQueue.SwitchTheme.Succeeded",
-	switch_theme_already_set: "TaskQueue.SwitchTheme.AlreadySet",
-	switch_theme_locked: "TaskQueue.SwitchTheme.Locked",
-	switch_theme_skipped: "TaskQueue.SwitchTheme.Skipped",
-	switch_theme_not_found: "TaskQueue.SwitchTheme.NotFound",
-	mall_visit_ignored: "Web.Log.Kind.mall_visit_ignored",
-	game_drop: "Web.Log.Kind.game_drop",
-	mission_started: "Web.Log.Kind.mission_started",
-	stone_used: "Web.Log.Kind.stone_used",
-	acting_command_error: "Web.Log.Kind.acting_command_error",
-	mission_failed_stop: "Web.Log.Kind.mission_failed_stop",
-	battle_started: "Web.Log.Kind.battle_started",
 	recruit_refresh_confirmed: "Web.Log.Kind.recruit_refresh_confirmed",
 	recruit_confirmed: "Web.Log.Kind.recruit_confirmed",
 	dorm_double_confirmed: "Web.Log.Kind.dorm_double_confirmed",
 	credit_fight_completed: "Web.Log.Kind.credit_fight_completed",
 	visit_completed: "Web.Log.Kind.visit_completed",
 	clue_exchange_unlocked: "Web.Log.Kind.clue_exchange_unlocked",
+} as const;
+
+export function usesParamsSummary(kind: string): boolean {
+	return Object.hasOwn(LEGACY_SUMMARY_KEYS, kind);
+}
+
+/** 后端 EventNormalizer 精选的 subtask kind → 文案键。 */
+export const SUBTASK_KIND_KEYS = {
+	...LEGACY_SUMMARY_KEYS,
+	recruit_result: "Web.Log.Kind.recruit_result",
+	stage_drops: "Web.Log.Kind.stage_drops",
+	sanity_before_stage: "Web.Log.Kind.sanity_before_stage",
+	fight_times: "Web.Log.Kind.fight_times",
+	stage_queue_mission_completed: "Web.Log.Kind.stage_queue_mission_completed",
+	annihilation_entry_not_found: "Asst.Fight.AnnihilationEntryNotFound",
+	stage_queue_unable_to_agent: "Web.Log.Kind.stage_queue_unable_to_agent",
+	start_game_failed: "Asst.TaskQueue.FailedToOpenClient",
+	stop_game_failed: "TaskQueue.PostAction.CloseArknightsFailed",
+	drops_recognition_error: "Asst.Drop.RecognitionError",
+	check_stage_invalid: "Web.Log.Kind.check_stage_invalid",
+	penguin_upload_skipped: "Web.Log.Kind.penguin_upload_skipped",
+	switch_theme_succeeded: "TaskQueue.SwitchTheme.Succeeded",
+	switch_theme_already_set: "TaskQueue.SwitchTheme.AlreadySet",
+	switch_theme_locked: "TaskQueue.SwitchTheme.Locked",
+	switch_theme_skipped: "TaskQueue.SwitchTheme.Skipped",
+	switch_theme_not_found: "TaskQueue.SwitchTheme.NotFound",
+	mall_visit_ignored: "Web.Log.Kind.mall_visit_ignored",
+	game_drop: "Asst.TaskQueue.GameDrop",
+	mission_started: "Asst.Fight.MissionStart",
+	stone_used: "Asst.Fight.StoneUsed",
+	acting_command_error: "Asst.Fight.ActingCommandError",
+	mission_failed_stop: "Asst.Fight.MissionFailedAndStop",
+	battle_started: "Web.Log.Kind.battle_started",
 } as const satisfies Record<string, MessageKey>;
 
 const SUBTASK_KIND_KEY_MAP: Record<string, MessageKey> = SUBTASK_KIND_KEYS;
 
 /** 未知 kind 返回 null，由渲染层走 what/why 原文兜底 */
 export function subtaskKindKey(kind: string): MessageKey | null {
-	return SUBTASK_KIND_KEY_MAP[kind] ?? null;
+	return Object.hasOwn(SUBTASK_KIND_KEY_MAP, kind) ? SUBTASK_KIND_KEY_MAP[kind] : null;
 }
 
 const CHAIN_ACTION_KEYS: Record<TaskChainAction, MessageKey> = {

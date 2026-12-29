@@ -33,13 +33,13 @@
 
 **Fight / StartUp**
 
-- [ ] `mission_started`：从「开始行动 + 原始 ProcessTask 参数」改为自然文案；优先消费现有参数中可读部分，次数/理智/药剂摘要视后端可得性决定是否补字段，不强行复制 WPF 运行期拼接
-- [ ] `sanity_before_stage`、`fight_times`：展示理智值与次数等核心数值，隐藏内部字段名；`fight_times` 的「次数未用完」告警如依赖 WPF 任务配置状态则另行评估
-- [ ] `stone_used`：对齐 WPF「已使用源石 n 次」（消费 `exec_times` 并格式化，不裸显 `task`）
-- [ ] `battle_started`、`acting_command_error`、`mission_failed_stop`、`game_drop`：确认文案语义完整，必要时补充关键参数
-- [ ] `stage_drops`：已特化，基本对齐；仅核对格式/排序/空掉落的本地化一致性
-- [ ] `drops_recognition_error`、`check_stage_invalid`、`penguin_upload_skipped`：核对 `why` 本地化映射（见错误处理）
-- [ ] `start_game_failed`、`stop_game_failed`：确认错误文案完整
+- [x] `mission_started`：用 `exec_times` 展示开始行动的轮次，避免连战时与已完成作战次数混淆。理智与连战信息由各自的事件独立展示，兼容丢帧和 Stub / Native 事件顺序差异。
+- [x] `sanity_before_stage`、`fight_times`：展示当前/上限理智、已完成次数、本轮次数与整轮预计消耗。`finished` 时只显示已完成次数与结束提示；WPF「次数未用完」告警依赖任务配置上限，留 P2。
+- [x] `stone_used`：对齐 WPF「已使用源石 n 次」（消费 `exec_times` 并格式化，不裸显 `task`）。
+- [x] `battle_started`、`acting_command_error`、`mission_failed_stop`、`game_drop`：隐藏 ProcessTask 参数，明确代理失败次数达限、掉线停止等原因。
+- [x] `stage_drops`：按新增量、累计量依次降序，保留空掉落与家具翻译；仅显示正数 `cur_times`，补充每周剿灭进度文案。
+- [x] `drops_recognition_error`、`check_stage_invalid`、`penguin_upload_skipped`：映射 WPF `GetLocalizedWhy` 及 Core 的 `drop recognition error`、`stage without reward`，未知原因原样显示。
+- [x] `start_game_failed`、`stop_game_failed`：复用 WPF 错误文案，有 `why` 时附原因。
 
 **Recruit**
 
@@ -57,14 +57,14 @@
 - [ ] `infrast_training_idle`、`infrast_training_completed`、`infrast_training_time_left`、`infrast_rooms_not_configured`：消费技能/时间等参数生成完整句
 - [ ] `credit_full_only_buy_discount`：带信用点数值的可读文案（对齐 WPF 显示 `credit`）
 - [ ] `credit_fight_completed`、`visit_completed`、`dorm_double_confirmed`、`clue_exchange_unlocked`：核对完整句，必要时接入干员/线索等参数
-- [ ] `start_game_failed` / `stop_game_failed` / `unknown_task` 等错误类：展示关键原因，隐藏 `taskchain/taskid/subtask` 内部字段
+- [ ] `unknown_task` 等错误类：展示关键原因，隐藏 `taskchain/taskid/subtask` 内部字段（`start_game_failed` / `stop_game_failed` 已在 Fight / StartUp 完成）
 
 **TaskChain / 错误通用**
 
 - [ ] `task_chain_*` 与 `completed` 汇总卡保留现有结构；仅统一文案语气与参数展示（耗时、错误码保持徽标）
 - [ ] `subtask_error` 通用兜底：展示 `subtask`、`what`、`why` 的可读信息；已知 `why` 走本地化映射，未知原样兜底
   > 2026-12-29 部分落地（native SwitchTheme 实测驱动）：`ProcessTask` 非 `UnknownTask` 的 `SubTaskError` 不再落入红色 `subtask_error`（对齐 WPF 过滤 core 探测/翻页未命中；`Mall` `VisitBegin` 例外发 `mall_visit_ignored` warning），非 `ProcessTask` 仍走 `subtask_error` 兜底；同时补 `SwitchTheme` 精选结果日志 `switch_theme_succeeded` / `switch_theme_already_set` / `switch_theme_locked` / `switch_theme_skipped` / `switch_theme_not_found`（复用 WPF `TaskQueue.SwitchTheme.*` 文案与插值，不裸显 `theme:` 键值摘要）。其余非 ProcessTask `why` 本地化映射仍待做。
-- [ ] 错误类 `why` 映射表：把 WPF `GetLocalizedWhy` 已覆盖的值（如 `recognition error`、`refresh count reached the limit`、`UnknownStage`、`NotThreeStars` 等）落成前端 i18n 映射，未收录值原样返回
+- [ ] 错误类 `why` 映射表：`front/src/lib/tasks/subtask-log.ts` 已覆盖 WPF `GetLocalizedWhy`，未收录值原样返回。Fight / StartUp 已接入，待 `recruit_error` 与通用 `subtask_error` 复用。
 
 ### P2 · 交互增强（可选，不阻塞）
 

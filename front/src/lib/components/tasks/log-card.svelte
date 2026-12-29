@@ -3,11 +3,12 @@
 	import { formatClock, t, tm } from "$lib/i18n/index.svelte.js";
 	import { cn } from "$lib/utils.js";
 	import {
-		subtaskKindKey,
+		usesParamsSummary,
 		type LogEntry,
 		type LogLevel,
 	} from "$lib/api/run-log.svelte.js";
 	import { formatDuration } from "$lib/tasks/log-format.js";
+	import { formatSubtask } from "$lib/tasks/subtask-log.js";
 
 	let { entry }: { entry: LogEntry } = $props();
 
@@ -25,15 +26,9 @@
 		error: "text-destructive",
 	};
 
-	const isChain = $derived(entry.kind.startsWith("task_chain_"));
-	const isChainExtra = $derived(entry.kind === "task_chain_extra");
-	const isRawSubtask = $derived(
-		!isChain && (entry.kind === "core_event" || subtaskKindKey(entry.kind) === null),
-	);
-	/** 文案本身已内嵌关键参数，不再重复输出 key: value 摘要行 */
-	const inlineParamsInMessage = $derived(
-		entry.kind.startsWith("switch_theme_") || entry.kind === "mall_visit_ignored",
-	);
+	const isChain = $derived(entry.action !== undefined);
+	const isChainExtra = $derived(entry.action === "extra");
+	const isRawSubtask = $derived(entry.message.key === "Web.Log.Kind.core_event");
 
 	function isRecord(value: unknown): value is Record<string, unknown> {
 		return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -60,6 +55,9 @@
 	}
 
 	const paramsSummary = $derived.by(() => {
+		if (!isChainExtra && !usesParamsSummary(entry.kind)) {
+			return "";
+		}
 		const parts: string[] = [];
 		for (const [key, value] of Object.entries(entry.params)) {
 			if (value === undefined || value === null || value === "") {
@@ -104,13 +102,14 @@
 		// 对齐 WPF：先按新增数量降序，再按总数量降序
 		stats.sort((a, b) => b.addQuantity - a.addQuantity || b.quantity - a.quantity);
 		const stars = typeof params.stars === "number" ? params.stars : undefined;
-		const curTimes = typeof params.cur_times === "number" ? params.cur_times : undefined;
+		const curTimes =
+			typeof params.cur_times === "number" && params.cur_times > 0 ? params.cur_times : undefined;
 		const annihilation =
 			Array.isArray(params.annihilation_weekly_process) &&
 			params.annihilation_weekly_process.length === 2 &&
 			typeof params.annihilation_weekly_process[0] === "number" &&
 			typeof params.annihilation_weekly_process[1] === "number"
-				? `${params.annihilation_weekly_process[0]} / ${params.annihilation_weekly_process[1]}`
+				? t("Web.Log.Drop.WeeklyProgress", params.annihilation_weekly_process)
 				: undefined;
 		return { stageCode, stats, stars, curTimes, annihilation };
 	});
@@ -208,13 +207,16 @@
 					</Badge>
 				{/if}
 				{#if stageDrops.stars !== undefined && stageDrops.stars > 0}
-					<span class="text-amber-500" aria-label={`${stageDrops.stars} stars`}>
+					<span
+						class="text-amber-500"
+						aria-label={t("Web.Task.Field.StarLevel", { level: stageDrops.stars })}
+					>
 						{"★".repeat(Math.min(6, Math.max(0, Math.floor(stageDrops.stars))))}
 					</span>
 				{/if}
 				{#if stageDrops.curTimes !== undefined}
 					<span class="text-muted-foreground text-xs">
-						{t("Asst.Drop.CurTimes")} {stageDrops.curTimes}
+						{t("Web.Log.Drop.CurTimes", { count: stageDrops.curTimes })}
 					</span>
 				{/if}
 				{#if stageDrops.annihilation}
@@ -324,9 +326,9 @@
 		<span class={cn("mt-1.5 size-1.5 shrink-0 rounded-full", LEVEL_DOT[entry.level])}></span>
 		<div class="min-w-0 flex-1">
 			<div class={cn("text-sm break-words", LEVEL_TEXT[entry.level])}>
-				{tm(entry.message)}
+				{formatSubtask(entry)}
 			</div>
-			{#if paramsSummary && !inlineParamsInMessage}
+			{#if paramsSummary}
 				<div class="text-muted-foreground mt-0.5 text-xs break-words">{paramsSummary}</div>
 			{/if}
 		</div>

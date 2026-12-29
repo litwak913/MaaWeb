@@ -1,0 +1,95 @@
+import type { LogEntry } from "$lib/api/run-log.svelte.js";
+import { t, tm, type MessageKey } from "$lib/i18n/index.svelte.js";
+
+// MaaWpfGui GetLocalizedWhy + StageDropsTaskPlugin 直接上报的两种错误。
+const WHY_KEYS = new Map<string, MessageKey>([
+	["recognition error", "Asst.Recruit.IdentifyTheMistakes"],
+	["refresh count reached the limit", "Asst.Recruit.RefreshLimitReached"],
+	["UnknownStage", "Asst.Drop.PenguinUploadUnknownStage"],
+	["NotThreeStars", "Asst.Drop.PenguinUploadNotThreeStars"],
+	["UnknownTimes", "Asst.Drop.PenguinUploadUnknownTimes"],
+	["UnknownDropType", "Asst.Drop.PenguinUploadUnknownDropType"],
+	["UnknownDrops", "Asst.Drop.PenguinUploadUnknownDrops"],
+	["drop recognition error", "Asst.Drop.RecognitionError"],
+	["stage without reward", "Asst.Fight.TheEx"],
+]);
+
+function isCount(value: unknown, min = 0): value is number {
+	return typeof value === "number" && Number.isSafeInteger(value) && value >= min;
+}
+
+function formatFightTimes(params: LogEntry["params"]): string {
+	const { times_finished, series, sanity_cost, finished } = params;
+	const parts: string[] = [];
+	if (isCount(times_finished)) {
+		parts.push(t("Web.Log.Fight.Completed", { count: times_finished }));
+	}
+	// 达限时 core 也可能上报下一轮的倍率和消耗，但不会实际开战。
+	if (finished === true) {
+		parts.push(t("Web.Log.Fight.Finished"));
+	} else {
+		if (isCount(series, 1)) {
+			parts.push(t("Web.Log.Fight.Series", { count: series }));
+		}
+		if (isCount(sanity_cost)) {
+			parts.push(t("Web.Log.Fight.Cost", { cost: sanity_cost }));
+		}
+	}
+	return parts.length ? parts.join(" · ") : t("Web.Log.Fight.CountUnavailable");
+}
+
+function formatError({ kind, message, why }: LogEntry): string {
+	if (!why || (kind === "drops_recognition_error" && why === "recognition error")) {
+		return tm(message);
+	}
+	const key = WHY_KEYS.get(why);
+	if (key === message.key) {
+		return tm(message);
+	}
+	if (kind === "check_stage_invalid" && key === "Asst.Fight.TheEx") {
+		return t(key);
+	}
+	return t("Web.Log.WithReason", { message: tm(message), reason: key ? t(key) : why });
+}
+
+/** 只在渲染时翻译；每条日志独立使用自身的参数，允许 WS 丢帧或中途加入。 */
+export function formatSubtask(entry: LogEntry): string {
+	const { kind, params, message } = entry;
+	const { exec_times, current_sanity, max_sanity, stars } = params;
+	const stage = typeof params.stage_code === "string" ? params.stage_code : "";
+	switch (kind) {
+		case "mission_started":
+			// StartButton2 / AnnihilationConfirm 的执行次数是轮次，连战时一轮包含多次作战。
+			return isCount(exec_times, 1)
+				? t("Web.Log.Fight.Round", { round: exec_times })
+				: tm(message);
+		case "stone_used":
+			return isCount(exec_times, 1)
+				? t("Web.Log.Fight.StoneUsed", { count: exec_times })
+				: tm(message);
+		case "sanity_before_stage":
+			if (!isCount(current_sanity)) {
+				return t("Web.Log.Fight.SanityUnavailable");
+			}
+			return t("Web.Log.Fight.Sanity", {
+				value: isCount(max_sanity, 1) ? `${current_sanity}/${max_sanity}` : current_sanity,
+			});
+		case "fight_times":
+			return formatFightTimes(params);
+		case "stage_queue_mission_completed": {
+			const rating = isCount(stars, 1) ? t("Web.Task.Field.StarLevel", { level: stars }) : "";
+			return [stage, tm(message), rating].filter(Boolean).join(" · ");
+		}
+		case "stage_queue_unable_to_agent":
+			return [stage, tm(message)].filter(Boolean).join(" · ");
+		case "penguin_upload_skipped":
+			return [stage, formatError(entry)].filter(Boolean).join(" · ");
+		case "drops_recognition_error":
+		case "check_stage_invalid":
+		case "start_game_failed":
+		case "stop_game_failed":
+			return formatError(entry);
+		default:
+			return tm(message);
+	}
+}

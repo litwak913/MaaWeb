@@ -30,7 +30,7 @@
 | 添加菜单 | 添加任务列表对齐原版 WPF `TaskQueueViewModel.TaskTypeList`（发布可见项 ∩ 后端注册表支持：StartUp / Fight / Infrast / Recruit / Mall / Award / OperProgress / Roguelike / SwitchTheme，按 WPF 顺序平铺）；卫戍协议 / 生息演算 / 仓库识别 / 干员识别 / 自动战斗等工具箱或其它页面任务不进入添加菜单（已在配置中的条目仍可展示与编辑）；`fields: []` 的型带「JSON 高级」标识 |
 | 启动前保存 | dirty 时 Start 自动先 `PUT /api/tasks` 再 `POST /api/start`；保存失败 toast 并中止 Start |
 | 保存接口 | 空闲与运行中统一走 `PUT /api/tasks`（params-only 变化热更，读响应 `live_indices` 出反馈）；`PUT /api/tasks/{index}/params` 留给 API 消费者（M4 托盘等） |
-| 日志渲染 | 日志统一渲染兜底；仅 `stage_drops` / `recruit_result` 特化小渲染器 |
+| 日志渲染 | 普通子任务按 `kind` 在渲染时本地化，默认隐藏原始参数；仅[012](012-subtask-log-parity.md) 尚未迁移的条目保留参数摘要。`stage_drops` / `recruit_result` 使用专用卡片 |
 | 分队 | `squad` 走文本输入，分队下拉列 backlog |
 | 布局 | 桌面三栏对齐 WPF `TaskQueueView.xaml` 主网格的 `Grid.ColumnDefinitions`（左队列 + Start/Stop ｜ 中选中任务表单 ｜ 右日志），移动端上下堆叠 |
 
@@ -42,6 +42,7 @@
 
 - `front/src/lib/api/tasks.svelte.ts` —— 队列会话单例（descriptors / queue / dirty / save / start / stop / 运行态）
 - `front/src/lib/api/run-log.svelte.ts` —— 日志 store（App boot 启动，环形缓冲，重连即清）
+- `front/src/lib/tasks/subtask-log.ts` —— 子任务文案格式化与已知 `why` 的本地化
 - `front/src/lib/components/tasks/` —— queue-list / queue-item / param-form / log-view / log-card / run-summary
 - `front/src/routes/index.svelte` 重写；`lib/api/types.ts` 扩展
 - i18n 双语词典覆盖页面文案、字段标签与日志 kind 文案
