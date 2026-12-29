@@ -80,7 +80,7 @@ public:
     virtual CoreLoadResult load(const CorePaths& paths) = 0;
 
     virtual std::string_view mode() const noexcept = 0;
-    // AsstGetVersion（Stub 返回 "stub"）
+    // 版本信息；区分实现请用 mode()
     virtual std::string version() const = 0;
 
     // AsstConnected / AsstRunning（001 修订：分立查询，/api/status 两字段）
@@ -122,7 +122,8 @@ public:
     // 顶层 "enable" 是 core 任务启用位，MaaWeb 队列 enabled 不映射到该字段。
     virtual bool set_task_params(TaskId id, const nlohmann::json& params) = 0;
 
-    // AsstStart：loaded && connected && !running && 队列非空 才受理
+    // 启动前由 daemon 确认已连接且队列非空。Native 装载后透传 AsstStart，
+    // Stub 还会自行检查连接和队列，拒绝未连接、空队列或正在运行的请求。
     virtual bool start() = 0;
 
     // AsstStop（001 stop 语义：当前链 TaskChainStopped，不发 AllTasksCompleted）
