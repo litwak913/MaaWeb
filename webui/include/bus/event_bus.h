@@ -24,7 +24,7 @@ public:
     using EventSink = std::function<void(const std::string& type, const nlohmann::json& payload)>;
     using Listener = EventSink;
 
-    // broadcast 可为空（测试 / 无 WS 路径跳过广播）；events_log 可为空
+    // broadcast 为广播 sink（由组合根注入）；events_log 可为空
     // （目录创建失败等），此时跳过落盘仅广播；normalizer 由组合根注入
     // （core raw → EventNormalizer + TaskRunTracker），为空时 raw 事件被忽略。
     explicit EventBus(EventSink broadcast, std::shared_ptr<spdlog::logger> events_log,
@@ -51,11 +51,8 @@ public:
     void start();
 
     // 停机（Q5a）：置停机位 → join。drain 线程内有界排空残余（≤200ms，写盘留痕；
-    // 此时广播侧可能已停，落空无害）。未 start 过则同步有界排空（测试路径）。
+    // 此时广播侧可能已停，落空无害）。未 start 或已停止时重复调用直接返回。
     void request_stop_and_drain();
-
-    // 测试缝：同步消费至多一条事件（正常路径由 drain 线程驱动），返回是否消费到。
-    bool drain_once();
 
 private:
     struct Impl;

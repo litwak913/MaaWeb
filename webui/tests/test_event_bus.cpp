@@ -1,6 +1,6 @@
-// M1 事件总线契约测试（Q6a 纯逻辑）：按序消费、{type,payload} 透传、
-// drain 后清空、停机 join 不悬挂。观测通道 = 注入的广播 sink、监听者与
-// 内存 events logger（ostream sink）；总线不依赖 HttpServer。
+// 事件总线契约测试：后台 drain 按序消费、{type,payload} 透传、停机残余排空。
+// 观测通道 = 注入的广播 sink、监听者与内存 events logger（ostream sink）；
+// 条件变量等待精确条数，不用 sleep，也不依赖同步消费测试缝。
 #include "bus/event_bus.h"
 #include "bus/event_normalizer.h"
 #include "tasks/task_run_tracker.h"
@@ -32,13 +32,6 @@ std::shared_ptr<spdlog::logger> memory_events_log(std::ostringstream& stream)
     auto logger = std::make_shared<spdlog::logger>("test-events", std::move(sink));
     logger->set_level(spdlog::level::debug);
     return logger;
-}
-
-maaweb::webui::bus::EventBus::EventSink recording_sink(std::vector<RecordedEvent>& out)
-{
-    return [&out](const std::string& type, const nlohmann::json& payload) {
-        out.emplace_back(type, payload);
-    };
 }
 
 struct Collector {
@@ -86,92 +79,71 @@ struct RawHarness {
 
 } // namespace
 
-TEST_CASE("publish 后 drain_once 按序消费且 {type,payload} 透传")
+TEST_CASE("publish 经后台 drain 按序消费且 {type,payload} 透传")
 {
     std::ostringstream stream;
-    std::vector<RecordedEvent> broadcast;
-    maaweb::webui::bus::EventBus bus { recording_sink(broadcast), memory_events_log(stream) };
+    Collector broadcast;
+    Collector listened;
+    maaweb::webui::bus::EventBus bus {
+        broadcast.sink(), memory_events_log(stream)
+    };
+    bus.add_listener(listened.sink());
+    bus.start();
 
     bus.publish("task_chain", nlohmann::json { { "chain", "StartUp" }, { "state", "running" } });
     bus.publish("subtask", nlohmann::json { { "name", "StartUp" } });
     bus.publish("completed", nlohmann::json { { "result", "ok" } });
 
-    CHECK(bus.drain_once());
-    CHECK(bus.drain_once());
-    CHECK(bus.drain_once());
-    CHECK_FALSE(bus.drain_once()); // 队列已空
+    REQUIRE(broadcast.wait_for(3));
+    REQUIRE(listened.wait_for(3));
+    bus.request_stop_and_drain();
+
+    const std::vector<RecordedEvent> expected {
+        { "task_chain", { { "chain", "StartUp" }, { "state", "running" } } },
+        { "subtask", { { "name", "StartUp" } } },
+        { "completed", { { "result", "ok" } } },
+    };
+    CHECK(broadcast.snapshot() == expected);
+    CHECK(listened.snapshot() == expected);
 
     // 落盘流即消费序列：三条 JSONL，顺序与入队一致，字段无损
     std::istringstream lines { stream.str() };
     std::string line;
-    std::getline(lines, line);
-    CHECK(nlohmann::json::parse(line)
-        == nlohmann::json { { "type", "task_chain" },
-            { "data", { { "chain", "StartUp" }, { "state", "running" } } } });
-    std::getline(lines, line);
-    CHECK(nlohmann::json::parse(line)
-        == nlohmann::json { { "type", "subtask" }, { "data", { { "name", "StartUp" } } } });
-    std::getline(lines, line);
-    CHECK(nlohmann::json::parse(line)
-        == nlohmann::json { { "type", "completed" }, { "data", { { "result", "ok" } } } });
-    CHECK_FALSE(std::getline(lines, line)); // 无第四行
-
-    // 广播 sink 同步收到同序事件
-    REQUIRE(broadcast.size() == 3);
-    CHECK(broadcast[0] == RecordedEvent { "task_chain", nlohmann::json { { "chain", "StartUp" }, { "state", "running" } } });
-    CHECK(broadcast[1] == RecordedEvent { "subtask", nlohmann::json { { "name", "StartUp" } } });
-    CHECK(broadcast[2] == RecordedEvent { "completed", nlohmann::json { { "result", "ok" } } });
+    for (const auto& [type, data] : expected) {
+        REQUIRE(static_cast<bool>(std::getline(lines, line)));
+        CHECK(nlohmann::json::parse(line) == nlohmann::json { { "type", type }, { "data", data } });
+    }
+    CHECK_FALSE(std::getline(lines, line));
 }
 
 TEST_CASE("events_log 为空时跳过落盘仅广播（降级不炸）")
 {
-    std::vector<RecordedEvent> broadcast;
-    maaweb::webui::bus::EventBus bus { recording_sink(broadcast), nullptr };
+    Collector broadcast;
+    maaweb::webui::bus::EventBus bus { broadcast.sink(), nullptr };
+    bus.start();
 
     bus.publish("heartbeat", nlohmann::json { { "ts", 1 } });
-    CHECK(bus.drain_once());
-    CHECK_FALSE(bus.drain_once());
-    REQUIRE(broadcast.size() == 1);
-    CHECK(broadcast[0].first == "heartbeat");
-}
+    REQUIRE(broadcast.wait_for(1));
+    bus.request_stop_and_drain();
 
-TEST_CASE("广播 sink 为空时跳过广播仅落盘")
-{
-    std::ostringstream stream;
-    maaweb::webui::bus::EventBus bus { maaweb::webui::bus::EventBus::EventSink { },
-        memory_events_log(stream) };
-
-    bus.publish("heartbeat", nlohmann::json { { "ts", 2 } });
-    CHECK(bus.drain_once());
-    CHECK(stream.str().find("\"type\":\"heartbeat\"") != std::string::npos);
-}
-
-TEST_CASE("未 start 时 request_stop_and_drain 同步有界排空")
-{
-    std::ostringstream stream;
-    std::vector<RecordedEvent> broadcast;
-    maaweb::webui::bus::EventBus bus { recording_sink(broadcast), memory_events_log(stream) };
-
-    for (int i = 0; i < 5; ++i) {
-        bus.publish("heartbeat", nlohmann::json { { "ts", i } });
-    }
-    bus.request_stop_and_drain(); // 同步路径：残余全部消费
-    CHECK(stream.str().find("\"type\":\"heartbeat\"") != std::string::npos);
-    CHECK_FALSE(bus.drain_once()); // 已清空
+    CHECK(broadcast.snapshot() == std::vector<RecordedEvent> { { "heartbeat", { { "ts", 1 } } } });
 }
 
 TEST_CASE("publish_raw 归一化：msg → type 映射，payload 经 normalizer 并补 ts")
 {
     std::ostringstream stream;
-    std::vector<RecordedEvent> broadcast;
+    Collector broadcast;
     RawHarness harness;
     maaweb::webui::bus::EventBus bus {
-        recording_sink(broadcast), memory_events_log(stream), harness.fn()
+        broadcast.sink(), memory_events_log(stream), harness.fn()
     };
+    bus.start();
 
     // AsyncCallInfo(4) → async_call；payload parse 后补 daemon 归一化 ts
     bus.publish_raw(4, R"({"what":"Connect","async_call_id":1,"details":{"ret":true}})");
-    CHECK(bus.drain_once());
+    REQUIRE(broadcast.wait_for(1));
+    bus.request_stop_and_drain();
+
     CHECK(nlohmann::json::parse(stream.str())
         == nlohmann::json { { "type", "async_call" },
             { "data",
@@ -179,20 +151,22 @@ TEST_CASE("publish_raw 归一化：msg → type 映射，payload 经 normalizer 
                     { "async_call_id", 1 },
                     { "details", { { "ret", true } } },
                     { "ts", 1000 } } } });
-    REQUIRE(broadcast.size() == 1);
-    CHECK(broadcast[0].first == "async_call");
+    CHECK(broadcast.snapshot() == std::vector<RecordedEvent> {
+              { "async_call", { { "what", "Connect" }, { "async_call_id", 1 }, { "details", { { "ret", true } } }, { "ts", 1000 } } },
+          });
 }
 
 TEST_CASE("publish_raw 未映射 msg / 非法 JSON / 过滤噪声：不广播，留痕按契约分派")
 {
     std::ostringstream stream;
-    std::vector<RecordedEvent> broadcast;
-    std::vector<RecordedEvent> listened;
+    Collector broadcast;
+    Collector listened;
     RawHarness harness;
     maaweb::webui::bus::EventBus bus {
-        recording_sink(broadcast), memory_events_log(stream), harness.fn()
+        broadcast.sink(), memory_events_log(stream), harness.fn()
     };
-    bus.add_listener(recording_sink(listened));
+    bus.add_listener(listened.sink());
+    bus.start();
 
     // ReportRequest(30000) 在五类映射表之外 → unmapped 留痕（含 msg 名称）
     bus.publish_raw(30000, R"({"x":1})");
@@ -201,10 +175,11 @@ TEST_CASE("publish_raw 未映射 msg / 非法 JSON / 过滤噪声：不广播，
     // 高频 ProcessTask 非精选步骤 → Filtered：不广播也不落盘
     bus.publish_raw(20001,
         R"({"taskchain":"Fight","taskid":1,"subtask":"ProcessTask","details":{"task":"SomeNoise"}})");
-    CHECK(bus.drain_once());
-    CHECK(bus.drain_once());
-    CHECK(bus.drain_once());
-    CHECK_FALSE(bus.drain_once());
+    // 队尾屏障：单线程按序消费，收到它即说明前三条已处理完
+    bus.publish("drain_barrier", nlohmann::json::object());
+
+    REQUIRE(listened.wait_for(1));
+    bus.request_stop_and_drain();
 
     const std::string logged = stream.str();
     CHECK(logged.find("\"type\":\"unmapped\"") != std::string::npos);
@@ -212,40 +187,41 @@ TEST_CASE("publish_raw 未映射 msg / 非法 JSON / 过滤噪声：不广播，
     CHECK(logged.find("\"type\":\"invalid\"") != std::string::npos);
     CHECK(logged.find("SomeNoise") == std::string::npos);
     // 未映射/非法/过滤事件不产生广播帧，也不通知监听者
-    CHECK(broadcast.empty());
-    CHECK(listened.empty());
+    CHECK(broadcast.snapshot() == std::vector<RecordedEvent> { { "drain_barrier", nlohmann::json::object() } });
+    CHECK(listened.snapshot() == broadcast.snapshot());
 }
 
 TEST_CASE("add_listener 收到归一化事件，与广播 sink 同序")
 {
     std::ostringstream stream;
-    std::vector<RecordedEvent> broadcast;
-    std::vector<RecordedEvent> listened;
+    Collector broadcast;
+    Collector listened;
     RawHarness harness;
     maaweb::webui::bus::EventBus bus {
-        recording_sink(broadcast), memory_events_log(stream), harness.fn()
+        broadcast.sink(), memory_events_log(stream), harness.fn()
     };
-    bus.add_listener(recording_sink(listened));
+    bus.add_listener(listened.sink());
+    bus.start();
 
     bus.publish_raw(4, R"({"what":"Connect","async_call_id":7,"details":{"ret":true}})");
     bus.publish("task_chain", nlohmann::json { { "chain", "Fight" }, { "state", "running" } });
 
-    CHECK(bus.drain_once());
-    CHECK(bus.drain_once());
-    REQUIRE(listened.size() == 2);
-    CHECK(listened[0].first == "async_call");
-    CHECK(listened[1].first == "task_chain");
-    CHECK(listened[1].second == nlohmann::json { { "chain", "Fight" }, { "state", "running" } });
-    CHECK(listened == broadcast);
+    REQUIRE(broadcast.wait_for(2));
+    REQUIRE(listened.wait_for(2));
+    bus.request_stop_and_drain();
+
+    CHECK(listened.snapshot() == broadcast.snapshot());
+    CHECK(listened.snapshot()[0].first == "async_call");
+    CHECK(listened.snapshot()[1] == RecordedEvent { "task_chain", { { "chain", "Fight" }, { "state", "running" } } });
 }
 
-TEST_CASE("start 后 request_stop_and_drain 干净停机（join 不悬挂）")
+TEST_CASE("start 后 request_stop_and_drain 按序排空全部残余并干净停机")
 {
     std::ostringstream stream;
-    std::vector<RecordedEvent> broadcast;
-    maaweb::webui::bus::EventBus bus { recording_sink(broadcast), memory_events_log(stream) };
-
+    Collector broadcast;
+    maaweb::webui::bus::EventBus bus { broadcast.sink(), memory_events_log(stream) };
     bus.start();
+
     for (int i = 0; i < 10; ++i) {
         bus.publish("heartbeat", nlohmann::json { { "ts", i } });
     }
@@ -256,15 +232,28 @@ TEST_CASE("start 后 request_stop_and_drain 干净停机（join 不悬挂）")
     const auto elapsed = std::chrono::steady_clock::now() - begin;
     CHECK(elapsed < std::chrono::seconds(3));
 
-    CHECK(stream.str().find("\"type\":\"heartbeat\"") != std::string::npos); // 残余已写盘
-    CHECK_FALSE(bus.drain_once()); // 停机后队列不再接受消费亦无残余
+    std::vector<RecordedEvent> expected;
+    for (int i = 0; i < 10; ++i) {
+        expected.emplace_back("heartbeat", nlohmann::json { { "ts", i } });
+    }
+    CHECK(broadcast.snapshot() == expected);
+
+    std::istringstream lines { stream.str() };
+    std::size_t logged_count = 0;
+    std::string line;
+    while (std::getline(lines, line)) {
+        ++logged_count;
+        CHECK(nlohmann::json::parse(line) == nlohmann::json { { "type", "heartbeat" }, { "data", { { "ts", logged_count - 1 } } } });
+    }
+    CHECK(logged_count == 10);
 }
 
 TEST_CASE("normalizer 抛异常不终止 drain 线程，后续事件继续消费")
 {
     std::ostringstream stream;
+    Collector broadcast;
     Collector listened;
-    maaweb::webui::bus::EventBus bus { nullptr, memory_events_log(stream),
+    maaweb::webui::bus::EventBus bus { broadcast.sink(), memory_events_log(stream),
         [](const maaweb::webui::bus::RawEvent& raw) -> maaweb::webui::bus::NormalizeOutput {
             if (raw.details == "boom") {
                 throw std::runtime_error("normalizer failed");
@@ -280,10 +269,12 @@ TEST_CASE("normalizer 抛异常不终止 drain 线程，后续事件继续消费
     bus.publish_raw(4, "boom");
     bus.publish_raw(4, R"({"ok":true})");
 
+    REQUIRE(broadcast.wait_for(1));
     REQUIRE(listened.wait_for(1));
     bus.request_stop_and_drain();
-    CHECK(listened.snapshot()
-        == std::vector<RecordedEvent> { { "normalized", { { "ok", true } } } });
+    const std::vector<RecordedEvent> expected { { "normalized", { { "ok", true } } } };
+    CHECK(broadcast.snapshot() == expected);
+    CHECK(listened.snapshot() == expected);
 }
 
 TEST_CASE("广播与落盘抛异常不终止 drain 线程，后续事件继续消费")
@@ -308,6 +299,7 @@ TEST_CASE("广播与落盘抛异常不终止 drain 线程，后续事件继续�
     bus.publish("bad_log", std::string("\xff", 1));
     bus.publish("after_errors", nlohmann::json { { "ok", true } });
 
+    REQUIRE(broadcast.wait_for(2));
     REQUIRE(listened.wait_for(1));
     bus.request_stop_and_drain();
     CHECK(broadcast.snapshot()

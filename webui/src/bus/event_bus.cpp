@@ -211,19 +211,7 @@ void EventBus::request_stop_and_drain()
     if (impl_->drain_thread.joinable()) {
         impl_->drain_thread.join(); // 线程自带有界排空后退出
         spdlog::debug("事件总线 drain 线程已停止");
-    } else {
-        impl_->bounded_drain(); // 未 start（测试 / 装配失败路径）：同步排空
     }
-}
-
-bool EventBus::drain_once()
-{
-    Impl::QueueItem item;
-    if (!impl_->queue.try_dequeue(item)) {
-        return false;
-    }
-    impl_->process(item);
-    return true;
 }
 
 } // namespace maaweb::webui::bus
