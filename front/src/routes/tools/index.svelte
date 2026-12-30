@@ -3,6 +3,6 @@
 	import { navigate } from 'sv-router/generated';
 
 	$effect(() => {
-		navigate('/tools/peep');
+		void navigate('/tools/peep');
 	});
 </script>

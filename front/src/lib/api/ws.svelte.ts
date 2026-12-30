@@ -1,3 +1,4 @@
+import { SvelteSet } from 'svelte/reactivity';
 import { getToken } from './token.js';
 import { probeAuth } from './client.js';
 import { refreshStatus } from './status.svelte.js';
@@ -57,7 +58,7 @@ class WsClient {
 	on(type: WsEventType, handler: TypeHandler): () => void {
 		let set = this.#typeHandlers.get(type);
 		if (!set) {
-			set = new Set();
+			set = new SvelteSet();
 			this.#typeHandlers.set(type, set);
 		}
 		set.add(handler);

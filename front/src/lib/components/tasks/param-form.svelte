@@ -228,7 +228,7 @@
 						entry={task}
 						{disabled}
 						errorKey={row.issue ?? issueByField.get('select') ?? issueByField.get('confirm')}
-						onchange={(next) => tasksSession.setRecruitOptions(index, next)}
+						onchange={(next: TaskEntry) => tasksSession.setRecruitOptions(index, next)}
 					/>
 				{/if}
 			{:else}
@@ -242,8 +242,8 @@
 					errorKey={row.issue}
 					ruleContext={ctx}
 					onchange={(next) => updateParam(row.field.name, next)}
-					onRecruitChange={(next) => tasksSession.setRecruitOptions(index, next)}
-					onDraftError={(error) => handleFieldDraftError(row.field.name, error)}
+					onRecruitChange={(next: TaskEntry) => tasksSession.setRecruitOptions(index, next)}
+					onDraftError={(error: MessageKey | null) => handleFieldDraftError(row.field.name, error)}
 				/>
 			{/if}
 		{/each}

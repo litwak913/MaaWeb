@@ -33,7 +33,7 @@
 		if (current === undefined) {
 			return '__undefined__';
 		}
-		return JSON.stringify(current) ?? String(current);
+		return JSON.stringify(current) ?? `__${typeof current}__`;
 	}
 
 	let draft = $state(untrack(() => formatValue(value)));
@@ -93,5 +93,5 @@
 	rows={4}
 	spellcheck={false}
 	class="font-mono text-xs"
-	oninput={(event) => handleInput(event.currentTarget.value)}
+	oninput={(event: Event) => handleInput((event.currentTarget as HTMLTextAreaElement).value)}
 />

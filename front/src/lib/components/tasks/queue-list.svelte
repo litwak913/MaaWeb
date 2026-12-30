@@ -122,7 +122,7 @@
 
 	function goToConnection(): void {
 		tasksSession.dismissConnectionRequired();
-		navigate('/settings/connection');
+		void navigate('/settings/connection');
 	}
 
 	function resetDrag(): void {
@@ -256,13 +256,13 @@
 								isCurrent={tasksSession.currentEntryIndex === index}
 								label={labelFor(entry, tasksSession.descriptorFor(entry.type))}
 								onselect={() => tasksSession.select(index)}
-								onmove={(delta) => tasksSession.moveTask(index, delta)}
+								onmove={(delta: -1 | 1) => tasksSession.moveTask(index, delta)}
 								onrunonce={() => void tasksSession.runOnce(index)}
 								onrunfromhere={() => void tasksSession.runFromHere(index)}
 								onrename={() => openRename(index)}
 								oncopy={() => tasksSession.copyTask(index)}
 								onremove={() => openRemove(index)}
-								onenabledchange={(enabled) => tasksSession.setEnabled(index, enabled)}
+								onenabledchange={(enabled: boolean) => tasksSession.setEnabled(index, enabled)}
 							/>
 							{#if dragIndex !== null && dropIndex === tasksSession.queue.length && index === tasksSession.queue.length - 1}
 								<span

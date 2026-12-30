@@ -4,7 +4,7 @@
 	import { ws } from '$lib/api/ws.svelte.js';
 	import { debugEvents } from '$lib/api/debug-events.svelte.js';
 	import { getStatus, refreshStatus } from '$lib/api/status.svelte.js';
-	import type { StatusSnapshot, WsEventType } from '$lib/api/types.js';
+	import type { WsEventType } from '$lib/api/types.js';
 	import { formatClock, t } from '$lib/i18n/index.svelte.js';
 
 	const typeList: WsEventType[] = [
@@ -42,11 +42,11 @@
 	let scrollEl: HTMLDivElement | null = $state(null);
 
 	const visible = $derived(debugEvents.events.filter((event) => enabled[event.type]));
-	const snapshot = $derived(getStatus()) as StatusSnapshot | null;
+	const snapshot = $derived(getStatus());
 
 	// 滚动跟随：用户贴近底部时自动跟随，上翻浏览时不打扰
 	$effect(() => {
-		visible.length;
+		if (visible.length === 0) return;
 		const el = scrollEl;
 		if (!el) {
 			return;

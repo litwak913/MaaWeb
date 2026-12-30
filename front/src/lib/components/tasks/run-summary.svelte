@@ -102,7 +102,7 @@
 			</span>
 			<span class="inline-flex flex-wrap items-center gap-1">
 				<span class="text-muted-foreground">{t('Web.Log.Summary.FinishedTasks')}</span>
-				{#each finishedTasks as id}
+				{#each finishedTasks as id (id)}
 					<span class="font-mono">#{id}</span>
 				{:else}
 					—

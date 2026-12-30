@@ -67,7 +67,7 @@
 	// 连接过程日志滚动跟随（复用 debug 页的"贴近底部才跟随"策略）
 	let logEl: HTMLDivElement | null = $state(null);
 	$effect(() => {
-		connectSession.log.length;
+		if (connectSession.log.length === 0) return;
 		const el = logEl;
 		if (!el) {
 			return;

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { SvelteMap } from 'svelte/reactivity';
 	import { operators, operatorName } from '$lib/api/operators.svelte.js';
 	import { recruitTags } from '$lib/api/recruit-tags.svelte.js';
 	import OperatorAvatar from '$lib/components/resources/operator-avatar.svelte';
@@ -21,7 +22,7 @@
 	});
 
 	const tagLabels = $derived.by(() => {
-		const labels = new Map<string, string>();
+		const labels = new SvelteMap<string, string>();
 		for (const tag of recruitTags.catalog?.tags ?? []) {
 			const label = tag.labels[getLocale()] || tag.client_name;
 			labels.set(tag.id, label);

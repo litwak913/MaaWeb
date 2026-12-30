@@ -198,7 +198,7 @@
 				type="button"
 				class="inline-flex size-4 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
 				aria-label={t('Web.Task.Field.Help')}
-				onclick={(event) => event.preventDefault()}
+				onclick={(event: Event) => event.preventDefault()}
 			>
 				<CircleHelpIcon class="size-3.5" />
 			</Tooltip.Trigger>
@@ -326,7 +326,7 @@
 				placeholder={stringPlaceholder}
 				{disabled}
 				aria-invalid={displayError !== null}
-				oninput={(event) => onchange(event.currentTarget.value)}
+				oninput={(event: Event) => onchange((event.currentTarget as HTMLInputElement).value)}
 			/>
 		{/if}
 	{/if}

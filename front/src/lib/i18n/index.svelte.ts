@@ -151,7 +151,11 @@ export function t(key: MessageKey, params?: TParams): string {
 	return interpolate(raw, params);
 }
 
+function currentDate(): Date {
+	return new Date();
+}
+
 /** 日志时间戳跟随当前语言与地区格式 */
-export function formatClock(date: Date = new Date()): string {
+export function formatClock(date: Date = currentDate()): string {
 	return date.toLocaleTimeString(HTML_LANG[current], { hour12: false });
 }

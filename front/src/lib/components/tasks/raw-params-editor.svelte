@@ -74,7 +74,7 @@
 		spellcheck={false}
 		class="font-mono text-xs"
 		data-entry-type={entryType}
-		oninput={(event) => handleInput(event.currentTarget.value)}
+		oninput={(event: Event) => handleInput((event.currentTarget as HTMLTextAreaElement).value)}
 	/>
 	{#if parseError}
 		<Field.FieldError>{t(parseError)}</Field.FieldError>

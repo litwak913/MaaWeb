@@ -78,7 +78,7 @@
 						class={cn('w-full justify-start', item.path === activePath && 'bg-muted font-semibold')}
 						onclick={() => {
 							drawerOpen = false;
-							if (item.path !== activePath) navigate(item.path);
+							if (item.path !== activePath) void navigate(item.path);
 						}}
 					>
 						<item.icon data-icon="inline-start" />

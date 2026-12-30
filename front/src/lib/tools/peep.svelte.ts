@@ -214,7 +214,7 @@ class PeepSession {
 	async #loop(runId: number, signal: AbortSignal): Promise<void> {
 		while (runId === this.#runId && !signal.aborted) {
 			const startedAt = performance.now();
-			let delay = 1000 / this.targetFps;
+			let delay: number;
 			try {
 				const blob = await apiFetchBlob('/api/screenshot', { signal });
 				if (runId !== this.#runId || signal.aborted) {

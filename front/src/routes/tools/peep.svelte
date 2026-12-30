@@ -143,7 +143,9 @@
 				step="1"
 				class="w-20"
 				value={fpsInput}
-				oninput={(event) => (fpsInput = event.currentTarget.value)}
+				oninput={(event: Event) => {
+					fpsInput = (event.currentTarget as HTMLInputElement).value;
+				}}
 				onchange={commitFps}
 				onblur={commitFps}
 				onkeydown={handleFpsKeydown}

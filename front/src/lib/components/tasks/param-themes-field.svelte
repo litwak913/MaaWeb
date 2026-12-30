@@ -104,7 +104,8 @@
 				placeholder={t('TaskQueue.SwitchTheme.Placeholder')}
 				{disabled}
 				aria-invalid={invalid}
-				oninput={(event) => handleInput(index, event.currentTarget.value)}
+				oninput={(event: Event) =>
+					handleInput(index, (event.currentTarget as HTMLInputElement).value)}
 			/>
 			<Button
 				variant="ghost"

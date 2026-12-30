@@ -475,7 +475,7 @@ function validateField(
 	}
 
 	if (field.kind === 'int' || field.kind === 'number') {
-		const numeric = value as number;
+		const numeric = value;
 		if (
 			(field.min !== undefined && numeric < field.min) ||
 			(field.max !== undefined && numeric > field.max)

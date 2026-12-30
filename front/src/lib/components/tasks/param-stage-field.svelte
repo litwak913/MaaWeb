@@ -133,7 +133,7 @@
 			aria-label={t('Web.Task.Field.CustomStage')}
 			{disabled}
 			aria-invalid={invalid}
-			oninput={(event) => handleCustomInput(event.currentTarget.value)}
+			oninput={(event: Event) => handleCustomInput((event.currentTarget as HTMLInputElement).value)}
 		/>
 	{/if}
 </div>

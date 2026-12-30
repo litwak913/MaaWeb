@@ -3,6 +3,6 @@
 	import { navigate } from 'sv-router/generated';
 
 	$effect(() => {
-		navigate('/settings/connection');
+		void navigate('/settings/connection');
 	});
 </script>

@@ -1,4 +1,5 @@
 import { untrack } from 'svelte';
+import { SvelteSet } from 'svelte/reactivity';
 import { toast } from 'svelte-sonner';
 import { apiFetch, ApiError } from './client.js';
 import { apiCodeToMessage, apiErrorToMessage } from './error-message.js';
@@ -841,9 +842,9 @@ class TasksSession {
 			return null;
 		}
 		if (mode === 'once') {
-			return new Set(index === undefined ? [] : [index]);
+			return new SvelteSet(index === undefined ? [] : [index]);
 		}
-		const selected = new Set<number>();
+		const selected = new SvelteSet<number>();
 		for (let i = index ?? 0; i < this.queue.length; i += 1) {
 			if (this.queue[i]?.enabled) {
 				selected.add(i);

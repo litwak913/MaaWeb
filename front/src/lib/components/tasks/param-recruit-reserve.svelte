@@ -51,7 +51,7 @@
 		{disabled}
 		aria-label={t('Recruit.Level3PermitReserve')}
 		aria-invalid={invalid || !valid}
-		oninput={(e) => update(e.currentTarget.valueAsNumber)}
+		oninput={(e: Event) => update((e.currentTarget as HTMLInputElement).valueAsNumber)}
 	/>
 	<InputGroup.Addon align="inline-end">
 		<InputGroup.Button

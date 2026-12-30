@@ -54,7 +54,7 @@
 		value={activePath}
 		onValueChange={(value) => {
 			if (value !== activePath) {
-				navigate(value as (typeof TOOL_TABS)[number]['path']);
+				void navigate(value as (typeof TOOL_TABS)[number]['path']);
 			}
 		}}
 		class="shrink-0"

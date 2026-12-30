@@ -36,7 +36,7 @@
 		if (current === undefined) {
 			return '__undefined__';
 		}
-		return JSON.stringify(current) ?? String(current);
+		return JSON.stringify(current) ?? `__${typeof current}__`;
 	}
 
 	let draft = $state(untrack(() => formatValue(value)));
@@ -126,6 +126,6 @@
 	placeholder={field.default !== undefined ? formatValue(field.default) : undefined}
 	{disabled}
 	aria-invalid={invalid || draftError !== null}
-	oninput={(event) => handleInput(event.currentTarget.value)}
+	oninput={(event: Event) => handleInput((event.currentTarget as HTMLInputElement).value)}
 	onblur={handleBlur}
 />

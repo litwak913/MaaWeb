@@ -175,7 +175,7 @@
 						{items}
 						value={filters[key]}
 						allowDeselect={false}
-						onValueChange={(next) => {
+						onValueChange={(next: string) => {
 							filters[key] = next;
 							page = 1;
 						}}

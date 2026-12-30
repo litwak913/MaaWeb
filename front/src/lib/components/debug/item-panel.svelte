@@ -260,7 +260,7 @@
 						items={options}
 						value={filters[key]}
 						allowDeselect={false}
-						onValueChange={(value) => {
+						onValueChange={(value: string) => {
 							filters[key] = value;
 							page = 1;
 						}}
