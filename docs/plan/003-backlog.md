@@ -6,7 +6,7 @@
 > - `004-connection-settings.md`：连接设置页对齐（C1–C4，含 Win32/PC 连接、结构化 extras、模拟器探测、重连策略）
 > - `011-taskqueue-parity.md`：一键长草页对齐（P0–P3，含任务队列、参数表单、任务级 GUI 状态、后处理、定时任务、Roguelike/其余任务类型）
 > - `013-task-settings-linkage.md`：任务配置与设置页联动收敛（全局客户端类型、第三方上报、派生展示）
-> - `014-resource-data-api.md`：资源/数据接口（关卡、活动、后续材料/干员/编队/小游戏列表）
+> - 资源/数据接口：关卡与活动切片（014）已完成并[归档](archive/014-resource-data-api.md)，材料/干员/公招接口已落地（契约见 [001](001-architecture.md)）；`minigames` 见 [017](017-toolbox-parity.md)，编队/基建方案/主题列表按需另立项
 > - `015-outbound-http-queue.md`：出站 HTTP 与第三方数据上报。外部通知、远程控制状态上报复用 `net::HttpQueue`；拉取任务等需要立即响应的请求使用 `net::HttpTransport` / `CurlHttpClient`。
 > - `016-copilot-parity.md`：Copilot 自动战斗对齐
 > - `017-toolbox-parity.md`：工具箱对齐（7 Tab：识别三页、牛牛、牛杂/MiniGame/生息演算/卫戍协议、教程关与牛牛币商城）
@@ -34,7 +34,7 @@
 - **日志回放**：WS 断线重连时按事件 id 补发。当前重连后拉取状态快照，日志清空重记，见[事件流与前端同步](001-architecture.md)。
 - **仓库整体许可证决策**：vendor 的 MAA 头文件已标注 AGPL-3.0 归属（`webui/include/core/asst/`），发布前需确定 MaaWeb 自身许可证并补 LICENSE 文件。
 
-> 连接设置页对齐、结构化 extras、模拟器探测、Win32 连接等见 [004](004-connection-settings.md)；长草页缺口见 [011](011-taskqueue-parity.md)；资源接口见 [014](014-resource-data-api.md)；工具箱见 [017](017-toolbox-parity.md)；设置域见 [018](018-global-settings-parity.md)；日报见 [019](019-daily-report.md)；资源更新器见 [020](020-update-parity.md)。
+> 连接设置页对齐、结构化 extras、模拟器探测、Win32 连接等见 [004](004-connection-settings.md)；长草页缺口见 [011](011-taskqueue-parity.md)；资源接口契约见 [001](001-architecture.md)；工具箱见 [017](017-toolbox-parity.md)；设置域见 [018](018-global-settings-parity.md)；日报见 [019](019-daily-report.md)；资源更新器见 [020](020-update-parity.md)。
 > 出站数据源补充（014，2026-12-30 落地）：`StageActivitySource` 仅从 `https://api.maa.plus/.../gui/StageActivityV2.json`（备用 `api2.maa.plus`）拉取活动时效 JSON 到 `cache/gui/`，经 D23 的 `net::HttpTransport` 直连（带 ETag/304 与失败缓存回落）；这属于数据接口而非被排除的资源包下载/解压更新器。后续 `miniGame` 接口复用同一 `StageActivitySource` 缓存模型。
 
 ## P2

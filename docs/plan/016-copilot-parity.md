@@ -2,7 +2,7 @@
 
 > 基准：`MaaWpfGui/ViewModels/UI/CopilotViewModel.cs`、`Views/UI/CopilotView.xaml`、`Configuration/Single/Settings/Copilot.cs`、`Models/Copilot/*`、`ViewModels/Items/CopilotItemViewModel.cs`、`Helper/CopilotHelper.cs`、`Models/AsstTasks/AsstCopilotTask.cs`、`Models/AsstTasks/AsstSSSCopilotTask.cs`。
 > 现状：`front/src/routes/copilot.svelte` 为占位页；daemon 无 Copilot 相关端点；`001-architecture.md` 仅保留 `POST /api/copilot` / `POST /api/copilot/upload` 占位；任务注册表已有 `Copilot`/`SSSCopilot`/`ParadoxCopilot`（`fields: []` 原始 JSON）。
-> 关联：[M4 Copilot MVP 验收](002-mvp.md)、[REST/WS/配置](001-architecture.md)、[backlog](003-backlog.md)、[任务队列](011-taskqueue-parity.md)、[全局客户端/第三方设置](013-task-settings-linkage.md)、[资源/干员](014-resource-data-api.md)、[出站 HTTP](015-outbound-http-queue.md)、[工具箱 / OperBox](017-toolbox-parity.md)、[全局设置 / 脚本钩子](018-global-settings-parity.md)。
+> 关联：[M4 Copilot MVP 验收](002-mvp.md)、[REST/WS/配置](001-architecture.md)、[backlog](003-backlog.md)、[任务队列](011-taskqueue-parity.md)、[全局客户端/第三方设置](013-task-settings-linkage.md)、[资源/干员](archive/014-resource-data-api.md)、[出站 HTTP](015-outbound-http-queue.md)、[工具箱 / OperBox](017-toolbox-parity.md)、[全局设置 / 脚本钩子](018-global-settings-parity.md)。
 > 性质：把 `002-mvp.md` M4 的「粘贴/导入 + 执行」最小验收扩展为 Copilot 全量对齐计划。既有决策不变（D1 核心闭环优先、D4 无 SSR、D15 安全模型、D21 i18n）。
 
 ## 原则与边界
@@ -50,7 +50,7 @@ MaaWeb 当前只有 `copilot.svelte` 占位页，以上全部未实现。
 - [ ] **作业站协议**（经 [015](015-outbound-http-queue.md) `net::HttpClient`）：解析 `maa://`、`prts://`、`prts://s` 前缀；拉取 prts.plus 作业与作业集 API、状态映射（成功/未找到/网络错误/版本不符）、ETag/缓存策略；作业集展开为多条作业；错误文案进 i18n。
 - [ ] **任务类型与分类**：Copilot / SSSCopilot / ParadoxCopilot 适配与前端分类 Tab（主线与 SideStory / SSS / 悖论模拟 / 其他活动关）；分类仅影响候选/展示，不改变执行状态机。
 - [ ] **多作业列表执行**：`UseCopilotList` 顺序执行勾选作业、失败处理、`LoopTimes`、理智药开关（对齐 WPF 字段）；状态/日志呈现与队列页一致性。
-- [ ] **基础选项**：`IgnoreRequirements`、`SupportUnitUsage`、`AutoSquad`、`UseFormation`/`SelectFormation` 的表单与序列化；编队列表数据源按 [014](014-resource-data-api.md)/[017](017-toolbox-parity.md) 资源接口接入，未接入前给出明确降级提示。
+- [ ] **基础选项**：`IgnoreRequirements`、`SupportUnitUsage`、`AutoSquad`、`UseFormation`/`SelectFormation` 的表单与序列化；编队列表数据源按 [014](archive/014-resource-data-api.md)/[017](017-toolbox-parity.md) 资源接口接入，未接入前给出明确降级提示。
 - [ ] **日志与错误**：Copilot 子任务事件沿用现有 normalizer；补充作业解析/网络/参数错误 kind 与 i18n。
 
 **验收**：`prts://` 作业与本地 JSON 均可加入作业库并执行；作业集可展开；多作业按勾选顺序执行；执行失败不误点赞、不产生重复任务链；prts.plus 断网/404 有明确提示且不影响本地作业。
@@ -69,7 +69,7 @@ MaaWeb 当前只有 `copilot.svelte` 占位页，以上全部未实现。
 
 - **配置**：`copilot` 域（TaskList 元数据、执行选项、UserAdditional），文件仍落 `<data>/config/copilot/`（或复用 `<data>/copilot/`，落地时定）；凭据/一图流 token 归 [018](018-global-settings-parity.md) 第三方设置。
 - **REST/WS**：`POST /api/copilot/upload`、作业库 CRUD/拉取/评分端点（按需新增，建议 `/api/copilot/*` 命名空间）；执行可复用 `/api/start` 或增加 Copilot 专用提交端点并统一到任务状态机。错误码延续 `error-message.ts` 的 code 化规范。
-- **资源依赖**：干员/编队/关卡/作业要求数据依赖 [014](014-resource-data-api.md) 与 [017](017-toolbox-parity.md)；网络依赖 [015](015-outbound-http-queue.md)。
+- **资源依赖**：干员/编队/关卡/作业要求数据依赖 [014](archive/014-resource-data-api.md) 与 [017](017-toolbox-parity.md)；网络依赖 [015](015-outbound-http-queue.md)。
 - **测试**：daemon 端作业 JSON 校验/文件落盘/协议解析/错误态单测（doctest），WS 事件归一化回归；前端 MVP 不立测试（与项目约定一致），手动/无头冒烟。
 
 ## 非目标 / 有意取舍

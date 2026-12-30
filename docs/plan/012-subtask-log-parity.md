@@ -1,7 +1,7 @@
 # 012 · 一键长草日志展示与 WPF 的核心可读性对齐
 
 > 基准：`MaaWpfGui/Views/UI/TaskQueueView.xaml`、`Main/AsstProxy.cs`（`ProcSubTask*`）、`ViewModels/UserControl/TaskQueue/*.Callback.cs`、`Constants/UILogColor.cs`；现状：`webui/src/bus/event_normalizer.cpp`、`front/src/lib/api/run-log.svelte.ts`、`front/src/lib/components/tasks/log-card.svelte`、`front/src/lib/components/tasks/run-summary.svelte`。
-> 关联：[M3 前端日志决策](005-m3-frontend.md)、[WS 事件契约](001-architecture.md)、[任务队列对齐计划](011-taskqueue-parity.md) P0.1。
+> 关联：[M3 前端日志决策](archive/005-m3-frontend.md)、[WS 事件契约](001-architecture.md)、[任务队列对齐计划](011-taskqueue-parity.md) P0.1。
 > 本文只覆盖「一键长草」页 `sub_task` 日志的**可读性对齐**，不是 WPF 展示形态的逐项移植。
 
 ## 结论与边界
@@ -70,7 +70,7 @@
 
 #### P2.1 / P2.2 · 掉落与公招详情
 
-共用 `log-detail-popover.svelte`。卡面悬停 300 ms 打开，鼠标可移入浮层滚动；点击固定，触屏轻触或键盘 Enter / Space 打开，Esc、关闭按钮或点外部关闭。模块级单一活动标识保证日志区同一时间只开一个详情：固定 A 后再悬停或打开 B 即关闭 A。浮层通过 Portal 渲染，随虚拟列表行卸载（滚出可视区也主动关闭）；宽屏优先从左侧弹出以免遮挡相邻日志行，窄屏回退底部并碰撞翻转。资源按打开的详情加载，使用 [014](014-resource-data-api.md) 的现有目录与鉴权图片接口，目录或图片不可用时仍可读文字。WS 契约不变。
+共用 `log-detail-popover.svelte`。卡面悬停 300 ms 打开，鼠标可移入浮层滚动；点击固定，触屏轻触或键盘 Enter / Space 打开，Esc、关闭按钮或点外部关闭。模块级单一活动标识保证日志区同一时间只开一个详情：固定 A 后再悬停或打开 B 即关闭 A。浮层通过 Portal 渲染，随虚拟列表行卸载（滚出可视区也主动关闭）；宽屏优先从左侧弹出以免遮挡相邻日志行，窄屏回退底部并碰撞翻转。资源按打开的详情加载，使用 [014](archive/014-resource-data-api.md) 的现有目录与鉴权图片接口，目录或图片不可用时仍可读文字。WS 契约不变。
 
 - [x] **P2.1 `stage_drops`**：卡面与详情共用 `stats` 排序；详情最多五列，展示图标、名称、累计量与正新增量（目录缺项显示占位图标与原文）。`furni` 借用 `3401` 图标，名称保留「家具」。空掉落不提供详情。仅加载材料目录（`items.loadCatalog()`），不触发仓库查询、不清除识别进度。
 - [x] **P2.2 `recruit_result`**：卡面保留首组标签和 5 星及以上高亮。详情按 Core 顺序展示 `result[]` 的星级、标签和候选数，首组默认展开，组内按 `opers[].level` 星级降序（同星级保持 Core 顺序），展开后才挂载头像。`result` 缺失、为空或行无有效标签/干员时回退扁平 `tags`/`opers`；分组缺候选时显示明确占位文案而非空白内容，单组无候选（卡面已完整展示标签）不开放浮层；兼容 Stub 扁平 `tags/opers` 与字符串干员项；不推断潜能、是否新干员或最终选择。
@@ -90,7 +90,7 @@
 - 前端：新增/整理按 `kind` 的格式化注册表（`front/src/lib/tasks/` 或 `log-card.svelte` 邻近模块），泛化条目默认不再输出裸参数摘要；`log-card.svelte` 仅保留少量富渲染特化（`stage_drops` / `recruit_result`）与格式化回退。
 - i18n：双 locale 增键，优先复用 WPF 已有键名语义；数值/列表插值走 `t`/`tm`，运行期切语言随动。
 - 后端：原则上零改动；若补字段则改 `webui/src/bus/event_normalizer.cpp` 与 `webui/tests/test_event_normalizer.cpp`，并同步 `001-architecture.md` 的 WS 契约说明。
-- 决策记录：落地时更新 [M3 前端决策](005-m3-frontend.md)的日志渲染规则（按 kind 格式化，少量事件使用专用卡片），同步[任务队列对齐计划](011-taskqueue-parity.md) P0.1 的「WPF 对照补充」条目。
+- 决策记录：落地时同步 [001 架构说明](001-architecture.md)的日志渲染契约（按 kind 格式化，少量事件使用专用卡片），并更新[任务队列对齐计划](011-taskqueue-parity.md) P0.1 的「WPF 对照补充」条目。
 
 ## 验收
 

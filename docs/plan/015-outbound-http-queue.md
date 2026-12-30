@@ -11,7 +11,7 @@
 - 出站 HTTP 分两层，职责不混：
   1. **HttpClient（传输层，接口 `net::HttpTransport`，实现 `net::CurlHttpClient`）**：同步一次请求，统一 UA、超时、TLS 校验、代理、响应大小限制、日志脱敏。**需要立即拿到响应**的调用（更新检查、MAA API、一图流 OpenAPI、作业拉取/评分等）直接用它，**不进队列**。
   2. **`net::HttpQueue`（副作用投递层）**：只服务“发出即不关心调用栈、允许失败重试”的请求：`ReportRequest` 上报、外部通知、远程控制状态上报。调用方 `enqueue` 立即返回，结果经回调/事件/日志反馈。
-- **传输后端选定 libcurl**（[D23](000-overview.md)）：证书库、代理、重定向、超时、取消由 libcurl 统一，后续资源更新与网络接口复用同一传输层。[014](014-resource-data-api.md) 的联网拉取沿用此决策。
+- **传输后端选定 libcurl**（[D23](000-overview.md)）：证书库、代理、重定向、超时、取消由 libcurl 统一，后续资源更新与网络接口复用同一传输层。[014](archive/014-resource-data-api.md) 的联网拉取沿用此决策。
 - 队列做**有界、内存态、尽力投递**；不做持久化、重放、优先级队列、限速调度。上报与通知丢一条可接受（与 WPF 行为一致），崩溃/停机丢失待发项是显式接受的非目标。
 - 队列**不承载业务策略**：是否上报、跳过条件、回退域名列表、响应头回写都由调用方（report adapter / 通知模块）决定；队列只执行 `{方法, 目标列表, 头, 体, 重试策略}` 并回报结果。
 - C++ 生产代码出站 HTTP 必须经 `net/` 模块（见 [001](001-architecture.md)），包括壳的 daemon 探测与停机。`httplib` 用于入站服务与测试。
@@ -190,7 +190,7 @@ webui/tests/
 - [x] `DaemonApp` 装配与停机顺序；错误路径降级（curl 初始化失败禁上报不拒启）。
 - [x] 015-B 测试：doctest + 本机 `httplib::Server` 临时端口做真实传输集成测试（重试/回退/超时/取消/响应截断），不访问外网。
 - [x] 015-C 回环集成测试：`publish_raw` → 内部事件 → `ReportHandler` → `HttpQueue` → libcurl → 本机临时 HTTP 服务 → 配置落盘。
-- [x] 文档收尾：[001](001-architecture.md)（模块/依赖/事件/配置）、[003](003-backlog.md)（通知和远程状态上报复用 HttpQueue）、[013](013-task-settings-linkage.md)（第三方设置落地边界）、[014](014-resource-data-api.md)（联网使用同步传输层）。
+- [x] 文档收尾：[001](001-architecture.md)（模块/依赖/事件/配置）、[003](003-backlog.md)（通知和远程状态上报复用 HttpQueue）、[013](013-task-settings-linkage.md)（第三方设置落地边界）、[014](archive/014-resource-data-api.md)（联网使用同步传输层）。
 
 ## 测试清单
 

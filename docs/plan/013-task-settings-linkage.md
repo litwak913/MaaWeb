@@ -137,7 +137,7 @@ WPF 一键长草与设置页的联动分三类，MaaWeb 不能按「任务页上
 - [ ] `Fight` / 关卡与活动数据：开放状态、时区、资源版本跟随全局客户端；不在任务 params 存派生状态。
 - [ ] `OperProgress` 等名称本地化跟随界面语言，不进入任务参数（语言/OperNameLanguage 扩展归 [018](018-global-settings-parity.md) G9）。
 - [ ] **客户端资源加载规则**：当前 MaaWeb 尚未按客户端分组加载 global 资源；最新 WPF 在 PC 模式额外加载 `platform_diff/PC/resource`，外服再加载 `platform_diff/PC/global/<client>/resource`。需与 [001](001-architecture.md) core 装载、[020](020-update-parity.md) 资源更新器及 [004](004-connection-settings.md) PC 连接联动，明确资源重载/重启策略。
-- [ ] 依赖后续资源接口的项与 [011](011-taskqueue-parity.md) P2 资源接口（[014](014-resource-data-api.md)/[017](017-toolbox-parity.md)）合并评估，不单独造数据通道。
+- [ ] 依赖后续资源接口的项与 [011](011-taskqueue-parity.md) P2 资源接口（[014](archive/014-resource-data-api.md)/[017](017-toolbox-parity.md)）合并评估，不单独造数据通道。
 
 ## S2–S4 文档同步清单
 

@@ -12,7 +12,7 @@
 ### D8 · 稳定上游引用与验收记录（`af6387c`）
 
 - 对照 MaaCore 与 MaaWpfGui 源码，将现行计划、适配器、测试和前端类型注释中的上游行号改为符号名。源码和测试只改注释。
-- [M3 冒烟记录](../010-m3-frontend-wrapup.md)保留验证日期、范围及 MaaFw 手动启动游戏的限制。剩余真机验收统一在[里程碑](../002-mvp.md#native-真机待验不阻塞-m3)跟踪。
+- [M3 冒烟记录](010-m3-frontend-wrapup.md)保留验证日期、范围及 MaaFw 手动启动游戏的限制。剩余真机验收统一在[里程碑](../002-mvp.md#native-真机待验不阻塞-m3)跟踪。
 - [共享库装载检查](../022-library-loading-checks.md)分开呈现上游实现与 MaaWeb 进度，精简打包启动器细节。
 
 ### D9 · 核对 MaaCore 头文件基线（`b95aad8`）
@@ -36,7 +36,7 @@
 - **严重度：中｜修复风险：低**
 - **位置与证据**：
   - 审查时的 `001-architecture.md:156` 单行约 1846 字符，把 `Roguelike` 24 个字段名和枚举候选从 `task_registry.cpp` 又抄一遍（前端 `param-layout.ts` 还有第三份展示信息）；`:157`（约 1661）、`:162`（约 1677）、`:161`（约 1195）同样把全部流程和错误码塞进一个表格格子。
-  - 公招 Tag 词典的重复描述已随 [C16](021-refactor-1-c16.md) 精简，[里程碑](../002-mvp.md)、[任务队列](../011-taskqueue-parity.md)与[资源接口](../014-resource-data-api.md)指向[架构说明](../001-architecture.md)的接口契约。
+  - 公招 Tag 词典的重复描述已随 [C16](021-refactor-1-c16.md) 精简，[里程碑](../002-mvp.md)、[任务队列](../011-taskqueue-parity.md)与[资源接口](014-resource-data-api.md)指向[架构说明](../001-architecture.md)的接口契约。
   - `001-architecture.md:139`（约 1136 字符单段）、`:253`（约 1200 字符单段）、`:54` 同样主题混杂、切片代号（[任务设置联动](../013-task-settings-linkage.md)的 `S1`、[任务队列](../011-taskqueue-parity.md)的 `P2.0`）与现行契约交织。
 - **最小减法**：
   - REST 表格单元格只保留“JSON 骨架 + 关键不变量 + 错误码”，删掉 `Roguelike` 字段/枚举抄写并指向 `task_registry`（或前端 descriptor 事实源），正文中的 `P2.0`/`S1` 批次代号去掉。
