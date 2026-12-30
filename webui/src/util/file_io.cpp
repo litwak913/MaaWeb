@@ -1,14 +1,19 @@
 #include "util/file_io.h"
 
+#include "util/path_encoding.h"
+
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <fstream>
 #include <system_error>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#include <process.h>
+#else
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -70,19 +75,22 @@ bool write_atomic_bytes(const std::filesystem::path& path, std::string_view byte
 
     std::filesystem::path tmp;
 #ifdef _WIN32
+    // 唯一临时名避免多进程/并发写同一目标时互相覆盖 .tmp（对齐 POSIX mkstemp 唯一性）。
+    static std::atomic<unsigned long long> temp_counter { 0 };
     tmp = path;
-    tmp += ".tmp";
+    tmp += ".tmp." + std::to_string(static_cast<unsigned long long>(_getpid())) + "."
+        + std::to_string(temp_counter.fetch_add(1, std::memory_order_relaxed));
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         if (!out) {
-            error = "临时文件打开失败（" + tmp.string() + "）";
+            error = "临时文件打开失败（" + path_to_utf8(tmp) + "）";
             return false;
         }
         out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
         out.close();
         if (!out.good()) {
             std::filesystem::remove(tmp, ec);
-            error = "临时文件写入失败（" + tmp.string() + "）";
+            error = "临时文件写入失败（" + path_to_utf8(tmp) + "）";
             return false;
         }
     }
@@ -113,7 +121,7 @@ bool write_atomic_bytes(const std::filesystem::path& path, std::string_view byte
     }
     if (!written) {
         std::filesystem::remove(tmp, ec);
-        error = "临时文件写入失败（" + tmp.string() + "）";
+        error = "临时文件写入失败（" + path_to_utf8(tmp) + "）";
         return false;
     }
 #endif
@@ -134,7 +142,9 @@ bool write_atomic_json(const std::filesystem::path& file, const nlohmann::json& 
     if (make_bak) {
         // 主文件存在才滚动 .bak（首建/恢复回写路径不碰备份——恢复源即 .bak 本身）
         if (std::filesystem::exists(file, ec)) {
-            std::filesystem::copy_file(file, file.string() + ".bak",
+            std::filesystem::path backup = file;
+            backup += ".bak";
+            std::filesystem::copy_file(file, backup,
                 std::filesystem::copy_options::overwrite_existing, ec);
             if (ec) {
                 error = "备份写入失败: " + ec.message();
@@ -146,7 +156,7 @@ bool write_atomic_json(const std::filesystem::path& file, const nlohmann::json& 
     if (!write_atomic_bytes(file, content.dump(2) + '\n', error)) {
         return false;
     }
-    spdlog::debug("JSON 文件已原子写盘: {}（备份滚动={}）", file.string(), make_bak);
+    spdlog::debug("JSON 文件已原子写盘: {}（备份滚动={}）", path_to_utf8(file), make_bak);
     return true;
 }
 

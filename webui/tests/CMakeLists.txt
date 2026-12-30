@@ -13,6 +13,7 @@ add_executable(
     test_ws_frame_queue.cpp
     test_config.cpp
     test_file_io.cpp
+    test_path_encoding.cpp
     test_core_adapter.cpp
     test_operator_catalog.cpp
     test_item_catalog.cpp

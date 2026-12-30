@@ -2,15 +2,38 @@
 
 #include "http/embedded_front.h"
 #include "main/version.h"
+#include "util/path_encoding.h"
 
 #include <spdlog/spdlog.h>
 
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
 namespace maaweb::webui::app {
+
+namespace {
+
+    std::optional<std::filesystem::path> env_path(const char* narrow_name, const wchar_t* wide_name)
+    {
+#ifdef _WIN32
+        (void)narrow_name;
+        // Windows 窄 getenv 按 CP_ACP 编码且无法表达 ACP 外字符，直接读宽环境块。
+        if (const wchar_t* value = _wgetenv(wide_name); value != nullptr && *value != L'\0') {
+            return std::filesystem::path(value);
+        }
+#else
+        (void)wide_name;
+        if (const char* value = std::getenv(narrow_name); value != nullptr && *value != '\0') {
+            return std::filesystem::path(value);
+        }
+#endif
+        return std::nullopt;
+    }
+
+} // namespace
 
 std::optional<ConfigBootstrap> load_config_bootstrap(
     const std::filesystem::path& data_dir, const DaemonOptions& options)
@@ -41,8 +64,8 @@ std::optional<ConfigBootstrap> load_config_bootstrap(
             : config::doc_listen(config_doc).has_value() ? "配置文件"
                                                          : "内置默认");
     spdlog::info("访问 token 来源: {}", options.token.empty() ? "配置文件" : "命令行");
-    spdlog::info("数据根目录: {}", data_dir.string());
-    spdlog::info("配置文件: {}", config_file.string());
+    spdlog::info("数据根目录: {}", util::path_to_utf8(data_dir));
+    spdlog::info("配置文件: {}", util::path_to_utf8(config_file));
 
     return ConfigBootstrap { std::move(store), listen, token };
 }
@@ -56,9 +79,8 @@ std::optional<CoreProbeBootstrap> probe_core_bootstrap(const DaemonOptions& opti
     if (core_dir_explicit) {
         core_candidates.emplace_back(*options.core_dir);
     } else {
-        if (const char* env_dir = std::getenv("MAA_CORE_DIR");
-            env_dir != nullptr && *env_dir != '\0') {
-            core_candidates.emplace_back(env_dir);
+        if (auto env_dir = env_path("MAA_CORE_DIR", L"MAA_CORE_DIR"); env_dir.has_value()) {
+            core_candidates.emplace_back(std::move(*env_dir));
         }
         core_candidates.push_back(data_dir);
     }
@@ -68,7 +90,7 @@ std::optional<CoreProbeBootstrap> probe_core_bootstrap(const DaemonOptions& opti
             if (!candidates_log.empty()) {
                 candidates_log += ", ";
             }
-            candidates_log += candidate.string();
+            candidates_log += util::path_to_utf8(candidate);
         }
         spdlog::debug("core 候选目录链: [{}]（来源: {}）", candidates_log,
             core_dir_explicit ? "--core-dir 显式" : "MAA_CORE_DIR / 可执行文件同目录");
@@ -78,7 +100,7 @@ std::optional<CoreProbeBootstrap> probe_core_bootstrap(const DaemonOptions& opti
         spdlog::info("core 装载: --skip-core 已指定，使用 Stub（回放假体）");
     } else if (core_probe.found) {
         spdlog::info("core 目录命中: {}（动态库: {}），Native 装载于服务装配后进行",
-            core_probe.dir.string(), core_probe.lib_path.string());
+            util::path_to_utf8(core_probe.dir), util::path_to_utf8(core_probe.lib_path));
     } else if (core_dir_explicit) {
         spdlog::error("显式 --core-dir 探测失败，拒绝启动: {}", core_probe.detail);
         return std::nullopt;
@@ -92,18 +114,20 @@ std::optional<CoreProbeBootstrap> probe_core_bootstrap(const DaemonOptions& opti
 bool configure_static_assets(http::HttpServerConfig& config,
     const std::filesystem::path& data_dir)
 {
-    // ---- 静态资源来源解析（D19）：MAAWEB_FRONT_DIR 逃生口 > 嵌入 > 目录搜索链 ----
-    if (const char* front_override = std::getenv("MAAWEB_FRONT_DIR");
-        front_override != nullptr && *front_override != '\0') {
+    // ---- 静态资源来源解析（D19）：MAAWEB_FRONT_DIR > 嵌入 > 目录搜索链 ----
+    if (auto front_override = env_path("MAAWEB_FRONT_DIR", L"MAAWEB_FRONT_DIR");
+        front_override.has_value()) {
         // 逃生口语义：指了就必须生效——目录不存在即拒启，不做静默回落
         std::error_code ec;
-        const std::filesystem::path override_dir { front_override };
+        const std::filesystem::path override_dir = std::move(*front_override);
         if (!std::filesystem::is_directory(override_dir, ec)) {
-            spdlog::error("MAAWEB_FRONT_DIR=\"{}\" 不是有效目录，拒绝启动", override_dir.string());
+            spdlog::error("MAAWEB_FRONT_DIR=\"{}\" 不是有效目录，拒绝启动",
+                util::path_to_utf8(override_dir));
             return false;
         }
         config.static_dirs.push_back(override_dir);
-        spdlog::info("静态资源来源: MAAWEB_FRONT_DIR=\"{}\"（显式逃生口）", override_dir.string());
+        spdlog::info("静态资源来源: MAAWEB_FRONT_DIR=\"{}\"（显式逃生口）",
+            util::path_to_utf8(override_dir));
     } else if (http::embedded_available()) {
         config.static_source = http::StaticSource::Embedded;
         spdlog::info("静态资源来源: 嵌入资源（{} 个文件）", http::embedded_file_count());
@@ -111,7 +135,7 @@ bool configure_static_assets(http::HttpServerConfig& config,
         // 目录搜索链：exe 同目录优先，开发回落源码树
         config.static_dirs.push_back(data_dir / "front" / "dist");
 #if defined(MAAWEB_SOURCE_DIR)
-        config.static_dirs.push_back(std::filesystem::path { MAAWEB_SOURCE_DIR } / "front" / "dist");
+        config.static_dirs.push_back(util::utf8_to_path(MAAWEB_SOURCE_DIR) / "front" / "dist");
 #endif
         spdlog::info("静态资源来源: 目录搜索链（{} 处，未嵌入构建）", config.static_dirs.size());
     }

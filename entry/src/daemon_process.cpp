@@ -1,6 +1,7 @@
 #include "daemon_process.h"
 
 #include <chrono>
+#include <string_view>
 #include <thread>
 
 #if defined(_WIN32)
@@ -30,17 +31,20 @@ namespace {
 #endif
 
 #if defined(_WIN32)
-    std::wstring widen_utf8(const std::string& text)
+    bool widen_utf8(std::string_view text, std::wstring& out)
     {
-        if (text.empty())
-            return { };
-        const int size = ::MultiByteToWideChar(
-            CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+        if (text.empty()) {
+            out.clear();
+            return true;
+        }
+        const int size = ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+            text.data(), static_cast<int>(text.size()), nullptr, 0);
         if (size <= 0)
-            return { };
-        std::wstring out(static_cast<std::size_t>(size), L'\0');
-        ::MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), size);
-        return out;
+            return false;
+        out.resize(static_cast<std::size_t>(size));
+        return ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(),
+                   static_cast<int>(text.size()), out.data(), size)
+            == size;
     }
 
     // Windows CreateProcess 命令行引用规则（CommandLineToArgvW 兼容）
@@ -79,8 +83,13 @@ std::optional<SpawnedProcess> spawn_daemon(const std::filesystem::path& exe,
 #if defined(_WIN32)
     std::wstring command_line = quote_windows_arg(exe.wstring());
     for (const std::string& arg : args) {
+        std::wstring wide_arg;
+        if (!widen_utf8(arg, wide_arg)) {
+            error = "daemon 启动参数不是合法 UTF-8，无法转换为宽字符命令行";
+            return std::nullopt;
+        }
         command_line.push_back(L' ');
-        command_line += quote_windows_arg(widen_utf8(arg));
+        command_line += quote_windows_arg(wide_arg);
     }
     std::vector<wchar_t> mutable_command(command_line.begin(), command_line.end());
     mutable_command.push_back(L'\0');

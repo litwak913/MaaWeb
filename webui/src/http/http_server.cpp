@@ -6,6 +6,7 @@
 #include "http/token_equal.h"
 #include "http/ws_frame_queue.h"
 #include "util/file_io.h"
+#include "util/path_encoding.h"
 
 #include <httplib.h>
 #include <nlohmann/json.hpp>
@@ -195,7 +196,10 @@ void HttpServer::Impl::configure()
         if (static_root.empty()) {
             spdlog::warn("静态目录未找到（已搜索 {} 处），仅 API 模式", config.static_dirs.size());
         } else {
-            server.set_mount_point("/", static_root.string());
+            // httplib 在 Windows 下按 UTF-8 把挂载目录转为宽串，必须传 UTF-8 而非 CP_ACP。
+            if (!server.set_mount_point("/", util::path_to_utf8(static_root))) {
+                spdlog::error("静态目录挂载失败（httplib 拒绝路径）: {}", util::path_to_utf8(static_root));
+            }
 
             // SPA fallback 素材：dist 缺 index.html 属于残缺构建，只禁 fallback 不禁挂载
             std::error_code ec;
@@ -240,7 +244,7 @@ void HttpServer::Impl::configure()
                     res.set_content(std::move(*html), "text/html; charset=utf-8");
                     return httplib::Server::HandlerResponse::Handled;
                 }
-                spdlog::warn("SPA fallback 读取 index.html 失败: {}", index_path.string());
+                spdlog::warn("SPA fallback 读取 index.html 失败: {}", util::path_to_utf8(index_path));
             }
             return httplib::Server::HandlerResponse::Unhandled;
         });

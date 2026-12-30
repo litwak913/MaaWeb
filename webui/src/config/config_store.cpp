@@ -1,6 +1,7 @@
 #include "config/config_store.h"
 #include "tasks/task_queue.h"
 #include "util/file_io.h"
+#include "util/path_encoding.h"
 
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
@@ -158,11 +159,11 @@ namespace {
     {
         auto parsed = util::read_json_file(path);
         if (!parsed) {
-            error = "无法读取或 JSON 解析失败（" + path.string() + "）";
+            error = "无法读取或 JSON 解析失败（" + util::path_to_utf8(path) + "）";
             return std::nullopt;
         }
         if (!parsed->is_object()) {
-            error = "顶层不是 JSON object（" + path.string() + "）";
+            error = "顶层不是 JSON object（" + util::path_to_utf8(path) + "）";
             return std::nullopt;
         }
         return std::optional<nlohmann::json> { std::move(*parsed) };
@@ -383,7 +384,7 @@ namespace {
         std::error_code ec;
         if (!std::filesystem::exists(file, ec)) {
             if (ec && !startup_recovery) {
-                result.error = "无法检查配置文件（" + file.string() + "）: " + ec.message();
+                result.error = "无法检查配置文件（" + util::path_to_utf8(file) + "）: " + ec.message();
             } else {
                 result.ok = true;
             }
@@ -397,7 +398,8 @@ namespace {
         if (!doc) {
             const auto bak = backup_path(file);
             if (!std::filesystem::exists(bak, ec)) {
-                result.error = "配置文件损坏: " + primary_error + "，且不存在备份（" + bak.string() + "）";
+                result.error = "配置文件损坏: " + primary_error + "，且不存在备份（"
+                    + util::path_to_utf8(bak) + "）";
                 return result;
             }
             doc = read_json_object_file(bak, error);
@@ -412,7 +414,7 @@ namespace {
         }
         if (!error.empty()) {
             result.error = primary_error.empty()
-                ? error + "（" + file.string() + "）"
+                ? error + "（" + util::path_to_utf8(file) + "）"
                 : "配置文件损坏: " + primary_error + "；备份不可用: " + error;
             return result;
         }
@@ -475,7 +477,7 @@ InitResult ConfigStore::load_and_init()
         impl_->replace_document(make_skeleton(generate_token()));
         std::string error;
         if (util::write_atomic_json(impl_->file, impl_->doc, /*make_bak=*/false, error)) {
-            spdlog::info("配置文件不存在，已创建默认配置: {}", impl_->file.string());
+            spdlog::info("配置文件不存在，已创建默认配置: {}", util::path_to_utf8(impl_->file));
         } else {
             // 启动写盘失败不拒启——token 留内存继续跑，重启后重新生成
             spdlog::error("默认配置写盘失败（{}）：token 仅存于内存，重启后将重新生成", error);
@@ -487,9 +489,10 @@ InitResult ConfigStore::load_and_init()
     impl_->replace_document(std::move(loaded.doc));
     bool disk_doc_ok = recovery.empty();
     if (disk_doc_ok) {
-        spdlog::debug("已读取现有配置: {}", impl_->file.string());
+        spdlog::debug("已读取现有配置: {}", util::path_to_utf8(impl_->file));
     } else {
-        spdlog::warn("主配置文件损坏（{}），已从备份采纳: {}", recovery, backup_path(impl_->file).string());
+        spdlog::warn("主配置文件损坏（{}），已从备份采纳: {}", recovery,
+            util::path_to_utf8(backup_path(impl_->file)));
         std::string write_error;
         if (util::write_atomic_json(impl_->file, impl_->doc, /*make_bak=*/false, write_error)) {
             disk_doc_ok = true; // 主文件已回写为采纳内容

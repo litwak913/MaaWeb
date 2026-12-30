@@ -3,6 +3,7 @@
 #include "core/asst/AsstCaller.h"
 #include "core/asst/AsstPort.h"
 #include "core/task_contract.h"
+#include "util/path_encoding.h"
 
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
@@ -187,22 +188,25 @@ CoreLoadResult CoreNative::load(const CorePaths& paths)
     }
 
     const auto load_started = std::chrono::steady_clock::now();
+    const std::string lib_utf8 = util::path_to_utf8(paths.lib_path);
+    const std::string resource_root_utf8 = util::path_to_utf8(paths.resource_root);
+    const std::string user_dir_utf8 = util::path_to_utf8(paths.user_dir);
     spdlog::debug("CoreNative 装载开始: lib={} resource_root={} user_dir={}",
-        paths.lib_path.string(), paths.resource_root.string(), paths.user_dir.string());
+        lib_utf8, resource_root_utf8, user_dir_utf8);
 
     // ① 动态库存在性（probe 已保证，此处兜底——CorePaths 亦可不经 probe 组装）
     std::error_code ec;
     if (paths.lib_path.empty() || !std::filesystem::is_regular_file(paths.lib_path, ec)) {
         return { false, "lib_missing",
             "MaaCore 动态库不存在: "
-                + (paths.lib_path.empty() ? std::string("(未指定)") : paths.lib_path.string())
+                + (paths.lib_path.empty() ? std::string("(未指定)") : lib_utf8)
                 + "。修复：将 MAA 官方包的动态库与 resource/ 放入可执行文件同目录，"
                   "或以 --core-dir / MAA_CORE_DIR 指定其所在目录" };
     }
 
     // ② 运行时装载（依赖解析失败在此暴露）
     if (auto error = open_library(impl_->lib, paths.lib_path); !error.empty()) {
-        return { false, "dlopen_failed", paths.lib_path.string() + ": " + error };
+        return { false, "dlopen_failed", lib_utf8 + ": " + error };
     }
 
     // ③ 符号解析：必需符号全量、缺失即失败（缺谁报谁）
@@ -246,25 +250,25 @@ CoreLoadResult CoreNative::load(const CorePaths& paths)
         }
         if (!missing.empty()) {
             return { false, "symbol_missing",
-                paths.lib_path.string() + " 缺失导出符号: " + missing
+                lib_utf8 + " 缺失导出符号: " + missing
                     + "。动态库版本与 MaaWeb 适配的 AsstCaller.h 不匹配，"
                       "请使用与之配套的 MAA 版本" };
         }
     }
 
     // ④ 用户数据目录（AsstSetUserDir；core 侧在其下建 debug/ cache/）
-    if (paths.user_dir.empty()
-        || !impl_->api.set_user_dir(paths.user_dir.string().c_str())) {
+    // MaaCore C API 路径参数契约是 UTF-8（core 内部转 UTF-16），不能传 CP_ACP 窄串。
+    if (paths.user_dir.empty() || !impl_->api.set_user_dir(user_dir_utf8.c_str())) {
         return { false, "set_user_dir_failed",
             "AsstSetUserDir 失败: "
-                + (paths.user_dir.empty() ? std::string("(未指定)") : paths.user_dir.string())
+                + (paths.user_dir.empty() ? std::string("(未指定)") : user_dir_utf8)
                 + "。检查路径存在性与写权限" };
     }
 
     // ⑤ 资源装载（注意：传 resource/ 的上级目录，AsstLoadResource 语义）
-    if (!impl_->api.load_resource(paths.resource_root.string().c_str())) {
+    if (!impl_->api.load_resource(resource_root_utf8.c_str())) {
         return { false, "resource_load_failed",
-            "AsstLoadResource 失败: " + paths.resource_root.string()
+            "AsstLoadResource 失败: " + resource_root_utf8
                 + "（应传 resource/ 的上级目录）。检查目录结构与版本配套；"
                   "core 侧诊断见用户目录下 debug/asst.log" };
     }

@@ -1,5 +1,7 @@
 #include "core/core_paths.h"
 
+#include "util/path_encoding.h"
+
 namespace maaweb::webui::core {
 
 CoreDirProbe probe_core_dir(const std::vector<std::filesystem::path>& candidates)
@@ -15,9 +17,10 @@ CoreDirProbe probe_core_dir(const std::vector<std::filesystem::path>& candidates
         if (dir.empty()) {
             continue;
         }
+        const std::string dir_utf8 = util::path_to_utf8(dir);
         std::error_code ec;
         if (!std::filesystem::is_directory(dir, ec)) {
-            missing("目录不存在: " + dir.string());
+            missing("目录不存在: " + dir_utf8);
             continue;
         }
         const auto lib_path = dir / kCoreLibName;
@@ -27,14 +30,14 @@ CoreDirProbe probe_core_dir(const std::vector<std::filesystem::path>& candidates
             probe.found = true;
             probe.dir = dir;
             probe.lib_path = lib_path;
-            probe.detail = "core 目录命中: " + dir.string();
+            probe.detail = "core 目录命中: " + dir_utf8;
             return probe;
         }
         if (!has_lib) {
-            missing(dir.string() + ": 缺 " + kCoreLibName);
+            missing(dir_utf8 + ": 缺 " + kCoreLibName);
         }
         if (!has_resource) {
-            missing(dir.string() + ": 缺 resource/ 目录");
+            missing(dir_utf8 + ": 缺 resource/ 目录");
         }
     }
 

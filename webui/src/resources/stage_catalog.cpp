@@ -2,6 +2,7 @@
 #include "resources/activity_source.h"
 
 #include "util/file_io.h"
+#include "util/path_encoding.h"
 
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
@@ -410,14 +411,15 @@ struct StageCatalog::Impl {
 
         if (!next_stages.exists) {
             data = StageFileData { };
-            spdlog::warn("stages.json 不存在，关卡元数据降级为空: {}", stages_path.string());
+            spdlog::warn("stages.json 不存在，关卡元数据降级为空: {}", util::path_to_utf8(stages_path));
             return;
         }
         const auto content = util::read_file_bytes(stages_path, util::kDefaultMaxJsonBytes);
         auto parsed = content.has_value() ? parse_stages_json(*content) : std::nullopt;
         if (!parsed.has_value()) {
             // 保留上一份有效内存数据（若有）并告警；不覆盖磁盘文件。
-            spdlog::warn("stages.json 解析失败（顶层非数组或损坏），沿用已有内存数据: {}", stages_path.string());
+            spdlog::warn("stages.json 解析失败（顶层非数组或损坏），沿用已有内存数据: {}",
+                util::path_to_utf8(stages_path));
             return;
         }
         data = std::move(*parsed);

@@ -26,9 +26,15 @@ namespace maaweb::test {
 
 inline std::optional<std::filesystem::path> native_core_dir()
 {
-    if (const char* dir = std::getenv("MAAWEB_TEST_CORE_DIR")) {
+#ifdef _WIN32
+    if (const wchar_t* dir = _wgetenv(L"MAAWEB_TEST_CORE_DIR"); dir != nullptr && *dir != L'\0') {
         return std::filesystem::path(dir);
     }
+#else
+    if (const char* dir = std::getenv("MAAWEB_TEST_CORE_DIR"); dir != nullptr && *dir != '\0') {
+        return std::filesystem::path(dir);
+    }
+#endif
     return std::nullopt;
 }
 

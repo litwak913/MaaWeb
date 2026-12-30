@@ -1,9 +1,12 @@
 #include "main/logging.h"
 
+#include "util/path_encoding.h"
+
 #include <spdlog/sinks/rotating_file_sink.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <spdlog/spdlog.h>
 
+#include <clocale>
 #include <cstdio>
 #include <filesystem>
 
@@ -26,21 +29,33 @@ namespace {
         return spdlog::level::info;
     }
 
+    void ensure_utf8_c_locale()
+    {
+#ifdef _WIN32
+        // 预编译 spdlog（非 SPDLOG_WCHAR_FILENAMES）经窄 _fsopen 打开文件，CRT 按 LC_CTYPE
+        // 代码页解释窄路径；切到 .UTF-8 后配合 path_to_utf8 支持完整 UTF-16 路径。
+        std::setlocale(LC_CTYPE, ".UTF-8");
+#endif
+    }
+
 } // namespace
 
 bool init_logging(const std::filesystem::path& data_dir, LogLevel level)
 {
     namespace fs = std::filesystem;
+    ensure_utf8_c_locale();
 
     const fs::path logs_dir = data_dir / "logs";
+    const std::string log_file = util::path_to_utf8(logs_dir / "maaweb.log");
     std::error_code ec;
     fs::create_directories(logs_dir, ec);
     if (ec) {
-        std::fprintf(stderr, "MaaWeb: 无法创建日志目录 \"%s\": %s\n", logs_dir.string().c_str(), ec.message().c_str());
+        std::fprintf(stderr, "MaaWeb: 无法创建日志目录 \"%s\": %s\n",
+            util::path_to_utf8(logs_dir).c_str(), ec.message().c_str());
         return false;
     }
     if (!fs::is_directory(logs_dir, ec)) {
-        std::fprintf(stderr, "MaaWeb: 日志路径 \"%s\" 不是目录\n", logs_dir.string().c_str());
+        std::fprintf(stderr, "MaaWeb: 日志路径 \"%s\" 不是目录\n", util::path_to_utf8(logs_dir).c_str());
         return false;
     }
 
@@ -53,7 +68,7 @@ bool init_logging(const std::filesystem::path& data_dir, LogLevel level)
         auto console = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
         console->set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%^%l%$] [tid %t] %v");
 
-        auto file = std::make_shared<spdlog::sinks::rotating_file_sink_mt>((logs_dir / "maaweb.log").string(), kMaxSize, kMaxFiles);
+        auto file = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(log_file, kMaxSize, kMaxFiles);
         file->set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%l] [tid %t] %v");
 
         auto logger = std::make_shared<spdlog::logger>("maaweb", spdlog::sinks_init_list { console, file });
@@ -61,25 +76,26 @@ bool init_logging(const std::filesystem::path& data_dir, LogLevel level)
         // error 立即落盘；其余依赖停机时的显式 flush
         logger->flush_on(spdlog::level::err);
         spdlog::set_default_logger(std::move(logger));
-    } catch (const spdlog::spdlog_ex& e) {
+    } catch (const std::exception& e) {
         std::fprintf(stderr, "MaaWeb: 日志初始化失败: %s\n", e.what());
         return false;
     }
 
     spdlog::info("日志系统初始化完成: level={} file={}", spdlog::level::to_string_view(log_level),
-        (logs_dir / "maaweb.log").string());
+        log_file);
     return true;
 }
 
 std::shared_ptr<spdlog::logger> init_events_log(const std::filesystem::path& data_dir)
 {
     namespace fs = std::filesystem;
+    ensure_utf8_c_locale();
 
     const fs::path debug_dir = data_dir / "debug";
     std::error_code ec;
     fs::create_directories(debug_dir, ec);
     if (ec || !fs::is_directory(debug_dir, ec)) {
-        spdlog::warn("无法创建事件日志目录 \"{}\": {}（事件落盘降级关闭）", debug_dir.string(),
+        spdlog::warn("无法创建事件日志目录 \"{}\": {}（事件落盘降级关闭）", util::path_to_utf8(debug_dir),
             ec.message());
         return nullptr;
     }
@@ -90,7 +106,7 @@ std::shared_ptr<spdlog::logger> init_events_log(const std::filesystem::path& dat
 
     try {
         auto file = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
-            (debug_dir / "events.log").string(), kMaxSize, kMaxFiles);
+            util::path_to_utf8(debug_dir / "events.log"), kMaxSize, kMaxFiles);
         file->set_pattern("%v");
 
         auto logger = std::make_shared<spdlog::logger>("events", std::move(file));
@@ -101,7 +117,7 @@ std::shared_ptr<spdlog::logger> init_events_log(const std::filesystem::path& dat
 
         spdlog::register_logger(logger); // 停机时随 spdlog::shutdown() 一并 flush
         return logger;
-    } catch (const spdlog::spdlog_ex& e) {
+    } catch (const std::exception& e) {
         spdlog::warn("事件日志初始化失败: {}（事件落盘降级关闭）", e.what());
         return nullptr;
     }

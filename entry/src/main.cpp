@@ -6,6 +6,8 @@
 #include "main/options.h"
 #include "main/paths.h"
 #include "main/shell_target.h"
+#include "util/console_encoding.h"
+#include "util/path_encoding.h"
 
 #include <charconv>
 #include <chrono>
@@ -113,7 +115,7 @@ int run_gui_mode(const maaweb::webui::DaemonOptions& options,
         print_error("无法定位可执行文件路径，退出");
         return 1;
     }
-    const std::string daemon_log = (exe.parent_path() / "logs" / "maaweb.log").string();
+    const std::string daemon_log = maaweb::webui::util::path_to_utf8(exe.parent_path() / "logs" / "maaweb.log");
 
     const webui::ShellTarget target = webui::resolve_shell_target(options);
     if (!target.ok) {
@@ -218,9 +220,10 @@ int run_gui_mode(const maaweb::webui::DaemonOptions& options,
     return shell_code;
 }
 
-} // namespace
-
-int main(int argc, char* argv[])
+// Windows 走 wmain 直接读宽 argv，避免窄 argv 经 CP_ACP 丢失非 ACP 字符；
+// CLI11 的宽 argv 重载内部按 UTF-8 转码，下面所有窄参数统一按 UTF-8 处理。
+template <typename CharT>
+int run_entry(int argc, CharT* argv[])
 {
     CLI::App app { "MaaWeb - MAA（明日方舟小助手）的 C++ + Web 跨平台前端" };
 
@@ -255,13 +258,13 @@ int main(int argc, char* argv[])
     if (!listen.empty())
         options.listen = parse_listen(listen);
     if (!core_dir.empty())
-        options.core_dir = core_dir;
+        options.core_dir = maaweb::webui::util::utf8_to_path(core_dir);
     options.skip_core = skip_core;
     options.log_level = parse_log_level(log_level);
     if (!token.empty())
         options.token = token;
     if (!config_path.empty())
-        options.config_path = config_path;
+        options.config_path = maaweb::webui::util::utf8_to_path(config_path);
 
     // --no-gui 始终优先：本进程直接装配 webui 库作 daemon。
     if (no_gui) {
@@ -292,4 +295,16 @@ int main(int argc, char* argv[])
     daemon_args.push_back(log_level);
 
     return run_gui_mode(options, daemon_args);
+}
+
+} // namespace
+
+#if defined(_WIN32)
+int wmain(int argc, wchar_t* argv[])
+#else
+int main(int argc, char* argv[])
+#endif
+{
+    maaweb::webui::util::ConsoleUtf8Scope console_utf8;
+    return run_entry(argc, argv);
 }

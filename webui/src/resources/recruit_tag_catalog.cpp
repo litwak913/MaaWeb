@@ -1,5 +1,6 @@
 #include "resources/recruit_tag_catalog.h"
 #include "util/file_io.h"
+#include "util/path_encoding.h"
 
 #include <spdlog/spdlog.h>
 
@@ -87,7 +88,7 @@ nlohmann::json build_recruit_tags_snapshot(
         if (client_tags.empty()) {
             spdlog::warn("公招 Tag 词典不可用（客户端 recruitment.json 缺失或无有效 tags）: "
                          "client_type={} dir={}",
-                client_type, resource_dir.string());
+                client_type, util::path_to_utf8(resource_dir));
             return unavailable_snapshot(client_type);
         }
 

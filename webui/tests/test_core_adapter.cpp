@@ -5,6 +5,7 @@
 #include "core/core_stub.h"
 #include "core/maa_core_adapter.h"
 #include "test_util.h"
+#include "util/path_encoding.h"
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
@@ -494,7 +495,8 @@ TEST_CASE("CoreNative：慢截图期间状态查询可用，断连等待刷新�
     const TempDir tmp;
     std::binary_semaphore paused { 0 };
     core::CoreNative native({ [&](AsstMsgId, std::string_view) { paused.release(); } });
-    const auto result = native.load({ MAAWEB_SLOW_CORE_PATH, tmp.path, tmp.path });
+    const auto result = native.load(
+        { maaweb::webui::util::utf8_to_path(MAAWEB_SLOW_CORE_PATH), tmp.path, tmp.path });
     REQUIRE_MESSAGE(result.ok, result.detail);
     REQUIRE(native.async_connect({ "adb", "fake" }) > 0);
     REQUIRE(native.connected());

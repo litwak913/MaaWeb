@@ -32,7 +32,7 @@ struct DaemonOptions {
     std::optional<ListenSpec> listen;
 
     // --core-dir：指定后只探测此目录；未跳过装载时，探测或装载失败即拒启。
-    std::optional<std::string> core_dir;
+    std::optional<std::filesystem::path> core_dir;
 
     // --skip-core：保留目录探测供只读资源接口使用，跳过 Native 装载并使用 Stub。
     bool skip_core = false;

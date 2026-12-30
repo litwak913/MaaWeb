@@ -4,6 +4,7 @@
 #include "main/logging.h"
 #include "main/paths.h"
 #include "main/signals.h"
+#include "util/console_encoding.h"
 
 #include <spdlog/spdlog.h>
 
@@ -14,6 +15,7 @@ namespace maaweb::webui {
 
 int run_daemon(const DaemonOptions& options)
 {
+    util::ConsoleUtf8Scope console_utf8;
     // 数据根目录 = 可执行文件同目录（core 装载约定同款；daemon 被壳后台
     // spawn 时 cwd 不可控，不能依赖工作目录）。
     const std::filesystem::path data_dir = executable_path().parent_path();

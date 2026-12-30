@@ -3,6 +3,7 @@
 
 #include "net/http_client.h"
 #include "util/file_io.h"
+#include "util/path_encoding.h"
 
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
@@ -383,7 +384,8 @@ struct StageActivitySource::Impl {
         }
         auto parsed = parse_stage_activity(content);
         if (!parsed.has_value()) {
-            spdlog::warn("StageActivityV2 磁盘缓存解析失败，忽略损坏文件并等待刷新: {}", body_path.string());
+            spdlog::warn("StageActivityV2 磁盘缓存解析失败，忽略损坏文件并等待刷新: {}",
+                util::path_to_utf8(body_path));
             return;
         }
 
@@ -427,7 +429,7 @@ struct StageActivitySource::Impl {
         current_body_hash = content_hash;
         current_body_size = content.size();
         body_persisted = true;
-        spdlog::info("StageActivityV2 已从磁盘缓存加载: {}", body_path.string());
+        spdlog::info("StageActivityV2 已从磁盘缓存加载: {}", util::path_to_utf8(body_path));
     }
 
     void write_meta(std::int64_t fetched_at_value, const std::map<std::string, std::string, std::less<>>& etags_value,
