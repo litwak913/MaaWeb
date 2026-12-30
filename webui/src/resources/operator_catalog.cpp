@@ -1,13 +1,13 @@
 #include "resources/operator_catalog.h"
-#include "resources/file_fingerprint.h"
 #include "resources/local_png.h"
+
+#include "util/file_io.h"
 
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
 #include <array>
-#include <fstream>
 #include <mutex>
 #include <string_view>
 #include <unordered_set>
@@ -55,13 +55,12 @@ namespace {
     Json read_operators(const fs::path& path, const std::string& client)
     {
         Json rows = Json::array();
-        std::ifstream in(path, std::ios::binary);
-        if (!in) {
+        const auto doc = util::read_json_file(path);
+        if (!doc || !doc->is_object()) {
             return rows;
         }
-        const auto doc = Json::parse(in, nullptr, false);
-        const auto chars = doc.find("chars");
-        if (chars == doc.end() || !chars->is_object()) {
+        const auto chars = doc->find("chars");
+        if (chars == doc->end() || !chars->is_object()) {
             return rows;
         }
         for (const auto& [id, item] : chars->items()) {
@@ -123,7 +122,7 @@ struct OperatorCatalog::Impl {
     fs::path root;
     std::function<std::string()> client_type_provider;
     std::mutex mutex;
-    std::optional<FileFingerprint> data;
+    std::optional<util::FileFingerprint> data;
     std::string client = "Official";
     Json rows = Json::array();
     std::unordered_set<std::string> ids;
@@ -137,7 +136,7 @@ struct OperatorCatalog::Impl {
             return;
         }
         const auto path = root / "battle_data.json";
-        const auto next = fingerprint_of(path);
+        const auto next = util::fingerprint_of(path);
         if (next == data && client == type) {
             return;
         }

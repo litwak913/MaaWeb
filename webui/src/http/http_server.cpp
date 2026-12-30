@@ -5,6 +5,7 @@
 #include "http/mime_types.h"
 #include "http/token_equal.h"
 #include "http/ws_frame_queue.h"
+#include "util/file_io.h"
 
 #include <httplib.h>
 #include <nlohmann/json.hpp>
@@ -17,7 +18,6 @@
 #include <cstdint>
 #include <ctime>
 #include <exception>
-#include <fstream>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -234,16 +234,11 @@ void HttpServer::Impl::configure()
             if (req.method == "GET" && res.status == httplib::StatusCode::NotFound_404
                 && !index_path.empty() && req.path.rfind("/ws", 0) != 0
                 && !has_extension(req.path)) {
-                std::error_code ec;
-                const auto size = std::filesystem::file_size(index_path, ec);
-                if (!ec && size > 0) {
-                    std::ifstream file(index_path, std::ios::binary);
-                    std::string html(size, '\0');
-                    if (file.read(html.data(), static_cast<std::streamsize>(size))) {
-                        res.status = httplib::StatusCode::OK_200;
-                        res.set_content(std::move(html), "text/html; charset=utf-8");
-                        return httplib::Server::HandlerResponse::Handled;
-                    }
+                auto html = util::read_file_bytes(index_path, util::kDefaultMaxJsonBytes);
+                if (html && !html->empty()) {
+                    res.status = httplib::StatusCode::OK_200;
+                    res.set_content(std::move(*html), "text/html; charset=utf-8");
+                    return httplib::Server::HandlerResponse::Handled;
                 }
                 spdlog::warn("SPA fallback 读取 index.html 失败: {}", index_path.string());
             }

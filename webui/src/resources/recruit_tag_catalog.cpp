@@ -1,9 +1,9 @@
 #include "resources/recruit_tag_catalog.h"
-#include "resources/file_fingerprint.h"
+#include "util/file_io.h"
 
 #include <spdlog/spdlog.h>
 
-#include <fstream>
+#include <array>
 #include <map>
 #include <mutex>
 #include <unordered_map>
@@ -35,19 +35,18 @@ namespace {
     TagTable parse_tags_file(const std::filesystem::path& path)
     {
         TagTable table;
-        std::ifstream stream(path, std::ios::binary);
-        if (!stream) {
+        const auto doc = util::read_json_file(path);
+        if (!doc || !doc->is_object()) {
             return table;
         }
-        auto doc = nlohmann::json::parse(stream, nullptr, /*allow_exceptions=*/false);
-        const auto tags = doc.find("tags");
-        if (tags == doc.end() || !tags->is_object()) {
+        const auto tags = doc->find("tags");
+        if (tags == doc->end() || !tags->is_object()) {
             return table;
         }
         for (auto& [id, value] : tags->items()) {
-            auto* name = value.get_ptr<std::string*>();
+            const auto* name = value.get_ptr<const std::string*>();
             if (!id.empty() && name && !name->empty()) {
-                table.emplace(id, std::move(*name));
+                table.emplace(id, *name);
             }
         }
         return table;
@@ -144,7 +143,7 @@ struct RecruitTagCatalog::Impl {
     }
 
     struct CacheEntry {
-        std::array<FileFingerprint, kLabelSources.size()> fingerprint;
+        std::array<util::FileFingerprint, kLabelSources.size()> fingerprint;
         nlohmann::json snapshot;
     };
 
@@ -178,10 +177,10 @@ nlohmann::json RecruitTagCatalog::snapshot()
         return unavailable_snapshot(client_type);
     }
 
-    std::array<FileFingerprint, kLabelSources.size()> fingerprint;
+    std::array<util::FileFingerprint, kLabelSources.size()> fingerprint;
     for (std::size_t i = 0; i < kLabelSources.size(); ++i) {
         fingerprint[i]
-            = fingerprint_of(impl_->resource_dir / kLabelSources[i].relative_path);
+            = util::fingerprint_of(impl_->resource_dir / kLabelSources[i].relative_path);
     }
 
     std::lock_guard<std::mutex> lock(impl_->mutex);

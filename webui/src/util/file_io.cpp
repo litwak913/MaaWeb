@@ -1,0 +1,181 @@
+#include "util/file_io.h"
+
+#include <nlohmann/json.hpp>
+#include <spdlog/spdlog.h>
+
+#include <chrono>
+#include <cstddef>
+#include <fstream>
+#include <system_error>
+
+#ifndef _WIN32
+#include <cerrno>
+#include <cstdlib>
+#include <cstring>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
+namespace maaweb::webui::util {
+
+std::optional<std::string> read_file_bytes(const std::filesystem::path& path, std::uintmax_t max_bytes)
+{
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(path, ec)) {
+        return std::nullopt;
+    }
+    const auto size = std::filesystem::file_size(path, ec);
+    if (ec || size > max_bytes) {
+        return std::nullopt;
+    }
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        return std::nullopt;
+    }
+    std::string content(size, '\0');
+    if (size > 0) {
+        in.read(content.data(), static_cast<std::streamsize>(size));
+        if (in.bad() || in.gcount() != static_cast<std::streamsize>(size)) {
+            return std::nullopt;
+        }
+    }
+    return content;
+}
+
+std::optional<nlohmann::json> read_json_file(const std::filesystem::path& path,
+    std::uintmax_t max_bytes)
+{
+    auto bytes = read_file_bytes(path, max_bytes);
+    if (!bytes) {
+        return std::nullopt;
+    }
+    auto doc = nlohmann::json::parse(*bytes, nullptr, /*allow_exceptions=*/false);
+    if (doc.is_discarded()) {
+        return std::nullopt;
+    }
+    return doc;
+}
+
+bool write_atomic_bytes(const std::filesystem::path& path, std::string_view bytes, std::string& error)
+{
+    std::error_code ec;
+    const auto parent = path.parent_path();
+    if (!parent.empty()) {
+        std::filesystem::create_directories(parent, ec);
+        if (ec) {
+            error = "目录创建失败: " + ec.message();
+            return false;
+        }
+    }
+
+    std::filesystem::path tmp;
+#ifdef _WIN32
+    tmp = path;
+    tmp += ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out) {
+            error = "临时文件打开失败（" + tmp.string() + "）";
+            return false;
+        }
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        out.close();
+        if (!out.good()) {
+            std::filesystem::remove(tmp, ec);
+            error = "临时文件写入失败（" + tmp.string() + "）";
+            return false;
+        }
+    }
+#else
+    // 从创建起仅属主可读写，避免其他用户在收紧权限前打开含 token 的文件。
+    std::string name = path.string() + ".tmp.XXXXXX";
+    const int fd = ::mkstemp(name.data());
+    if (fd < 0) {
+        error = "临时文件创建失败（" + name + "）: " + std::strerror(errno);
+        return false;
+    }
+    tmp = std::filesystem::path(name);
+    std::string_view remaining = bytes;
+    bool written = ::fchmod(fd, S_IRUSR | S_IWUSR) == 0;
+    while (written && !remaining.empty()) {
+        const auto n = ::write(fd, remaining.data(), remaining.size());
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            written = false;
+            break;
+        }
+        remaining.remove_prefix(static_cast<std::size_t>(n));
+    }
+    if (::close(fd) != 0) {
+        written = false;
+    }
+    if (!written) {
+        std::filesystem::remove(tmp, ec);
+        error = "临时文件写入失败（" + tmp.string() + "）";
+        return false;
+    }
+#endif
+
+    std::filesystem::rename(tmp, path, ec);
+    if (ec) {
+        error = "原子替换失败: " + ec.message();
+        std::filesystem::remove(tmp, ec);
+        return false;
+    }
+    return true;
+}
+
+bool write_atomic_json(const std::filesystem::path& file, const nlohmann::json& content,
+    bool make_bak, std::string& error)
+{
+    std::error_code ec;
+    if (make_bak) {
+        // 主文件存在才滚动 .bak（首建/恢复回写路径不碰备份——恢复源即 .bak 本身）
+        if (std::filesystem::exists(file, ec)) {
+            std::filesystem::copy_file(file, file.string() + ".bak",
+                std::filesystem::copy_options::overwrite_existing, ec);
+            if (ec) {
+                error = "备份写入失败: " + ec.message();
+                return false;
+            }
+        }
+    }
+
+    if (!write_atomic_bytes(file, content.dump(2) + '\n', error)) {
+        return false;
+    }
+    spdlog::debug("JSON 文件已原子写盘: {}（备份滚动={}）", file.string(), make_bak);
+    return true;
+}
+
+FileFingerprint fingerprint_of(const std::filesystem::path& path)
+{
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(path, ec)) {
+        return { };
+    }
+    const auto size = std::filesystem::file_size(path, ec);
+    if (ec) {
+        return { };
+    }
+    const auto mtime = std::filesystem::last_write_time(path, ec);
+    return ec ? FileFingerprint { } : FileFingerprint { true, size, mtime };
+}
+
+std::optional<std::int64_t> file_mtime_ms(const std::filesystem::path& path)
+{
+    std::error_code ec;
+    const auto mtime = std::filesystem::last_write_time(path, ec);
+    if (ec) {
+        return std::nullopt;
+    }
+    const auto sys_now = std::chrono::system_clock::now();
+    const auto file_now = std::filesystem::file_time_type::clock::now();
+    const auto sys_tp = std::chrono::time_point_cast<std::chrono::milliseconds>(
+        sys_now + std::chrono::duration_cast<std::chrono::system_clock::duration>(mtime - file_now));
+    return std::chrono::duration_cast<std::chrono::milliseconds>(sys_tp.time_since_epoch()).count();
+}
+
+} // namespace maaweb::webui::util

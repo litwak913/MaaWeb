@@ -1,0 +1,155 @@
+#include "util/file_io.h"
+
+#include "test_util.h"
+
+#include <chrono>
+#include <system_error>
+
+namespace {
+using Json = nlohmann::json;
+using maaweb::test::TempDir;
+using maaweb::test::write_text;
+namespace util = maaweb::webui::util;
+
+bool has_temp_leftover(const std::filesystem::path& dir)
+{
+    for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+        if (entry.path().filename().string().find(".tmp") != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace
+
+TEST_CASE("util 原子写字节：自动建目录、二进制往返与覆盖替换")
+{
+    TempDir tmp;
+    const auto file = tmp.path / "nested" / "dir" / "data.bin";
+    const std::string binary("ab\0cd", 5);
+    std::string error;
+
+    REQUIRE(util::write_atomic_bytes(file, binary, error));
+    CHECK(util::read_file_bytes(file, 5) == std::optional<std::string>(binary));
+    CHECK_FALSE(has_temp_leftover(file.parent_path()));
+
+    const std::string next = "replacement";
+    REQUIRE(util::write_atomic_bytes(file, next, error));
+    CHECK(util::read_file_bytes(file, next.size()) == std::optional<std::string>(next));
+    CHECK_FALSE(has_temp_leftover(file.parent_path()));
+}
+
+TEST_CASE("util 原子写权限：新建与覆盖后 POSIX 均为 0600")
+{
+#ifndef _WIN32
+    TempDir tmp;
+    const auto file = tmp.path / "secret.json";
+    std::string error;
+
+    REQUIRE(util::write_atomic_json(file, Json { { "token", "abc" } }, false, error));
+    const auto expected = std::filesystem::perms::owner_read | std::filesystem::perms::owner_write;
+    CHECK(std::filesystem::status(file).permissions() == expected);
+
+    std::filesystem::permissions(file, std::filesystem::perms::all);
+    REQUIRE(util::write_atomic_bytes(file, "bytes", error));
+    CHECK(std::filesystem::status(file).permissions() == expected);
+#endif
+}
+
+TEST_CASE("util 原子写 JSON：dump 格式与 .bak 滚动时机")
+{
+    TempDir tmp;
+    const auto file = tmp.path / "maaweb.json";
+    const Json v1 { { "version", 1 } };
+    const Json v2 { { "version", 2 } };
+    const Json v3 { { "version", 3 } };
+    std::string error;
+
+    REQUIRE(util::write_atomic_json(file, v1, /*make_bak=*/true, error));
+    CHECK(maaweb::test::read_text(file) == v1.dump(2) + "\n");
+    CHECK_FALSE(std::filesystem::exists(file.string() + ".bak"));
+
+    REQUIRE(util::write_atomic_json(file, v2, /*make_bak=*/false, error));
+    CHECK_FALSE(std::filesystem::exists(file.string() + ".bak"));
+
+    REQUIRE(util::write_atomic_json(file, v3, /*make_bak=*/true, error));
+    CHECK(maaweb::test::read_text(file) == v3.dump(2) + "\n");
+    CHECK(maaweb::test::read_text(file.string() + ".bak") == v2.dump(2) + "\n");
+
+    // .bak 无法写入时整体失败且主文件保持原样
+    std::filesystem::remove(file.string() + ".bak");
+    REQUIRE(std::filesystem::create_directory(file.string() + ".bak"));
+    error.clear();
+    CHECK_FALSE(util::write_atomic_json(file, v1, /*make_bak=*/true, error));
+    CHECK_FALSE(error.empty());
+    CHECK(maaweb::test::read_text(file) == v3.dump(2) + "\n");
+}
+
+TEST_CASE("util 限长读取：大小边界、空文件与非法路径")
+{
+    TempDir tmp;
+    const auto file = tmp.path / "payload.bin";
+    write_text(file, "12345678");
+
+    CHECK(util::read_file_bytes(file, 8) == std::optional<std::string>("12345678"));
+    CHECK_FALSE(util::read_file_bytes(file, 7).has_value());
+    CHECK_FALSE(util::read_file_bytes(tmp.path / "missing", 100).has_value());
+    CHECK_FALSE(util::read_file_bytes(tmp.path, 100).has_value());
+
+    const auto empty = tmp.path / "empty";
+    write_text(empty, "");
+    const auto empty_bytes = util::read_file_bytes(empty, 100);
+    REQUIRE(empty_bytes.has_value());
+    CHECK(empty_bytes->empty());
+}
+
+TEST_CASE("util JSON 读取：顶层类型透传、损坏拒绝与 max_bytes 约束")
+{
+    TempDir tmp;
+    const auto obj_file = tmp.path / "obj.json";
+    write_text(obj_file, R"({"a":1})");
+    const auto obj = util::read_json_file(obj_file);
+    REQUIRE(obj.has_value());
+    CHECK(obj->is_object());
+    CHECK_FALSE(util::read_json_file(obj_file, 4).has_value());
+
+    const auto arr_file = tmp.path / "arr.json";
+    write_text(arr_file, "[1,2]");
+    const auto arr = util::read_json_file(arr_file);
+    REQUIRE(arr.has_value());
+    CHECK(arr->is_array());
+
+    const auto bad_file = tmp.path / "bad.json";
+    write_text(bad_file, "{broken");
+    CHECK_FALSE(util::read_json_file(bad_file).has_value());
+    CHECK_FALSE(util::read_json_file(tmp.path / "none.json").has_value());
+}
+
+TEST_CASE("util 文件元信息：指纹变化与 mtime 毫秒")
+{
+    TempDir tmp;
+    const auto file = tmp.path / "stages.json";
+    write_text(file, "1234");
+
+    const auto missing = util::fingerprint_of(tmp.path / "absent");
+    CHECK_FALSE(missing.exists);
+    CHECK_FALSE(util::file_mtime_ms(tmp.path / "absent").has_value());
+
+    const auto fp1 = util::fingerprint_of(file);
+    REQUIRE(fp1.exists);
+    CHECK(fp1.size == 4);
+    const auto mtime1 = util::file_mtime_ms(file);
+    REQUIRE(mtime1.has_value());
+
+    write_text(file, "123456");
+    const auto fp2 = util::fingerprint_of(file);
+    CHECK(fp2.exists);
+    CHECK(fp2.size == 6);
+    CHECK(fp2 != fp1);
+
+    const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch())
+                            .count();
+    CHECK(*mtime1 > now_ms - 10'000);
+    CHECK(*mtime1 < now_ms + 10'000);
+}

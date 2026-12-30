@@ -1,6 +1,7 @@
 #include "resources/item_catalog.h"
-#include "resources/file_fingerprint.h"
 #include "resources/local_png.h"
+
+#include "util/file_io.h"
 
 #include <nlohmann/json.hpp>
 
@@ -78,7 +79,7 @@ struct ItemCatalog::Impl {
     fs::path root;
     std::function<std::string()> client_type;
     std::mutex mutex;
-    std::array<FileFingerprint, std::size(translations)> files { };
+    std::array<util::FileFingerprint, std::size(translations)> files { };
     std::optional<fs::file_time_type> icons_mtime;
     std::map<std::string, Json> items;
     std::string source = "none";
@@ -94,7 +95,7 @@ struct ItemCatalog::Impl {
         for (std::size_t i = 0; i < paths.size(); ++i) {
             paths[i] = (i == 0 ? root : root / "global" / translations[i].client / "resource")
                 / "item_index.json";
-            next[i] = fingerprint_of(paths[i]);
+            next[i] = util::fingerprint_of(paths[i]);
         }
         if (files == next)
             return;
@@ -105,11 +106,10 @@ struct ItemCatalog::Impl {
         for (std::size_t i = 0; i < paths.size(); ++i) {
             if (!files[i].exists)
                 continue;
-            std::ifstream in(paths[i], std::ios::binary);
-            const auto doc = Json::parse(in, nullptr, false);
-            if (!doc.is_object())
+            const auto doc = util::read_json_file(paths[i]);
+            if (!doc || !doc->is_object())
                 continue;
-            for (const auto& [id, item] : doc.items()) {
+            for (const auto& [id, item] : doc->items()) {
                 const auto name = item.find("name");
                 if (!valid_id(id) || name == item.end() || !name->is_string()
                     || name->get_ref<const std::string&>().find_first_not_of(" \t\r\n") == std::string::npos) {

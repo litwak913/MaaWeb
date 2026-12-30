@@ -1,6 +1,7 @@
 #include "resources/stage_catalog.h"
 #include "resources/activity_source.h"
-#include "resources/file_fingerprint.h"
+
+#include "util/file_io.h"
 
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
@@ -8,7 +9,6 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <fstream>
 #include <limits>
 #include <mutex>
 #include <unordered_set>
@@ -374,8 +374,8 @@ struct StageCatalog::Impl {
     StageActivitySource* activity_source;
     std::mutex mutex;
     StageFileData data;
-    FileFingerprint stages_fp { };
-    FileFingerprint version_fp { };
+    util::FileFingerprint stages_fp { };
+    util::FileFingerprint version_fp { };
     bool checked = false;
 
     Impl(fs::path dir, std::function<std::string()> ct, std::function<std::int64_t()> clock,
@@ -397,8 +397,8 @@ struct StageCatalog::Impl {
         }
         const fs::path stages_path = root / "stages.json";
         const fs::path version_path = root / "version.json";
-        const FileFingerprint next_stages = fingerprint_of(stages_path);
-        const FileFingerprint next_version = fingerprint_of(version_path);
+        const util::FileFingerprint next_stages = util::fingerprint_of(stages_path);
+        const util::FileFingerprint next_version = util::fingerprint_of(version_path);
         // 对齐 StageApCostHelper：zip 解压可能保留 stages.json 原 mtime，故同时监控
         // version.json（资源更新提交标记）与 stages.json 指纹，兼顾手工替换文件。
         if (checked && next_stages == stages_fp && next_version == version_fp) {
@@ -413,9 +413,8 @@ struct StageCatalog::Impl {
             spdlog::warn("stages.json 不存在，关卡元数据降级为空: {}", stages_path.string());
             return;
         }
-        std::ifstream in(stages_path, std::ios::binary);
-        std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        auto parsed = parse_stages_json(content);
+        const auto content = util::read_file_bytes(stages_path, util::kDefaultMaxJsonBytes);
+        auto parsed = content.has_value() ? parse_stages_json(*content) : std::nullopt;
         if (!parsed.has_value()) {
             // 保留上一份有效内存数据（若有）并告警；不覆盖磁盘文件。
             spdlog::warn("stages.json 解析失败（顶层非数组或损坏），沿用已有内存数据: {}", stages_path.string());

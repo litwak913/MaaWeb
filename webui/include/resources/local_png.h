@@ -1,7 +1,8 @@
 #pragma once
 
+#include "util/file_io.h"
+
 #include <filesystem>
-#include <fstream>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -20,15 +21,10 @@ inline std::optional<std::string> read_local_png(const std::filesystem::path& pa
     if (!is_png_file(path)) {
         return std::nullopt;
     }
-    std::error_code ec;
-    const auto size = std::filesystem::file_size(path, ec);
     constexpr std::string_view signature = "\x89PNG\r\n\x1a\n";
-    if (ec || size <= signature.size() || size > 4 * 1024 * 1024) {
-        return std::nullopt;
-    }
-    std::ifstream in(path, std::ios::binary);
-    std::string bytes(size, '\0');
-    if (!in.read(bytes.data(), static_cast<std::streamsize>(size)) || !bytes.starts_with(signature)) {
+    constexpr std::uintmax_t kMaxPngBytes = 4 * 1024 * 1024;
+    auto bytes = util::read_file_bytes(path, kMaxPngBytes);
+    if (!bytes || bytes->size() <= signature.size() || !bytes->starts_with(signature)) {
         return std::nullopt;
     }
     return bytes;

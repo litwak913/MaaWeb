@@ -45,6 +45,7 @@ add_library(
     src/tasks/task_queue.cpp
     src/tasks/task_registry.cpp
     src/tasks/task_run_tracker.cpp
+    src/util/file_io.cpp
 )
 
 set_target_properties(MaaWebUIInternal PROPERTIES POSITION_INDEPENDENT_CODE ON)

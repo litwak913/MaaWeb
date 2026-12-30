@@ -1,27 +1,17 @@
 #include "config/config_store.h"
-#include "config/atomic_json.h"
-
 #include "tasks/task_queue.h"
+#include "util/file_io.h"
 
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
 #include <atomic>
 #include <cctype>
-#include <fstream>
-#include <iterator>
 #include <mutex>
 #include <random>
 #include <string_view>
 #include <system_error>
 #include <utility>
-
-#ifndef _WIN32
-#include <cerrno>
-#include <cstdlib>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
 
 namespace maaweb::webui::config {
 
@@ -166,22 +156,16 @@ namespace {
     std::optional<nlohmann::json> read_json_object_file(
         const std::filesystem::path& path, std::string& error)
     {
-        std::ifstream in { path, std::ios::binary };
-        if (!in) {
-            error = "无法打开（" + path.string() + "）";
+        auto parsed = util::read_json_file(path);
+        if (!parsed) {
+            error = "无法读取或 JSON 解析失败（" + path.string() + "）";
             return std::nullopt;
         }
-        const std::string content { std::istreambuf_iterator<char> { in }, std::istreambuf_iterator<char> { } };
-        nlohmann::json parsed = nlohmann::json::parse(content, nullptr, /*allow_exceptions=*/false);
-        if (parsed.is_discarded()) {
-            error = "JSON 解析失败（" + path.string() + "）";
-            return std::nullopt;
-        }
-        if (!parsed.is_object()) {
+        if (!parsed->is_object()) {
             error = "顶层不是 JSON object（" + path.string() + "）";
             return std::nullopt;
         }
-        return std::optional<nlohmann::json> { std::move(parsed) };
+        return std::optional<nlohmann::json> { std::move(*parsed) };
     }
 
     ApplyResult make_apply_error(int status, std::string code, nlohmann::json params,
@@ -466,91 +450,7 @@ struct ConfigStore::Impl {
         doc = std::move(next);
         txwy.store(doc_client_type(doc) == "txwy");
     }
-
-    // 落盘：make_bak = 先滚动 .bak；tmp + rename 原子替换；POSIX 0600
-    bool write_file(const nlohmann::json& content, bool make_bak, std::string& error);
 };
-
-bool ConfigStore::Impl::write_file(
-    const nlohmann::json& content, bool make_bak, std::string& error)
-{
-    return write_atomic_json(file, content, make_bak, error);
-}
-
-bool write_atomic_json(const std::filesystem::path& file, const nlohmann::json& content,
-    bool make_bak, std::string& error)
-{
-    std::error_code ec;
-
-    // 父目录（首建时 config/ 可能不存在）
-    const auto parent = file.parent_path();
-    if (!parent.empty()) {
-        std::filesystem::create_directories(parent, ec);
-        if (ec) {
-            error = "目录创建失败: " + ec.message();
-            return false;
-        }
-    }
-
-    // 主文件存在才滚动 .bak（首建/恢复回写路径不碰备份——恢复源即 .bak 本身）
-    if (make_bak && std::filesystem::exists(file, ec)) {
-        std::filesystem::copy_file(file, backup_path(file),
-            std::filesystem::copy_options::overwrite_existing, ec);
-        if (ec) {
-            error = "备份写入失败: " + ec.message();
-            return false;
-        }
-    }
-
-    const auto bytes = content.dump(2) + '\n';
-#ifdef _WIN32
-    std::filesystem::path tmp = file;
-    tmp += ".tmp";
-    std::ofstream out { tmp, std::ios::binary | std::ios::trunc };
-    if (!out) {
-        error = "临时文件打开失败（" + tmp.string() + "）";
-        return false;
-    }
-    out << bytes;
-    out.close();
-    const bool written = out.good();
-#else
-    // 从创建起仅属主可读写，避免其他用户在收紧权限前打开含 token 的文件。
-    auto name = file.string() + ".tmp.XXXXXX";
-    const int fd = ::mkstemp(name.data());
-    if (fd < 0) {
-        error = "临时文件创建失败（" + name + "）";
-        return false;
-    }
-    const std::filesystem::path tmp(name);
-    std::string_view remaining(bytes);
-    if (::fchmod(fd, S_IRUSR | S_IWUSR) == 0) {
-        while (!remaining.empty()) {
-            const auto n = ::write(fd, remaining.data(), remaining.size());
-            if (n < 0 && errno == EINTR)
-                continue;
-            if (n <= 0)
-                break;
-            remaining.remove_prefix(static_cast<std::size_t>(n));
-        }
-    }
-    const bool written = ::close(fd) == 0 && remaining.empty();
-#endif
-    if (!written) {
-        std::filesystem::remove(tmp, ec);
-        error = "临时文件写入失败（" + tmp.string() + "）";
-        return false;
-    }
-
-    std::filesystem::rename(tmp, file, ec);
-    if (ec) {
-        error = "原子替换失败: " + ec.message();
-        std::filesystem::remove(tmp, ec);
-        return false;
-    }
-    spdlog::debug("JSON 文件已原子写盘: {}（备份滚动={}）", file.string(), make_bak);
-    return true;
-}
 
 ConfigStore::ConfigStore(std::filesystem::path file_path)
     : impl_(std::make_unique<Impl>(std::move(file_path)))
@@ -574,7 +474,7 @@ InitResult ConfigStore::load_and_init()
         // 保证"先回环跑、后切 0.0.0.0"零二次干预）
         impl_->replace_document(make_skeleton(generate_token()));
         std::string error;
-        if (impl_->write_file(impl_->doc, /*make_bak=*/false, error)) {
+        if (util::write_atomic_json(impl_->file, impl_->doc, /*make_bak=*/false, error)) {
             spdlog::info("配置文件不存在，已创建默认配置: {}", impl_->file.string());
         } else {
             // 启动写盘失败不拒启——token 留内存继续跑，重启后重新生成
@@ -591,7 +491,7 @@ InitResult ConfigStore::load_and_init()
     } else {
         spdlog::warn("主配置文件损坏（{}），已从备份采纳: {}", recovery, backup_path(impl_->file).string());
         std::string write_error;
-        if (impl_->write_file(impl_->doc, /*make_bak=*/false, write_error)) {
+        if (util::write_atomic_json(impl_->file, impl_->doc, /*make_bak=*/false, write_error)) {
             disk_doc_ok = true; // 主文件已回写为采纳内容
         } else {
             spdlog::error("恢复内容回写主配置失败: {}", write_error);
@@ -611,7 +511,7 @@ InitResult ConfigStore::load_and_init()
     if (doc_token(impl_->doc).empty()) {
         impl_->doc["listen"]["token"] = generate_token();
         std::string write_error;
-        if (impl_->write_file(impl_->doc, disk_doc_ok, write_error)) {
+        if (util::write_atomic_json(impl_->file, impl_->doc, disk_doc_ok, write_error)) {
             spdlog::info("已生成访问 token 并写入配置文件");
         } else {
             spdlog::error("token 写盘失败（{}）：token 仅存于内存，重启后将重新生成", write_error);
@@ -651,7 +551,7 @@ bool ConfigStore::update_third_party_id_if_empty(std::string_view key, std::stri
     auto next = doc;
     next["third_party"][key] = std::move(value);
     std::string error;
-    if (!impl_->write_file(next, /*make_bak=*/true, error)) {
+    if (!util::write_atomic_json(impl_->file, next, /*make_bak=*/true, error)) {
         spdlog::error("第三方 ID 写盘失败: {}", error);
         return false;
     }
@@ -671,7 +571,7 @@ ApplyResult ConfigStore::apply(const nlohmann::json& body)
 
     // ---- 落盘：.bak 滚动 → tmp+rename 原子写；失败则内存不变 ----
     std::string write_error;
-    if (!impl_->write_file(body, /*make_bak=*/true, write_error)) {
+    if (!util::write_atomic_json(impl_->file, body, /*make_bak=*/true, write_error)) {
         return make_apply_error(500, "config_write_failed", nlohmann::json::object(),
             "配置写盘失败: " + write_error);
     }
@@ -696,7 +596,7 @@ ApplyResult ConfigStore::apply_task_queue(const nlohmann::json& queue)
     next["task_queue"] = queue;
 
     std::string write_error;
-    if (!impl_->write_file(next, /*make_bak=*/true, write_error)) {
+    if (!util::write_atomic_json(impl_->file, next, /*make_bak=*/true, write_error)) {
         return make_apply_error(500, "config_write_failed", nlohmann::json::object(),
             "配置写盘失败: " + write_error);
     }

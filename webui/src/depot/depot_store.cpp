@@ -1,7 +1,7 @@
 #include "depot/depot_store.h"
 
-#include "config/atomic_json.h"
 #include "config/config_store.h"
+#include "util/file_io.h"
 
 #include <nlohmann/json.hpp>
 #include <spdlog/fmt/chrono.h>
@@ -10,7 +10,6 @@
 #include <condition_variable>
 #include <ctime>
 #include <deque>
-#include <fstream>
 #include <iomanip>
 #include <mutex>
 #include <sstream>
@@ -62,19 +61,16 @@ Json read_snapshot(const fs::path& data_dir, const std::string& client, const st
     const auto file = snapshot_path(data_dir, client, mode);
     Json result { { "available", false }, { "client_type", client }, { "source", mode },
         { "synced_at", nullptr }, { "items", Json::object() } };
-    std::ifstream in(file, std::ios::binary);
-    if (!in)
+    const auto doc = util::read_json_file(file);
+    if (!doc || !doc->is_object() || !doc->contains("items") || !doc->contains("synced_at")
+        || !valid_time(doc->at("synced_at")))
         return result;
-    const auto doc = Json::parse(in, nullptr, false);
-    if (!doc.is_object() || !doc.contains("items") || !doc.contains("synced_at")
-        || !valid_time(doc.at("synced_at")))
-        return result;
-    auto items = counts(doc.at("items"));
-    if (items.empty() || items.size() != doc.at("items").size())
+    auto items = counts(doc->at("items"));
+    if (items.empty() || items.size() != doc->at("items").size())
         return result;
     result["available"] = true;
     result["items"] = std::move(items);
-    result["synced_at"] = doc.at("synced_at");
+    result["synced_at"] = doc->at("synced_at");
     return result;
 }
 
@@ -173,7 +169,7 @@ struct DepotStore::Impl {
         } else {
             const auto now = fmt::format("{:%Y-%m-%dT%H:%M:%SZ}", fmt::gmtime(std::time(nullptr)));
             std::string error;
-            if (config::write_atomic_json(file, { { "synced_at", now }, { "items", final_items } },
+            if (util::write_atomic_json(file, { { "synced_at", now }, { "items", final_items } },
                     false, error)) {
                 report("saved", final_items.size());
             } else {

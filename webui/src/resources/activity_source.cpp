@@ -2,6 +2,7 @@
 #include "resources/stage_catalog.h"
 
 #include "net/http_client.h"
+#include "util/file_io.h"
 
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
@@ -12,19 +13,10 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
-#include <cstring>
-#include <fstream>
-#include <iterator>
 #include <mutex>
 #include <stop_token>
 #include <thread>
 #include <utility>
-
-#ifndef _WIN32
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
 
 namespace maaweb::webui::resources {
 namespace {
@@ -168,111 +160,6 @@ namespace {
         std::array<char, 16> buf { };
         const auto [ptr, ec] = std::to_chars(buf.data(), buf.data() + buf.size(), fnv1a_64(content), 16);
         return ec == std::errc() ? std::string(buf.data(), ptr) : std::string { };
-    }
-
-    std::string read_small_file(const fs::path& path, std::size_t max_bytes)
-    {
-        std::error_code ec;
-        if (!fs::is_regular_file(path, ec)) {
-            return { };
-        }
-        const auto size = fs::file_size(path, ec);
-        if (ec || size > max_bytes) {
-            return { };
-        }
-        std::ifstream in(path, std::ios::binary);
-        if (!in) {
-            return { };
-        }
-        std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        if (in.bad() || content.size() != size) {
-            return { };
-        }
-        return content;
-    }
-
-    std::optional<std::int64_t> file_mtime_ms(const fs::path& path)
-    {
-        std::error_code ec;
-        const auto mtime = fs::last_write_time(path, ec);
-        if (ec) {
-            return std::nullopt;
-        }
-        const auto sys_now = std::chrono::system_clock::now();
-        const auto file_now = fs::file_time_type::clock::now();
-        const auto sys_tp = std::chrono::time_point_cast<std::chrono::milliseconds>(
-            sys_now + std::chrono::duration_cast<std::chrono::system_clock::duration>(mtime - file_now));
-        return std::chrono::duration_cast<std::chrono::milliseconds>(sys_tp.time_since_epoch()).count();
-    }
-
-    // 原始字节 tmp + rename 原子替换；POSIX 0600、不留 .bak，保留原始 JSON 键顺序。
-    bool write_atomic_bytes(const fs::path& path, std::string_view bytes, std::string& error)
-    {
-        std::error_code ec;
-        const auto parent = path.parent_path();
-        if (!parent.empty()) {
-            fs::create_directories(parent, ec);
-            if (ec) {
-                error = "创建缓存目录失败: " + ec.message();
-                return false;
-            }
-        }
-
-#ifdef _WIN32
-        fs::path tmp = path;
-        tmp += ".tmp";
-        {
-            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-            if (!out) {
-                error = "打开临时缓存文件失败";
-                return false;
-            }
-            out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-            out.close();
-            if (!out.good()) {
-                fs::remove(tmp, ec);
-                error = "写入临时缓存文件失败";
-                return false;
-            }
-        }
-#else
-        std::string name = path.string() + ".tmp.XXXXXX";
-        const int fd = ::mkstemp(name.data());
-        if (fd < 0) {
-            error = "创建临时缓存文件失败: " + std::string(std::strerror(errno));
-            return false;
-        }
-        const fs::path tmp(name);
-        std::string_view remaining = bytes;
-        bool written = ::fchmod(fd, S_IRUSR | S_IWUSR) == 0;
-        while (written && !remaining.empty()) {
-            const auto n = ::write(fd, remaining.data(), remaining.size());
-            if (n < 0 && errno == EINTR) {
-                continue;
-            }
-            if (n <= 0) {
-                written = false;
-                break;
-            }
-            remaining.remove_prefix(static_cast<std::size_t>(n));
-        }
-        if (::close(fd) != 0) {
-            written = false;
-        }
-        if (!written) {
-            fs::remove(tmp, ec);
-            error = "写入临时缓存文件失败";
-            return false;
-        }
-#endif
-
-        fs::rename(tmp, path, ec);
-        if (ec) {
-            fs::remove(tmp, ec);
-            error = "原子替换缓存文件失败: " + ec.message();
-            return false;
-        }
-        return true;
     }
 
     std::optional<std::string> header_value(const net::HttpResponse& response, std::string_view name)
@@ -489,7 +376,8 @@ struct StageActivitySource::Impl {
                 return;
             }
         }
-        const std::string content = read_small_file(body_path, options.max_response_bytes);
+        const std::string content
+            = util::read_file_bytes(body_path, options.max_response_bytes).value_or("");
         if (content.empty()) {
             return;
         }
@@ -502,7 +390,8 @@ struct StageActivitySource::Impl {
         const std::string content_hash = hash_hex(content);
         std::optional<std::int64_t> meta_fetched_at;
         std::map<std::string, std::string, std::less<>> meta_etags;
-        const std::string meta_text = read_small_file(meta_path, options.max_response_bytes);
+        const std::string meta_text
+            = util::read_file_bytes(meta_path, options.max_response_bytes).value_or("");
         if (!meta_text.empty()) {
             const Json meta = Json::parse(meta_text.begin(), meta_text.end(), nullptr, false);
             if (meta.is_object()) {
@@ -533,7 +422,7 @@ struct StageActivitySource::Impl {
 
         doc = std::make_shared<const StageActivityDocument>(std::move(*parsed));
         source = "cache";
-        fetched_at = meta_fetched_at.has_value() ? meta_fetched_at : file_mtime_ms(body_path);
+        fetched_at = meta_fetched_at.has_value() ? meta_fetched_at : util::file_mtime_ms(body_path);
         etags = std::move(meta_etags);
         current_body_hash = content_hash;
         current_body_size = content.size();
@@ -556,9 +445,8 @@ struct StageActivitySource::Impl {
         for (const auto& [url, etag] : etags_value) {
             meta["etags"][url] = etag;
         }
-        const std::string text = meta.dump(2) + "\n";
         std::string error;
-        if (!write_atomic_bytes(meta_path, text, error)) {
+        if (!util::write_atomic_json(meta_path, meta, /*make_bak=*/false, error)) {
             spdlog::warn("StageActivityV2 元数据写盘失败（下次启动将忽略旧 ETag）: {}", error);
         }
     }
@@ -694,7 +582,7 @@ struct StageActivitySource::Impl {
                     std::string write_error;
                     const bool disk_ok = options.cache_dir.empty()
                         ? false
-                        : write_atomic_bytes(body_path, res.body, write_error);
+                        : util::write_atomic_bytes(body_path, res.body, write_error);
                     if (!options.cache_dir.empty() && !disk_ok) {
                         spdlog::warn("StageActivityV2 正文缓存写盘失败（内存数据仍生效）: {}", write_error);
                     }
