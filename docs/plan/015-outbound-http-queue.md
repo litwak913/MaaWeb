@@ -1,7 +1,7 @@
 # 015 · 出站 HTTP 与 HttpQueue（libcurl）
 
 > 基准：`MaaWpfGui/Main/AsstProxy.cs`（`ProcReportRequest`）、`Services/Web/GameDataReportService.cs`、`Services/Web/HttpService.cs`、`Services/ExternalNotification/*`、`Services/RemoteControl/RemoteControlService.cs`、`Services/Web/YituliuApiService.cs`、`Helper/CopilotHelper.cs`；MaaCore `Task/ReportDataTask.cpp`、`Task/Fight/StageDropsTaskPlugin.cpp`、`Task/Miscellaneous/AutoRecruitTask.cpp`。
-> 进度（2026-12-30）：**015-A/B/C 已完成**（libcurl 同步传输、壳探测与停机、HttpQueue、ReportRequest、配置与事件）。Linux 开发与嵌入构建已验证，Windows/macOS 验证待做。
+> 进度（2026-12-30）：**015-A/B/C 已完成**（libcurl 同步传输、壳探测与停机、HttpQueue、ReportRequest、配置与事件）。Linux 开发与嵌入构建已验证；Windows 开发/嵌入构建与 Schannel TLS 信任链验证已完成，macOS 验证待做。
 > 关联：`001-architecture.md`（模块、事件流、配置 schema）、`003-backlog.md`、`011-taskqueue-parity.md`、`013-task-settings-linkage.md`、`016-copilot-parity.md`、`017-toolbox-parity.md`、`018-global-settings-parity.md`（外部通知/远程控制/第三方 OpenAPI）、`019-daily-report.md`、`020-update-parity.md`（更新/资源下载）。
 > 性质：出站 HTTP 基础设施计划（模块 `net/` + 队列 + 首个业务消费者 `ReportRequest`）。**本切片只做 daemon 侧**：`net/HttpClient`、`net/HttpQueue`、`ReportRequest` 接入、第三方 id 回写与测试；不实现通知渠道、远程控制、设置页 UI 与前端渲染。
 
@@ -205,7 +205,8 @@ webui/tests/
 - [x] 015-A Linux 开发与嵌入构建、CTest（含 Native）；手工验证公开 HTTPS 成功、本机自签证书被拒绝、壳探测和停机不受环境代理影响。
 - [x] 015-B Linux 开发与嵌入构建、CTest（含 Native）；回环集成测试覆盖脱敏日志、重试与回退、超时、取消和响应截断。
 - [x] 015-C Linux 开发与嵌入构建（嵌入版临时启用 `BUILD_TESTING`）、CTest（含 Native）；Stub 与 Native daemon 冒烟覆盖配置读写、类型错误拒绝、ID 日志脱敏和正常停机。上报仅用模拟传输和本机回环，未连接设备或向真实第三方投递。
-- [ ] Windows、macOS 构建与 TLS 信任链验证。
+- [x] Windows 开发与嵌入构建，CTest 通过（`maaweb-tests`；`maaweb-native-tests` 因未设置 `MAAWEB_TEST_CORE_DIR` 跳过）。TLS 信任链验证（curl 8.24.0 Schannel）：公开有效证书 HTTPS（`example.com`、`penguin-stats.io`、`sha256.badssl.com`）成功；`wrong.host.badssl.com`、`untrusted-root.badssl.com`、`self-signed.badssl.com` 及本机自签/不受信 CA 签发/主机名不匹配证书被拒（curl 60）；`expired.badssl.com`、`revoked.badssl.com`、`no-common-name.badssl.com` 及本机过期证书被拒（curl 35/60）；失败摘要仅含 origin，不含路径。
+- [ ] macOS 构建与 TLS 信任链验证。
 
 ## 非目标（后续另立项）
 
