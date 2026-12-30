@@ -14,5 +14,15 @@
       "description": "Build the MaaWeb test suite",
       "dependencies": ["doctest"]
     }
-  }
+  },
+  "overrides": [
+    { "name": "concurrentqueue", "version": "1.0.5" },
+    { "name": "cpp-httplib", "version": "0.71.0" },
+    { "name": "curl", "version": "8.24.0" },
+    { "name": "nlohmann-json", "version": "3.12.0", "port-version": 2 },
+    { "name": "spdlog", "version": "1.17.0", "port-version": 1 },
+    { "name": "cli11", "version": "2.7.2" },
+    { "name": "cmakerc", "version": "2023-07-24" },
+    { "name": "doctest", "version": "2.5.3" }
+  ]
 }
