@@ -3,15 +3,18 @@
 #include "resources/item_catalog.h"
 #include "resources/operator_catalog.h"
 #include "resources/recruit_tag_catalog.h"
+#include "resources/stage_catalog.h"
 
 #include <utility>
 
 namespace maaweb::webui::http {
 
 void bind_resources_api(HttpServerConfig& config, resources::RecruitTagCatalog& tags,
-    resources::OperatorCatalog& operators, resources::ItemCatalog& items)
+    resources::OperatorCatalog& operators, resources::ItemCatalog& items,
+    resources::StageCatalog& stages)
 {
     config.get_resource_items = [&items] { return json_reply(200, items.snapshot()); };
+    config.get_resource_stages = [&stages] { return json_reply(200, stages.snapshot()); };
     config.get_item_icon = [&items](const std::string& id) {
         auto png = items.icon(id);
         if (!png)

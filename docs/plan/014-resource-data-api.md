@@ -4,6 +4,7 @@
 > 现状：`front/src/lib/tasks/param-schema.ts`（硬编码 `STAGE_GROUPS`）、`front/src/lib/components/tasks/param-stage-field.svelte`、`webui/src/app/daemon_boot.cpp`（`core_probe.dir` 可定位 `resource/`）、`webui/include/config/config_store.h`（`doc_client_type` 单一客户端类型读取口）。
 > 关联：`011-taskqueue-parity.md`（P2.0 资源/数据接口、P2.3 Fight 关卡选择器）、`017-toolbox-parity.md`（工具箱/小游戏资源依赖）、`003-backlog.md`（Fight.stage 随资源热更）、`001-architecture.md`（REST API / core 装载 / front 结构）、`013-task-settings-linkage.md`（全局客户端类型）。
 > 性质：资源/数据接口系列第一片（关卡 + 活动）。**本切片只做 daemon 数据接口、测试与文档**；前端接入（替换 `STAGE_GROUPS`、隐藏不可用开关、今日开放 Tip 等）归 P2.3。动工前先确认「待决事项」，落地时同步 [001](001-architecture.md) 契约。
+> 进度（2026-12-30，部分落地）：本地 `stages.json` 解析/缓存与常驻骨架已完成，`GET /api/resources/stages` 可用（正式契约见 [001](001-architecture.md#关卡目录与本地元数据)）：返回 19 个常驻项（含 `hidden:true` 的 `OF-1`/`OF-F3`）及 `stage_id/ap_cost` 补全，支持 `open/closed_today` 状态、鹰历 04:00 星期与客户端时区换算；模块内已附 WPF `GetApCost` 口径的 `ap_cost_for` 与旧顶关映射纯函数 `migrate_legacy_resource_stage`。待决事项 **2（列表范围）** 已确认按推荐（常驻骨架 + 后续活动关，`stages.json` 只做元数据补全），**3（端点命名）** 已确认 `GET /api/resources/stages`。待决事项 **1（联网拉取）** 与 **4（活动缓存路径）** 留待下一切片：当前活动段固定 `available:false`、`activities:[]`、`resource_collection:null`，`StageActivityV2` 解析/下载/缓存、SideStory 合并及 `open_days` 与 `resourceCollection` 联动尚未实现。
 
 ## 范围与非目标
 
@@ -159,7 +160,7 @@
   - 带 `If-None-Match`（ETag）；304 只更新时间戳；主域名失败切备用域名；请求/响应体限制大小（防止异常响应）；
   - 仅当解析为合法对象后原子写盘（tmp + rename，参照配置写盘约定），不写半截文件；
   - 刷新在独立 worker/jthread 中执行，由 `DaemonApp` 生命周期管理并在停机时 join；并发请求只触发一次刷新（原子标志/互斥）。
-- 不对 `stages.json` 做联网更新；仅随本地资源包变化，按文件 mtime/size 失效缓存即可。
+- 不对 `stages.json` 做联网更新；仅随本地资源包变化。~~按文件 mtime/size 失效缓存即可~~（2026-12-30 修正：zip 解压可能保留原 mtime，对齐 WPF `StageApCostHelper` 同时监控 `version.json` 与 `stages.json` 指纹，已随本地解析切片落地）。
 
 ## 代码落点
 

@@ -147,6 +147,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 | `GET /api/resources/operators/{id}/avatar` | `image/png`，按 ID 读取本地原图 | ID 非法、目录未收录、头像文件缺失或不可读均为 `404 not_found` |
 | `GET /api/resources/items` | `{available,source,client_type,items:[…]}` | 无有效索引返回 200、`available:false`、`source:"none"`、空数组 |
 | `GET /api/resources/items/{id}/icon` | `image/png`，鉴权同头像 | 未收录、无效或不可读返回 `404 not_found` |
+| `GET /api/resources/stages` | `{now,client_type,server,day_of_week,activity_data,resource_collection,activities,stages:[…]}` | 鉴权沿用 `/api`；资源目录缺失或损坏仍返回 200 与常驻骨架（`stage_id/ap_cost` 为 null），不返回 5xx |
 | `GET /api/depot` | `{available,source,client_type,synced_at,items:{id:数量}}` | 无有效快照返回 200、`available:false`、时间为 null、空对象；core 未就绪 503 |
 | `POST /api/tools/depot/start` | 无参数，202 语义和连接、互斥、启动失败码同 `/api/start` | 仅临时执行一次 `Depot {}`，可用 `/api/stop` 取消或停止 |
 | `POST /api/copilot`、`POST /api/copilot/upload` | [作业接口规划](016-copilot-parity.md) | `501 not_implemented` |
@@ -203,6 +204,15 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - `GET /api/status.run_source` 为 `queue`、`tool` 或空闲时 null，涵盖自动连接阶段。工具运行期间 `active_tasks=[]`，不占用队列下标或热更新映射。工具的 WS `task_chain`、`completed`、`start_failed` 带 `run_source:"tool"`，队列页仅同步忙闲状态，保留队列进度和汇总。
 - 以 Depot 链启动时的客户端与 core 模式隔离库存。同一客户端的账号共用快照。`DepotInfo.details.data` 支持 JSON 字符串和对象，按 task_id 关联，只有 `done:true` 且链成功才由后台线程原子替换 `data/depot/<client>.json`（Stub 在 `data/depot/stub/`）。模板错误、停止、空结果、写盘失败均保留旧快照。`synced_at` 为 UTC ISO 8601，`source` 为 `stub` 或 `native`。有效快照缺项按 0，无快照为未知。暂不累加作战掉落。
 - WS `depot` 帧携带 `task_id,client_type,state,count`，状态为 `progress`、`saved`、`failed` 或 `stopped`，失败另带 `code`（`depot_template_error`、`depot_empty`、`depot_failed`、`depot_write_failed`）。前端收到 `saved` 或重连后重新读取库存。Debug → 材料与仓库按需加载，提供查询、详情、缺口试算与单次识别。
+
+### 关卡目录与本地元数据
+
+- `GET /api/resources/stages` 由 [StageCatalog](../../webui/src/resources/stage_catalog.cpp) 提供，无请求参数。顶层返回 `{now, client_type, server, day_of_week, activity_data, resource_collection, activities, stages}`：时间为 epoch ms；`server` 由全局 `game.client_type` 派生（`Official/Bilibili→CN`、`txwy→ZH_TW`、`YoStarEN→US`、`YoStarJP→JP`、`YoStarKR→KR`）；`day_of_week` 为 ISO 1–7（1=Mon），按对应服务器时区（UTC+8 / UTC-7 / UTC+9）每日 04:00 鹰历换日计算。
+- 本切片尚未接入 `StageActivityV2.json`：`activity_data` 固定 `{available:false, source:"none", fetched_at:null, stale:false}`，`resource_collection` 为 null，`activities` 为 `[]`；后续切片接入活动拉取/解析后在同一模块内填充，不向 `stages` 混入历史活动关。
+- `stages` 当前返回 19 个常驻骨架项（顺序 `main → resource → chip → annihilation`，末尾为 `hidden:true` 的常驻活动关 `OF-1`/`OF-F3`），项结构为 `{value, display, label_key, group, stage_id, ap_cost, open_days, activity_id, status, hidden, tip_key, drop}`。`group` 取 `main | resource | chip | annihilation | side_story`；`open_days` 为 ISO 星期数组（`[]` 表示每天开放）。无开放星期限制或当日在 `open_days` 内时 `status` 为 `open`，否则为 `closed_today`（后续接入活动后再扩展 `upcoming/expired`）。常驻 `tip_key` 按 WPF 原键下发（部分 `.Tip` 键前端译文由 P2.3 补齐）。
+- `resource/stages.json` 仅做元数据补全、不做全量下拉源：按大小写不敏感 `code` 建索引（同一 `code` 的普通行与 `stageId` 以 `tough_` 开头的磨难行分开保存，同类多条取首条）。无编号 `CE/LS/CA/AP/SK` 不在表中，其 API `stage_id/ap_cost` 保持 null；`12-17-HARD` 等无精确行且以 `-HARD` 结尾的值去后缀优先取 `tough_` 行；其余精确命中返回原 `stageId` 与原 `apCost`（含剧情关的 `0`）。`stages.json` 缺失时元数据为空；文件存在但损坏（非 JSON 数组）时保留上一份有效内存数据并告警。
+- 缓存失效同时检查 `stages.json` 与 `version.json` 指纹（存在性/大小/mtime）：因 zip 解压可能保留原 mtime，对齐 WPF `StageApCostHelper` 把 `version.json`（`last_updated` 提交标记）作为资源更新信号，并保留 mtime/size 兜底手工替换。模块另提供对齐 WPF `StageApCostHelper.GetApCost` 的内部查询 `ap_cost_for`（大小写不敏感、去末尾 `-Hard/-Normal`、仅 `apCost>0`、`CE/LS/CA/AP/SK` 返回系列最低消耗下界）与纯函数 `migrate_legacy_resource_stage`（仅 `CE-6→CE`、`LS-6→LS`、`CA-5→CA`、`AP-5→AP`、`SK-5→SK`），供后续理智判断/P2.3 归一化复用，当前不修改配置中的 `Fight.stage`。
+- 数据根目录解析同公招词典：`--core-dir > MAA_CORE_DIR > 可执行文件目录` 探测命中（含 `--skip-core`）即取其 `resource/`；未命中或目录不可用时仅按空元数据返回常驻骨架。`client_type` 每次请求读取当前配置，客户端切换下一次请求生效。
 
 ### 鉴权与错误
 

@@ -62,6 +62,7 @@ struct HttpServerConfig {
     std::function<ApiReply(const std::string& id)> get_operator_avatar;
     std::function<ApiReply()> get_resource_items;
     std::function<ApiReply(const std::string& id)> get_item_icon;
+    std::function<ApiReply()> get_resource_stages;
     std::function<ApiReply()> get_depot;
     std::function<ApiReply()> start_depot;
 

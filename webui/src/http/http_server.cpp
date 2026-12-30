@@ -279,6 +279,7 @@ void HttpServer::Impl::configure()
     server.Get("/api/resources/recruit-tags", api_handler(config.get_resource_recruit_tags));
     server.Get("/api/resources/operators", api_handler(config.get_resource_operators));
     server.Get("/api/resources/items", api_handler(config.get_resource_items));
+    server.Get("/api/resources/stages", api_handler(config.get_resource_stages));
     server.Get(R"(/api/resources/items/([A-Za-z0-9_-]{1,128})/icon)",
         [this](const httplib::Request& req, httplib::Response& res) {
             res.set_header("Cache-Control", "private, no-cache");

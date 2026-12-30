@@ -16,6 +16,7 @@
 #include "resources/item_catalog.h"
 #include "resources/operator_catalog.h"
 #include "resources/recruit_tag_catalog.h"
+#include "resources/stage_catalog.h"
 #include "tasks/report_handler.h"
 #include "tasks/start_coordinator.h"
 #include "tasks/task_run_tracker.h"
@@ -57,6 +58,7 @@ struct DaemonApp::Impl {
     std::unique_ptr<resources::RecruitTagCatalog> recruit_tag_catalog;
     std::unique_ptr<resources::OperatorCatalog> operator_catalog;
     std::unique_ptr<resources::ItemCatalog> item_catalog;
+    std::unique_ptr<resources::StageCatalog> stage_catalog;
     std::unique_ptr<http::HttpServer> http_server;
     std::unique_ptr<tasks::TaskRunTracker> task_tracker;
     std::unique_ptr<tasks::StartCoordinator> start_coordinator;
@@ -118,6 +120,7 @@ struct DaemonApp::Impl {
         recruit_tag_catalog = std::make_unique<resources::RecruitTagCatalog>(resource_dir, client_type);
         operator_catalog = std::make_unique<resources::OperatorCatalog>(resource_dir, client_type);
         item_catalog = std::make_unique<resources::ItemCatalog>(resource_dir, client_type);
+        stage_catalog = std::make_unique<resources::StageCatalog>(resource_dir, client_type);
 
         // 运行跟踪与事件归一化（drain 线程更新 tracker；status 只读当前链）
         task_tracker = std::make_unique<tasks::TaskRunTracker>();
@@ -136,7 +139,8 @@ struct DaemonApp::Impl {
         http::bind_config_api(http_config, context, options);
         http::bind_tasks_api(http_config, context);
         http::bind_control_api(http_config, context);
-        http::bind_resources_api(http_config, *recruit_tag_catalog, *operator_catalog, *item_catalog);
+        http::bind_resources_api(http_config, *recruit_tag_catalog, *operator_catalog, *item_catalog,
+            *stage_catalog);
         http::bind_depot_api(http_config, context, data_dir);
 
         http_server = std::make_unique<http::HttpServer>(std::move(http_config));
