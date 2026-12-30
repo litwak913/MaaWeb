@@ -172,3 +172,27 @@ TEST_CASE("HttpServer 析构 join 在途停机回调，不在对象销毁后留�
     CHECK(elapsed_ms >= 100);
     CHECK(finished == 1);
 }
+
+TEST_CASE("Copilot HTTP 路由传递请求体，超过 httplib 上限保留 JSON 413")
+{
+    HttpServerConfig config;
+    config.upload_copilot = [](const std::string& body) { return ApiReply { 201, body }; };
+    config.start_copilot = [](const std::string& body) { return ApiReply { 202, body }; };
+    int port = 0;
+    auto server = start_server(std::move(config), port);
+    REQUIRE(server != nullptr);
+    httplib::Client client { "127.0.0.1", port };
+    const auto upload = client.Post("/api/copilot/upload", "{}", "application/json");
+    REQUIRE(upload);
+    CHECK(upload->status == 201);
+    CHECK(upload->body == "{}");
+    const auto start = client.Post("/api/copilot", "{}", "application/json");
+    REQUIRE(start);
+    CHECK(start->status == 202);
+    CHECK(start->body == "{}");
+    const auto large = client.Post("/api/copilot/upload", std::string(8 * 1024 * 1024 + 1, 'a'),
+        "application/json");
+    REQUIRE(large);
+    CHECK(large->status == 413);
+    CHECK(nlohmann::json::parse(large->body).at("error") == "copilot_too_large");
+}

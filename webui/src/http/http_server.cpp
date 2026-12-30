@@ -222,12 +222,15 @@ void HttpServer::Impl::configure()
             return auth_filter(req, res);
         });
 
-    // 错误兜底：status >= 400 时触发（含占位 501）
+    // 错误兜底：status >= 400 时触发
     server.set_error_handler(
         [this](const httplib::Request& req, httplib::Response& res) -> httplib::Server::HandlerResponse {
-            // 未知 API 路由 → 统一 JSON 404（已带体的 401/501 原样放行）
+            // 未知 API 路由 → 统一 JSON 404（已带体的错误原样放行）
             if (req.path.rfind("/api", 0) == 0) {
-                if (res.body.empty()) {
+                if (res.body.empty() && res.status == httplib::StatusCode::PayloadTooLarge_413) {
+                    respond(res, error_reply(413, req.path == "/api/copilot/upload"
+                        ? "copilot_too_large" : "payload_too_large"));
+                } else if (res.body.empty()) {
                     respond(res, error_reply(404, "not_found"));
                 }
                 return httplib::Server::HandlerResponse::Unhandled;
@@ -314,11 +317,8 @@ void HttpServer::Impl::configure()
         respond(res, json_reply(202, { { "shutting_down", true } }));
     });
 
-    const auto placeholder = [](const httplib::Request&, httplib::Response& res) {
-        respond(res, error_reply(501, "not_implemented"));
-    };
-    server.Post("/api/copilot", placeholder);
-    server.Post("/api/copilot/upload", placeholder);
+    server.Post("/api/copilot", api_handler(config.start_copilot));
+    server.Post("/api/copilot/upload", api_handler(config.upload_copilot));
 
     // 连接建立不主动发初始帧。
     server.WebSocket(

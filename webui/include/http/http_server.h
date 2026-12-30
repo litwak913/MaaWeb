@@ -65,6 +65,8 @@ struct HttpServerConfig {
     std::function<ApiReply()> get_resource_stages;
     std::function<ApiReply()> get_depot;
     std::function<ApiReply()> start_depot;
+    std::function<ApiReply(const std::string& body)> upload_copilot;
+    std::function<ApiReply(const std::string& body)> start_copilot;
 
     // POST /api/shutdown 由 HttpServer 返回 202，延时 worker 只触发停机。
     std::function<void()> shutdown;

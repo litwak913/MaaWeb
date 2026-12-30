@@ -630,3 +630,25 @@ TEST_CASE("CoreStub 六链回放经归一化：task_chain/subtask 精选 kind/co
     CHECK(completed->payload.at("duration_ms").get<std::int64_t>() > 0);
     CHECK_FALSE(tracker.current_chain().has_value());
 }
+
+TEST_CASE("Copilot 动作保留步骤详情，读取失败与地图不支持可区分")
+{
+    Harness h;
+    const nlohmann::json action = { { "action", "Deploy" }, { "target", "芬" }, { "doc", "说明" },
+        { "doc_color", "red" }, { "elapsed_time", 15 } };
+    const auto out = h.raw(AsstMsg::SubTaskExtraInfo,
+        subtask_details("Copilot", 12, "BattleProcessTask", "CopilotAction", action));
+    CHECK(out.event.type == "subtask");
+    CHECK(out.event.payload.at("task_id") == 12);
+    CHECK(out.event.payload.at("kind") == "copilot_action");
+    CHECK(out.event.payload.at("params") == action);
+    const auto error = [&](const char* what) {
+        return h.raw(AsstMsg::SubTaskError,
+            subtask_details("Copilot", 0, "CopilotTask", what, { { "stage_name", "x" } })).event.payload;
+    };
+    CHECK(error("CopilotFileReadError").at("kind") == "copilot_file_read_error");
+    const auto stage = error("CopilotStageNotSupported");
+    CHECK(stage.at("kind") == "copilot_stage_not_supported");
+    CHECK(stage.at("level") == "error");
+    CHECK(stage.at("params").at("stage_name") == "x");
+}

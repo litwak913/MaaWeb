@@ -154,6 +154,7 @@ struct DaemonApp::Impl {
         http::bind_config_api(http_config, context, options);
         http::bind_tasks_api(http_config, context);
         http::bind_control_api(http_config, context);
+        http::bind_copilot_api(http_config, context, data_dir);
         http::bind_resources_api(http_config, *recruit_tag_catalog, *operator_catalog, *item_catalog,
             *stage_catalog);
         http::bind_depot_api(http_config, context, data_dir);

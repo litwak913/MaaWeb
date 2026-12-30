@@ -151,8 +151,17 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 | `GET /api/resources/stages` | `{now,client_type,server,day_of_week,activity_data,resource_collection,activities,stages:[…]}` | 鉴权沿用 `/api`；资源目录/活动数据缺失或损坏、联网失败均仍返回 200（常驻骨架兜底，活动数据按可用性降级），无新增 5xx |
 | `GET /api/depot` | `{available,source,client_type,synced_at,items:{id:数量}}` | 无有效快照返回 200、`available:false`、时间为 null、空对象；core 未就绪 503 |
 | `POST /api/tools/depot/start` | 无参数，202 语义和连接、互斥、启动失败码同 `/api/start` | 仅临时执行一次 `Depot {}`，可用 `/api/stop` 取消或停止 |
-| `POST /api/copilot`、`POST /api/copilot/upload` | [作业接口规划](016-copilot-parity.md) | `501 not_implemented` |
+| `POST /api/copilot/upload` | `{filename,content}` → `201 {filename,stage_name,task_type}` | 上传单份作业，返回受管文件名和默认任务类型 |
+| `POST /api/copilot` | `{filename,task_type?}` → 202，响应同 `/api/start` | 一次性执行已上传的作业，停止走 `/api/stop` |
 | `WS /ws/events` | 帧格式、负载与背压见上节事件流 | 连接后自行拉取快照 |
+
+### Copilot 单作业
+
+- 两个接口均使用 JSON，遵循 D15。上传的 `filename` 为原始 .json 文件名（支持中文，扩展名大小写不敏感，最多 255 字节，不允许以点开头或包含路径分隔符、控制字符、Windows 非法字符），粘贴可用 `paste.json`。`content` 为 UTF-8 JSON 文本字符串，上传和规范化后各限 1 MiB，JSON 嵌套深度上限 64，HTTP 请求上限 8 MiB。允许执行期间上传。服务端生成独立的 32 位小写十六进制名加 `.json`，原子保存至 `<data>/copilot/`，重启后仍可用，P0 不自动清理。
+- 作业要求非空 `stage_name`，常规/悖论要求 `actions` 数组。`type:"SSS"` 按保全结构校验 `tool_men`、`stages` 和分层策略，上传时将缺省的分层 `actions` 补成 `[]` 以兼容 core，使用 `SSSCopilot`。其他作业按 `stage_name` 的 `mem_` 前缀选 `ParadoxCopilot`，其余默认 `Copilot`，可显式切换普通与悖论。未知作业字段保留。地图支持和干员要求等由 core 最终判定。
+- 执行只接受上传返回的文件名及可选类型，重新校验文件，仅向 core 提交 `{"filename":"<UTF-8 绝对路径>"}`。复用 Depot 的一次性任务流程、互斥、自动连接、停止和回滚。状态与生命周期事件使用 `run_source:"tool"`，`active_tasks=[]`。不修改持久化队列或其原始参数契约。
+- WS `subtask` 将 `CopilotAction` 映射为 `copilot_action`，`params` 保留 `action,target,doc,doc_color,elapsed_time`。文件读取和关卡不支持分别映射为 `copilot_file_read_error`、`copilot_stage_not_supported`。其余事件沿用现有归一化。
+- 错误除启动共用码外包括 400 `invalid_json`（请求 JSON）、`invalid_copilot_request`、`invalid_copilot_filename`、`invalid_copilot_content {field,reason}`、`invalid_copilot_task_type`，404 `copilot_not_found`，413 `copilot_too_large`，500 `copilot_read_failed`、`copilot_write_failed`。字段位置用 JSON Pointer，根为 `""`。`reason` 为 `invalid_json`、`expected_object`、`too_deep` 或 `invalid_field`。
 
 ### 状态与启停
 
@@ -234,8 +243,9 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 
 鉴权（M1 httplib 装配已实现；M1 前端收尾轮修订）：`set_pre_routing_handler` 单点校验，覆盖 REST（`/api`）与 WS 升级（`/ws`），**静态 SPA 壳放开**——前端产物开源无机密，数据全在 API/WS 鉴权后，远程无凭据冷开由前端门页引导输入 token，而非裸 401；loopback 免验按**请求来源**（`remote_addr` 为回环）而非监听地址；非 loopback 校验 `Authorization: Bearer <token>` **或** `?token=` 查询参数（两者等价——浏览器导航带不了 Authorization 头，desktop 壳与远程页面靠后者）。token 融入三层优先级（CLI `--token` 最高）并首次启动生成写入配置；非回环监听且 token 为空时拒绝启动。
 
-错误体（M3 code 化，全套 REST 端点统一）：`{"error":"<stable_code>","params":{...}}`（无参数时省略 `params`；`params` 只承载下标/类型/版本等动态数据，不承载已渲染文案或 OS 错误详情；人读详情只写 daemon 日志）。尚未落地端点统一 501 占位 `not_implemented`。错误码目录：
-- 通用 / HTTP：`invalid_json` / `invalid_start_request` / `unauthorized` / `not_found` / `not_implemented` / `invalid_task_index` / `internal` / `core_not_ready`
+错误体（M3 code 化，全套 REST 端点统一）：`{"error":"<stable_code>","params":{...}}`（无参数时省略 `params`；`params` 只承载下标/类型/版本等动态数据，不承载已渲染文案或 OS 错误详情；人读详情只写 daemon 日志）。错误码目录：
+- 通用 / HTTP：`invalid_json` / `invalid_start_request` / `unauthorized` / `not_found` / `payload_too_large` / `invalid_task_index` / `internal` / `core_not_ready`
+- Copilot 上传与执行见 [Copilot 单作业](#copilot-单作业)。
 - 连接：`missing_field` / `invalid_touch_mode` / `invalid_config` / `invalid_extras` / `connect_submit_failed` / `connection_not_configured`；`task_running` 共用 409
 - 配置：`config_not_object` / `config_version_invalid {supported}` / `config_version_unsupported {version,supported}` / `config_listen_missing` / `config_listen_invalid` / `config_token_invalid` / `config_game_invalid` / `config_client_type_invalid` / `config_third_party_invalid` / `config_write_failed` / `invalid_task_queue` / `invalid_task_entry {index,field,reason}`
 - 任务队列 / 状态机：`not_connected` / `task_running` / `not_running` / `no_enabled_tasks` / `task_append_failed {index,type}` / `start_failed` / `stop_failed` / `disconnect_failed` / `invalid_task_params` / `task_not_found {index}` / `task_structure_locked` / `task_params_rejected {index,type}` / `client_type_locked` / `screenshot_failed`

@@ -1,5 +1,6 @@
 // Stub 回放覆盖连接和任务生命周期；真实 core 安全子集由 MAAWEB_TEST_CORE_DIR 启用。
 // Native 的设备连接与任务执行留给手动冒烟。
+#include "copilot/copilot_store.h"
 #include "core/core_native.h"
 #include "core/core_paths.h"
 #include "core/core_stub.h"
@@ -676,6 +677,20 @@ TEST_CASE("Native 契约（安全子集）：装载/版本/选项值域/任务�
     CHECK_FALSE(native.set_connection_extras("MaaFw", nlohmann::json::array()));
 
     check_task_params_contract(native);
+
+    // 三类单作业在 append 阶段即读取文件。仅校验解析，不启动任务或操作设备。
+    for (const auto* content : {
+             R"({"stage_name":"main_01-07","actions":[{"type":"SpeedUp"}]})",
+             R"({"stage_name":"mem_12fce_1","actions":[]})",
+             R"({"type":"SSS","stage_name":"保全","tool_men":{},"stages":[{"stage_name":"lt_01_01","draw_as_possible":true,"strategies":[]}]})",
+         }) {
+        CAPTURE(content);
+        const auto result = maaweb::webui::copilot::upload(user_dir.path, "test.json", content);
+        REQUIRE(result.ok());
+        const auto path = maaweb::webui::util::path_to_utf8(result.job.path);
+        CHECK(native.append_task(result.job.task_type, { { "filename", path } }) > 0);
+        REQUIRE(native.clear_tasks());
+    }
 
     // 连接失败异步回传：假 adb 路径受理（id>0）→ 回调流 AsyncCallInfo
     // （what=Connect、async_call_id 关联、details.ret=false）——无需真实设备

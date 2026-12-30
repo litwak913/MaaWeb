@@ -14,6 +14,7 @@ add_library(
     src/bus/event_bus.cpp
     src/bus/event_normalizer.cpp
     src/config/config_store.cpp
+    src/copilot/copilot_store.cpp
     src/core/core_native.cpp
     src/core/core_paths.cpp
     src/core/core_stub.cpp
@@ -21,6 +22,7 @@ add_library(
     src/http/embedded_front.cpp
     src/http/http_api_config.cpp
     src/http/http_api_control.cpp
+    src/http/http_api_copilot.cpp
     src/http/http_api_resources.cpp
     src/http/http_api_tasks.cpp
     src/http/http_reply.cpp

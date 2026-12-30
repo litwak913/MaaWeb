@@ -127,6 +127,7 @@ namespace {
     };
 
     constexpr ExtraRule kExtras[] = {
+        { "CopilotAction", { "copilot_action", "info" } },
         { "StageDrops", { "stage_drops", "info" } },
         { "SanityBeforeStage", { "sanity_before_stage", "info" } },
         { "FightTimes", { "fight_times", "info" } },
@@ -182,6 +183,12 @@ namespace {
 
     ErrorClassification classify_error(const std::string& subtask, const std::string& what)
     {
+        if (what == "CopilotFileReadError") {
+            return { "copilot_file_read_error", "error", true };
+        }
+        if (what == "CopilotStageNotSupported") {
+            return { "copilot_stage_not_supported", "error", true };
+        }
         if (subtask == "StartGameTask") {
             return { "start_game_failed", "error", true };
         }

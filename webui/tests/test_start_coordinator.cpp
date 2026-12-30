@@ -9,6 +9,7 @@
 #include "tasks/start_coordinator.h"
 #include "tasks/task_run_tracker.h"
 #include "test_util.h"
+#include "util/path_encoding.h"
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
@@ -36,7 +37,7 @@ using maaweb::test::TempDir;
 struct RecordingStub : public core::CoreStub {
     using CoreStub::CoreStub;
 
-    enum class Fault { None, Extras, Connect, Running, Disconnected, AppendAward, Start };
+    enum class Fault { None, Extras, Connect, Running, Disconnected, AppendAward, AppendCopilot, Start };
     Fault fault = Fault::None;
     mutable std::mutex mutex;
     std::vector<std::string> appended;
@@ -67,7 +68,8 @@ struct RecordingStub : public core::CoreStub {
             appended.emplace_back(type);
             appended_params.push_back(params);
         }
-        if (fault == Fault::AppendAward && type == "Award") {
+        if ((fault == Fault::AppendAward && type == "Award")
+            || (fault == Fault::AppendCopilot && type == "Copilot")) {
             return core::kInvalidTaskId;
         }
         return CoreStub::append_task(type, params);
@@ -561,4 +563,122 @@ TEST_CASE("StartCoordinator：取消自动启动后，即使连接成功也不�
     CHECK(harness.stub->appended_types().empty());
     CHECK_FALSE(harness.stub->running());
     CHECK(harness.log.by_type("start_failed").empty());
+}
+
+TEST_CASE("Copilot API：原始作业上传、类型选择、临时任务与自动连接共用启动流程")
+{
+    using Json = nlohmann::json;
+    using Fault = RecordingStub::Fault;
+    Harness h(std::chrono::milliseconds(50));
+    http::HttpServerConfig api;
+    const std::function<void()> shutdown;
+    const maaweb::webui::app::DaemonContext ctx {
+        h.runtime_mutex, h.store, h.adapter, h.tracker, *h.coordinator, shutdown
+    };
+    http::bind_control_api(api, ctx);
+    http::bind_copilot_api(api, ctx, h.dir.path);
+    auto doc = h.store.document();
+    doc["task_queue"] = enabled_queue();
+    REQUIRE(h.store.apply(doc).ok);
+    const Json upload = {
+        { "filename", "测试.json" },
+        { "content", R"({"stage_name":"main_01-07","actions":[]})" },
+    };
+    const auto saved = api.upload_copilot(upload.dump());
+    REQUIRE(saved.status == 201);
+    const auto metadata = Json::parse(saved.body);
+    REQUIRE(metadata.at("task_type") == "Copilot");
+    CHECK(metadata.at("stage_name") == "main_01-07");
+    const auto filename = metadata.at("filename").get<std::string>();
+    const auto body = Json { { "filename", filename } }.dump();
+    const auto start = [&] { return api.start_copilot(body); };
+    const auto check_error = [](const http::ApiReply& reply, int status, const char* code) {
+        CHECK(reply.status == status);
+        CHECK(Json::parse(reply.body).at("error") == code);
+    };
+
+    SUBCASE("错误码与类型边界")
+    {
+        check_error(api.upload_copilot("["), 400, "invalid_json");
+        check_error(api.upload_copilot("{}"), 400, "invalid_copilot_request");
+        const auto invalid = api.upload_copilot(R"({"filename":"a.json","content":"{}"})");
+        check_error(invalid, 400, "invalid_copilot_content");
+        CHECK(Json::parse(invalid.body).at("params").at("field") == "/stage_name");
+        check_error(api.start_copilot(R"({"filename":"../a.json"})"), 400, "invalid_copilot_filename");
+        check_error(api.start_copilot(R"({"filename":"00000000000000000000000000000000.json"})"), 404, "copilot_not_found");
+        check_error(api.start_copilot(Json { { "filename", filename }, { "params", {} } }.dump()),
+            400, "invalid_copilot_request");
+        for (const auto* type : { "SSSCopilot", "Fight", "" }) {
+            check_error(api.start_copilot(Json { { "filename", filename }, { "task_type", type } }.dump()),
+                400, "invalid_copilot_task_type");
+        }
+        check_error(start(), 409, "connection_not_configured");
+        CHECK(h.stub->appended_types().empty());
+    }
+    SUBCASE("自动连接、互斥、同名上传不影响待启动文件或持久化队列")
+    {
+        h.set_connection(connection_doc("127.0.0.1:5555"));
+        const auto before = h.store.document();
+        const auto reply = start();
+        REQUIRE(reply.status == 202);
+        CHECK(Json::parse(reply.body).at("connecting") == true);
+        CHECK(Json::parse(api.get_status().body).at("run_source") == "tool");
+        check_error(start(), 409, "task_running");
+        check_error(api.start_depot(), 409, "task_running");
+        check_error(api.start(""), 409, "task_running");
+        const auto other = api.upload_copilot(upload.dump());
+        CHECK(Json::parse(other.body).at("filename") != filename);
+        h.coordinator->start();
+        REQUIRE(eventually_true([&] { return !h.log.by_type("completed").empty(); }));
+        CHECK(h.log.by_type("completed").front().at("run_source") == "tool");
+        const auto steps = h.log.by_type("subtask");
+        REQUIRE(steps.size() == 3);
+        CHECK(steps.front().at("kind") == "copilot_action");
+        CHECK(h.stub->appended_types() == std::vector<std::string> { "Copilot" });
+        const auto path = maaweb::webui::util::path_to_utf8(h.dir.path / "copilot" / filename);
+        CHECK(h.stub->params_snapshot().at(0) == Json { { "filename", path } });
+        CHECK(h.store.document() == before);
+    }
+    SUBCASE("自动连接可取消")
+    {
+        h.set_connection(connection_doc("127.0.0.1:5555"));
+        REQUIRE(start().status == 202);
+        CHECK(Json::parse(api.stop().body).at("cancelled") == true);
+        CHECK_FALSE(h.coordinator->pending());
+        CHECK(h.stub->appended_types().empty());
+    }
+    SUBCASE("自动连接失败带工具来源")
+    {
+        h.coordinator->start();
+        h.set_connection(connection_doc(std::string(core::kStubFailAddress)));
+        REQUIRE(start().status == 202);
+        REQUIRE(eventually_true([&] { return !h.log.by_type("start_failed").empty(); }));
+        const auto failed = h.log.by_type("start_failed").front();
+        CHECK(failed.at("code") == "connect_failed");
+        CHECK(failed.at("run_source") == "tool");
+    }
+    SUBCASE("已连接时追加或启动失败回滚，再次执行可覆盖为悖论并停止")
+    {
+        REQUIRE(h.stub->async_connect({ "adb", "127.0.0.1:5555" }) > 0);
+        REQUIRE(eventually_true([&] { return h.stub->connected(); }));
+        h.stub->fault = Fault::AppendCopilot;
+        check_error(start(), 502, "task_append_failed");
+        h.stub->fault = Fault::Start;
+        check_error(start(), 502, "start_failed");
+        CHECK_FALSE(h.stub->CoreStub::start());
+        CHECK_FALSE(h.tracker.tool_run());
+        h.stub->fault = Fault::None;
+        const auto request = Json { { "filename", filename }, { "task_type", "ParadoxCopilot" } };
+        REQUIRE(api.start_copilot(request.dump()).status == 202);
+        REQUIRE(eventually_true([&] { return !h.log.by_type("task_chain").empty(); }));
+        CHECK(h.stub->appended_types().back() == "ParadoxCopilot");
+        const auto status = Json::parse(api.get_status().body);
+        CHECK(status.at("run_source") == "tool");
+        CHECK(status.at("active_tasks").empty());
+        CHECK_FALSE(h.tracker.active_task_id(0));
+        check_error(start(), 409, "task_running");
+        REQUIRE(api.stop().status == 202);
+        REQUIRE(eventually_true([&] { return h.log.by_type("task_chain").size() >= 2; }));
+        CHECK(h.log.by_type("task_chain").back().at("action") == "stopped");
+    }
 }

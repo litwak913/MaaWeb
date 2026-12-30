@@ -328,6 +328,13 @@ struct CoreStub::Impl {
                             } }) },
                     }) });
             script.push_back({ AsstMsg::SubTaskCompleted, recruit });
+        } else if (task.type == "Copilot" || task.type == "ParadoxCopilot" || task.type == "SSSCopilot") {
+            for (const auto* action : { "Deploy", "UseSkill", "Retreat" }) {
+                script.push_back({ AsstMsg::SubTaskExtraInfo,
+                    extra_info(task, "BattleProcessTask", "CopilotAction",
+                        { { "action", action }, { "target", "芬" }, { "doc", "" }, { "doc_color", "" },
+                            { "elapsed_time", script.size() } }) });
+            }
         } else {
             const auto generic = process_task_info(task, "StubGenericStep", 1);
             script.push_back({ AsstMsg::SubTaskStart, generic });
