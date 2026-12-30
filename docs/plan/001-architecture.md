@@ -38,7 +38,7 @@ webui/
     ├── core/        # MaaCoreAdapter 接口 + Native(dlopen) / Stub 两实现
     ├── tasks/       # 任务队列模型、运行跟踪、队列控制、连接与启动编排、report_handler（第三方上报）
     ├── config/      # config/maaweb.json 同步原子落盘、.bak 滚动备份与恢复、version 校验
-    ├── resources/   # 本地资源只读服务（RecruitTagCatalog、OperatorCatalog、ItemCatalog），不访问 core 运行时或网络
+    ├── resources/   # 本地资源目录与活动数据（RecruitTag/Operator/Item/StageCatalog 及 StageActivitySource）；本地目录不访问 core 运行时或网络，联网活动数据仅经 net::HttpTransport
     ├── depot/       # 仓库识别事件处理、分客户端库存快照与异步保存
     └── app/         # 组合根 / 运行时所有者：装载配置与 core、持有全部组件、安装端点、固定启动/停机顺序
 ```
@@ -147,7 +147,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 | `GET /api/resources/operators/{id}/avatar` | `image/png`，按 ID 读取本地原图 | ID 非法、目录未收录、头像文件缺失或不可读均为 `404 not_found` |
 | `GET /api/resources/items` | `{available,source,client_type,items:[…]}` | 无有效索引返回 200、`available:false`、`source:"none"`、空数组 |
 | `GET /api/resources/items/{id}/icon` | `image/png`，鉴权同头像 | 未收录、无效或不可读返回 `404 not_found` |
-| `GET /api/resources/stages` | `{now,client_type,server,day_of_week,activity_data,resource_collection,activities,stages:[…]}` | 鉴权沿用 `/api`；资源目录缺失或损坏仍返回 200 与常驻骨架（`stage_id/ap_cost` 为 null），不返回 5xx |
+| `GET /api/resources/stages` | `{now,client_type,server,day_of_week,activity_data,resource_collection,activities,stages:[…]}` | 鉴权沿用 `/api`；资源目录/活动数据缺失或损坏、联网失败均仍返回 200（常驻骨架兜底，活动数据按可用性降级），无新增 5xx |
 | `GET /api/depot` | `{available,source,client_type,synced_at,items:{id:数量}}` | 无有效快照返回 200、`available:false`、时间为 null、空对象；core 未就绪 503 |
 | `POST /api/tools/depot/start` | 无参数，202 语义和连接、互斥、启动失败码同 `/api/start` | 仅临时执行一次 `Depot {}`，可用 `/api/stop` 取消或停止 |
 | `POST /api/copilot`、`POST /api/copilot/upload` | [作业接口规划](016-copilot-parity.md) | `501 not_implemented` |
@@ -205,14 +205,29 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - 以 Depot 链启动时的客户端与 core 模式隔离库存。同一客户端的账号共用快照。`DepotInfo.details.data` 支持 JSON 字符串和对象，按 task_id 关联，只有 `done:true` 且链成功才由后台线程原子替换 `data/depot/<client>.json`（Stub 在 `data/depot/stub/`）。模板错误、停止、空结果、写盘失败均保留旧快照。`synced_at` 为 UTC ISO 8601，`source` 为 `stub` 或 `native`。有效快照缺项按 0，无快照为未知。暂不累加作战掉落。
 - WS `depot` 帧携带 `task_id,client_type,state,count`，状态为 `progress`、`saved`、`failed` 或 `stopped`，失败另带 `code`（`depot_template_error`、`depot_empty`、`depot_failed`、`depot_write_failed`）。前端收到 `saved` 或重连后重新读取库存。Debug → 材料与仓库按需加载，提供查询、详情、缺口试算与单次识别。
 
-### 关卡目录与本地元数据
+### 关卡目录与活动数据
 
 - `GET /api/resources/stages` 由 [StageCatalog](../../webui/src/resources/stage_catalog.cpp) 提供，无请求参数。顶层返回 `{now, client_type, server, day_of_week, activity_data, resource_collection, activities, stages}`：时间为 epoch ms；`server` 由全局 `game.client_type` 派生（`Official/Bilibili→CN`、`txwy→ZH_TW`、`YoStarEN→US`、`YoStarJP→JP`、`YoStarKR→KR`）；`day_of_week` 为 ISO 1–7（1=Mon），按对应服务器时区（UTC+8 / UTC-7 / UTC+9）每日 04:00 鹰历换日计算。
-- 本切片尚未接入 `StageActivityV2.json`：`activity_data` 固定 `{available:false, source:"none", fetched_at:null, stale:false}`，`resource_collection` 为 null，`activities` 为 `[]`；后续切片接入活动拉取/解析后在同一模块内填充，不向 `stages` 混入历史活动关。
-- `stages` 当前返回 19 个常驻骨架项（顺序 `main → resource → chip → annihilation`，末尾为 `hidden:true` 的常驻活动关 `OF-1`/`OF-F3`），项结构为 `{value, display, label_key, group, stage_id, ap_cost, open_days, activity_id, status, hidden, tip_key, drop}`。`group` 取 `main | resource | chip | annihilation | side_story`；`open_days` 为 ISO 星期数组（`[]` 表示每天开放）。无开放星期限制或当日在 `open_days` 内时 `status` 为 `open`，否则为 `closed_today`（后续接入活动后再扩展 `upcoming/expired`）。常驻 `tip_key` 按 WPF 原键下发（部分 `.Tip` 键前端译文由 P2.3 补齐）。
-- `resource/stages.json` 仅做元数据补全、不做全量下拉源：按大小写不敏感 `code` 建索引（同一 `code` 的普通行与 `stageId` 以 `tough_` 开头的磨难行分开保存，同类多条取首条）。无编号 `CE/LS/CA/AP/SK` 不在表中，其 API `stage_id/ap_cost` 保持 null；`12-17-HARD` 等无精确行且以 `-HARD` 结尾的值去后缀优先取 `tough_` 行；其余精确命中返回原 `stageId` 与原 `apCost`（含剧情关的 `0`）。`stages.json` 缺失时元数据为空；文件存在但损坏（非 JSON 数组）时保留上一份有效内存数据并告警。
+- **活动数据源与出站约束**：[StageActivitySource](../../webui/src/resources/activity_source.cpp) 在 `<data_dir>/cache/gui/` 缓存并拉取 `StageActivityV2.json`：主 `https://api.maa.plus/MaaAssistantArknights/api/gui/StageActivityV2.json`，备 `https://api2.maa.plus/MaaAssistantArknights/api/gui/StageActivityV2.json`。只拉取活动时效 JSON，不属于资源包下载/解压更新器。出站直接同步调用 `net::HttpTransport`（生产为 `CurlHttpClient`），**不进 `HttpQueue`**，不依赖 `http` 入站模块；TLS 证书/主机名验证开启、默认环境代理、不跟随重定向、响应体上限 1 MiB（`body_truncated` 拒绝）。libcurl 不可用时传空 transport，仅读本地缓存、禁用联网刷新且不拒启 daemon。
+- **缓存文件与 ETag**：正文落盘于 `<data_dir>/cache/gui/StageActivityV2.json`（原始响应字节 tmp+rename 原子替换，保留分组顺序、POSIX 0600、无 `.bak`），与 WPF 主缓存路径一致，兼容手工拷入；主备共享一份正文，不另建 `.api2`。sidecar `<data_dir>/cache/gui/StageActivityV2.meta.json` 保存 `{fetched_at, body_size, hash, etags:{url:etag}}`；仅当 `body_size` 与 FNV-1a 64 hash 同当前正文匹配时才采信 sidecar 的 `etags`/`fetched_at`，否则忽略旧 ETag 且 `fetched_at` 回落文件 mtime。因此 ETag 按完整 URL 隔离，不会跨主备串用或覆盖 WPF 全局 `cache/etag.json`。
+- **刷新策略与并发/停机**：
+  - `StageActivitySource` 内存保存全量 5 个客户端分节解析结果（`shared_ptr<const StageActivityDocument>`），`Bilibili` 查 `Official` 分节，其余按客户端名查对应分节；运行时 `game.client_type` 切换后下一次 GET 直接用内存文档切换分节，无需重新联网。
+  - 无有效数据时首次 `GET` 在 4s 主备共享预算内做一次同步拉取（主失败用剩余预算试备），并发冷启动经 CV 合并等待同一在途请求；成功返回 `source:"network"`。
+  - 有有效数据时立即返回当前内存视图；若距 `fetched_at` 超过 12h TTL 或按当前客户端时区跨过鹰历 04:00 日界（比较鹰历日序号），标记 `stale:true` 并非阻塞唤醒后台 worker 刷新。`in_flight` 标志保证同时最多一个刷新周期（含并发请求与 worker 不叠加）。
+  - 后台 `connect_timeout_ms=2000`、`total_timeout_ms=5000`；刷新失败设 60s 冷却（`next_retry_after_ms`），冷却内 GET 立即返回旧数据且不再重复排入后台。`StageCatalog` 在自身 `stages.json` 锁外调用 `activity_source->get()`，避免网络首拉阻塞本地元数据锁。
+- **条件请求、容错写盘与回落**：
+  - 每个候选 URL 使用其自身 ETag 发 `If-None-Match`。304 仅在内存已有有效正文时视为成功：更新 `fetched_at` 与 sidecar、`source` 变为 `"cache"`、不重写正文；本地无正文的孤立 304 自动对该 URL 补发一次无条件 GET。200 仅在 `transport_ok && !body_truncated` 且解析通过最小结构校验（根为对象且至少含一个已知客户端对象分节）时更新内存并原子写正文与 sidecar；错误 JSON（如限流对象）不覆盖旧缓存。正文写盘失败时内存数据仍生效，但不写新 sidecar。
+  - 活动 `Tip/StageName` 为 API 原文（随数据分节语言），daemon 不翻译；`UtcStartTime/UtcExpireTime` 严格按 `yyyy/MM/dd HH:mm:ss`（合法日历日期、精确 19 字符）与 `TimeZone` 整数小时偏移（`-14..14`）换算 epoch ms。活动窗口状态为 `now <= start → upcoming`、`start < now < expire → open`、`now >= expire → expired`。`resourceCollection` 非法仅置空该节；分组时间非法跳过该组并告警，其余组保留；兼容 WPF `activity/stages/minimumRequired` 小写别名。
+  - `StageActivitySource` 持有单 `std::jthread` worker 与共享 `std::stop_source`，所有 `send` 与 CV 等待使用同一 token。`DaemonApp` 在 `start()` 中创建并 `start()`，停机时先 `http_server->stop()`，再 `activity_source->stop()`（中断在途 curl 请求并 join），最后才停 core、排空总线。声明顺序保证 `stage_catalog` 先于 `activity_source` 析构。
+- **`activity_data` 语义**：`{available, source, fetched_at, stale}`。`source:"network"` 表示当前正文来自本进程一次成功的网络 200；`"cache"` 表示当前正文来自磁盘缓存、304 校验后的本地正文或刷新失败后沿用的旧正文；无有效数据时 `available:false, source:"none", fetched_at:null, stale:false`。`fetched_at` 为最近一次成功 200/304 时间（手工缓存未校验前取 sidecar 或文件 mtime）；`stale` 表示超 12h TTL 或跨当前客户端鹰历日界，304 成功更新 `fetched_at` 后恢复 `false`。
+- **`resource_collection` 与 `activities`**：`resource_collection` 无有效项时为 `null`，否则 `{tip, start_at, expire_at, status}`；`activities` 按 API 原分组顺序包含所有有效分组（含未开始与已过期），每项 `{id, stage_name, tip, start_at, expire_at, status}`。解析用 `ordered_json` 后存入有序 `vector`，不丢原 key 顺序。
+- `stages` 返回 19 个常驻骨架项（顺序 `main → resource → chip → annihilation`，末尾为 `hidden:true` 的常驻活动关 `OF-1`/`OF-F3`）后追加 SideStory 活动关，项结构为 `{value, display, label_key, group, stage_id, ap_cost, open_days, activity_id, status, hidden, tip_key, drop}`。`group` 取 `main | resource | chip | annihilation | side_story`；`open_days` 为 ISO 星期数组（`[]` 表示每天开放）：
+  - 常驻 `resource` 与 `chip` 项关联 `resource_collection`：其状态为 `open` 时直接 `status:"open"`，为 `upcoming/expired/null` 时回落各自 `open_days`（在 `open_days` 内或数组为空 → `open`，否则 `closed_today`）。主线、剿灭及常驻隐藏项不关联 `resource_collection`。常驻 `tip_key` 按 WPF 原键下发（部分 `.Tip` 键前端译文由 P2.3 补齐）。
+  - 活动关 `group:"side_story"`、`open_days:[]`、`activity_id` 为分组 key、`label_key/tip_key` 为 `null`、`display/drop` 取 API 原值（`Display` 空回落 `Value`，非字符串 `Drop` 为 `null`），同样用 `stages.json` 补 `stage_id/ap_cost`，`status` 取所属活动 `upcoming/open/expired`；已过期活动关仍返回，由前端按 P2.3 语义过滤。相同 `value`（含撞常驻代号）按 API 顺序保留首条。
+  - `MinimumRequired`（兼容小写键，关级缺失回落组级）保留在内部 `ActivityStageItem` 且首版**不按 core 版本过滤**；`miniGame` 原始节点保存在 `ActivityClientSection::mini_game` 供 017 直接复用同一缓存/解析模型，不建第二套下载器。
+- `resource/stages.json` 仅做元数据补全、不做全量下拉源（也不向 `stages` 混入 `stages.json` 里的历史活动关）：按大小写不敏感 `code` 建索引（同一 `code` 的普通行与 `stageId` 以 `tough_` 开头的磨难行分开保存，同类多条取首条）。无编号 `CE/LS/CA/AP/SK` 不在表中，其 API `stage_id/ap_cost` 保持 null；`12-17-HARD` 等无精确行且以 `-HARD` 结尾的值去后缀优先取 `tough_` 行；其余精确命中返回原 `stageId` 与原 `apCost`（含剧情关的 `0`）。`stages.json` 缺失时元数据为空；文件存在但损坏（非 JSON 数组）时保留上一份有效内存数据并告警。
 - 缓存失效同时检查 `stages.json` 与 `version.json` 指纹（存在性/大小/mtime）：因 zip 解压可能保留原 mtime，对齐 WPF `StageApCostHelper` 把 `version.json`（`last_updated` 提交标记）作为资源更新信号，并保留 mtime/size 兜底手工替换。模块另提供对齐 WPF `StageApCostHelper.GetApCost` 的内部查询 `ap_cost_for`（大小写不敏感、去末尾 `-Hard/-Normal`、仅 `apCost>0`、`CE/LS/CA/AP/SK` 返回系列最低消耗下界）与纯函数 `migrate_legacy_resource_stage`（仅 `CE-6→CE`、`LS-6→LS`、`CA-5→CA`、`AP-5→AP`、`SK-5→SK`），供后续理智判断/P2.3 归一化复用，当前不修改配置中的 `Fight.stage`。
-- 数据根目录解析同公招词典：`--core-dir > MAA_CORE_DIR > 可执行文件目录` 探测命中（含 `--skip-core`）即取其 `resource/`；未命中或目录不可用时仅按空元数据返回常驻骨架。`client_type` 每次请求读取当前配置，客户端切换下一次请求生效。
+- `resource_dir` 解析同公招词典：`--core-dir > MAA_CORE_DIR > 可执行文件目录` 探测命中（含 `--skip-core`）即取其 `resource/`；未命中或目录不可用时仅按空元数据返回常驻骨架。`client_type` 每次请求读取当前配置，客户端切换下一次请求生效。活动缓存目录固定为 `data_dir / "cache" / "gui"`（不受 core 是否装载或 `--skip-core` 影响）。
 
 ### 鉴权与错误
 

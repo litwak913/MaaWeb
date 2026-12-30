@@ -16,6 +16,7 @@ add_executable(
     test_operator_catalog.cpp
     test_item_catalog.cpp
     test_stage_catalog.cpp
+    test_activity_source.cpp
     test_depot.cpp
     test_recruit_tags.cpp
     test_tasks.cpp

@@ -1,4 +1,5 @@
 #include "resources/stage_catalog.h"
+#include "resources/activity_source.h"
 #include "resources/file_fingerprint.h"
 
 #include <nlohmann/json.hpp>
@@ -10,6 +11,7 @@
 #include <fstream>
 #include <limits>
 #include <mutex>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -72,25 +74,21 @@ namespace {
         return out;
     }
 
-    // 返回 {时区小时偏移, server 代号}；未知客户端回落 Official/CN。
-    std::pair<int, const char*> client_zone_and_server(std::string_view client_type)
+    const char* client_server(std::string_view client_type)
     {
-        if (client_type == "Bilibili") {
-            return { 8, "CN" };
-        }
         if (client_type == "txwy") {
-            return { 8, "ZH_TW" };
+            return "ZH_TW";
         }
         if (client_type == "YoStarEN") {
-            return { -7, "US" };
+            return "US";
         }
         if (client_type == "YoStarJP") {
-            return { 9, "JP" };
+            return "JP";
         }
         if (client_type == "YoStarKR") {
-            return { 9, "KR" };
+            return "KR";
         }
-        return { 8, "CN" };
+        return "CN"; // Official / Bilibili / 未知回落
     }
 
     std::int64_t system_now_ms()
@@ -137,17 +135,39 @@ namespace {
     }
 
     Json build_snapshot(std::int64_t now_ms, const std::string& client_type,
-        const StageFileData& data)
+        const StageFileData& data, const ActivityDataView& activity)
     {
         const std::string effective_client = client_type.empty() ? "Official" : client_type;
-        const char* const server = client_zone_and_server(effective_client).second;
+        const char* const server = client_server(effective_client);
         const int day_of_week = yj_day_of_week(now_ms, effective_client);
+        const ActivityClientSection* section = activity.document
+            ? activity.document->find_section(effective_client)
+            : nullptr;
+
+        std::string_view resource_collection_status;
+        Json resource_collection = nullptr;
+        if (section != nullptr && section->resource_collection.has_value()) {
+            const auto& rc = *section->resource_collection;
+            resource_collection_status = activity_status(rc, now_ms);
+            resource_collection = {
+                { "tip", rc.tip },
+                { "start_at", rc.start_at_ms },
+                { "expire_at", rc.expire_at_ms },
+                { "status", resource_collection_status },
+            };
+        }
 
         Json rows = Json::array();
+        std::unordered_set<std::string> seen_values;
         for (const auto& spec : permanent_stages()) {
+            const std::string_view group = spec.group;
             const bool open_today = spec.open_days.empty()
                 || std::ranges::find(spec.open_days, day_of_week) != spec.open_days.end();
+            // WPF：资源/芯片本关联 resourceCollection，开放时不受星期限制；其余常驻项不关联。
+            const bool resource_all_open = (group == "resource" || group == "chip")
+                && resource_collection_status == "open";
             const auto [stage_id, ap_cost] = meta_fields(data, spec.value);
+            seen_values.emplace(spec.value);
             rows.push_back({
                 { "value", spec.value },
                 { "display", spec.value },
@@ -157,11 +177,47 @@ namespace {
                 { "ap_cost", std::move(ap_cost) },
                 { "open_days", spec.open_days },
                 { "activity_id", nullptr },
-                { "status", open_today ? "open" : "closed_today" },
+                { "status", (open_today || resource_all_open) ? "open" : "closed_today" },
                 { "hidden", spec.hidden },
                 { "tip_key", json_or_null(spec.tip_key) },
                 { "drop", nullptr },
             });
+        }
+
+        Json activities = Json::array();
+        if (section != nullptr) {
+            for (const auto& group : section->side_stories) {
+                const std::string_view status = activity_status(group.activity, now_ms);
+                activities.push_back({
+                    { "id", group.id },
+                    { "stage_name", group.activity.stage_name },
+                    { "tip", group.activity.tip },
+                    { "start_at", group.activity.start_at_ms },
+                    { "expire_at", group.activity.expire_at_ms },
+                    { "status", status },
+                });
+                for (const auto& item : group.stages) {
+                    // 同一 value 或撞常驻代号时按 API 顺序保留首条，避免 Fight.stage 候选重复。
+                    if (!seen_values.insert(item.value).second) {
+                        continue;
+                    }
+                    const auto [stage_id, ap_cost] = meta_fields(data, item.value);
+                    rows.push_back({
+                        { "value", item.value },
+                        { "display", item.display },
+                        { "label_key", nullptr },
+                        { "group", "side_story" },
+                        { "stage_id", std::move(stage_id) },
+                        { "ap_cost", std::move(ap_cost) },
+                        { "open_days", Json::array() },
+                        { "activity_id", group.id },
+                        { "status", status },
+                        { "hidden", false },
+                        { "tip_key", nullptr },
+                        { "drop", item.drop.has_value() ? Json(*item.drop) : Json(nullptr) },
+                    });
+                }
+            }
         }
 
         return {
@@ -169,14 +225,28 @@ namespace {
             { "client_type", effective_client },
             { "server", server },
             { "day_of_week", day_of_week },
-            // StageActivityV2 拉取/解析属后续切片：本切片活动段固定不可用，常驻关按 open_days 判定。
-            { "activity_data", { { "available", false }, { "source", "none" }, { "fetched_at", nullptr }, { "stale", false } } },
-            { "resource_collection", nullptr },
-            { "activities", Json::array() },
+            { "activity_data",
+                { { "available", activity.available() },
+                    { "source", activity.source },
+                    { "fetched_at", activity.fetched_at.has_value() ? Json(*activity.fetched_at) : Json(nullptr) },
+                    { "stale", activity.stale } } },
+            { "resource_collection", std::move(resource_collection) },
+            { "activities", std::move(activities) },
             { "stages", std::move(rows) },
         };
     }
 } // namespace
+
+int client_utc_offset_hours(std::string_view client_type)
+{
+    if (client_type == "YoStarEN") {
+        return -7;
+    }
+    if (client_type == "YoStarJP" || client_type == "YoStarKR") {
+        return 9;
+    }
+    return 8; // Official / Bilibili / txwy / 未知
+}
 
 std::string migrate_legacy_resource_stage(std::string_view stage)
 {
@@ -279,14 +349,20 @@ std::optional<int> lookup_ap_cost(const StageFileData& data, std::string_view st
     return it == data.ap_costs.end() ? std::nullopt : std::optional<int>(it->second);
 }
 
-int yj_day_of_week(std::int64_t now_ms, std::string_view client_type)
+std::int64_t yj_day_index(std::int64_t now_ms, std::string_view client_type)
 {
-    const int tz_hours = client_zone_and_server(client_type).first;
-    const std::int64_t shifted = now_ms + static_cast<std::int64_t>(tz_hours * 3600 - 4 * 3600) * 1000;
+    const std::int64_t tz_ms = static_cast<std::int64_t>(client_utc_offset_hours(client_type)) * 3'600'000;
+    const std::int64_t shifted = now_ms + tz_ms - 4 * 3'600'000;
     std::int64_t days = shifted / kDayMs;
     if (shifted % kDayMs < 0) {
         --days;
     }
+    return days;
+}
+
+int yj_day_of_week(std::int64_t now_ms, std::string_view client_type)
+{
+    const std::int64_t days = yj_day_index(now_ms, client_type);
     // 1970-01-01（epoch day 0）为周四（ISO 4）。
     return static_cast<int>(((days + 3) % 7 + 7) % 7) + 1;
 }
@@ -295,16 +371,19 @@ struct StageCatalog::Impl {
     fs::path root;
     std::function<std::string()> client_type;
     std::function<std::int64_t()> now_ms;
+    StageActivitySource* activity_source;
     std::mutex mutex;
     StageFileData data;
     FileFingerprint stages_fp { };
     FileFingerprint version_fp { };
     bool checked = false;
 
-    Impl(fs::path dir, std::function<std::string()> ct, std::function<std::int64_t()> clock)
+    Impl(fs::path dir, std::function<std::string()> ct, std::function<std::int64_t()> clock,
+        StageActivitySource* source)
         : root(std::move(dir))
         , client_type(std::move(ct))
         , now_ms(clock ? std::move(clock) : std::function<std::int64_t()>(system_now_ms))
+        , activity_source(source)
     {
     }
 
@@ -348,8 +427,10 @@ struct StageCatalog::Impl {
 };
 
 StageCatalog::StageCatalog(fs::path resource_dir,
-    std::function<std::string()> client_type, std::function<std::int64_t()> now_ms)
-    : impl_(std::make_unique<Impl>(std::move(resource_dir), std::move(client_type), std::move(now_ms)))
+    std::function<std::string()> client_type, std::function<std::int64_t()> now_ms,
+    StageActivitySource* activity_source)
+    : impl_(std::make_unique<Impl>(std::move(resource_dir), std::move(client_type), std::move(now_ms),
+          activity_source))
 {
 }
 
@@ -359,9 +440,13 @@ Json StageCatalog::snapshot()
 {
     const std::string client = impl_->client_type ? impl_->client_type() : "Official";
     const std::int64_t now = impl_->now_ms();
+    // 活动源首次拉取可能短暂阻塞网络，必须在 stages.json 缓存锁外调用。
+    const ActivityDataView activity = impl_->activity_source != nullptr
+        ? impl_->activity_source->get(client)
+        : ActivityDataView { };
     std::lock_guard lock(impl_->mutex);
     impl_->refresh();
-    return build_snapshot(now, client, impl_->data);
+    return build_snapshot(now, client, impl_->data, activity);
 }
 
 std::optional<int> StageCatalog::ap_cost_for(std::string_view stage)

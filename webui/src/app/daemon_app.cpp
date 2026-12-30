@@ -13,6 +13,7 @@
 #include "main/heartbeat.h"
 #include "main/logging.h"
 #include "net/http_queue.h"
+#include "resources/activity_source.h"
 #include "resources/item_catalog.h"
 #include "resources/operator_catalog.h"
 #include "resources/recruit_tag_catalog.h"
@@ -54,16 +55,18 @@ struct DaemonApp::Impl {
     // heartbeat → core_adapter → http_queue → event_bus → http_server → config_store。
     // stop() 先 join 队列与总线，再释放两者回调共同依赖的 report_handler。
     std::unique_ptr<config::ConfigStore> config_store;
-    // 声明在 http_server 之前：逆序析构保证 http_server 先于词典销毁（stop() 亦先停 http）
+    net::CurlHttpClient http_client;
+    // 声明在 http_server 之前：逆序析构保证 http_server 先于词典销毁（stop() 亦先停 http）。
+    // activity_source 先于 stage_catalog 声明，析构时 stage_catalog 先释放、不再访问 activity_source。
     std::unique_ptr<resources::RecruitTagCatalog> recruit_tag_catalog;
     std::unique_ptr<resources::OperatorCatalog> operator_catalog;
     std::unique_ptr<resources::ItemCatalog> item_catalog;
+    std::unique_ptr<resources::StageActivitySource> activity_source;
     std::unique_ptr<resources::StageCatalog> stage_catalog;
     std::unique_ptr<http::HttpServer> http_server;
     std::unique_ptr<tasks::TaskRunTracker> task_tracker;
     std::unique_ptr<tasks::StartCoordinator> start_coordinator;
     std::unique_ptr<bus::EventBus> event_bus;
-    net::CurlHttpClient http_client;
     std::unique_ptr<tasks::ReportHandler> report_handler;
     std::unique_ptr<net::HttpQueue> http_queue;
     std::unique_ptr<depot::DepotStore> depot_store;
@@ -117,10 +120,22 @@ struct DaemonApp::Impl {
         const auto client_type = [store = config_store.get()] {
             return config::doc_client_type(store->document());
         };
+        const bool curl_available = net::CurlHttpClient::available();
+        resources::ActivitySourceOptions activity_options;
+        activity_options.cache_dir = data_dir / "cache" / "gui";
+        activity_source = std::make_unique<resources::StageActivitySource>(
+            curl_available ? static_cast<net::HttpTransport*>(&http_client) : nullptr,
+            std::move(activity_options));
+        activity_source->start();
+        if (!curl_available) {
+            spdlog::warn("libcurl 初始化失败，StageActivityV2 仅使用本地缓存，禁用联网刷新");
+        }
+
         recruit_tag_catalog = std::make_unique<resources::RecruitTagCatalog>(resource_dir, client_type);
         operator_catalog = std::make_unique<resources::OperatorCatalog>(resource_dir, client_type);
         item_catalog = std::make_unique<resources::ItemCatalog>(resource_dir, client_type);
-        stage_catalog = std::make_unique<resources::StageCatalog>(resource_dir, client_type);
+        stage_catalog = std::make_unique<resources::StageCatalog>(
+            resource_dir, client_type, std::function<std::int64_t()> { }, activity_source.get());
 
         // 运行跟踪与事件归一化（drain 线程更新 tracker；status 只读当前链）
         task_tracker = std::make_unique<tasks::TaskRunTracker>();
@@ -161,7 +176,7 @@ struct DaemonApp::Impl {
                 std::bind_front(&tasks::TaskRunTracker::observe, task_tracker.get()) });
         // 监听者在 bus.start() 前注册；网络和落盘由各自的后台线程完成。
         bus::EventBus* const bus_ptr = event_bus.get();
-        if (net::CurlHttpClient::available()) {
+        if (curl_available) {
             http_queue = std::make_unique<net::HttpQueue>(http_client);
             report_handler = std::make_unique<tasks::ReportHandler>(*config_store, *http_queue,
                 [bus_ptr](const nlohmann::json& payload) { bus_ptr->publish("report_failed", payload); });
@@ -253,6 +268,10 @@ struct DaemonApp::Impl {
         // 先礼貌关闭 WS，再打断 accept
         if (http_server) {
             http_server->stop();
+        }
+        // 入站请求已停止后停止活动刷新 worker，并中断在途 libcurl 请求。
+        if (activity_source) {
+            activity_source->stop();
         }
         // 自动连接 worker 先停（可能在等 runtime_mutex 或已挂起连接）：
         // 取消 pending 并 join，之后才允许 core adapter 析构。

@@ -32,6 +32,7 @@ add_library(
     src/main/signals.cpp
     src/net/http_client.cpp
     src/net/http_queue.cpp
+    src/resources/activity_source.cpp
     src/resources/operator_catalog.cpp
     src/resources/item_catalog.cpp
     src/resources/recruit_tag_catalog.cpp
