@@ -20,8 +20,8 @@
 
 ### 平台与分发
 
-- **Linux 桌面达标**：WebKitGTK 托盘（AppIndicator/SNI）、libnotify 通知、XDG autostart；降级链参考 MAAUnified `Platform/`。与 [018](018-global-settings-parity.md) 的启动设置/通知模块对接，不自建第二套平台抽象。
-- **macOS 支持**：WKWebView、NSStatusItem（注意 MAAUnified 需 `MAA_PLATFORM_ENABLE_MAC_STATUS_ITEM` 的先例）。
+- **Linux 桌面达标**：桌面壳托盘由 [000](000-overview.md) D24 的 SDL3 统一承担（D-Bus SNI + DBusMenu），不再另建 win32/gtk/mac 三套原生托盘或第二套 libappindicator 抽象；KDE 原生支持，GNOME 需 AppIndicator/SNI 扩展，无 watcher 时降级告警并禁用关窗缩托盘。本机系统通知（libnotify，或 [018](018-global-settings-parity.md) G3 统一的壳侧 provider）与 XDG autostart 按平台能力补齐；整体降级链参考 MAAUnified `Platform/`，与 018 启动设置/通知模块对接。
+- **macOS 支持**：WKWebView、托盘（优先复用 D24 SDL 托盘实现并验证 `NSStatusItem` 交互，未达标前保留原生实现回退）、UserNotifications（非 `.app` bundle 不支持，必须显式降级而非伪装成功；注意 `MAA_PLATFORM_ENABLE_MAC_STATUS_ITEM` 先例仅作交互参考）。
 
 ### 功能补齐
 
@@ -39,7 +39,7 @@
 
 ## P2
 
-- **Overlay 悬浮窗**：Windows 置顶小窗，走独立轻页面 + click-through。
+- **Overlay 悬浮窗**：Windows 置顶小窗，走独立轻页面 + click-through（不因 D24 改由 SDL 窗口托管 WebView：优先 webview 自建小窗 + Win32 置顶/穿透样式与 WebView2 透明背景/hit-test 配置；若未来改 SDL 原生自绘 HUD 需额外字体方案并重开 D24/D6 决策，且 Wayland 不支持任意置顶/顶层坐标定位，仍需按平台降级）。
 - **多用户/多实例**：多个 MaaCore 实例的会话模型（当前架构单实例单 owner）。
 - **前端测试**（组件层，Svelte testing library）。
 - **平台专属彩蛋/界面长尾**：若 [018](018-global-settings-parity.md) P3 中未移植的界面个性化/彩蛋能力经评估后仍想保留，单独在此登记，不散落在代码注释里。
