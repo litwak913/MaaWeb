@@ -284,6 +284,10 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - WPF 导入器（P1）：存在 `maaweb.json` 时不读旧文件；否则提示一次性导入 `gui.json` / `gui.new.json`（规划归 [018](018-global-settings-parity.md) 配置管理/导入导出）。
 - **规划中的 schema 扩展**（落地前先同步本文件与 `version`/迁移策略，不改变未知字段透传原则）：`connection` 扩展（[004](004-connection-settings.md)：`config`、`address_history`、重连/adb 选项等）；任务执行记录与 `ClearTaskData`（[011](011-taskqueue-parity.md) P2.5、[013](013-task-settings-linkage.md) S2）；`copilot`（[016](016-copilot-parity.md)）；工具箱 `tools.*`（[017](017-toolbox-parity.md)）；`startup`/`game.runtime`/`notifications`/`third_party` 扩展/`remote_control`/`gui.performance`/配置档案（[018](018-global-settings-parity.md)）；日报存储/配置（[019](019-daily-report.md)）；`update` 域与凭据加密（[020](020-update-parity.md)）。
 
+## Windows x64 增量发布（D25）
+
+`windows-release` 通过 CMake install 和 CPack ZIP 使用同一份运行时文件清单。将 `MaaWeb.exe`、`MaaWebUI.dll`、`MaaWebDesktop.dll` 平铺至原版 MAA 根目录，复用同目录的核心和资源。第三方库静态链接，系统提供 MSVC CRT 和 WebView2 Runtime。新增依赖时需检查发布产物的 DLL 导入表，避免触发原版启动器的未知 DLL 检查。
+
 ## core 装载约定
 
 查找顺序（与配置三层优先级原则一致，CLI 显式最高）：`--core-dir` 启动参数 → `MAA_CORE_DIR` 环境变量 → 可执行文件同目录。

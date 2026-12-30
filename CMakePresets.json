@@ -50,13 +50,21 @@
         "CMAKE_BUILD_TYPE": "RelWithDebInfo"
       }
     },
-
     {
       "name": "vcpkg-embed-release",
       "inherits": "vcpkg-embed",
       "binaryDir": "${sourceDir}/build-embed-release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "windows-release",
+      "inherits": "vcpkg-embed-release",
+      "binaryDir": "${sourceDir}/build-windows-release",
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-windows-static-md",
+        "CMAKE_INSTALL_PREFIX": "${sourceDir}/build-windows-release/install"
       }
     }
   ]

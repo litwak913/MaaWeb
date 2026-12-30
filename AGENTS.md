@@ -61,6 +61,12 @@ cd front && pnpm build && cd ..
 cmake --preset vcpkg-embed
 cmake --build build-embed
 
+# Windows x64 增量包（先构建 front/dist，在 VS x64 开发环境中执行，见 D25）
+cmake --preset windows-release
+cmake --build build-windows-release
+cmake --install build-windows-release
+cmake --build build-windows-release --target package
+
 # 前端
 cd front
 pnpm install

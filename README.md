@@ -73,6 +73,27 @@ cmake --build build-embed
 
 `front/dist` 缺失或残缺（无 `index.html`）时 configure 直接报错。嵌入构建的页面由 `libMaaWebUI` 内存 FS 直接服务，无需旁置静态目录；`MAAWEB_FRONT_DIR` 环境变量可强制指回文件系统目录（指向不存在即拒启），用于不重编 C++ 替换前端调试。
 
+### Windows x64 增量包
+
+在 Visual Studio x64 开发环境中，从仓库根目录执行：
+
+```powershell
+pnpm --dir front install
+pnpm --dir front build
+cmake --preset windows-release
+cmake --build build-windows-release
+cmake --install build-windows-release
+cmake --build build-windows-release --target package
+```
+
+安装目录为 `build-windows-release/install/`。CPack 单独暂存同一组文件，生成 `build-windows-release/MaaWeb-v<版本>-win-x64.zip`。版本取自 `webui/include/main/version.h` 的 `kWebUiVersion`。
+
+1. 准备可写的原版 Windows x64 MAA 目录，确保系统已安装 x64 VC++ Redistributable 和 WebView2 Runtime。
+2. 退出 MaaWeb 窗口及后台 daemon。将 ZIP 直接解压到含 `MaaCore.dll` 和 `resource/` 的目录，保留原版 `MAA.exe`。本机构建也可直接执行 `cmake --install build-windows-release --prefix D:/MAA`。
+3. 运行 `MaaWeb.exe`。未设置 `MAA_CORE_DIR` 时自动使用同目录的核心。原版仍可通过 `MAA.exe` 启动。
+
+包内仅有 `MaaWeb.exe`、`MaaWebUI.dll` 和 `MaaWebDesktop.dll`。专用预设通过 `x64-windows-static-md` 静态链接第三方库，避免原版启动器拒绝未知 DLL。请勿将普通开发构建的依赖 DLL 一并复制到原版目录。
+
 ## core 装载
 
 daemon 启动时按以下顺序查找 MaaCore：

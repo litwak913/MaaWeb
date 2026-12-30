@@ -34,6 +34,11 @@ add_subdirectory(webui)
 add_subdirectory(desktop)
 add_subdirectory(entry)
 
+if(WIN32 AND MAAWEB_EMBED_FRONT AND CMAKE_BUILD_TYPE STREQUAL "Release"
+        AND VCPKG_TARGET_TRIPLET STREQUAL "x64-windows-static-md")
+    include(cmake/Packaging.cmake)
+endif()
+
 if(MAAWEB_BUILD_DOCS)
     add_custom_target(docs DEPENDS webui-docs desktop-docs)
 endif()
