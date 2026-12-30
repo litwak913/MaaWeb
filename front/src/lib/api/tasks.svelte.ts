@@ -14,6 +14,8 @@ import type {
 	ActiveTaskStatus,
 	CompletedChainSummary,
 	CompletedPayload,
+	CopilotStartRequest,
+	CopilotTaskType,
 	EntryRunStatus,
 	PutTasksResponse,
 	StartAccepted,
@@ -34,6 +36,18 @@ export interface RunChainState {
 	status: 'running' | 'completed' | 'error' | 'stopped';
 	duration_ms?: number;
 	error_kind?: string;
+}
+
+export function isCopilotChain(chain: unknown): chain is CopilotTaskType {
+	return chain === 'Copilot' || chain === 'SSSCopilot' || chain === 'ParadoxCopilot';
+}
+
+interface CopilotRun {
+	status: 'pending' | 'running' | 'completed' | 'error' | 'stopped' | 'unknown';
+	taskId?: number;
+	duration?: number;
+	error?: Message;
+	errorCode?: string;
 }
 
 /**
@@ -158,6 +172,16 @@ class TasksSession {
 
 	running = $state(false);
 	toolRun = $state(false);
+	/** 工具连接阶段没有链名，只有发起本次请求的客户端可以认领。 */
+	copilotRun = $state<CopilotRun | null>(null);
+
+	get copilotActive(): boolean {
+		return (
+			this.toolRun &&
+			(isCopilotChain(this.currentChain) ||
+				(!this.currentChain && this.copilotRun?.status === 'pending'))
+		);
+	}
 	/** 自动连接→启动进行中（/api/start 202 connecting；可取消） */
 	linking = $state(false);
 	/** 当前链（WS task_chain / status 轮询同步；空闲为 null） */
@@ -924,15 +948,54 @@ class TasksSession {
 
 	/** 工具不保存队列草稿，不触碰队列进度；202 后以快照收敛自动连接与极快完成。 */
 	async startDepot(): Promise<void> {
-		if (this.running || this.linking || this.starting || this.stopping) return;
+		try {
+			await this.#startTool();
+		} catch (error) {
+			this.#toastError(error);
+		}
+	}
+
+	startCopilot(request: CopilotStartRequest): Promise<void> {
+		return this.#startTool(request);
+	}
+
+	async #startTool(copilot?: CopilotStartRequest): Promise<void> {
+		if (this.running || this.linking || this.starting || this.stopping || this.disconnecting) {
+			throw new ApiError(409, 'task_running');
+		}
 		this.starting = true;
 		this.connectionRequired = false;
+		if (copilot) this.copilotRun = { status: 'pending' };
 		try {
-			await apiFetch<StartAccepted>('/api/tools/depot/start', { method: 'POST' });
+			const accepted = await apiFetch<StartAccepted>(
+				copilot ? '/api/copilot' : '/api/tools/depot/start',
+				{
+					method: 'POST',
+					...(copilot && {
+						headers: { 'Content-Type': 'application/json' },
+						body: JSON.stringify(copilot)
+					})
+				}
+			);
+			// 只在尚未收到链事件时使用 202，避免把极快完成/失败的作业复活。
+			if (copilot && this.copilotRun?.status === 'pending') {
+				this.toolRun = true;
+				this.linking = !!accepted.connecting;
+				this.running = accepted.started;
+				this.#startPolling();
+			}
 		} catch (error) {
 			this.connectionRequired =
-				error instanceof ApiError && error.code === 'connection_not_configured';
-			this.#toastError(error);
+				error instanceof ApiError &&
+				(error.code === 'connection_not_configured' || error.code === 'not_connected');
+			if (copilot && this.copilotRun?.status === 'pending') {
+				this.copilotRun = {
+					status: 'error',
+					error: apiErrorToMessage(error),
+					errorCode: error instanceof ApiError ? error.code : undefined
+				};
+			}
+			throw error;
 		} finally {
 			await this.#syncStatus();
 			this.starting = false;
@@ -942,6 +1005,7 @@ class TasksSession {
 	/** POST /api/stop 202 即受理不本地等待；409 not_running 按竞态收敛 */
 	async stop(): Promise<boolean> {
 		const wasLinking = this.linking && !this.running;
+		const wasCopilot = this.copilotActive;
 		if ((!this.running && !this.linking) || this.stopping) {
 			return false;
 		}
@@ -952,6 +1016,7 @@ class TasksSession {
 		try {
 			const accepted = await apiFetch<StopAccepted>('/api/stop', { method: 'POST' });
 			if (wasLinking && accepted.cancelled) {
+				if (wasCopilot) this.copilotRun = { status: 'stopped' };
 				this.stopping = false;
 				this.#stopPolling();
 				if (!this.toolRun) this.#clearEntryStatuses();
@@ -970,7 +1035,8 @@ class TasksSession {
 				if (wasLinking) {
 					this.linking = false;
 				}
-				this.#convergeStopped();
+				if (!this.toolRun) this.#convergeStopped();
+				else this.stopping = false;
 				void this.#syncStatus();
 				return true;
 			}
@@ -1032,8 +1098,10 @@ class TasksSession {
 	}
 
 	async #syncStatus(): Promise<void> {
+		// 请求在途时 WS 可能已经开链、停止或完成。过期快照不能覆盖新一轮或终态。
+		const run = this.copilotRun;
 		const snapshot = await refreshStatus();
-		if (!snapshot) {
+		if (!snapshot || run !== this.copilotRun) {
 			return;
 		}
 		this.#applySnapshot(snapshot);
@@ -1047,6 +1115,16 @@ class TasksSession {
 		this.currentChain = snapshot.running ? snapshot.current_chain : null;
 		const wasTool = this.toolRun;
 		this.toolRun = snapshot.run_source === 'tool';
+		const copilotStatus = this.copilotRun?.status;
+		if (this.toolRun && isCopilotChain(this.currentChain)) {
+			if (copilotStatus !== 'running') this.copilotRun = { status: 'running' };
+		} else if (
+			copilotStatus === 'running' ||
+			(copilotStatus === 'pending' && !this.copilotActive)
+		) {
+			// 重连或漏帧时只知道该轮已结束，不能推断成功。
+			this.copilotRun = { status: 'unknown' };
+		}
 		if (this.toolRun) {
 			this.running = snapshot.running;
 			this.linking = !!snapshot.starting && !this.stopping;
@@ -1099,20 +1177,22 @@ class TasksSession {
 		const phase = payload.phase;
 		const code = typeof payload.code === 'string' ? payload.code : '';
 		const why = typeof payload.why === 'string' ? payload.why : '';
+		const message: Message =
+			phase === 'connect' || code === 'connect_failed'
+				? why
+					? { key: 'Web.Tasks.AutoConnectFailedWithReason', params: { why } }
+					: { key: 'Web.Tasks.AutoConnectFailed' }
+				: apiCodeToMessage(code, payload.params);
+		if (payload.run_source === 'tool' && this.copilotRun?.status === 'pending') {
+			this.copilotRun = { status: 'error', error: message, errorCode: code };
+		}
 		if (!this.running) {
 			this.linking = false;
 			this.stopping = false;
 			this.#stopPolling();
 			if (payload.run_source !== 'tool') this.#clearEntryStatuses();
 		}
-		if (phase === 'connect' || code === 'connect_failed') {
-			const message: Message = why
-				? { key: 'Web.Tasks.AutoConnectFailedWithReason', params: { why } }
-				: { key: 'Web.Tasks.AutoConnectFailed' };
-			toast.error(tm(message));
-		} else {
-			toast.error(tm(apiCodeToMessage(code, payload.params)));
-		}
+		toast.error(tm(message));
 		if (!this.running) {
 			void this.#syncStatus();
 		}
@@ -1140,10 +1220,7 @@ class TasksSession {
 		}
 		this.#pollInFlight = true;
 		try {
-			const snapshot = await refreshStatus();
-			if (snapshot) {
-				this.#applySnapshot(snapshot);
-			}
+			await this.#syncStatus();
 		} finally {
 			this.#pollInFlight = false;
 		}
@@ -1156,6 +1233,16 @@ class TasksSession {
 		const payload = data as Partial<TaskChainPayload>;
 		const action = payload.action;
 		if (payload.run_source === 'tool') {
+			if (
+				isCopilotChain(payload.task_chain) &&
+				(action === 'start' || action === 'stopped' || action === 'error' || action === 'completed')
+			) {
+				this.copilotRun = {
+					status: action === 'start' ? 'running' : action,
+					taskId: payload.task_id,
+					duration: payload.duration_ms
+				};
+			}
 			if (action === 'start') {
 				this.toolRun = true;
 				this.running = true;
@@ -1268,6 +1355,19 @@ class TasksSession {
 		}
 		const payload = data as Partial<CompletedPayload>;
 		if (payload.run_source === 'tool') {
+			const chain = Array.isArray(payload.chains)
+				? payload.chains.find((item) => isCopilotChain(item?.task_chain))
+				: undefined;
+			if (chain) {
+				this.copilotRun = {
+					status:
+						chain.status === 'completed' || chain.status === 'error' || chain.status === 'stopped'
+							? chain.status
+							: 'unknown',
+					taskId: chain.task_id,
+					duration: payload.duration_ms
+				};
+			}
 			void this.#syncStatus();
 			return;
 		}

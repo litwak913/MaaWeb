@@ -166,6 +166,24 @@ export interface PutTasksResponse {
 	live_indices: number[];
 }
 
+export type CopilotTaskType = 'Copilot' | 'SSSCopilot' | 'ParadoxCopilot';
+
+export interface CopilotUploadRequest {
+	filename: string;
+	content: string;
+}
+
+export interface CopilotUploadResult {
+	filename: string;
+	stage_name: string;
+	task_type: CopilotTaskType;
+}
+
+export interface CopilotStartRequest {
+	filename: string;
+	task_type?: CopilotTaskType;
+}
+
 /** POST /api/start 202 响应：同步启动 started=true；自动连接中 connecting=true */
 export interface StartAccepted {
 	started: boolean;

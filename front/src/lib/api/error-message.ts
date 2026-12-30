@@ -48,6 +48,13 @@ const ERROR_KEYS: Record<string, MessageKey> = {
 	stop_failed: 'Web.Error.StopFailed',
 	disconnect_failed: 'Web.Error.DisconnectFailed',
 	screenshot_failed: 'Web.Error.ScreenshotFailed',
+	invalid_copilot_request: 'Web.Copilot.InvalidRequest',
+	invalid_copilot_filename: 'Web.Copilot.InvalidFilename',
+	invalid_copilot_task_type: 'Web.Copilot.InvalidType',
+	copilot_not_found: 'Web.Copilot.NotFound',
+	copilot_too_large: 'Web.Copilot.TooLarge',
+	copilot_read_failed: 'Web.Copilot.ReadFailed',
+	copilot_write_failed: 'Web.Copilot.WriteFailed',
 	depot_template_error: 'Web.Items.TemplateError',
 	depot_empty: 'Web.Items.EmptyScan',
 	depot_failed: 'Web.Items.ScanFailed',
@@ -119,24 +126,39 @@ export function apiErrorToMessage(error: unknown): Message {
 		const reason = taskReasonText(error.params) ?? t('Web.Error.TaskReason.Unknown');
 		return { key: 'Web.Error.InvalidTaskEntry', params: { ...params, reason } };
 	}
-	const key = ERROR_KEYS[error.code];
-	if (key) {
-		return { key, params: normalizeParams(error.params) };
-	}
 	if (error.code === 'http_error') {
 		return { key: 'Web.Error.HttpStatus', params: { status: error.status } };
 	}
-	return { key: 'Web.Error.Unknown', params: { code: error.code, status: error.status } };
+	return apiCodeToMessage(error.code, error.params, error.status);
 }
 
 /** 稳定错误码 → 待翻译 Message（WS 失败事件等非 ApiError 通道复用同一映射） */
-export function apiCodeToMessage(code: string, params?: Record<string, unknown>): Message {
+export function apiCodeToMessage(
+	code: string,
+	params?: Record<string, unknown>,
+	status = 0
+): Message {
+	if (code === 'invalid_copilot_content') {
+		const field = typeof params?.field === 'string' ? params.field : '';
+		switch (params?.reason) {
+			case 'invalid_json':
+				return { key: 'Web.Copilot.InvalidJson' };
+			case 'expected_object':
+				return { key: 'Web.Copilot.ExpectedObject' };
+			case 'too_deep':
+				return { key: 'Web.Copilot.TooDeep' };
+			default:
+				return field
+					? { key: 'Web.Copilot.InvalidField', params: { field } }
+					: { key: 'Web.Copilot.InvalidRoot' };
+		}
+	}
 	const key = ERROR_KEYS[code];
 	const normalized = normalizeParams(params);
 	if (key) {
 		return { key, params: normalized };
 	}
-	return { key: 'Web.Error.Unknown', params: { code, status: 0 } };
+	return { key: 'Web.Error.Unknown', params: { code, status } };
 }
 
 /** 立即渲染文案（用于只能存字符串的 Message 参数，如连接持久化警告） */

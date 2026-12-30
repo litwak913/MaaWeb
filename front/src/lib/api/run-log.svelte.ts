@@ -1,5 +1,6 @@
 import { untrack } from 'svelte';
 import { ws } from './ws.svelte.js';
+import { isCopilotChain, tasksSession } from './tasks.svelte.js';
 import type { Message, MessageKey } from '$lib/i18n/index.svelte.js';
 import type {
 	CompletedChainSummary,
@@ -42,6 +43,9 @@ export function usesParamsSummary(kind: string): boolean {
 /** 后端 EventNormalizer 精选的 subtask kind → 文案键。 */
 export const SUBTASK_KIND_KEYS = {
 	...LEGACY_SUMMARY_KEYS,
+	copilot_action: 'Asst.Copilot.CurrentSteps',
+	copilot_file_read_error: 'Copilot.FileReadError',
+	copilot_stage_not_supported: 'Asst.Copilot.UnsupportedStages',
 	subtask_error: 'Web.Log.Kind.subtask_error',
 	recruit_tags_detected: 'Web.Log.Kind.recruit_tags_detected',
 	recruit_special_tag: 'Web.Log.Kind.recruit_special_tag',
@@ -124,6 +128,7 @@ export interface LogEntry {
 	why?: string;
 	finished_tasks?: number[];
 	chains?: CompletedChainSummary[];
+	run_source?: 'tool';
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -238,7 +243,17 @@ class RunLogStore {
 
 		const taskChain = asString(payload.task_chain) || undefined;
 		const taskId = asNumber(payload.task_id);
+		// subtask 没有 run_source，在入缓冲时关联链，避免切换任务后历史日志改变归属。
+		const run = tasksSession.copilotRun;
+		const earlyError =
+			(kind === 'copilot_file_read_error' || kind === 'copilot_stage_not_supported') &&
+			!taskId &&
+			(run?.status === 'pending' ||
+				(!tasksSession.running && run?.errorCode === 'task_append_failed'));
+		const inChain =
+			tasksSession.copilotActive && (!taskId || !run?.taskId || taskId === run.taskId);
 		this.#push({
+			...(isCopilotChain(taskChain) && (inChain || earlyError) ? { run_source: 'tool' } : {}),
 			at: toDate(asNumber(payload.ts)),
 			level: asLevel(payload.level),
 			kind,
@@ -277,6 +292,7 @@ class RunLogStore {
 		this.#push({
 			at: toDate(asNumber(payload.ts)),
 			level: CHAIN_ACTION_LEVELS[action],
+			run_source: action === 'extra' && tasksSession.copilotActive ? 'tool' : payload.run_source,
 			kind: `task_chain_${action}`,
 			message: { key: CHAIN_ACTION_KEYS[action] },
 			params,
@@ -307,6 +323,7 @@ class RunLogStore {
 			at: toDate(asNumber(payload.ts)),
 			level: hasErrors ? 'warning' : 'success',
 			kind: 'completed',
+			run_source: payload.run_source,
 			message: { key: 'Web.Log.Kind.completed' },
 			params: {},
 			...(taskChain ? { task_chain: taskChain } : {}),

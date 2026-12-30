@@ -182,12 +182,41 @@ function formatError(entry: LogEntry): string {
 	return t('Web.Log.WithReason', { message: label, reason: key ? t(key) : why });
 }
 
+// MaaWpfGui LocalizationKeyExtensions.ActionLocalizationKey
+const COPILOT_ACTIONS = new Map<string, MessageKey>([
+	['BulletTime', 'Copilot.Action.BulletTime'],
+	['CheckIfStartOver', 'Copilot.Action.CheckIfStartOver'],
+	['Click', 'Copilot.Action.Click'],
+	['Deploy', 'Copilot.Action.Deploy'],
+	['DrawCard', 'Copilot.Action.DrawCard'],
+	['MoveCamera', 'Copilot.Action.MoveCamera'],
+	['Output', 'Copilot.Action.Output'],
+	['ResetStopwatch', 'Copilot.Action.ResetStopwatch'],
+	['Retreat', 'Copilot.Action.Retreat'],
+	['SetUnitLocation', 'Copilot.Action.SetUnitLocation'],
+	['SkillDaemon', 'Copilot.Action.SkillDaemon'],
+	['SkillUsage', 'Copilot.Action.SkillUsage'],
+	['Swipe', 'Copilot.Action.Swipe'],
+	['SwitchSpeed', 'Copilot.Action.SwitchSpeed'],
+	['UseSkill', 'Copilot.Action.UseSkill']
+]);
+
 /** 只在渲染时翻译；每条日志独立使用自身的参数，允许 WS 丢帧或中途加入。 */
 export function formatSubtask(entry: LogEntry): string {
 	const { kind, params, message } = entry;
 	const { exec_times, current_sanity, max_sanity, stars } = params;
 	const stage = typeof params.stage_code === 'string' ? params.stage_code : '';
 	switch (kind) {
+		case 'copilot_action': {
+			const action = text(params.action);
+			const key = COPILOT_ACTIONS.get(action);
+			return t('Asst.Copilot.CurrentSteps', [
+				key ? t(key) : action || t('Web.Copilot.UnknownAction'),
+				text(params.target)
+			]).trim();
+		}
+		case 'copilot_stage_not_supported':
+			return t('Asst.Copilot.UnsupportedStages', [text(params.stage_name)]);
 		case 'mission_started':
 			// StartButton2 / AnnihilationConfirm 的执行次数是轮次，连战时一轮包含多次作战。
 			return isCount(exec_times, 1) ? t('Web.Log.Fight.Round', { round: exec_times }) : tm(message);

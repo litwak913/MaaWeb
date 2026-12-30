@@ -283,9 +283,19 @@
 		</span>
 		<span class={cn('mt-1.5 size-1.5 shrink-0 rounded-full', LEVEL_DOT[entry.level])}></span>
 		<div class="min-w-0 flex-1">
-			<div class={cn('text-sm break-words', LEVEL_TEXT[entry.level])}>
+			{#if entry.kind === 'copilot_action' && typeof entry.params.doc === 'string' && entry.params.doc}
+				<div class="wrap-anywhere whitespace-pre-wrap text-muted-foreground">
+					{entry.params.doc}
+				</div>
+			{/if}
+			<div class={cn('text-sm wrap-anywhere', LEVEL_TEXT[entry.level])}>
 				{formatSubtask(entry)}
 			</div>
+			{#if entry.kind === 'copilot_action' && typeof entry.params.elapsed_time === 'number' && entry.params.elapsed_time >= 0}
+				<div class="text-xs text-muted-foreground tabular-nums">
+					{t('Asst.Copilot.ElapsedTime', [entry.params.elapsed_time])}
+				</div>
+			{/if}
 			{#if tags.length > 0}
 				<div class="mt-1 flex flex-wrap gap-1">
 					{@render tagBadges()}

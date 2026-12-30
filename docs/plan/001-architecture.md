@@ -1,7 +1,7 @@
 # 001 · 架构
 
 > 架构事实来源。与实现冲突时，先裁决本文，再改其中一侧。
-> 进度：M0–M3 已完成。M4 已实现双模式启动、WebView 窗口、DevTools 与 `/api/shutdown`。剩余真机验证和 M4 待办见 [MVP 里程碑](002-mvp.md)。
+> 进度：M0–M3 已完成。M4 已实现双模式启动、WebView 窗口、DevTools、`/api/shutdown` 和 Copilot 单作业流程。剩余真机验证和 M4 待办见 [MVP 里程碑](002-mvp.md)。
 
 ## 进程拓扑
 
@@ -354,6 +354,7 @@ front/
 - **路由**：sv-router 文件路由（`sv-router/generated`），保持纯 Vite SPA，不引入 SvelteKit，与 D4 一致；设置页为子路由布局（`/settings` 重定向到连接分区）。
 - **运行设置页**：`settings/game.svelte` 通过 `PUT /api/config` 保存全局 `game.client_type`，切换后刷新状态。任务页不显示由 daemon 派生的客户端类型和服务器。
 - **连接页**：`settings/connection.svelte` 通过 `lib/api/connect.svelte.ts` 提交 `POST /api/connect`。`connection` 帧记录过程，按 `call_id` 关联的 `async_call` 帧确定结果。成功后尝试读取、合并并保存 `connection`（含可选 `extras`），Stub 模式显示演示横幅。后续规划见[连接设置](004-connection-settings.md)与[全局设置](018-global-settings-parity.md)。
+- **自动战斗页 `/copilot`**：`copilotSession` 在当前标签页内存中保留单份草稿与上传结果。选择文件、拖拽或粘贴后本地预览，点击开始时上传校验并用受管文件名执行，编辑后重新上传。执行复用 `tasksSession` 工具互斥、自动连接、停止及状态轮询。仅本页发起的自动连接可在本页取消，其他客户端需待快照或事件确认 Copilot 链后才能从此页停止。日志复用 `runLog` 与 `LogView`，按工具来源、链名和任务 ID 筛选，重连无终态时显示结果未知。
 - **长草页 `/`**：
   - **表单与布局**：桌面从左到右为队列与启停按钮、参数表单、日志流，移动端上下堆叠。切换任务回到常规设置；无高级字段时禁用高级页签，原始 JSON 编辑器移至常规页签。
   - **队列交互**：行内提供复制、重命名、删除，右键菜单提供上移、下移。拖拽重排由 `tasksSession.reorderTask` 同步选中项与条目状态，运行中锁定结构。

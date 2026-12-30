@@ -8,11 +8,22 @@
 	import UnlinkIcon from '@lucide/svelte/icons/unlink';
 	import { getStatus } from '$lib/api/status.svelte.js';
 	import { runLog } from '$lib/api/run-log.svelte.js';
-	import { tasksSession } from '$lib/api/tasks.svelte.js';
+	import { isCopilotChain, tasksSession } from '$lib/api/tasks.svelte.js';
 	import { t } from '$lib/i18n/index.svelte.js';
 	import LogCard from './log-card.svelte';
 	import RunSummary from './run-summary.svelte';
 
+	let { scope = 'all' }: { scope?: 'all' | 'copilot' } = $props();
+	const entries = $derived(
+		scope === 'all'
+			? runLog.entries
+			: runLog.entries.filter(
+					(entry) =>
+						entry.run_source === 'tool' &&
+						(isCopilotChain(entry.task_chain) ||
+							entry.chains?.some((chain) => isCopilotChain(chain.task_chain)))
+				)
+	);
 	let scrollEl: HTMLDivElement | null = $state(null);
 	let follow = $state(true);
 	const connected = $derived(getStatus()?.connected === true);
@@ -31,12 +42,11 @@
 		// 下一帧再校正行高，避免批量追加日志或快速滚动时在 ResizeObserver 内反复触发布局。
 		useAnimationFrameWithResizeObserver: true,
 		overscan: 8,
-		getItemKey: (index) => runLog.entries[index]?.id ?? index
+		getItemKey: (index) => entries[index]?.id ?? index
 	});
 
 	// 条目数量或队尾 id 变化都同步给虚拟列表（环形缓冲满 1000 后长度不变但内容位移）
 	$effect(() => {
-		const entries = runLog.entries;
 		const count = entries.length;
 		if (count > 0) {
 			void entries[count - 1]?.id;
@@ -50,7 +60,6 @@
 
 	// near-bottom 跟随：依赖列表长度（含环形缓冲位移的队尾 id），距底 <48px 才滚底
 	$effect(() => {
-		const entries = runLog.entries;
 		const count = entries.length;
 		if (count === 0) {
 			if (!follow) {
@@ -98,7 +107,7 @@
 <Card.Root class="flex h-full min-h-0 flex-col">
 	<Card.Header class="flex flex-row items-center justify-between gap-2">
 		<Card.Title>{t('Web.Tasks.LogTitle')}</Card.Title>
-		{#if connected}
+		{#if scope === 'all' && connected}
 			<Button
 				variant="outline"
 				size="sm"
@@ -117,16 +126,16 @@
 		{/if}
 	</Card.Header>
 	<Card.Content class="flex min-h-0 flex-1 flex-col overflow-hidden p-0">
-		{#if tasksSession.summary}
+		{#if scope === 'all' && tasksSession.summary}
 			<div class="shrink-0 border-b border-border/60 p-2" data-run-summary="completed">
 				<RunSummary summary={tasksSession.summary} />
 			</div>
-		{:else if tasksSession.running && tasksSession.chains.length > 0}
+		{:else if scope === 'all' && tasksSession.running && !tasksSession.toolRun && tasksSession.chains.length > 0}
 			<div class="shrink-0 border-b border-border/60 p-2" data-run-summary="live">
 				<RunSummary summary={{ chains: tasksSession.chains }} live />
 			</div>
 		{/if}
-		{#if runLog.entries.length === 0}
+		{#if entries.length === 0}
 			<Empty.Root class="min-h-0 flex-1">
 				<Empty.Header>
 					<Empty.Description>{t('Web.Tasks.LogPlaceholder')}</Empty.Description>
@@ -140,7 +149,7 @@
 			>
 				<div class="relative w-full" style={`height: ${$virtualizer.getTotalSize()}px`}>
 					{#each $virtualizer.getVirtualItems() as row (row.key)}
-						{@const entry = runLog.entries[row.index]}
+						{@const entry = entries[row.index]}
 						<div
 							class="absolute top-0 left-0 w-full"
 							style={`transform: translateY(${row.start}px)`}

@@ -1,7 +1,7 @@
 # 016 · Copilot 自动战斗对齐计划（对标 MaaWpfGui）
 
 > 基准：`MaaWpfGui/ViewModels/UI/CopilotViewModel.cs`、`Views/UI/CopilotView.xaml`、`Configuration/Single/Settings/Copilot.cs`、`Models/Copilot/*`、`ViewModels/Items/CopilotItemViewModel.cs`、`Helper/CopilotHelper.cs`、`Models/AsstTasks/AsstCopilotTask.cs`、`Models/AsstTasks/AsstSSSCopilotTask.cs`。
-> 现状：P0 后端已完成，接口见 [001 · Copilot 单作业](001-architecture.md#copilot-单作业)。`front/src/routes/copilot.svelte` 仍为占位页，真机执行待验收。
+> 现状：P0 前后端已完成，接口见 [001 · Copilot 单作业](001-architecture.md#copilot-单作业)。浏览器与 Stub 联调已通过，Native 真机执行待验收。
 > 关联：[M4 Copilot MVP 验收](002-mvp.md)、[REST/WS/配置](001-architecture.md)、[backlog](003-backlog.md)、[任务队列](011-taskqueue-parity.md)、[全局客户端/第三方设置](013-task-settings-linkage.md)、[资源/干员](archive/014-resource-data-api.md)、[出站 HTTP](015-outbound-http-queue.md)、[工具箱 / OperBox](017-toolbox-parity.md)、[全局设置 / 脚本钩子](018-global-settings-parity.md)。
 > 性质：把 `002-mvp.md` M4 的「粘贴/导入 + 执行」最小验收扩展为 Copilot 全量对齐计划。既有决策不变（D1 核心闭环优先、D4 无 SSR、D15 安全模型、D21 i18n）。
 
@@ -23,7 +23,7 @@ MaaWpfGui Copilot 已包含：
 - **校验与展示**：作业要求（精英化/等级/技能/模组/潜能）展示与校验、舞台名识别、作业信息/地图/视频/prts.plus 链接、执行日志；
 - **反馈与联动**：作业点赞/评分（prts.plus，按成功执行且同一作业全部成功再点赞）、`copilot_id` 记录、脚本钩子（`CopilotWithScript`，见 [018](018-global-settings-parity.md)）、任务完成/错误通知（见 [018](018-global-settings-parity.md)）。
 
-MaaWeb 已支持本地单作业后端流程。页面、作业库、作业站、执行选项及反馈联动待实现。
+MaaWeb 已支持本地单作业导入、预览、执行和日志展示。作业库、作业站、执行选项及反馈联动待实现。
 
 ## 优先级总表
 
@@ -39,11 +39,13 @@ MaaWeb 已支持本地单作业后端流程。页面、作业库、作业站、�
 - [x] **API 契约**：`POST /api/copilot/upload` 接收 `{filename,content}`，其中 `content` 为 JSON 文本。返回 `201 {filename,stage_name,task_type}`，执行时将返回的文件名传给 `POST /api/copilot` 的 `{filename,task_type?}`。详见 [001](001-architecture.md#copilot-单作业)。
 - [x] **后端执行编排**：`Copilot`、`SSSCopilot`、`ParadoxCopilot` 单作业均通过绝对路径参数 `filename` 追加。复用 Depot 的临时任务流程、自动连接、互斥、回滚与 `POST /api/stop`。保留持久化队列中三种任务的原始 JSON 参数透传行为。
 - [x] **日志与状态**：沿用 WS 生命周期事件和 `run_source:"tool"`，增加 `copilot_action`、`copilot_file_read_error`、`copilot_stage_not_supported`，Stub 可回放动作序列。
-- [ ] **前端页面**：文件选择/拖拽 + 粘贴 JSON 文本域、提交校验错误展示、开始/停止、运行日志复用 `run-log`/`log-view`（不新建日志通道）、作业执行状态摘要。
+- [x] **前端页面**：支持文件选择、拖拽、快捷粘贴和手动编辑。预览关卡、类型与作业说明，点击开始时上传校验并执行。展示校验错误、执行状态、取消连接和停止操作，复用 `run-log`/`log-view` 筛选单作业日志。
 - [x] **安全**：作业上限 1 MiB，原始文件名仅作校验。服务端分配独立文件名并原子写入 `<data>/copilot/`，执行前复查文件和内容。沿用 D15 鉴权。
 - [ ] **真机执行**：在对应关卡检查实际开战、步骤、结束和停止。
 
 **后端验证（2026-12-30）**：本地 30 份普通作业、77 份保全作业通过上传校验。Stub HTTP/WS 冒烟覆盖三类任务、动作与完成事件、重复提交、取消自动连接、停止及大小限制。Native 契约测试通过临时文件验证三类作业的 `append_task` 和 `clear_tasks`，未启动战斗。
+
+**前端验证（2026-12-31）**：无头 Edge + 隔离 Stub 使用 OF-1、交战荒野 SSS 作业和合成的 `mem_` 样例验证导入、三类运行、动作日志、完成和停止。覆盖无效 JSON、字段路径、UTF-8 大小限制、连接失败与取消、队列草稿保留、同名队列任务与 Depot 日志隔离、断线重连、中英文及窄屏。剪贴板权限分支、文件丢失及任务追加阶段的两类错误通过浏览器模拟验证。
 
 **验收**：粘贴一份社区 Copilot JSON 或导入文件后能通过页面启动，日志流看到 Copilot 步骤与完成/错误事件；非法 JSON/超大文件得到稳定错误码提示；Stop 立即生效；重复提交被运行状态机拒绝。
 
