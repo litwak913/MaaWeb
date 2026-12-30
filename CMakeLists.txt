@@ -10,6 +10,13 @@ project(MaaWeb)
 
 set(CMAKE_CXX_STANDARD 20)
 
+if(MSVC)
+    # 源码为无 BOM UTF-8；部分目标不链接 spdlog/fmt，不能依赖其传递 /utf-8
+    add_compile_options(/utf-8)
+    # 避免 windows.h 的 min/max 宏破坏 std::min/std::max
+    add_compile_definitions(NOMINMAX)
+endif()
+
 option(MAAWEB_BUILD_DOCS "生成 Doxygen API 文档目标" OFF)
 
 include(CTest)

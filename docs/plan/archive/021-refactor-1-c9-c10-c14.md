@@ -1,8 +1,8 @@
 # 021 重构审查 · 已完成项归档（C9、C10、C14）
 
-> 来源：`docs/plan/021-refactor-1.md`（`webui` 重构审查报告）。
+> 来源：`docs/plan/archive/021-refactor-1.md`（`webui` 重构审查报告）。
 > 完成日期：2026-12-29。三项均已修复并独立提交，`build` 与 `build-embed` 下 `ctest` 均通过，并完成隔离 Stub daemon 冒烟验证。
-> 归档文件不再随活计划追改；C1–C3、C4–C6 见 `docs/plan/archive/021-refactor-1-c1-c3.md`、`docs/plan/archive/021-refactor-1-c4-c6.md`，未完成的 C7+ / T* / D* 项继续见 `docs/plan/021-refactor-1.md`。
+> 归档文件不再随活计划追改；C1–C3、C4–C6 见 `docs/plan/archive/021-refactor-1-c1-c3.md`、`docs/plan/archive/021-refactor-1-c4-c6.md`，未完成的 C7+ / T* / D* 项继续见 `docs/plan/archive/021-refactor-1.md`。
 
 ## 完成记录
 

@@ -1,8 +1,7 @@
-// CoreNative 并发测试用的最小 C API。只导出装载器需要的符号，避免在 Windows
-// 上声明导出 AsstCaller.h 中其余未实现的函数。
-#include "core/asst/AsstPort.h"
-#undef ASSTAPI_PORT
-#define ASSTAPI_PORT
+// CoreNative 并发测试用的最小 C API。只定义装载器需要的符号；未实现的声明仅作导出声明，
+// 不会被引用，链接器不会要求其实现。声明与定义统一经 ASST_DLL_EXPORTS 带 dllexport，
+// 避免 MSVC 报 C2375（先无导出声明、后 dllexport 定义）。
+#define ASST_DLL_EXPORTS
 #include "core/asst/AsstCaller.h"
 
 #include <atomic>

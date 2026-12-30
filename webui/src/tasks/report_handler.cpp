@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <condition_variable>
 #include <mutex>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -147,8 +148,8 @@ void ReportHandler::on_event(const std::string& type, const Json& payload)
     if (type != "report.request" || !payload.is_object())
         return;
     const auto subtask = payload.find("subtask");
-    const bool penguin = subtask != payload.end() && *subtask == kPenguin;
-    if (!penguin && (subtask == payload.end() || *subtask != kYituliu)) {
+    const bool penguin = subtask != payload.end() && *subtask == std::string(kPenguin);
+    if (!penguin && (subtask == payload.end() || *subtask != std::string(kYituliu))) {
         spdlog::debug("忽略未知上报类型");
         return;
     }

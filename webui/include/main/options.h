@@ -23,7 +23,8 @@ struct ListenSpec {
 };
 
 // 三层优先级的兜底层：显式 CLI > 配置文件 > 此默认
-inline constexpr ListenSpec kDefaultListen { "127.0.0.1", 9527 };
+// MSVC 常量求值中 std::string 构造可能走堆分配，不能作为 constexpr 对象
+inline const ListenSpec kDefaultListen { "127.0.0.1", 9527 };
 
 // daemon 装配参数。entry 解析 CLI 后组装，webui 不接触 argc/argv。
 struct DaemonOptions {

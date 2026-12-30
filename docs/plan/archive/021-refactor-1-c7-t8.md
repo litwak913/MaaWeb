@@ -1,8 +1,8 @@
 # 021 重构审查 · 已完成项归档（C7、T8）
 
-> 来源：`docs/plan/021-refactor-1.md`（`webui` 重构审查报告）。
+> 来源：`docs/plan/archive/021-refactor-1.md`（`webui` 重构审查报告）。
 > 完成日期：2026-12-29。两项均独立提交，未启用 Native 子集的情况下 `build` 与 `build-embed` 全量 `ctest` 通过，`build` 另连续运行 5 次无抖动。
-> 归档文件不再随活计划追改；未完成的 C* / T* / D* 项继续见 `docs/plan/021-refactor-1.md`。
+> 归档文件不再随活计划追改；未完成的 C* / T* / D* 项继续见 `docs/plan/archive/021-refactor-1.md`。
 
 ## 完成记录
 

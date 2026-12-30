@@ -99,7 +99,7 @@ TEST_CASE("公招 Tag 词典：CN 基础资源与候选集/过滤规则")
     tags["数字词条"] = 123;
     make_full_fixture(resource_dir, tags);
 
-    for (const std::string_view client_type : { "Official", "Bilibili" }) {
+    for (const std::string client_type : { "Official", "Bilibili" }) {
         const nlohmann::json snap
             = resources::build_recruit_tags_snapshot(resource_dir, client_type);
         REQUIRE(snap.at("available") == true);

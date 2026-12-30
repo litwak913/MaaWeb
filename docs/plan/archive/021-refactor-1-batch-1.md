@@ -1,7 +1,7 @@
 # 021 重构审查 · 第一批完成与验收归档（正确性 bug 批次）
 
-> 来源：`docs/plan/021-refactor-1.md` 第五节第 1 批（含建议并入第一批的 `POST /api/shutdown` detach 线程补充项）。
-> 完成日期：2026-12-29。归档文件不再随活计划追改；后续批次（第二批至第五批）继续见 `docs/plan/021-refactor-1.md`。
+> 来源：`docs/plan/archive/021-refactor-1.md` 第五节第 1 批（含建议并入第一批的 `POST /api/shutdown` detach 线程补充项）。
+> 完成日期：2026-12-29。归档文件不再随活计划追改；后续批次（第二批至第五批）继续见 `docs/plan/archive/021-refactor-1.md`。
 > 各 C 项的逐条落地摘要与原审查条目已分别存于：
 > - C1–C3：`docs/plan/archive/021-refactor-1-c1-c3.md`
 > - C4–C6：`docs/plan/archive/021-refactor-1-c4-c6.md`

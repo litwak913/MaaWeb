@@ -53,7 +53,7 @@ bool init_logging(const std::filesystem::path& data_dir, LogLevel level)
         auto console = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
         console->set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%^%l%$] [tid %t] %v");
 
-        auto file = std::make_shared<spdlog::sinks::rotating_file_sink_mt>((logs_dir / "maaweb.log").native(), kMaxSize, kMaxFiles);
+        auto file = std::make_shared<spdlog::sinks::rotating_file_sink_mt>((logs_dir / "maaweb.log").string(), kMaxSize, kMaxFiles);
         file->set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%l] [tid %t] %v");
 
         auto logger = std::make_shared<spdlog::logger>("maaweb", spdlog::sinks_init_list { console, file });
@@ -90,7 +90,7 @@ std::shared_ptr<spdlog::logger> init_events_log(const std::filesystem::path& dat
 
     try {
         auto file = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
-            (debug_dir / "events.log").native(), kMaxSize, kMaxFiles);
+            (debug_dir / "events.log").string(), kMaxSize, kMaxFiles);
         file->set_pattern("%v");
 
         auto logger = std::make_shared<spdlog::logger>("events", std::move(file));
