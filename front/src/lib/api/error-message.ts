@@ -1,5 +1,5 @@
-import { ApiError } from "./client.js";
-import { t, tm, type Message, type MessageKey } from "$lib/i18n/index.svelte.js";
+import { ApiError } from './client.js';
+import { t, tm, type Message, type MessageKey } from '$lib/i18n/index.svelte.js';
 
 /**
  * 服务端稳定错误码 → 本地化文案键。
@@ -7,75 +7,75 @@ import { t, tm, type Message, type MessageKey } from "$lib/i18n/index.svelte.js"
  */
 const ERROR_KEYS: Record<string, MessageKey> = {
 	// 连接专属
-	missing_field: "Web.Connection.Error.MissingField",
-	invalid_touch_mode: "Web.Connection.Error.InvalidTouchMode",
-	invalid_config: "Web.Connection.Error.InvalidConfig",
-	invalid_extras: "Web.Connection.Error.InvalidExtras",
-	connect_submit_failed: "Web.Connection.Error.SubmitFailed",
+	missing_field: 'Web.Connection.Error.MissingField',
+	invalid_touch_mode: 'Web.Connection.Error.InvalidTouchMode',
+	invalid_config: 'Web.Connection.Error.InvalidConfig',
+	invalid_extras: 'Web.Connection.Error.InvalidExtras',
+	connect_submit_failed: 'Web.Connection.Error.SubmitFailed',
 	// 共享 / HTTP 层
-	invalid_json: "Web.Error.InvalidJson",
-	invalid_start_request: "Web.Error.InvalidStartRequest",
-	core_not_ready: "Web.Error.CoreNotReady",
-	task_running: "Web.Error.TaskRunning",
-	client_type_locked: "Web.Error.ClientTypeLocked",
-	not_found: "Web.Error.NotFound",
-	unauthorized: "Web.Error.Unauthorized",
-	not_implemented: "Web.Error.NotImplemented",
-	invalid_task_index: "Web.Error.InvalidTaskIndex",
-	internal: "Web.Error.Internal",
+	invalid_json: 'Web.Error.InvalidJson',
+	invalid_start_request: 'Web.Error.InvalidStartRequest',
+	core_not_ready: 'Web.Error.CoreNotReady',
+	task_running: 'Web.Error.TaskRunning',
+	client_type_locked: 'Web.Error.ClientTypeLocked',
+	not_found: 'Web.Error.NotFound',
+	unauthorized: 'Web.Error.Unauthorized',
+	not_implemented: 'Web.Error.NotImplemented',
+	invalid_task_index: 'Web.Error.InvalidTaskIndex',
+	internal: 'Web.Error.Internal',
 	// 配置校验 / 写盘
-	config_not_object: "Web.Error.ConfigNotObject",
-	config_version_invalid: "Web.Error.ConfigVersionInvalid",
-	config_version_unsupported: "Web.Error.ConfigVersionUnsupported",
-	config_listen_missing: "Web.Error.ConfigListenMissing",
-	config_listen_invalid: "Web.Error.ConfigListenInvalid",
-	config_token_invalid: "Web.Error.ConfigTokenInvalid",
-	config_game_invalid: "Web.Error.ConfigGameInvalid",
-	config_client_type_invalid: "Web.Error.ConfigClientTypeInvalid",
-	config_write_failed: "Web.Error.ConfigWriteFailed",
+	config_not_object: 'Web.Error.ConfigNotObject',
+	config_version_invalid: 'Web.Error.ConfigVersionInvalid',
+	config_version_unsupported: 'Web.Error.ConfigVersionUnsupported',
+	config_listen_missing: 'Web.Error.ConfigListenMissing',
+	config_listen_invalid: 'Web.Error.ConfigListenInvalid',
+	config_token_invalid: 'Web.Error.ConfigTokenInvalid',
+	config_game_invalid: 'Web.Error.ConfigGameInvalid',
+	config_client_type_invalid: 'Web.Error.ConfigClientTypeInvalid',
+	config_write_failed: 'Web.Error.ConfigWriteFailed',
 	// 任务队列 / 执行状态机
-	invalid_task_queue: "Web.Error.InvalidTaskQueue",
-	invalid_task_params: "Web.Error.InvalidTaskParams",
-	task_not_found: "Web.Error.TaskNotFound",
-	task_structure_locked: "Web.Error.TaskStructureLocked",
-	task_params_rejected: "Web.Error.TaskParamsRejected",
-	not_connected: "Web.Error.NotConnected",
-	connection_not_configured: "Web.Error.ConnectionNotConfigured",
-	not_running: "Web.Error.NotRunning",
-	no_enabled_tasks: "Web.Error.NoEnabledTasks",
-	task_append_failed: "Web.Error.TaskAppendFailed",
-	start_failed: "Web.Error.StartFailed",
-	stop_failed: "Web.Error.StopFailed",
-	disconnect_failed: "Web.Error.DisconnectFailed",
-	screenshot_failed: "Web.Error.ScreenshotFailed",
-	depot_template_error: "Web.Items.TemplateError",
-	depot_empty: "Web.Items.EmptyScan",
-	depot_failed: "Web.Items.ScanFailed",
-	depot_write_failed: "Web.Items.SaveFailed",
+	invalid_task_queue: 'Web.Error.InvalidTaskQueue',
+	invalid_task_params: 'Web.Error.InvalidTaskParams',
+	task_not_found: 'Web.Error.TaskNotFound',
+	task_structure_locked: 'Web.Error.TaskStructureLocked',
+	task_params_rejected: 'Web.Error.TaskParamsRejected',
+	not_connected: 'Web.Error.NotConnected',
+	connection_not_configured: 'Web.Error.ConnectionNotConfigured',
+	not_running: 'Web.Error.NotRunning',
+	no_enabled_tasks: 'Web.Error.NoEnabledTasks',
+	task_append_failed: 'Web.Error.TaskAppendFailed',
+	start_failed: 'Web.Error.StartFailed',
+	stop_failed: 'Web.Error.StopFailed',
+	disconnect_failed: 'Web.Error.DisconnectFailed',
+	screenshot_failed: 'Web.Error.ScreenshotFailed',
+	depot_template_error: 'Web.Items.TemplateError',
+	depot_empty: 'Web.Items.EmptyScan',
+	depot_failed: 'Web.Items.ScanFailed',
+	depot_write_failed: 'Web.Items.SaveFailed'
 };
 
 /** invalid_task_entry.params.reason → 本地化文案键 */
 const TASK_REASON_KEYS: Record<string, MessageKey> = {
-	unknown_type: "Web.Error.TaskReason.UnknownType",
-	invalid_type: "Web.Error.TaskReason.InvalidType",
-	invalid_enabled: "Web.Error.TaskReason.InvalidEnabled",
-	invalid_params_type: "Web.Error.TaskReason.InvalidParamsType",
-	missing_field: "Web.Error.TaskReason.MissingField",
-	invalid_field: "Web.Error.TaskReason.InvalidField",
-	invalid_range: "Web.Error.TaskReason.InvalidRange",
+	unknown_type: 'Web.Error.TaskReason.UnknownType',
+	invalid_type: 'Web.Error.TaskReason.InvalidType',
+	invalid_enabled: 'Web.Error.TaskReason.InvalidEnabled',
+	invalid_params_type: 'Web.Error.TaskReason.InvalidParamsType',
+	missing_field: 'Web.Error.TaskReason.MissingField',
+	invalid_field: 'Web.Error.TaskReason.InvalidField',
+	invalid_range: 'Web.Error.TaskReason.InvalidRange'
 };
 
 type TParamMap = Record<string, string | number>;
 
 function toTParam(value: unknown): string | number | undefined {
-	if (typeof value === "string") {
+	if (typeof value === 'string') {
 		return value;
 	}
-	if (typeof value === "number" && Number.isFinite(value)) {
+	if (typeof value === 'number' && Number.isFinite(value)) {
 		return value;
 	}
-	if (typeof value === "boolean") {
-		return value ? "true" : "false";
+	if (typeof value === 'boolean') {
+		return value ? 'true' : 'false';
 	}
 	return undefined;
 }
@@ -99,8 +99,8 @@ function taskReasonText(params?: Record<string, unknown>): string | undefined {
 		return undefined;
 	}
 	const raw = params.reason;
-	if (typeof raw !== "string" || !raw) {
-		return t("Web.Error.TaskReason.Unknown");
+	if (typeof raw !== 'string' || !raw) {
+		return t('Web.Error.TaskReason.Unknown');
 	}
 	const key = TASK_REASON_KEYS[raw];
 	return key ? t(key) : raw;
@@ -112,34 +112,31 @@ function taskReasonText(params?: Record<string, unknown>): string | undefined {
  */
 export function apiErrorToMessage(error: unknown): Message {
 	if (!(error instanceof ApiError)) {
-		return { key: "Web.Error.Network" };
+		return { key: 'Web.Error.Network' };
 	}
-	if (error.code === "invalid_task_entry") {
+	if (error.code === 'invalid_task_entry') {
 		const params = normalizeParams(error.params) ?? {};
-		const reason = taskReasonText(error.params) ?? t("Web.Error.TaskReason.Unknown");
-		return { key: "Web.Error.InvalidTaskEntry", params: { ...params, reason } };
+		const reason = taskReasonText(error.params) ?? t('Web.Error.TaskReason.Unknown');
+		return { key: 'Web.Error.InvalidTaskEntry', params: { ...params, reason } };
 	}
 	const key = ERROR_KEYS[error.code];
 	if (key) {
 		return { key, params: normalizeParams(error.params) };
 	}
-	if (error.code === "http_error") {
-		return { key: "Web.Error.HttpStatus", params: { status: error.status } };
+	if (error.code === 'http_error') {
+		return { key: 'Web.Error.HttpStatus', params: { status: error.status } };
 	}
-	return { key: "Web.Error.Unknown", params: { code: error.code, status: error.status } };
+	return { key: 'Web.Error.Unknown', params: { code: error.code, status: error.status } };
 }
 
 /** 稳定错误码 → 待翻译 Message（WS 失败事件等非 ApiError 通道复用同一映射） */
-export function apiCodeToMessage(
-	code: string,
-	params?: Record<string, unknown>,
-): Message {
+export function apiCodeToMessage(code: string, params?: Record<string, unknown>): Message {
 	const key = ERROR_KEYS[code];
 	const normalized = normalizeParams(params);
 	if (key) {
 		return { key, params: normalized };
 	}
-	return { key: "Web.Error.Unknown", params: { code, status: 0 } };
+	return { key: 'Web.Error.Unknown', params: { code, status: 0 } };
 }
 
 /** 立即渲染文案（用于只能存字符串的 Message 参数，如连接持久化警告） */

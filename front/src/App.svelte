@@ -10,7 +10,7 @@
 	import { tasksSession } from '$lib/api/tasks.svelte.js';
 	import { Toaster } from '$lib/components/ui/sonner/index.js';
 	import * as Tooltip from '$lib/components/ui/tooltip/index.js';
-	import { ModeWatcher } from "mode-watcher";
+	import { ModeWatcher } from 'mode-watcher';
 
 	// 启动流程：捕获 URL token → 探针 → 决定进门页还是开壳。
 	// 探针非 401 的失败（daemon 未起等）也放行进壳，由状态点与 WS 退避兜底。

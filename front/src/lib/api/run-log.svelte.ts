@@ -1,38 +1,38 @@
-import { untrack } from "svelte";
-import { ws } from "./ws.svelte.js";
-import type { Message, MessageKey } from "$lib/i18n/index.svelte.js";
+import { untrack } from 'svelte';
+import { ws } from './ws.svelte.js';
+import type { Message, MessageKey } from '$lib/i18n/index.svelte.js';
 import type {
 	CompletedChainSummary,
 	CompletedPayload,
 	SubtaskPayload,
 	TaskChainAction,
-	TaskChainPayload,
-} from "./types.js";
+	TaskChainPayload
+} from './types.js';
 
 /** 环形缓冲上限：Stub 六链/长跑下受控，虚拟列表只渲染视口附近条目 */
 const BUFFER_LIMIT = 1000;
 
-export type LogLevel = "info" | "success" | "warning" | "error";
+export type LogLevel = 'info' | 'success' | 'warning' | 'error';
 
 /** 012 尚未迁移的条目暂留参数摘要，避免丢失设施等信息。 */
 const LEGACY_SUMMARY_KEYS = {
-	enter_facility: "Web.Log.Kind.enter_facility",
-	product_incorrect: "Web.Log.Kind.product_incorrect",
-	product_unknown: "Web.Log.Kind.product_unknown",
-	product_changed: "Web.Log.Kind.product_changed",
-	product_change_fail: "Web.Log.Kind.product_change_fail",
-	infrast_recycle_product: "Web.Log.Kind.infrast_recycle_product",
-	infrast_confirm_button: "Web.Log.Kind.infrast_confirm_button",
-	infrast_training_idle: "Web.Log.Kind.infrast_training_idle",
-	infrast_training_completed: "Web.Log.Kind.infrast_training_completed",
-	infrast_training_time_left: "Web.Log.Kind.infrast_training_time_left",
-	infrast_rooms_not_configured: "Web.Log.Kind.infrast_rooms_not_configured",
-	credit_full_only_buy_discount: "Web.Log.Kind.credit_full_only_buy_discount",
-	unknown_task: "Web.Log.Kind.unknown_task",
-	dorm_double_confirmed: "Web.Log.Kind.dorm_double_confirmed",
-	credit_fight_completed: "Web.Log.Kind.credit_fight_completed",
-	visit_completed: "Web.Log.Kind.visit_completed",
-	clue_exchange_unlocked: "Web.Log.Kind.clue_exchange_unlocked",
+	enter_facility: 'Web.Log.Kind.enter_facility',
+	product_incorrect: 'Web.Log.Kind.product_incorrect',
+	product_unknown: 'Web.Log.Kind.product_unknown',
+	product_changed: 'Web.Log.Kind.product_changed',
+	product_change_fail: 'Web.Log.Kind.product_change_fail',
+	infrast_recycle_product: 'Web.Log.Kind.infrast_recycle_product',
+	infrast_confirm_button: 'Web.Log.Kind.infrast_confirm_button',
+	infrast_training_idle: 'Web.Log.Kind.infrast_training_idle',
+	infrast_training_completed: 'Web.Log.Kind.infrast_training_completed',
+	infrast_training_time_left: 'Web.Log.Kind.infrast_training_time_left',
+	infrast_rooms_not_configured: 'Web.Log.Kind.infrast_rooms_not_configured',
+	credit_full_only_buy_discount: 'Web.Log.Kind.credit_full_only_buy_discount',
+	unknown_task: 'Web.Log.Kind.unknown_task',
+	dorm_double_confirmed: 'Web.Log.Kind.dorm_double_confirmed',
+	credit_fight_completed: 'Web.Log.Kind.credit_fight_completed',
+	visit_completed: 'Web.Log.Kind.visit_completed',
+	clue_exchange_unlocked: 'Web.Log.Kind.clue_exchange_unlocked'
 } as const;
 
 export function usesParamsSummary(kind: string): boolean {
@@ -42,45 +42,45 @@ export function usesParamsSummary(kind: string): boolean {
 /** 后端 EventNormalizer 精选的 subtask kind → 文案键。 */
 export const SUBTASK_KIND_KEYS = {
 	...LEGACY_SUMMARY_KEYS,
-	subtask_error: "Web.Log.Kind.subtask_error",
-	recruit_tags_detected: "Web.Log.Kind.recruit_tags_detected",
-	recruit_special_tag: "Web.Log.Kind.recruit_special_tag",
-	recruit_preserved_tag: "Web.Log.Kind.recruit_preserved_tag",
-	recruit_robot_tag: "Web.Log.Kind.recruit_robot_tag",
-	recruit_result: "Web.Log.Kind.recruit_result",
-	recruit_support_operator: "Web.Log.Kind.recruit_support_operator",
-	recruit_tags_selected: "Web.Log.Kind.recruit_tags_selected",
-	recruit_tags_refreshed: "Asst.Recruit.LabelsRefreshed",
-	recruit_no_permit: "Web.Log.Kind.recruit_no_permit",
-	recruit_permit_reserved: "Web.Log.Kind.recruit_permit_reserved",
-	recruit_permit_count_failed: "Asst.Recruit.PermitCountRecognitionFailed",
-	recruit_error: "Web.Log.Kind.recruit_error",
-	recruit_refresh_confirmed: "Web.Log.Kind.recruit_refresh_confirmed",
-	recruit_confirmed: "Web.Log.Kind.recruit_confirmed",
-	not_enough_staff: "Asst.Recruit.NotEnoughStaff",
-	stage_drops: "Web.Log.Kind.stage_drops",
-	sanity_before_stage: "Web.Log.Kind.sanity_before_stage",
-	fight_times: "Web.Log.Kind.fight_times",
-	stage_queue_mission_completed: "Web.Log.Kind.stage_queue_mission_completed",
-	annihilation_entry_not_found: "Asst.Fight.AnnihilationEntryNotFound",
-	stage_queue_unable_to_agent: "Web.Log.Kind.stage_queue_unable_to_agent",
-	start_game_failed: "Asst.TaskQueue.FailedToOpenClient",
-	stop_game_failed: "TaskQueue.PostAction.CloseArknightsFailed",
-	drops_recognition_error: "Asst.Drop.RecognitionError",
-	check_stage_invalid: "Web.Log.Kind.check_stage_invalid",
-	penguin_upload_skipped: "Web.Log.Kind.penguin_upload_skipped",
-	switch_theme_succeeded: "TaskQueue.SwitchTheme.Succeeded",
-	switch_theme_already_set: "TaskQueue.SwitchTheme.AlreadySet",
-	switch_theme_locked: "TaskQueue.SwitchTheme.Locked",
-	switch_theme_skipped: "TaskQueue.SwitchTheme.Skipped",
-	switch_theme_not_found: "TaskQueue.SwitchTheme.NotFound",
-	mall_visit_ignored: "Web.Log.Kind.mall_visit_ignored",
-	game_drop: "Asst.TaskQueue.GameDrop",
-	mission_started: "Asst.Fight.MissionStart",
-	stone_used: "Asst.Fight.StoneUsed",
-	acting_command_error: "Asst.Fight.ActingCommandError",
-	mission_failed_stop: "Asst.Fight.MissionFailedAndStop",
-	battle_started: "Web.Log.Kind.battle_started",
+	subtask_error: 'Web.Log.Kind.subtask_error',
+	recruit_tags_detected: 'Web.Log.Kind.recruit_tags_detected',
+	recruit_special_tag: 'Web.Log.Kind.recruit_special_tag',
+	recruit_preserved_tag: 'Web.Log.Kind.recruit_preserved_tag',
+	recruit_robot_tag: 'Web.Log.Kind.recruit_robot_tag',
+	recruit_result: 'Web.Log.Kind.recruit_result',
+	recruit_support_operator: 'Web.Log.Kind.recruit_support_operator',
+	recruit_tags_selected: 'Web.Log.Kind.recruit_tags_selected',
+	recruit_tags_refreshed: 'Asst.Recruit.LabelsRefreshed',
+	recruit_no_permit: 'Web.Log.Kind.recruit_no_permit',
+	recruit_permit_reserved: 'Web.Log.Kind.recruit_permit_reserved',
+	recruit_permit_count_failed: 'Asst.Recruit.PermitCountRecognitionFailed',
+	recruit_error: 'Web.Log.Kind.recruit_error',
+	recruit_refresh_confirmed: 'Web.Log.Kind.recruit_refresh_confirmed',
+	recruit_confirmed: 'Web.Log.Kind.recruit_confirmed',
+	not_enough_staff: 'Asst.Recruit.NotEnoughStaff',
+	stage_drops: 'Web.Log.Kind.stage_drops',
+	sanity_before_stage: 'Web.Log.Kind.sanity_before_stage',
+	fight_times: 'Web.Log.Kind.fight_times',
+	stage_queue_mission_completed: 'Web.Log.Kind.stage_queue_mission_completed',
+	annihilation_entry_not_found: 'Asst.Fight.AnnihilationEntryNotFound',
+	stage_queue_unable_to_agent: 'Web.Log.Kind.stage_queue_unable_to_agent',
+	start_game_failed: 'Asst.TaskQueue.FailedToOpenClient',
+	stop_game_failed: 'TaskQueue.PostAction.CloseArknightsFailed',
+	drops_recognition_error: 'Asst.Drop.RecognitionError',
+	check_stage_invalid: 'Web.Log.Kind.check_stage_invalid',
+	penguin_upload_skipped: 'Web.Log.Kind.penguin_upload_skipped',
+	switch_theme_succeeded: 'TaskQueue.SwitchTheme.Succeeded',
+	switch_theme_already_set: 'TaskQueue.SwitchTheme.AlreadySet',
+	switch_theme_locked: 'TaskQueue.SwitchTheme.Locked',
+	switch_theme_skipped: 'TaskQueue.SwitchTheme.Skipped',
+	switch_theme_not_found: 'TaskQueue.SwitchTheme.NotFound',
+	mall_visit_ignored: 'Web.Log.Kind.mall_visit_ignored',
+	game_drop: 'Asst.TaskQueue.GameDrop',
+	mission_started: 'Asst.Fight.MissionStart',
+	stone_used: 'Asst.Fight.StoneUsed',
+	acting_command_error: 'Asst.Fight.ActingCommandError',
+	mission_failed_stop: 'Asst.Fight.MissionFailedAndStop',
+	battle_started: 'Web.Log.Kind.battle_started'
 } as const satisfies Record<string, MessageKey>;
 
 const SUBTASK_KIND_KEY_MAP: Record<string, MessageKey> = SUBTASK_KIND_KEYS;
@@ -91,19 +91,19 @@ export function subtaskKindKey(kind: string): MessageKey | null {
 }
 
 const CHAIN_ACTION_KEYS: Record<TaskChainAction, MessageKey> = {
-	start: "Web.Log.Kind.task_chain_start",
-	completed: "Web.Log.Kind.task_chain_completed",
-	error: "Web.Log.Kind.task_chain_error",
-	stopped: "Web.Log.Kind.task_chain_stopped",
-	extra: "Web.Log.Kind.task_chain_extra",
+	start: 'Web.Log.Kind.task_chain_start',
+	completed: 'Web.Log.Kind.task_chain_completed',
+	error: 'Web.Log.Kind.task_chain_error',
+	stopped: 'Web.Log.Kind.task_chain_stopped',
+	extra: 'Web.Log.Kind.task_chain_extra'
 };
 
 const CHAIN_ACTION_LEVELS: Record<TaskChainAction, LogLevel> = {
-	start: "info",
-	completed: "success",
-	error: "error",
-	stopped: "warning",
-	extra: "info",
+	start: 'info',
+	completed: 'success',
+	error: 'error',
+	stopped: 'warning',
+	extra: 'info'
 };
 
 /** 日志渲染条目（Message 存待翻译消息，运行时切语言随动） */
@@ -127,19 +127,19 @@ export interface LogEntry {
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
+	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function asString(value: unknown): string {
-	return typeof value === "string" ? value : "";
+	return typeof value === 'string' ? value : '';
 }
 
 function asNumber(value: unknown): number | undefined {
-	return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+	return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
 function asLevel(value: unknown): LogLevel {
-	return value === "success" || value === "warning" || value === "error" ? value : "info";
+	return value === 'success' || value === 'warning' || value === 'error' ? value : 'info';
 }
 
 function toDate(ts: number | undefined): Date {
@@ -156,9 +156,9 @@ function sanitizeChains(value: unknown): CompletedChainSummary[] {
 		return {
 			task_id: asNumber(record.task_id) ?? 0,
 			task_chain: asString(record.task_chain),
-			status: asString(record.status) || "completed",
+			status: asString(record.status) || 'completed',
 			duration_ms: asNumber(record.duration_ms) ?? 0,
-			error_kind: errorKind || null,
+			error_kind: errorKind || null
 		};
 	});
 }
@@ -173,20 +173,20 @@ class RunLogStore {
 
 	#nextId = 0;
 	#started = false;
-	#wasOnline = ws.connection === "online";
+	#wasOnline = ws.connection === 'online';
 
 	start(): void {
 		if (this.#started) {
 			return;
 		}
 		this.#started = true;
-		ws.on("subtask", (data) => this.#onSubtask(data));
-		ws.on("task_chain", (data) => this.#onTaskChain(data));
-		ws.on("completed", (data) => this.#onCompleted(data));
+		ws.on('subtask', (data) => this.#onSubtask(data));
+		ws.on('task_chain', (data) => this.#onTaskChain(data));
+		ws.on('completed', (data) => this.#onCompleted(data));
 
 		$effect.root(() => {
 			$effect(() => {
-				const online = ws.connection === "online";
+				const online = ws.connection === 'online';
 				const entered = online && !this.#wasOnline;
 				this.#wasOnline = online;
 				if (entered) {
@@ -201,7 +201,7 @@ class RunLogStore {
 		this.entries.splice(0, this.entries.length);
 	}
 
-	#push(entry: Omit<LogEntry, "id">): void {
+	#push(entry: Omit<LogEntry, 'id'>): void {
 		this.entries.push({ id: this.#nextId++, ...entry });
 		const overflow = this.entries.length - BUFFER_LIMIT;
 		if (overflow > 0) {
@@ -214,23 +214,23 @@ class RunLogStore {
 			return;
 		}
 		const payload = data as Partial<SubtaskPayload>;
-		const kind = asString(payload.kind) || "core_event";
+		const kind = asString(payload.kind) || 'core_event';
 		const params = isRecord(payload.params) ? payload.params : {};
 		const details = isRecord(payload.details) ? payload.details : undefined;
 		const what = asString(params.what) || undefined;
 		const why = asString(params.why) || undefined;
 		const key = subtaskKindKey(kind);
 		// core_event / 未知 kind：直显 what（+why）原文
-		const raw = key === null || kind === "core_event";
+		const raw = key === null || kind === 'core_event';
 		const themeInSentence =
-			kind === "switch_theme_succeeded" ||
-			kind === "switch_theme_already_set" ||
-			kind === "switch_theme_locked" ||
-			kind === "switch_theme_not_found";
+			kind === 'switch_theme_succeeded' ||
+			kind === 'switch_theme_already_set' ||
+			kind === 'switch_theme_locked' ||
+			kind === 'switch_theme_not_found';
 		const message: Message = raw
 			? {
-					key: "Web.Log.Kind.core_event",
-					params: { what: what ?? kind, ...(why ? { why } : {}) },
+					key: 'Web.Log.Kind.core_event',
+					params: { what: what ?? kind, ...(why ? { why } : {}) }
 				}
 			: themeInSentence
 				? { key, params: [asString(params.theme)] }
@@ -248,7 +248,7 @@ class RunLogStore {
 			...(taskChain ? { task_chain: taskChain } : {}),
 			...(taskId !== undefined ? { task_id: taskId } : {}),
 			...(what ? { what } : {}),
-			...(why ? { why } : {}),
+			...(why ? { why } : {})
 		});
 	}
 
@@ -259,11 +259,11 @@ class RunLogStore {
 		const payload = data as Partial<TaskChainPayload>;
 		const action = payload.action;
 		if (
-			action !== "start" &&
-			action !== "completed" &&
-			action !== "error" &&
-			action !== "stopped" &&
-			action !== "extra"
+			action !== 'start' &&
+			action !== 'completed' &&
+			action !== 'error' &&
+			action !== 'stopped' &&
+			action !== 'extra'
 		) {
 			return;
 		}
@@ -271,9 +271,9 @@ class RunLogStore {
 		const taskId = asNumber(payload.task_id);
 		const durationMs = asNumber(payload.duration_ms);
 		const errorKind = asString(payload.error_kind) || undefined;
-		const what = action === "extra" ? asString(payload.what) || undefined : undefined;
-		const why = action === "extra" ? asString(payload.why) || undefined : undefined;
-		const params = action === "extra" && isRecord(payload.params) ? payload.params : {};
+		const what = action === 'extra' ? asString(payload.what) || undefined : undefined;
+		const why = action === 'extra' ? asString(payload.why) || undefined : undefined;
+		const params = action === 'extra' && isRecord(payload.params) ? payload.params : {};
 		this.#push({
 			at: toDate(asNumber(payload.ts)),
 			level: CHAIN_ACTION_LEVELS[action],
@@ -286,7 +286,7 @@ class RunLogStore {
 			...(durationMs !== undefined ? { duration_ms: durationMs } : {}),
 			...(errorKind ? { error_kind: errorKind } : {}),
 			...(what ? { what } : {}),
-			...(why ? { why } : {}),
+			...(why ? { why } : {})
 		});
 	}
 
@@ -297,23 +297,23 @@ class RunLogStore {
 		const payload = data as Partial<CompletedPayload>;
 		const chains = sanitizeChains(payload.chains);
 		const finishedTasks = Array.isArray(payload.finished_tasks)
-			? payload.finished_tasks.filter((value): value is number => typeof value === "number")
+			? payload.finished_tasks.filter((value): value is number => typeof value === 'number')
 			: [];
 		const taskChain = asString(payload.task_chain) || undefined;
 		const taskId = asNumber(payload.task_id);
 		const durationMs = asNumber(payload.duration_ms);
-		const hasErrors = chains.some((chain) => chain.status === "error");
+		const hasErrors = chains.some((chain) => chain.status === 'error');
 		this.#push({
 			at: toDate(asNumber(payload.ts)),
-			level: hasErrors ? "warning" : "success",
-			kind: "completed",
-			message: { key: "Web.Log.Kind.completed" },
+			level: hasErrors ? 'warning' : 'success',
+			kind: 'completed',
+			message: { key: 'Web.Log.Kind.completed' },
 			params: {},
 			...(taskChain ? { task_chain: taskChain } : {}),
 			...(taskId !== undefined ? { task_id: taskId } : {}),
 			...(durationMs !== undefined ? { duration_ms: durationMs } : {}),
 			finished_tasks: finishedTasks,
-			chains,
+			chains
 		});
 	}
 

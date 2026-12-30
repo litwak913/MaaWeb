@@ -1,18 +1,14 @@
-import { untrack } from "svelte";
-import { toast } from "svelte-sonner";
-import { apiFetch, ApiError } from "./client.js";
-import { apiCodeToMessage, apiErrorToMessage } from "./error-message.js";
-import { ws } from "./ws.svelte.js";
-import { refreshStatus } from "./status.svelte.js";
-import { tm, t, type Message } from "$lib/i18n/index.svelte.js";
-import { fieldLabelKey, validateTaskEntry } from "$lib/tasks/param-schema.js";
-import { newRecruit, reconcileRecruitCache } from "$lib/tasks/recruit-params.js";
-import { getParamDraftError } from "$lib/tasks/param-form-status.svelte.js";
-import {
-	nextCopyName,
-	normalizeTaskName,
-	taskEntryDisplayName,
-} from "$lib/tasks/task-entry.js";
+import { untrack } from 'svelte';
+import { toast } from 'svelte-sonner';
+import { apiFetch, ApiError } from './client.js';
+import { apiCodeToMessage, apiErrorToMessage } from './error-message.js';
+import { ws } from './ws.svelte.js';
+import { refreshStatus } from './status.svelte.js';
+import { tm, t, type Message } from '$lib/i18n/index.svelte.js';
+import { fieldLabelKey, validateTaskEntry } from '$lib/tasks/param-schema.js';
+import { newRecruit, reconcileRecruitCache } from '$lib/tasks/recruit-params.js';
+import { getParamDraftError } from '$lib/tasks/param-form-status.svelte.js';
+import { nextCopyName, normalizeTaskName, taskEntryDisplayName } from '$lib/tasks/task-entry.js';
 import type {
 	ActiveTaskStatus,
 	CompletedChainSummary,
@@ -27,14 +23,14 @@ import type {
 	TaskEntry,
 	TaskTypeDescriptor,
 	TaskTypesResponse,
-	TasksResponse,
-} from "./types.js";
+	TasksResponse
+} from './types.js';
 
 /** 链级进度状态（task_chain 帧推导；completed 汇总回填最终值） */
 export interface RunChainState {
 	task_id: number;
 	task_chain: string;
-	status: "running" | "completed" | "error" | "stopped";
+	status: 'running' | 'completed' | 'error' | 'stopped';
 	duration_ms?: number;
 	error_kind?: string;
 }
@@ -48,15 +44,15 @@ export interface RunChainState {
  * MaaWeb 后端注册表未登记，故不在此列。
  */
 export const ADDABLE_TASK_TYPES = [
-	"StartUp",
-	"Fight",
-	"Infrast",
-	"Recruit",
-	"Mall",
-	"Award",
-	"OperProgress",
-	"Roguelike",
-	"SwitchTheme",
+	'StartUp',
+	'Fight',
+	'Infrast',
+	'Recruit',
+	'Mall',
+	'Award',
+	'OperProgress',
+	'Roguelike',
+	'SwitchTheme'
 ] as const;
 
 /** 运行中状态轮询间隔（running 期间 3s 拉 status 补 active_tasks/current_chain） */
@@ -75,7 +71,7 @@ function jsonEqual(a: unknown, b: unknown): boolean {
 	if (Object.is(a, b)) {
 		return true;
 	}
-	if (typeof a === "number" && typeof b === "number" && Number.isNaN(a) && Number.isNaN(b)) {
+	if (typeof a === 'number' && typeof b === 'number' && Number.isNaN(a) && Number.isNaN(b)) {
 		return true;
 	}
 	if (Array.isArray(a) || Array.isArray(b)) {
@@ -89,12 +85,7 @@ function jsonEqual(a: unknown, b: unknown): boolean {
 		}
 		return true;
 	}
-	if (
-		a !== null &&
-		b !== null &&
-		typeof a === "object" &&
-		typeof b === "object"
-	) {
+	if (a !== null && b !== null && typeof a === 'object' && typeof b === 'object') {
 		const left = a as Record<string, unknown>;
 		const right = b as Record<string, unknown>;
 		const leftKeys = Object.keys(left);
@@ -115,20 +106,20 @@ function jsonEqual(a: unknown, b: unknown): boolean {
 	return false;
 }
 
-function chainStatus(value: unknown): RunChainState["status"] {
-	if (value === "error" || value === "stopped" || value === "running") {
+function chainStatus(value: unknown): RunChainState['status'] {
+	if (value === 'error' || value === 'stopped' || value === 'running') {
 		return value;
 	}
-	return "completed";
+	return 'completed';
 }
 
 function entryStatusFromActive(value: unknown): EntryRunStatus | null {
 	if (
-		value === "pending" ||
-		value === "running" ||
-		value === "completed" ||
-		value === "error" ||
-		value === "stopped"
+		value === 'pending' ||
+		value === 'running' ||
+		value === 'completed' ||
+		value === 'error' ||
+		value === 'stopped'
 	) {
 		return value;
 	}
@@ -136,7 +127,7 @@ function entryStatusFromActive(value: unknown): EntryRunStatus | null {
 }
 
 function isTerminalEntryStatus(status: EntryRunStatus | undefined): boolean {
-	return status === "completed" || status === "error";
+	return status === 'completed' || status === 'error';
 }
 
 /**
@@ -195,9 +186,9 @@ class TasksSession {
 	#startFailedBeforeAccepted = false;
 
 	constructor() {
-		ws.on("task_chain", (data) => this.#onTaskChain(data));
-		ws.on("completed", (data) => this.#onCompleted(data));
-		ws.on("start_failed", (data) => this.#onStartFailed(data));
+		ws.on('task_chain', (data) => this.#onTaskChain(data));
+		ws.on('completed', (data) => this.#onCompleted(data));
+		ws.on('start_failed', (data) => this.#onStartFailed(data));
 	}
 
 	/** dirty：结构 / enabled / params 任一变更（响应式派生） */
@@ -216,12 +207,12 @@ class TasksSession {
 
 	/** 已有开始唤醒条目（StartUp 至多一个，前端编排约束） */
 	get hasStartUp(): boolean {
-		return this.queue.some((entry) => entry.type === "StartUp");
+		return this.queue.some((entry) => entry.type === 'StartUp');
 	}
 
 	/** 条目运行状态；未参与/未开始返回 idle */
 	entryStatus(index: number): EntryRunStatus {
-		return this.entryStatuses[index] ?? "idle";
+		return this.entryStatuses[index] ?? 'idle';
 	}
 
 	/** 当前正在执行的链对应的队列条目下标（无运行链返回 null） */
@@ -231,7 +222,7 @@ class TasksSession {
 		}
 		for (let i = this.chains.length - 1; i >= 0; i -= 1) {
 			const chain = this.chains[i];
-			if (chain.status !== "running") {
+			if (chain.status !== 'running') {
 				continue;
 			}
 			if (chain.task_id > 0) {
@@ -243,7 +234,7 @@ class TasksSession {
 			if (chain.task_chain) {
 				const matched = this.activeTasks.find(
 					(task) =>
-						task.type === chain.task_chain && task.index >= 0 && task.index < this.queue.length,
+						task.type === chain.task_chain && task.index >= 0 && task.index < this.queue.length
 				);
 				if (matched) {
 					return matched.index;
@@ -251,17 +242,13 @@ class TasksSession {
 			}
 		}
 		for (const task of this.activeTasks) {
-			if (task.status === "running" && task.index >= 0 && task.index < this.queue.length) {
+			if (task.status === 'running' && task.index >= 0 && task.index < this.queue.length) {
 				return task.index;
 			}
 		}
 		if (this.currentChain) {
 			for (const task of this.activeTasks) {
-				if (
-					task.type === this.currentChain &&
-					task.index >= 0 &&
-					task.index < this.queue.length
-				) {
+				if (task.type === this.currentChain && task.index >= 0 && task.index < this.queue.length) {
 					return task.index;
 				}
 			}
@@ -275,10 +262,10 @@ class TasksSession {
 			return;
 		}
 		this.#initialized = true;
-		this.#wasOnline = ws.connection === "online";
+		this.#wasOnline = ws.connection === 'online';
 		$effect.root(() => {
 			$effect(() => {
-				const online = ws.connection === "online";
+				const online = ws.connection === 'online';
 				const entered = online && !this.#wasOnline;
 				this.#wasOnline = online;
 				if (entered) {
@@ -309,12 +296,12 @@ class TasksSession {
 		if (this.running) {
 			return false;
 		}
-		if (type === "StartUp" && this.hasStartUp) {
+		if (type === 'StartUp' && this.hasStartUp) {
 			return false;
 		}
-		this.queue.push(type === "Recruit" ? newRecruit() : { type, enabled: true, params: {} });
+		this.queue.push(type === 'Recruit' ? newRecruit() : { type, enabled: true, params: {} });
 		if (this.entryStatuses.length > 0) {
-			this.entryStatuses.push("idle");
+			this.entryStatuses.push('idle');
 		}
 		this.selectedIndex = this.queue.length - 1;
 		return true;
@@ -331,7 +318,7 @@ class TasksSession {
 		}
 		const name = normalizeTaskName(rawName);
 		if (name.length === 0) {
-			if (!Object.prototype.hasOwnProperty.call(entry, "name")) {
+			if (!Object.prototype.hasOwnProperty.call(entry, 'name')) {
 				return false;
 			}
 			delete entry.name;
@@ -350,21 +337,21 @@ class TasksSession {
 			return false;
 		}
 		const source = this.queue[index];
-		if (!source || source.type === "StartUp") {
+		if (!source || source.type === 'StartUp') {
 			return false;
 		}
 		const displayNames = this.queue.map((entry) =>
-			taskEntryDisplayName(entry, this.descriptorFor(entry.type)),
+			taskEntryDisplayName(entry, this.descriptorFor(entry.type))
 		);
 		const sourceName = taskEntryDisplayName(source, this.descriptorFor(source.type));
 		const copy: TaskEntry = {
 			...cloneJson(source),
-			name: nextCopyName(sourceName, displayNames),
+			name: nextCopyName(sourceName, displayNames)
 		};
 		const insertAt = index + 1;
 		this.queue.splice(insertAt, 0, copy);
 		if (this.entryStatuses.length > index) {
-			this.entryStatuses.splice(insertAt, 0, "idle");
+			this.entryStatuses.splice(insertAt, 0, 'idle');
 		}
 		this.#taskIdToIndex.clear();
 		this.selectedIndex = insertAt;
@@ -450,7 +437,7 @@ class TasksSession {
 		}
 		entry.enabled = enabled;
 		if (this.entryStatuses[index] !== undefined) {
-			this.entryStatuses[index] = "idle";
+			this.entryStatuses[index] = 'idle';
 		}
 		return true;
 	}
@@ -481,7 +468,7 @@ class TasksSession {
 			}
 			entry.enabled = enabled;
 			if (this.entryStatuses[index] !== undefined) {
-				this.entryStatuses[index] = "idle";
+				this.entryStatuses[index] = 'idle';
 			}
 			changed = true;
 		}
@@ -491,7 +478,7 @@ class TasksSession {
 	/** 组合控件一次提交参数与停用偏好，不改变队列结构。 */
 	setRecruitOptions(index: number, { params, gui }: TaskEntry): void {
 		const entry = this.queue[index];
-		if (entry?.type !== "Recruit") return;
+		if (entry?.type !== 'Recruit') return;
 		entry.params = params;
 		if (gui) entry.gui = gui;
 		else delete entry.gui;
@@ -502,7 +489,7 @@ class TasksSession {
 		if (!entry) {
 			return false;
 		}
-		if (entry.type === "Recruit") {
+		if (entry.type === 'Recruit') {
 			this.queue[index] = reconcileRecruitCache({ ...entry, params });
 		} else {
 			entry.params = params;
@@ -553,7 +540,7 @@ class TasksSession {
 	async ensureLoaded(): Promise<void> {
 		await Promise.all([
 			this.descriptorsLoaded ? Promise.resolve() : this.loadTypes(),
-			this.loaded ? Promise.resolve() : this.loadQueue(),
+			this.loaded ? Promise.resolve() : this.loadQueue()
 		]);
 	}
 
@@ -567,7 +554,7 @@ class TasksSession {
 		}
 		const task = (async () => {
 			try {
-				const res = await apiFetch<TaskTypesResponse>("/api/tasks/types");
+				const res = await apiFetch<TaskTypesResponse>('/api/tasks/types');
 				if (Array.isArray(res?.types)) {
 					this.descriptors = res.types;
 					this.descriptorsLoaded = true;
@@ -589,7 +576,7 @@ class TasksSession {
 		}
 		const task = (async () => {
 			try {
-				const res = await apiFetch<TasksResponse>("/api/tasks");
+				const res = await apiFetch<TasksResponse>('/api/tasks');
 				const next = Array.isArray(res?.queue) ? cloneQueue(res.queue) : [];
 				this.queue = next;
 				this.#baseline = cloneQueue(next);
@@ -620,7 +607,7 @@ class TasksSession {
 		const next: EntryRunStatus[] = [];
 		for (let index = 0; index < this.queue.length; index += 1) {
 			const current = this.entryStatuses[index];
-			next.push(current ?? (this.queue[index]?.enabled ? "idle" : "skipped"));
+			next.push(current ?? (this.queue[index]?.enabled ? 'idle' : 'skipped'));
 		}
 		this.entryStatuses = next;
 	}
@@ -634,9 +621,9 @@ class TasksSession {
 	#resetEntryStatusesForStart(selected: Set<number> | null): void {
 		this.entryStatuses = this.queue.map((entry, index) => {
 			if (selected !== null) {
-				return selected.has(index) ? "pending" : "skipped";
+				return selected.has(index) ? 'pending' : 'skipped';
 			}
-			return entry.enabled ? "pending" : "skipped";
+			return entry.enabled ? 'pending' : 'skipped';
 		});
 		this.#taskIdToIndex.clear();
 		this.#runIndices = selected;
@@ -655,7 +642,7 @@ class TasksSession {
 			return;
 		}
 		// stopped 不被迟到的 pending/running 快照复活；completed/error 可覆盖 stopped
-		if (current === "stopped" && (status === "pending" || status === "running")) {
+		if (current === 'stopped' && (status === 'pending' || status === 'running')) {
 			return;
 		}
 		if (current !== status) {
@@ -678,8 +665,8 @@ class TasksSession {
 	#applyActiveTasks(tasks: ActiveTaskStatus[]): void {
 		for (const task of tasks) {
 			if (
-				typeof task.task_id === "number" &&
-				typeof task.index === "number" &&
+				typeof task.task_id === 'number' &&
+				typeof task.index === 'number' &&
 				Number.isFinite(task.task_id) &&
 				Number.isFinite(task.index)
 			) {
@@ -711,12 +698,14 @@ class TasksSession {
 		const mappedIndices = new Set(this.#taskIdToIndex.values());
 		for (let index = 0; index < this.queue.length; index += 1) {
 			const inSelection =
-				this.#runIndices !== null ? this.#runIndices.has(index) : Boolean(this.queue[index]?.enabled);
+				this.#runIndices !== null
+					? this.#runIndices.has(index)
+					: Boolean(this.queue[index]?.enabled);
 			if (!inSelection || mappedIndices.has(index)) {
 				continue;
 			}
 			const status = this.entryStatuses[index];
-			if (status === "pending" || status === "idle") {
+			if (status === 'pending' || status === 'idle') {
 				this.#taskIdToIndex.set(taskId, index);
 				return index;
 			}
@@ -751,12 +740,12 @@ class TasksSession {
 			}
 			const labelKey = fieldLabelKey(entry.type, issue.field);
 			return {
-				key: "Web.Error.InvalidTaskEntry",
+				key: 'Web.Error.InvalidTaskEntry',
 				params: {
 					index,
 					field: labelKey ? t(labelKey) : issue.field,
-					reason: t(issue.reason),
-				},
+					reason: t(issue.reason)
+				}
 			};
 		}
 		return null;
@@ -774,10 +763,10 @@ class TasksSession {
 		}
 		this.saving = true;
 		try {
-			const res = await apiFetch<PutTasksResponse>("/api/tasks", {
-				method: "PUT",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ queue: this.queue }),
+			const res = await apiFetch<PutTasksResponse>('/api/tasks', {
+				method: 'PUT',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ queue: this.queue })
 			});
 			const next = Array.isArray(res?.queue) ? cloneQueue(res.queue) : cloneQueue(this.queue);
 			const previous = this.queue;
@@ -785,7 +774,7 @@ class TasksSession {
 				next.length === previous.length &&
 				next.every(
 					(entry, index) =>
-						entry.type === previous[index]?.type && entry.enabled === previous[index]?.enabled,
+						entry.type === previous[index]?.type && entry.enabled === previous[index]?.enabled
 				);
 			this.queue = next;
 			this.#baseline = cloneQueue(next);
@@ -803,19 +792,19 @@ class TasksSession {
 			const liveCount = Array.isArray(res?.live_indices) ? res.live_indices.length : 0;
 			if (liveCount > 0) {
 				const message: Message = {
-					key: "Web.Tasks.Toast.LiveUpdated",
-					params: { count: liveCount },
+					key: 'Web.Tasks.Toast.LiveUpdated',
+					params: { count: liveCount }
 				};
 				toast.success(tm(message));
 			}
 			return true;
 		} catch (error) {
 			this.#toastError(error);
-			if (error instanceof ApiError && error.code === "task_structure_locked") {
+			if (error instanceof ApiError && error.code === 'task_structure_locked') {
 				// 他端并发修改结构：Alert 提示并强制重拉服务端真值
 				this.structureConflict = true;
 				await this.loadQueue();
-			} else if (error instanceof ApiError && error.code === "invalid_task_entry") {
+			} else if (error instanceof ApiError && error.code === 'invalid_task_entry') {
 				// 400 服务端兜底校验失败：重拉服务端真值对齐
 				await this.loadQueue();
 			}
@@ -828,7 +817,7 @@ class TasksSession {
 
 	/** dirty 先 save（失败中止）；POST /api/start 202 即受理并进入轮询 */
 	async start(): Promise<boolean> {
-		return this.#startWith("all");
+		return this.#startWith('all');
 	}
 
 	/** 单次运行指定条目（即使 enabled=false；不修改持久 enabled，对齐 WPF RunOnce） */
@@ -836,7 +825,7 @@ class TasksSession {
 		if (this.running || this.linking || index < 0 || index >= this.queue.length) {
 			return false;
 		}
-		return this.#startWith("once", index);
+		return this.#startWith('once', index);
 	}
 
 	/** 从指定条目起运行后续启用条目（跳过前置与禁用项，对齐 WPF RunTasksFromHere） */
@@ -844,14 +833,14 @@ class TasksSession {
 		if (this.running || this.linking || index < 0 || index >= this.queue.length) {
 			return false;
 		}
-		return this.#startWith("from_here", index);
+		return this.#startWith('from_here', index);
 	}
 
-	#selectionFor(mode: "all" | "once" | "from_here", index?: number): Set<number> | null {
-		if (mode === "all") {
+	#selectionFor(mode: 'all' | 'once' | 'from_here', index?: number): Set<number> | null {
+		if (mode === 'all') {
 			return null;
 		}
-		if (mode === "once") {
+		if (mode === 'once') {
 			return new Set(index === undefined ? [] : [index]);
 		}
 		const selected = new Set<number>();
@@ -863,7 +852,7 @@ class TasksSession {
 		return selected;
 	}
 
-	async #startWith(mode: "all" | "once" | "from_here", index?: number): Promise<boolean> {
+	async #startWith(mode: 'all' | 'once' | 'from_here', index?: number): Promise<boolean> {
 		if (this.starting || this.stopping || this.linking) {
 			return false;
 		}
@@ -877,12 +866,12 @@ class TasksSession {
 				}
 			}
 			const selected = this.#selectionFor(mode, index);
-			const init: RequestInit = { method: "POST" };
-			if (mode !== "all") {
-				init.headers = { "Content-Type": "application/json" };
+			const init: RequestInit = { method: 'POST' };
+			if (mode !== 'all') {
+				init.headers = { 'Content-Type': 'application/json' };
 				init.body = JSON.stringify({ mode, index });
 			}
-			const accepted = await apiFetch<StartAccepted>("/api/start", init);
+			const accepted = await apiFetch<StartAccepted>('/api/start', init);
 			if (!this.#runLive) {
 				this.chains = [];
 				this.summary = null;
@@ -916,12 +905,12 @@ class TasksSession {
 			return true;
 		} catch (error) {
 			this.#toastError(error);
-			if (error instanceof ApiError && error.code === "task_running") {
+			if (error instanceof ApiError && error.code === 'task_running') {
 				// 本地状态滞后（如漏帧/他端已启动）：拉快照对齐
 				await this.#syncStatus();
 			} else if (
 				error instanceof ApiError &&
-				(error.code === "not_connected" || error.code === "connection_not_configured")
+				(error.code === 'not_connected' || error.code === 'connection_not_configured')
 			) {
 				this.connectionRequired = true;
 				await this.#syncStatus();
@@ -938,9 +927,10 @@ class TasksSession {
 		this.starting = true;
 		this.connectionRequired = false;
 		try {
-			await apiFetch<StartAccepted>("/api/tools/depot/start", { method: "POST" });
+			await apiFetch<StartAccepted>('/api/tools/depot/start', { method: 'POST' });
 		} catch (error) {
-			this.connectionRequired = error instanceof ApiError && error.code === "connection_not_configured";
+			this.connectionRequired =
+				error instanceof ApiError && error.code === 'connection_not_configured';
 			this.#toastError(error);
 		} finally {
 			await this.#syncStatus();
@@ -959,7 +949,7 @@ class TasksSession {
 			this.linking = false;
 		}
 		try {
-			const accepted = await apiFetch<StopAccepted>("/api/stop", { method: "POST" });
+			const accepted = await apiFetch<StopAccepted>('/api/stop', { method: 'POST' });
 			if (wasLinking && accepted.cancelled) {
 				this.stopping = false;
 				this.#stopPolling();
@@ -975,7 +965,7 @@ class TasksSession {
 			}
 			return true;
 		} catch (error) {
-			if (error instanceof ApiError && error.code === "not_running") {
+			if (error instanceof ApiError && error.code === 'not_running') {
 				if (wasLinking) {
 					this.linking = false;
 				}
@@ -999,13 +989,16 @@ class TasksSession {
 		}
 		this.disconnecting = true;
 		try {
-			await apiFetch("/api/disconnect", { method: "POST" });
+			await apiFetch('/api/disconnect', { method: 'POST' });
 			this.connectionRequired = false;
 			await this.#syncStatus();
 			return true;
 		} catch (error) {
 			this.#toastError(error);
-			if (error instanceof ApiError && (error.code === "not_connected" || error.code === "task_running")) {
+			if (
+				error instanceof ApiError &&
+				(error.code === 'not_connected' || error.code === 'task_running')
+			) {
 				await this.#syncStatus();
 			}
 			return false;
@@ -1052,7 +1045,7 @@ class TasksSession {
 		this.activeTasks = Array.isArray(snapshot.active_tasks) ? snapshot.active_tasks : [];
 		this.currentChain = snapshot.running ? snapshot.current_chain : null;
 		const wasTool = this.toolRun;
-		this.toolRun = snapshot.run_source === "tool";
+		this.toolRun = snapshot.run_source === 'tool';
 		if (this.toolRun) {
 			this.running = snapshot.running;
 			this.linking = !!snapshot.starting && !this.stopping;
@@ -1095,7 +1088,7 @@ class TasksSession {
 	}
 
 	#onStartFailed(data: unknown): void {
-		if (!data || typeof data !== "object") {
+		if (!data || typeof data !== 'object') {
 			return;
 		}
 		if (this.starting && !this.running && !this.linking) {
@@ -1103,18 +1096,18 @@ class TasksSession {
 		}
 		const payload = data as Partial<StartFailedPayload>;
 		const phase = payload.phase;
-		const code = typeof payload.code === "string" ? payload.code : "";
-		const why = typeof payload.why === "string" ? payload.why : "";
+		const code = typeof payload.code === 'string' ? payload.code : '';
+		const why = typeof payload.why === 'string' ? payload.why : '';
 		if (!this.running) {
 			this.linking = false;
 			this.stopping = false;
 			this.#stopPolling();
-			if (payload.run_source !== "tool") this.#clearEntryStatuses();
+			if (payload.run_source !== 'tool') this.#clearEntryStatuses();
 		}
-		if (phase === "connect" || code === "connect_failed") {
+		if (phase === 'connect' || code === 'connect_failed') {
 			const message: Message = why
-				? { key: "Web.Tasks.AutoConnectFailedWithReason", params: { why } }
-				: { key: "Web.Tasks.AutoConnectFailed" };
+				? { key: 'Web.Tasks.AutoConnectFailedWithReason', params: { why } }
+				: { key: 'Web.Tasks.AutoConnectFailed' };
 			toast.error(tm(message));
 		} else {
 			toast.error(tm(apiCodeToMessage(code, payload.params)));
@@ -1156,40 +1149,40 @@ class TasksSession {
 	}
 
 	#onTaskChain(data: unknown): void {
-		if (!data || typeof data !== "object") {
+		if (!data || typeof data !== 'object') {
 			return;
 		}
 		const payload = data as Partial<TaskChainPayload>;
 		const action = payload.action;
-		if (payload.run_source === "tool") {
-			if (action === "start") {
+		if (payload.run_source === 'tool') {
+			if (action === 'start') {
 				this.toolRun = true;
 				this.running = true;
 				this.linking = false;
 				this.currentChain = payload.task_chain ?? null;
 				this.#startPolling();
-			} else if (action === "stopped") {
+			} else if (action === 'stopped') {
 				void this.#syncStatus();
 			}
 			return;
 		}
 		if (
-			action !== "start" &&
-			action !== "completed" &&
-			action !== "error" &&
-			action !== "stopped" &&
-			action !== "extra"
+			action !== 'start' &&
+			action !== 'completed' &&
+			action !== 'error' &&
+			action !== 'stopped' &&
+			action !== 'extra'
 		) {
 			return;
 		}
-		if (action === "extra") {
+		if (action === 'extra') {
 			// extra 仅透传信息（由日志流消费），不改变运行态/链状态
 			return;
 		}
-		const taskId = typeof payload.task_id === "number" ? payload.task_id : 0;
-		const namedChain = typeof payload.task_chain === "string" ? payload.task_chain : "";
+		const taskId = typeof payload.task_id === 'number' ? payload.task_id : 0;
+		const namedChain = typeof payload.task_chain === 'string' ? payload.task_chain : '';
 
-		if (action === "start") {
+		if (action === 'start') {
 			this.toolRun = false;
 			if (!this.#runLive) {
 				this.chains = [];
@@ -1202,23 +1195,21 @@ class TasksSession {
 			if (namedChain) {
 				this.currentChain = namedChain;
 			}
-			this.#upsertChain(taskId, namedChain, "start");
+			this.#upsertChain(taskId, namedChain, 'start');
 			let entryIndex = taskId > 0 ? this.#taskIdToIndex.get(taskId) : undefined;
 			if (entryIndex === undefined && taskId > 0) {
 				entryIndex = this.#claimPendingIndexForTask(taskId);
 				this.#requestStatusSync();
 			}
 			if (entryIndex !== undefined) {
-				this.#setEntryStatus(entryIndex, "running");
+				this.#setEntryStatus(entryIndex, 'running');
 			}
 			this.#startPolling();
 			return;
 		}
 
-		const durationMs =
-			typeof payload.duration_ms === "number" ? payload.duration_ms : undefined;
-		const errorKind =
-			typeof payload.error_kind === "string" ? payload.error_kind : undefined;
+		const durationMs = typeof payload.duration_ms === 'number' ? payload.duration_ms : undefined;
+		const errorKind = typeof payload.error_kind === 'string' ? payload.error_kind : undefined;
 		const index = this.#findChain(taskId, namedChain);
 		if (index >= 0) {
 			const chain = this.chains[index];
@@ -1226,7 +1217,7 @@ class TasksSession {
 				chain.task_chain = namedChain;
 			}
 			// 对齐 TaskRunTracker：链间等待的 stopped 不覆盖已完成的链
-			if (!(action === "stopped" && chain.status === "completed")) {
+			if (!(action === 'stopped' && chain.status === 'completed')) {
 				chain.status = chainStatus(action);
 			}
 			if (durationMs !== undefined) {
@@ -1241,13 +1232,13 @@ class TasksSession {
 				task_chain: namedChain,
 				status: chainStatus(action),
 				...(durationMs !== undefined ? { duration_ms: durationMs } : {}),
-				...(errorKind !== undefined ? { error_kind: errorKind } : {}),
+				...(errorKind !== undefined ? { error_kind: errorKind } : {})
 			});
-		} else if (action === "stopped") {
+		} else if (action === 'stopped') {
 			// 空 payload 的 TaskChainStopped 兜底：把最后一条运行中链标停
 			const last = this.#findLastChain();
 			if (last >= 0) {
-				this.chains[last].status = "stopped";
+				this.chains[last].status = 'stopped';
 			}
 		}
 
@@ -1261,55 +1252,55 @@ class TasksSession {
 			this.#requestStatusSync();
 		}
 
-		if (action === "stopped") {
+		if (action === 'stopped') {
 			this.#markRunEnded();
-		} else if (action === "completed" || action === "error") {
-			if (this.currentChain === null || namedChain === "" || this.currentChain === namedChain) {
+		} else if (action === 'completed' || action === 'error') {
+			if (this.currentChain === null || namedChain === '' || this.currentChain === namedChain) {
 				this.currentChain = null;
 			}
 		}
 	}
 
 	#onCompleted(data: unknown): void {
-		if (!data || typeof data !== "object") {
+		if (!data || typeof data !== 'object') {
 			return;
 		}
 		const payload = data as Partial<CompletedPayload>;
-		if (payload.run_source === "tool") {
+		if (payload.run_source === 'tool') {
 			void this.#syncStatus();
 			return;
 		}
 		const chains: CompletedChainSummary[] = Array.isArray(payload.chains)
 			? payload.chains.map((item) => ({
-					task_id: typeof item?.task_id === "number" ? item.task_id : 0,
-					task_chain: typeof item?.task_chain === "string" ? item.task_chain : "",
-					status: typeof item?.status === "string" ? item.status : "completed",
-					duration_ms: typeof item?.duration_ms === "number" ? item.duration_ms : 0,
-					error_kind: typeof item?.error_kind === "string" ? item.error_kind : null,
+					task_id: typeof item?.task_id === 'number' ? item.task_id : 0,
+					task_chain: typeof item?.task_chain === 'string' ? item.task_chain : '',
+					status: typeof item?.status === 'string' ? item.status : 'completed',
+					duration_ms: typeof item?.duration_ms === 'number' ? item.duration_ms : 0,
+					error_kind: typeof item?.error_kind === 'string' ? item.error_kind : null
 				}))
 			: [];
 		this.summary = {
-			ts: typeof payload.ts === "number" ? payload.ts : 0,
-			task_chain: typeof payload.task_chain === "string" ? payload.task_chain : "",
-			task_id: typeof payload.task_id === "number" ? payload.task_id : 0,
+			ts: typeof payload.ts === 'number' ? payload.ts : 0,
+			task_chain: typeof payload.task_chain === 'string' ? payload.task_chain : '',
+			task_id: typeof payload.task_id === 'number' ? payload.task_id : 0,
 			finished_tasks: Array.isArray(payload.finished_tasks)
-				? payload.finished_tasks.filter((value): value is number => typeof value === "number")
+				? payload.finished_tasks.filter((value): value is number => typeof value === 'number')
 				: [],
-			duration_ms: typeof payload.duration_ms === "number" ? payload.duration_ms : 0,
-			chains,
+			duration_ms: typeof payload.duration_ms === 'number' ? payload.duration_ms : 0,
+			chains
 		};
 		this.chains = chains.map((item) => ({
 			task_id: item.task_id,
 			task_chain: item.task_chain,
 			status: chainStatus(item.status),
 			duration_ms: item.duration_ms,
-			...(item.error_kind !== null ? { error_kind: item.error_kind } : {}),
+			...(item.error_kind !== null ? { error_kind: item.error_kind } : {})
 		}));
 		this.#applyChainsToEntries();
 		for (const taskId of this.summary.finished_tasks) {
 			const index = this.#taskIdToIndex.get(taskId);
 			if (index !== undefined) {
-				this.#setEntryStatus(index, "completed");
+				this.#setEntryStatus(index, 'completed');
 			}
 		}
 		this.#markRunEnded();
@@ -1318,8 +1309,8 @@ class TasksSession {
 	#convergeUnfinishedEntries(): void {
 		for (let index = 0; index < this.entryStatuses.length; index += 1) {
 			const status = this.entryStatuses[index];
-			if (status === "pending" || status === "running") {
-				this.entryStatuses[index] = "stopped";
+			if (status === 'pending' || status === 'running') {
+				this.entryStatuses[index] = 'stopped';
 			}
 		}
 	}
@@ -1337,8 +1328,8 @@ class TasksSession {
 
 	#convergeStopped(): void {
 		for (const chain of this.chains) {
-			if (chain.status === "running") {
-				chain.status = "stopped";
+			if (chain.status === 'running') {
+				chain.status = 'stopped';
 			}
 		}
 		this.#markRunEnded();
@@ -1367,7 +1358,7 @@ class TasksSession {
 		return this.chains.length - 1;
 	}
 
-	#upsertChain(taskId: number, namedChain: string, action: "start"): void {
+	#upsertChain(taskId: number, namedChain: string, action: 'start'): void {
 		const index = this.#findChain(taskId, namedChain);
 		if (index >= 0) {
 			const chain = this.chains[index];
@@ -1383,7 +1374,7 @@ class TasksSession {
 		this.chains.push({
 			task_id: taskId,
 			task_chain: namedChain,
-			status: "running",
+			status: 'running'
 		});
 	}
 }

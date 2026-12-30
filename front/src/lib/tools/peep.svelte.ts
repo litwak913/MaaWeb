@@ -1,17 +1,14 @@
-import { ApiError, apiFetch, apiFetchBlob } from "$lib/api/client.js";
-import {
-	CONNECT_CALL_TIMEOUT_MS,
-	connectAndWait,
-} from "$lib/api/connect-call.js";
-import { apiErrorToMessage } from "$lib/api/error-message.js";
-import { refreshStatus } from "$lib/api/status.svelte.js";
-import type { ConfigDocument, ConnectRequestBody } from "$lib/api/types.js";
-import type { Message } from "$lib/i18n/index.svelte.js";
+import { ApiError, apiFetch, apiFetchBlob } from '$lib/api/client.js';
+import { CONNECT_CALL_TIMEOUT_MS, connectAndWait } from '$lib/api/connect-call.js';
+import { apiErrorToMessage } from '$lib/api/error-message.js';
+import { refreshStatus } from '$lib/api/status.svelte.js';
+import type { ConfigDocument, ConnectRequestBody } from '$lib/api/types.js';
+import type { Message } from '$lib/i18n/index.svelte.js';
 
-export type PeepPhase = "idle" | "connecting" | "running";
-export type PeepErrorAction = "connection" | null;
+export type PeepPhase = 'idle' | 'connecting' | 'running';
+export type PeepErrorAction = 'connection' | null;
 
-const FPS_STORAGE_KEY = "maaweb.peep.targetFps";
+const FPS_STORAGE_KEY = 'maaweb.peep.targetFps';
 export const PEEP_MIN_FPS = 1;
 export const PEEP_MAX_FPS = 60;
 const DEFAULT_TARGET_FPS = 20;
@@ -62,8 +59,8 @@ function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
 			cleanup();
 			resolve();
 		}, ms);
-		const cleanup = () => signal.removeEventListener("abort", onAbort);
-		signal.addEventListener("abort", onAbort, { once: true });
+		const cleanup = () => signal.removeEventListener('abort', onAbort);
+		signal.addEventListener('abort', onAbort, { once: true });
 	});
 }
 
@@ -74,7 +71,7 @@ function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
  * - 帧由当前页面接收并绘制，不共享给其它客户端。
  */
 class PeepSession {
-	phase = $state<PeepPhase>("idle");
+	phase = $state<PeepPhase>('idle');
 	error = $state<Message | null>(null);
 	errorAction = $state<PeepErrorAction>(null);
 	actualFps = $state(0);
@@ -97,7 +94,7 @@ class PeepSession {
 	}
 
 	async start(): Promise<void> {
-		if (this.phase !== "idle") {
+		if (this.phase !== 'idle') {
 			return;
 		}
 		const runId = ++this.#runId;
@@ -106,13 +103,13 @@ class PeepSession {
 		this.#resetError();
 		this.actualFps = 0;
 		this.hasFrame = false;
-		this.phase = "connecting";
+		this.phase = 'connecting';
 		try {
 			const ready = await this.#ensureConnected(runId, controller.signal);
 			if (!ready || runId !== this.#runId || controller.signal.aborted) {
 				return;
 			}
-			this.phase = "running";
+			this.phase = 'running';
 			this.#failures = 0;
 			this.#frameCount = 0;
 			this.#fpsWindowStart = performance.now();
@@ -136,7 +133,7 @@ class PeepSession {
 			return false;
 		}
 		if (!snapshot) {
-			this.#failWithError({ key: "Web.Error.Network" }, null);
+			this.#failWithError({ key: 'Web.Error.Network' }, null);
 			return false;
 		}
 		if (snapshot.connected) {
@@ -145,7 +142,7 @@ class PeepSession {
 
 		let doc: ConfigDocument;
 		try {
-			doc = await apiFetch<ConfigDocument>("/api/config", { signal });
+			doc = await apiFetch<ConfigDocument>('/api/config', { signal });
 		} catch (error) {
 			if (runId !== this.#runId || signal.aborted) {
 				return false;
@@ -158,16 +155,16 @@ class PeepSession {
 		}
 
 		const conn = doc.connection ?? {};
-		const adbPath = typeof conn.adb_path === "string" ? conn.adb_path.trim() : "";
-		const address = typeof conn.address === "string" ? conn.address.trim() : "";
+		const adbPath = typeof conn.adb_path === 'string' ? conn.adb_path.trim() : '';
+		const address = typeof conn.address === 'string' ? conn.address.trim() : '';
 		if (!adbPath || !address) {
-			this.#failWithError({ key: "Web.Peep.BadConfig" }, "connection");
+			this.#failWithError({ key: 'Web.Peep.BadConfig' }, 'connection');
 			return false;
 		}
 		const touchMode =
-			typeof conn.touch_mode === "string" && conn.touch_mode ? conn.touch_mode : "adb";
+			typeof conn.touch_mode === 'string' && conn.touch_mode ? conn.touch_mode : 'adb';
 		const extras =
-			typeof conn.extras === "object" &&
+			typeof conn.extras === 'object' &&
 			conn.extras !== null &&
 			!Array.isArray(conn.extras) &&
 			Object.keys(conn.extras).length > 0
@@ -177,37 +174,37 @@ class PeepSession {
 			adb_path: adbPath,
 			address,
 			touch_mode: touchMode,
-			...(extras ? { extras } : {}),
+			...(extras ? { extras } : {})
 		};
 
 		let outcome;
 		try {
 			outcome = await connectAndWait(body, {
 				signal,
-				timeoutMs: CONNECT_CALL_TIMEOUT_MS,
+				timeoutMs: CONNECT_CALL_TIMEOUT_MS
 			});
 		} catch (error) {
 			if (runId !== this.#runId || signal.aborted) {
 				return false;
 			}
-			this.#failWithError(apiErrorToMessage(error), "connection");
+			this.#failWithError(apiErrorToMessage(error), 'connection');
 			return false;
 		}
 		if (runId !== this.#runId || signal.aborted) {
 			return false;
 		}
 		switch (outcome) {
-			case "success":
+			case 'success':
 				await refreshStatus();
 				if (runId !== this.#runId || signal.aborted) {
 					return false;
 				}
 				return true;
-			case "failed":
-				this.#failWithError({ key: "Web.Peep.ConnectFailed" }, "connection");
+			case 'failed':
+				this.#failWithError({ key: 'Web.Peep.ConnectFailed' }, 'connection');
 				return false;
-			case "timeout":
-				this.#failWithError({ key: "Web.Peep.ConnectTimeout" }, "connection");
+			case 'timeout':
+				this.#failWithError({ key: 'Web.Peep.ConnectTimeout' }, 'connection');
 				return false;
 			default:
 				return false;
@@ -219,7 +216,7 @@ class PeepSession {
 			const startedAt = performance.now();
 			let delay = 1000 / this.targetFps;
 			try {
-				const blob = await apiFetchBlob("/api/screenshot", { signal });
+				const blob = await apiFetchBlob('/api/screenshot', { signal });
 				if (runId !== this.#runId || signal.aborted) {
 					return;
 				}
@@ -246,7 +243,7 @@ class PeepSession {
 				}
 				if (
 					error instanceof ApiError &&
-					(error.code === "not_connected" || error.code === "core_not_ready")
+					(error.code === 'not_connected' || error.code === 'core_not_ready')
 				) {
 					this.#failWithError(apiErrorToMessage(error), null);
 					return;
@@ -282,7 +279,7 @@ class PeepSession {
 		this.#runId += 1;
 		this.#controller?.abort();
 		this.#controller = null;
-		this.phase = "idle";
+		this.phase = 'idle';
 		this.actualFps = 0;
 		this.hasFrame = false;
 		this.#frameCount = 0;

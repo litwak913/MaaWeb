@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { untrack } from "svelte";
-	import { Input } from "$lib/components/ui/input/index.js";
-	import type { FieldDescriptor } from "$lib/api/types.js";
-	import type { MessageKey } from "$lib/i18n/index.svelte.js";
+	import { untrack } from 'svelte';
+	import { Input } from '$lib/components/ui/input/index.js';
+	import type { FieldDescriptor } from '$lib/api/types.js';
+	import type { MessageKey } from '$lib/i18n/index.svelte.js';
 
 	let {
 		field,
@@ -11,7 +11,7 @@
 		inputId,
 		invalid,
 		onchange,
-		onDraftError,
+		onDraftError
 	}: {
 		field: FieldDescriptor;
 		value: unknown;
@@ -23,18 +23,18 @@
 	} = $props();
 
 	function formatValue(current: unknown): string {
-		if (typeof current === "number" && Number.isFinite(current)) {
+		if (typeof current === 'number' && Number.isFinite(current)) {
 			return String(current);
 		}
 		if (current === undefined) {
-			return "";
+			return '';
 		}
-		return JSON.stringify(current) ?? "";
+		return JSON.stringify(current) ?? '';
 	}
 
 	function valueKey(current: unknown): string {
 		if (current === undefined) {
-			return "__undefined__";
+			return '__undefined__';
 		}
 		return JSON.stringify(current) ?? String(current);
 	}
@@ -59,26 +59,28 @@
 
 	$effect(() => () => onDraftError(null));
 
-	function parseDraft(raw: string): { ok: true; value: number | undefined } | { ok: false; error: MessageKey } {
+	function parseDraft(
+		raw: string
+	): { ok: true; value: number | undefined } | { ok: false; error: MessageKey } {
 		const trimmed = raw.trim();
-		if (trimmed === "") {
+		if (trimmed === '') {
 			if (field.required) {
-				return { ok: false, error: "Web.Error.TaskReason.MissingField" };
+				return { ok: false, error: 'Web.Error.TaskReason.MissingField' };
 			}
 			return { ok: true, value: undefined };
 		}
 		const parsed = Number(trimmed);
 		if (!Number.isFinite(parsed)) {
-			return { ok: false, error: "Web.Error.TaskReason.InvalidType" };
+			return { ok: false, error: 'Web.Error.TaskReason.InvalidType' };
 		}
-		if (field.kind === "int" && !Number.isInteger(parsed)) {
-			return { ok: false, error: "Web.Error.TaskReason.InvalidType" };
+		if (field.kind === 'int' && !Number.isInteger(parsed)) {
+			return { ok: false, error: 'Web.Error.TaskReason.InvalidType' };
 		}
 		if (
 			(field.min !== undefined && parsed < field.min) ||
 			(field.max !== undefined && parsed > field.max)
 		) {
-			return { ok: false, error: "Web.Error.TaskReason.InvalidRange" };
+			return { ok: false, error: 'Web.Error.TaskReason.InvalidRange' };
 		}
 		return { ok: true, value: parsed };
 	}
@@ -91,7 +93,7 @@
 		const result = parseDraft(raw);
 		if (!result.ok) {
 			draftError = result.error;
-			if (result.error === "Web.Error.TaskReason.MissingField") {
+			if (result.error === 'Web.Error.TaskReason.MissingField') {
 				syncedKey = valueKey(undefined);
 				onchange(undefined);
 			}
@@ -120,9 +122,9 @@
 	value={draft}
 	min={field.min}
 	max={field.max}
-	step={field.kind === "int" ? 1 : "any"}
+	step={field.kind === 'int' ? 1 : 'any'}
 	placeholder={field.default !== undefined ? formatValue(field.default) : undefined}
-	disabled={disabled}
+	{disabled}
 	aria-invalid={invalid || draftError !== null}
 	oninput={(event) => handleInput(event.currentTarget.value)}
 	onblur={handleBlur}

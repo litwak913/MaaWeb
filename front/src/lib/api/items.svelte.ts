@@ -1,7 +1,7 @@
-import { apiFetch } from "./client.js";
-import { apiErrorToMessage } from "./error-message.js";
-import type { DepotEvent, DepotSnapshot, ItemCatalog, ResourceItem } from "./types.js";
-import { getLocale, type Message } from "$lib/i18n/index.svelte.js";
+import { apiFetch } from './client.js';
+import { apiErrorToMessage } from './error-message.js';
+import type { DepotEvent, DepotSnapshot, ItemCatalog, ResourceItem } from './types.js';
+import { getLocale, type Message } from '$lib/i18n/index.svelte.js';
 
 export function itemName(item: ResourceItem): string {
 	return item.labels[getLocale()] || item.name;
@@ -9,7 +9,9 @@ export function itemName(item: ResourceItem): string {
 
 export function matchesItem(item: ResourceItem, query: string): boolean {
 	const term = query.trim().toLowerCase();
-	return !term || [item.id, ...Object.values(item.labels)].some((s) => s.toLowerCase().includes(term));
+	return (
+		!term || [item.id, ...Object.values(item.labels)].some((s) => s.toLowerCase().includes(term))
+	);
 }
 
 class Items {
@@ -35,7 +37,7 @@ class Items {
 		this.loading = true;
 		this.error = null;
 		try {
-			const result = await apiFetch<ItemCatalog>("/api/resources/items", { cache: "no-store" });
+			const result = await apiFetch<ItemCatalog>('/api/resources/items', { cache: 'no-store' });
 			if (request === this.#catalogRequest) this.catalog = result;
 		} catch (error) {
 			if (request !== this.#catalogRequest) return;
@@ -50,7 +52,7 @@ class Items {
 		const request = ++this.#depotRequest;
 		this.depotError = null;
 		try {
-			const result = await apiFetch<DepotSnapshot>("/api/depot", { cache: "no-store" });
+			const result = await apiFetch<DepotSnapshot>('/api/depot', { cache: 'no-store' });
 			if (request === this.#depotRequest) this.depot = result;
 		} catch (error) {
 			if (request !== this.#depotRequest) return;

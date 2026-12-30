@@ -1,17 +1,17 @@
 <script lang="ts">
-	import { tick, untrack } from "svelte";
-	import { Button } from "$lib/components/ui/button/index.js";
-	import { Input } from "$lib/components/ui/input/index.js";
-	import PlusIcon from "@lucide/svelte/icons/plus";
-	import XIcon from "@lucide/svelte/icons/x";
-	import { t } from "$lib/i18n/index.svelte.js";
+	import { tick, untrack } from 'svelte';
+	import { Button } from '$lib/components/ui/button/index.js';
+	import { Input } from '$lib/components/ui/input/index.js';
+	import PlusIcon from '@lucide/svelte/icons/plus';
+	import XIcon from '@lucide/svelte/icons/x';
+	import { t } from '$lib/i18n/index.svelte.js';
 
 	let {
 		value,
 		disabled,
 		inputId,
 		invalid,
-		onchange,
+		onchange
 	}: {
 		value: unknown;
 		disabled: boolean;
@@ -22,7 +22,7 @@
 
 	function toStrings(current: unknown): string[] {
 		return Array.isArray(current)
-			? current.filter((item): item is string => typeof item === "string")
+			? current.filter((item): item is string => typeof item === 'string')
 			: [];
 	}
 
@@ -65,9 +65,9 @@
 		if (disabled) {
 			return;
 		}
-		commit([...rows, ""], [...rowIds, nextRowId++]);
+		commit([...rows, ''], [...rowIds, nextRowId++]);
 		void tick().then(() => {
-			const inputs = listEl?.querySelectorAll("input");
+			const inputs = listEl?.querySelectorAll('input');
 			if (inputs && inputs.length > 0) {
 				inputs[inputs.length - 1]?.focus();
 			}
@@ -80,7 +80,7 @@
 		}
 		commit(
 			rows.filter((_, current) => current !== index),
-			rowIds.filter((_, current) => current !== index),
+			rowIds.filter((_, current) => current !== index)
 		);
 	}
 
@@ -90,7 +90,7 @@
 		}
 		commit(
 			rows.map((item, current) => (current === index ? raw : item)),
-			rowIds,
+			rowIds
 		);
 	}
 </script>
@@ -101,17 +101,17 @@
 			<Input
 				id={index === 0 ? inputId : `${inputId}-${index}`}
 				value={row}
-				placeholder={t("TaskQueue.SwitchTheme.Placeholder")}
-				disabled={disabled}
+				placeholder={t('TaskQueue.SwitchTheme.Placeholder')}
+				{disabled}
 				aria-invalid={invalid}
 				oninput={(event) => handleInput(index, event.currentTarget.value)}
 			/>
 			<Button
 				variant="ghost"
 				size="icon-sm"
-				disabled={disabled}
-				aria-label={t("Common.Delete")}
-				title={t("Common.Delete")}
+				{disabled}
+				aria-label={t('Common.Delete')}
+				title={t('Common.Delete')}
 				onclick={() => removeRow(index)}
 			>
 				<XIcon />
@@ -120,9 +120,9 @@
 	{/each}
 
 	<div class="flex items-center justify-center">
-		<Button variant="outline" size="sm" disabled={disabled} onclick={addRow}>
+		<Button variant="outline" size="sm" {disabled} onclick={addRow}>
 			<PlusIcon data-icon="inline-start" />
-			{t("TaskQueue.SwitchTheme.Add")}
+			{t('TaskQueue.SwitchTheme.Add')}
 		</Button>
 	</div>
 </div>

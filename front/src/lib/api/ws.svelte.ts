@@ -1,14 +1,14 @@
-import { getToken } from "./token.js";
-import { probeAuth } from "./client.js";
-import { refreshStatus } from "./status.svelte.js";
-import type { WsEventType, WsFrame } from "./types.js";
+import { getToken } from './token.js';
+import { probeAuth } from './client.js';
+import { refreshStatus } from './status.svelte.js';
+import type { WsEventType, WsFrame } from './types.js';
 
 export type ConnectionState =
-	| "connecting" // 首次/重连尝试进行中
-	| "online" // WS 已建立
-	| "reconnecting" // WS 断开且 daemon 可达（探针 ok），退避重试中
-	| "offline" // daemon 不可达，退避重试中
-	| "unauthorized"; // 探针 401：停退避，等门页提交新 token 后 resume()
+	| 'connecting' // 首次/重连尝试进行中
+	| 'online' // WS 已建立
+	| 'reconnecting' // WS 断开且 daemon 可达（探针 ok），退避重试中
+	| 'offline' // daemon 不可达，退避重试中
+	| 'unauthorized'; // 探针 401：停退避，等门页提交新 token 后 resume()
 
 type TypeHandler = (data: unknown) => void;
 type AnyHandler = (frame: WsFrame) => void;
@@ -23,7 +23,7 @@ const BACKOFF_CAP_MS = 15_000;
  * `/api/status`——401 转 unauthorized（停重连），否则按可达性进退避。
  */
 class WsClient {
-	connection = $state<ConnectionState>("connecting");
+	connection = $state<ConnectionState>('connecting');
 
 	#socket: WebSocket | null = null;
 	#attempts = 0;
@@ -71,18 +71,18 @@ class WsClient {
 	}
 
 	#wsUrl(): string {
-		const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+		const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
 		const url = new URL(`${proto}//${window.location.host}/ws/events`);
 		// WS 升级带不了 Authorization 头，凭据走 ?token=（与服务端等价语义）
 		const token = getToken();
 		if (token) {
-			url.searchParams.set("token", token);
+			url.searchParams.set('token', token);
 		}
 		return url.toString();
 	}
 
 	#connect(): void {
-		this.connection = this.#attempts === 0 ? "connecting" : "reconnecting";
+		this.connection = this.#attempts === 0 ? 'connecting' : 'reconnecting';
 		let socket: WebSocket;
 		try {
 			socket = new WebSocket(this.#wsUrl());
@@ -95,7 +95,7 @@ class WsClient {
 		this.#socket = socket;
 		socket.onopen = () => {
 			this.#attempts = 0;
-			this.connection = "online";
+			this.connection = 'online';
 			// 快照补发（连接建立服务端不主动发初始帧，前端自拉 REST）
 			void refreshStatus();
 		};
@@ -111,12 +111,12 @@ class WsClient {
 
 	async #onDisconnected(): Promise<void> {
 		const probe = await probeAuth();
-		if (probe === "unauthorized") {
+		if (probe === 'unauthorized') {
 			// token 被拒（远程 token 轮换等）：停退避，门页接管后 resume()
-			this.connection = "unauthorized";
+			this.connection = 'unauthorized';
 			return;
 		}
-		this.connection = probe === "ok" ? "reconnecting" : "offline";
+		this.connection = probe === 'ok' ? 'reconnecting' : 'offline';
 		this.#scheduleReconnect();
 	}
 
@@ -136,7 +136,7 @@ class WsClient {
 		} catch {
 			return; // 非法帧静默丢弃
 		}
-		if (typeof frame?.type !== "string") {
+		if (typeof frame?.type !== 'string') {
 			return;
 		}
 		for (const handler of this.#anyHandlers) {

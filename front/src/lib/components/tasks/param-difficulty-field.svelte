@@ -1,11 +1,11 @@
 <script lang="ts">
-	import * as Select from "$lib/components/ui/select/index.js";
-	import { t } from "$lib/i18n/index.svelte.js";
+	import * as Select from '$lib/components/ui/select/index.js';
+	import { t } from '$lib/i18n/index.svelte.js';
 	import {
 		ROGUELIKE_DIFFICULTY_MAX_SENTINEL,
-		ROGUELIKE_THEME_MAX_DIFFICULTY,
-	} from "$lib/tasks/param-layout.js";
-	import { enumValueKey } from "$lib/tasks/param-schema.js";
+		ROGUELIKE_THEME_MAX_DIFFICULTY
+	} from '$lib/tasks/param-layout.js';
+	import { enumValueKey } from '$lib/tasks/param-schema.js';
 
 	let {
 		value,
@@ -14,7 +14,7 @@
 		disabled,
 		inputId,
 		invalid,
-		onchange,
+		onchange
 	}: {
 		value: unknown;
 		defaultValue: unknown;
@@ -31,29 +31,26 @@
 	}
 
 	const effectiveValue = $derived(
-		typeof value === "number" && Number.isFinite(value)
+		typeof value === 'number' && Number.isFinite(value)
 			? value
-			: typeof defaultValue === "number" && Number.isFinite(defaultValue)
+			: typeof defaultValue === 'number' && Number.isFinite(defaultValue)
 				? defaultValue
-				: -1,
+				: -1
 	);
 
 	const options = $derived.by<DifficultyOption[]>(() => {
 		const max = ROGUELIKE_THEME_MAX_DIFFICULTY[theme] ?? 20;
 		const list: DifficultyOption[] = [
-			{ value: -1, label: t("Web.Task.Field.DifficultyNotSwitch") },
+			{ value: -1, label: t('Web.Task.Field.DifficultyNotSwitch') },
 			{
 				value: ROGUELIKE_DIFFICULTY_MAX_SENTINEL,
-				label: t("Web.Task.Field.DifficultyMax", { max }),
-			},
+				label: t('Web.Task.Field.DifficultyMax', { max })
+			}
 		];
 		for (let difficulty = max; difficulty >= 0; difficulty -= 1) {
 			list.push({
 				value: difficulty,
-				label:
-					difficulty === 0
-						? t("Web.Task.Field.DifficultyMin")
-						: String(difficulty),
+				label: difficulty === 0 ? t('Web.Task.Field.DifficultyMin') : String(difficulty)
 			});
 		}
 		const current = effectiveValue;
@@ -66,13 +63,13 @@
 	const items = $derived(
 		options.map((option) => ({
 			value: enumValueKey(option.value),
-			label: option.label,
-		})),
+			label: option.label
+		}))
 	);
 	const selectValue = $derived(enumValueKey(effectiveValue));
 
 	function handleSelect(next: unknown): void {
-		if (disabled || typeof next !== "string") {
+		if (disabled || typeof next !== 'string') {
 			return;
 		}
 		const matched = options.find((option) => enumValueKey(option.value) === next);
@@ -82,19 +79,9 @@
 	}
 </script>
 
-<Select.Root
-	type="single"
-	value={selectValue}
-	items={items}
-	onValueChange={handleSelect}
->
-	<Select.Trigger
-		id={inputId}
-		class="w-full"
-		{disabled}
-		aria-invalid={invalid}
-	>
-		<Select.Value placeholder={t("Web.Task.Field.SelectPlaceholder")} />
+<Select.Root type="single" value={selectValue} {items} onValueChange={handleSelect}>
+	<Select.Trigger id={inputId} class="w-full" {disabled} aria-invalid={invalid}>
+		<Select.Value placeholder={t('Web.Task.Field.SelectPlaceholder')} />
 	</Select.Trigger>
 	<Select.Content>
 		<Select.Group>

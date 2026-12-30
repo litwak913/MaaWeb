@@ -4,14 +4,19 @@
 </script>
 
 <script lang="ts">
-	import { onDestroy, type Snippet } from "svelte";
-	import InfoIcon from "@lucide/svelte/icons/info";
-	import XIcon from "@lucide/svelte/icons/x";
-	import { buttonVariants } from "$lib/components/ui/button/index.js";
-	import * as Popover from "$lib/components/ui/popover/index.js";
-	import { t } from "$lib/i18n/index.svelte.js";
+	import { onDestroy, type Snippet } from 'svelte';
+	import InfoIcon from '@lucide/svelte/icons/info';
+	import XIcon from '@lucide/svelte/icons/x';
+	import { buttonVariants } from '$lib/components/ui/button/index.js';
+	import * as Popover from '$lib/components/ui/popover/index.js';
+	import { t } from '$lib/i18n/index.svelte.js';
 
-	let { enabled, title, children, detail }: {
+	let {
+		enabled,
+		title,
+		children,
+		detail
+	}: {
 		enabled: boolean;
 		title: string;
 		children: Snippet;
@@ -22,12 +27,12 @@
 	let trigger = $state<HTMLButtonElement | null>(null);
 
 	// 宽屏从左侧弹出避免遮挡相邻日志行（方便固定后直接悬停下一行）；窄屏回退到底部自适应翻转。
-	const sideQuery = window.matchMedia("(min-width: 640px)");
+	const sideQuery = window.matchMedia('(min-width: 640px)');
 	let wide = $state(sideQuery.matches);
 	$effect(() => {
 		const update = () => (wide = sideQuery.matches);
-		sideQuery.addEventListener("change", update);
-		return () => sideQuery.removeEventListener("change", update);
+		sideQuery.addEventListener('change', update);
+		return () => sideQuery.removeEventListener('change', update);
 	});
 
 	function setOpen(open: boolean) {
@@ -55,15 +60,15 @@
 			openOnHover
 			openDelay={300}
 			closeDelay={160}
-			class="focus-visible:ring-ring hover:bg-muted/50 flex min-w-0 flex-1 cursor-pointer items-start gap-1 rounded-sm text-left outline-none focus-visible:ring-2"
+			class="flex min-w-0 flex-1 cursor-pointer items-start gap-1 rounded-sm text-left outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring"
 		>
 			<span class="min-w-0 flex-1">{@render children()}</span>
-			<InfoIcon class="text-muted-foreground mt-0.5 size-4 shrink-0" aria-hidden="true" />
+			<InfoIcon class="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
 			<span class="sr-only">{title}</span>
 		</Popover.Trigger>
 		<Popover.Content
 			aria-label={title}
-			side={wide ? "left" : "bottom"}
+			side={wide ? 'left' : 'bottom'}
 			sideOffset={6}
 			collisionPadding={12}
 			class="max-h-[min(65dvh,var(--bits-popover-content-available-height,var(--bits-floating-available-height,65dvh)))] w-[26rem] max-w-[calc(100vw-1.5rem)]"
@@ -71,8 +76,8 @@
 			<div class="flex items-center justify-between gap-2">
 				<Popover.Title>{title}</Popover.Title>
 				<Popover.Close
-					class={buttonVariants({ variant: "ghost", size: "icon-xs" })}
-					aria-label={t("Web.Log.Detail.Close")}
+					class={buttonVariants({ variant: 'ghost', size: 'icon-xs' })}
+					aria-label={t('Web.Log.Detail.Close')}
 				>
 					<XIcon />
 				</Popover.Close>

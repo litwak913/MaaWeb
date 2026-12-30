@@ -1,8 +1,8 @@
 <script lang="ts">
 	// /settings 直达 → 连接分区（子路由结构的默认落点）
-	import { navigate } from "sv-router/generated";
+	import { navigate } from 'sv-router/generated';
 
 	$effect(() => {
-		navigate("/settings/connection");
+		navigate('/settings/connection');
 	});
 </script>

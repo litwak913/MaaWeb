@@ -1,5 +1,5 @@
-import { getToken } from "./token.js";
-import type { ApiErrorBody } from "./types.js";
+import { getToken } from './token.js';
+import type { ApiErrorBody } from './types.js';
 
 /** REST 调用失败：code/params 归一自服务端错误体，status 供分支判断 */
 export class ApiError extends Error {
@@ -9,7 +9,7 @@ export class ApiError extends Error {
 
 	constructor(status: number, code: string, params?: Record<string, unknown>) {
 		super(code);
-		this.name = "ApiError";
+		this.name = 'ApiError';
 		this.status = status;
 		this.code = code;
 		this.params = params;
@@ -24,14 +24,14 @@ function authHeaders(): Record<string, string> {
 
 /** 非 2xx 响应 → ApiError（错误体 code/params 优先，非 JSON 走状态码兜底） */
 async function toApiError(res: Response): Promise<ApiError> {
-	let code = "http_error";
+	let code = 'http_error';
 	let params: Record<string, unknown> | undefined;
 	try {
 		const body = (await res.json()) as Partial<ApiErrorBody>;
-		if (typeof body.error === "string" && body.error.length > 0) {
+		if (typeof body.error === 'string' && body.error.length > 0) {
 			code = body.error;
 		}
-		if (body.params && typeof body.params === "object" && !Array.isArray(body.params)) {
+		if (body.params && typeof body.params === 'object' && !Array.isArray(body.params)) {
 			params = body.params;
 		}
 	} catch {
@@ -58,9 +58,9 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
  */
 export async function apiFetchBlob(path: string, init?: RequestInit): Promise<Blob> {
 	const res = await fetch(path, {
-		cache: "no-store",
+		cache: 'no-store',
 		...init,
-		headers: { ...authHeaders(), ...init?.headers },
+		headers: { ...authHeaders(), ...init?.headers }
 	});
 	if (!res.ok) {
 		throw await toApiError(res);
@@ -68,7 +68,7 @@ export async function apiFetchBlob(path: string, init?: RequestInit): Promise<Bl
 	return await res.blob();
 }
 
-export type ProbeResult = "ok" | "unauthorized" | "offline";
+export type ProbeResult = 'ok' | 'unauthorized' | 'offline';
 
 /**
  * 探针：浏览器 WS 拿不到 HTTP 状态码，用当前凭据打一次
@@ -77,12 +77,12 @@ export type ProbeResult = "ok" | "unauthorized" | "offline";
  */
 export async function probeAuth(): Promise<ProbeResult> {
 	try {
-		const res = await fetch("/api/status", { headers: authHeaders() });
+		const res = await fetch('/api/status', { headers: authHeaders() });
 		if (res.ok) {
-			return "ok";
+			return 'ok';
 		}
-		return res.status === 401 ? "unauthorized" : "offline";
+		return res.status === 401 ? 'unauthorized' : 'offline';
 	} catch {
-		return "offline";
+		return 'offline';
 	}
 }

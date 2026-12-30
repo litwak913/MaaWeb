@@ -1,14 +1,14 @@
 /** WS 事件帧外层统一契约：{"type":"<type>","data":<payload>} */
 
 export type WsEventType =
-	| "connection" // AsstMsg::ConnectionInfo 展开
-	| "task_chain" // TaskChain* 开始/完成/出错
-	| "subtask" // SubTask* → 日志卡片
-	| "async_call" // 异步连接/截图结果
-	| "completed" // AllTasksCompleted
-	| "depot"
-	| "start_failed" // 自动连接→启动失败（phase = connect | start）
-	| "heartbeat"; // 联调心跳（1s 一发，兼作 WS 应用层存活探测）
+	| 'connection' // AsstMsg::ConnectionInfo 展开
+	| 'task_chain' // TaskChain* 开始/完成/出错
+	| 'subtask' // SubTask* → 日志卡片
+	| 'async_call' // 异步连接/截图结果
+	| 'completed' // AllTasksCompleted
+	| 'depot'
+	| 'start_failed' // 自动连接→启动失败（phase = connect | start）
+	| 'heartbeat'; // 联调心跳（1s 一发，兼作 WS 应用层存活探测）
 
 export interface WsFrame {
 	type: WsEventType;
@@ -17,13 +17,7 @@ export interface WsFrame {
 
 /** 条目级运行状态（配置态 enabled 独立表达；skipped 为运行期跳过） */
 export type EntryRunStatus =
-	| "idle"
-	| "pending"
-	| "running"
-	| "completed"
-	| "error"
-	| "stopped"
-	| "skipped";
+	'idle' | 'pending' | 'running' | 'completed' | 'error' | 'stopped' | 'skipped';
 
 /** 当前轮队列条目 ↔ core TaskId 活动映射（运行中改参定位 + 进度展示） */
 export interface ActiveTaskStatus {
@@ -31,19 +25,19 @@ export interface ActiveTaskStatus {
 	index: number;
 	type: string;
 	task_id: number;
-	status: "pending" | "running" | "completed" | "error" | "stopped";
+	status: 'pending' | 'running' | 'completed' | 'error' | 'stopped';
 }
 
 /** GET /api/status 响应 */
 export interface StatusSnapshot {
 	webui_version: string;
 	/** 前端据此显示演示模式标记 */
-	core_mode: "stub" | "native" | "none";
+	core_mode: 'stub' | 'native' | 'none';
 	core_version: string | null;
 	core_loaded: boolean;
 	connected: boolean;
 	running: boolean;
-	run_source: "queue" | "tool" | null;
+	run_source: 'queue' | 'tool' | null;
 	/** 自动连接→启动进行中（/api/start 未连接路径的 202 connecting 阶段） */
 	starting?: boolean;
 	current_chain: string | null;
@@ -52,14 +46,7 @@ export interface StatusSnapshot {
 }
 
 /** 任务参数描述符字段类型（对齐后端 describe_task_types） */
-export type TaskFieldKind =
-	| "string"
-	| "int"
-	| "number"
-	| "bool"
-	| "enum"
-	| "string_array"
-	| "json";
+export type TaskFieldKind = 'string' | 'int' | 'number' | 'bool' | 'enum' | 'string_array' | 'json';
 
 /** GET /api/tasks/types 字段描述符 */
 export interface FieldDescriptor {
@@ -93,7 +80,7 @@ export interface RecruitGui {
 
 export interface RecruitTagCatalog {
 	available: boolean;
-	source: "base" | "global" | "none";
+	source: 'base' | 'global' | 'none';
 	client_type: string;
 	tags: { id: string; client_name: string; labels: Record<string, string> }[];
 	prefer_tag_ids: string[];
@@ -105,7 +92,8 @@ export interface Operator {
 	name: string;
 	client_name: string;
 	labels: Record<string, string>;
-	profession: "CASTER" | "MEDIC" | "PIONEER" | "SNIPER" | "SPECIAL" | "SUPPORT" | "TANK" | "WARRIOR";
+	profession:
+		'CASTER' | 'MEDIC' | 'PIONEER' | 'SNIPER' | 'SPECIAL' | 'SUPPORT' | 'TANK' | 'WARRIOR';
 	sub_profession: string;
 	position: string;
 	sort_index: number;
@@ -116,7 +104,7 @@ export interface Operator {
 
 export interface OperatorCatalog {
 	available: boolean;
-	source: "base" | "none";
+	source: 'base' | 'none';
 	client_type: string;
 	operators: Operator[];
 }
@@ -137,14 +125,14 @@ export interface ResourceItem {
 
 export interface ItemCatalog {
 	available: boolean;
-	source: "base" | "global" | "none";
+	source: 'base' | 'global' | 'none';
 	client_type: string;
 	items: ResourceItem[];
 }
 
 export interface DepotSnapshot {
 	available: boolean;
-	source: "native" | "stub";
+	source: 'native' | 'stub';
 	client_type: string;
 	synced_at: string | null;
 	items: Record<string, number>;
@@ -153,7 +141,7 @@ export interface DepotSnapshot {
 export interface DepotEvent {
 	task_id: number;
 	client_type: string;
-	state: "progress" | "saved" | "failed" | "stopped";
+	state: 'progress' | 'saved' | 'failed' | 'stopped';
 	count: number;
 	code?: string;
 }
@@ -193,14 +181,14 @@ export interface StopAccepted {
 
 /** WS start_failed 帧负载（自动连接→启动失败；可由任意客户端观测） */
 export interface StartFailedPayload {
-	run_source?: "tool";
-	phase: "connect" | "start";
+	run_source?: 'tool';
+	phase: 'connect' | 'start';
 	code: string;
 	params?: Record<string, unknown>;
 	why?: string;
 }
 
-export type TaskChainAction = "start" | "completed" | "error" | "stopped" | "extra";
+export type TaskChainAction = 'start' | 'completed' | 'error' | 'stopped' | 'extra';
 
 /** WS subtask 帧 source 诊断字段（来源 core 回调，用于未知事件追溯） */
 export interface SubtaskSource {
@@ -215,7 +203,7 @@ export interface SubtaskPayload {
 	task_chain: string;
 	task_id: number;
 	kind: string;
-	level: "info" | "success" | "warning" | "error";
+	level: 'info' | 'success' | 'warning' | 'error';
 	params: Record<string, unknown>;
 	source: SubtaskSource;
 	details?: Record<string, unknown>;
@@ -223,7 +211,7 @@ export interface SubtaskPayload {
 
 /** WS task_chain 帧负载（action 稳定；完成/错误/停止带 duration_ms，extra 展平 what/why/params） */
 export interface TaskChainPayload {
-	run_source?: "tool";
+	run_source?: 'tool';
 	action: TaskChainAction;
 	task_chain: string;
 	task_id: number;
@@ -246,7 +234,7 @@ export interface CompletedChainSummary {
 
 /** WS completed 帧负载（仅在自然完成时发出；Stop 路径不伪造） */
 export interface CompletedPayload {
-	run_source?: "tool";
+	run_source?: 'tool';
 	ts: number;
 	task_chain: string;
 	task_id: number;

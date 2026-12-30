@@ -1,11 +1,11 @@
 <script lang="ts">
-	import { blockNavigation } from "sv-router";
-	import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
-	import QueueList from "$lib/components/tasks/queue-list.svelte";
-	import ParamForm from "$lib/components/tasks/param-form.svelte";
-	import LogView from "$lib/components/tasks/log-view.svelte";
-	import { tasksSession } from "$lib/api/tasks.svelte.js";
-	import { t } from "$lib/i18n/index.svelte.js";
+	import { blockNavigation } from 'sv-router';
+	import * as AlertDialog from '$lib/components/ui/alert-dialog/index.js';
+	import QueueList from '$lib/components/tasks/queue-list.svelte';
+	import ParamForm from '$lib/components/tasks/param-form.svelte';
+	import LogView from '$lib/components/tasks/log-view.svelte';
+	import { tasksSession } from '$lib/api/tasks.svelte.js';
+	import { t } from '$lib/i18n/index.svelte.js';
 
 	$effect(() => {
 		void tasksSession.ensureLoaded();
@@ -61,13 +61,13 @@
 <AlertDialog.Root bind:open={leaveOpen} onOpenChange={handleLeaveOpenChange}>
 	<AlertDialog.Content>
 		<AlertDialog.Header>
-			<AlertDialog.Title>{t("Web.Tasks.Unsaved")}</AlertDialog.Title>
-			<AlertDialog.Description>{t("Web.Tasks.UnsavedLeave")}</AlertDialog.Description>
+			<AlertDialog.Title>{t('Web.Tasks.Unsaved')}</AlertDialog.Title>
+			<AlertDialog.Description>{t('Web.Tasks.UnsavedLeave')}</AlertDialog.Description>
 		</AlertDialog.Header>
 		<AlertDialog.Footer>
-			<AlertDialog.Cancel variant="outline">{t("Common.Cancel")}</AlertDialog.Cancel>
+			<AlertDialog.Cancel variant="outline">{t('Common.Cancel')}</AlertDialog.Cancel>
 			<AlertDialog.Action variant="destructive" onclick={() => settleLeave(true)}>
-				{t("Web.Tasks.Leave")}
+				{t('Web.Tasks.Leave')}
 			</AlertDialog.Action>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>

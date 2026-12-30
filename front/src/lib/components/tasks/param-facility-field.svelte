@@ -1,23 +1,20 @@
 <script lang="ts">
-	import { Badge } from "$lib/components/ui/badge/index.js";
-	import { Button } from "$lib/components/ui/button/index.js";
-	import { Checkbox } from "$lib/components/ui/checkbox/index.js";
-	import { Label } from "$lib/components/ui/label/index.js";
-	import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
-	import ChevronUpIcon from "@lucide/svelte/icons/chevron-up";
-	import XIcon from "@lucide/svelte/icons/x";
-	import { t } from "$lib/i18n/index.svelte.js";
-	import {
-		FACILITY_OPTIONS,
-		facilityLabelKey,
-	} from "$lib/tasks/param-schema.js";
+	import { Badge } from '$lib/components/ui/badge/index.js';
+	import { Button } from '$lib/components/ui/button/index.js';
+	import { Checkbox } from '$lib/components/ui/checkbox/index.js';
+	import { Label } from '$lib/components/ui/label/index.js';
+	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
+	import ChevronUpIcon from '@lucide/svelte/icons/chevron-up';
+	import XIcon from '@lucide/svelte/icons/x';
+	import { t } from '$lib/i18n/index.svelte.js';
+	import { FACILITY_OPTIONS, facilityLabelKey } from '$lib/tasks/param-schema.js';
 
 	let {
 		value,
 		disabled,
 		inputId,
 		invalid,
-		onchange,
+		onchange
 	}: {
 		value: unknown;
 		disabled: boolean;
@@ -27,9 +24,7 @@
 	} = $props();
 
 	const selected = $derived(
-		Array.isArray(value)
-			? value.filter((item): item is string => typeof item === "string")
-			: [],
+		Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
 	);
 
 	function labelFor(facility: string): string {
@@ -77,7 +72,7 @@
 				<Checkbox
 					id={checkboxId}
 					checked={selected.includes(option.value)}
-					disabled={disabled}
+					{disabled}
 					aria-invalid={invalid}
 					onCheckedChange={(checked) => toggle(option.value, checked === true)}
 				/>
@@ -88,8 +83,8 @@
 
 	{#if selected.length > 0}
 		<div class="flex flex-col gap-1">
-			<span class="text-muted-foreground text-xs font-medium">
-				{t("Web.Task.Field.FacilityOrder")}
+			<span class="text-xs font-medium text-muted-foreground">
+				{t('Web.Task.Field.FacilityOrder')}
 			</span>
 			<div class="flex flex-wrap gap-1.5">
 				{#each selected as facility, index (`${facility}-${index}`)}
@@ -99,8 +94,8 @@
 							variant="ghost"
 							size="icon-xs"
 							disabled={disabled || index === 0}
-							aria-label={t("TaskQueue.MoveUp")}
-							title={t("TaskQueue.MoveUp")}
+							aria-label={t('TaskQueue.MoveUp')}
+							title={t('TaskQueue.MoveUp')}
 							onclick={() => moveAt(index, -1)}
 						>
 							<ChevronUpIcon />
@@ -109,8 +104,8 @@
 							variant="ghost"
 							size="icon-xs"
 							disabled={disabled || index === selected.length - 1}
-							aria-label={t("TaskQueue.MoveDown")}
-							title={t("TaskQueue.MoveDown")}
+							aria-label={t('TaskQueue.MoveDown')}
+							title={t('TaskQueue.MoveDown')}
 							onclick={() => moveAt(index, 1)}
 						>
 							<ChevronDownIcon />
@@ -118,9 +113,9 @@
 						<Button
 							variant="ghost"
 							size="icon-xs"
-							disabled={disabled}
-							aria-label={t("Common.Delete")}
-							title={t("Common.Delete")}
+							{disabled}
+							aria-label={t('Common.Delete')}
+							title={t('Common.Delete')}
 							onclick={() => removeAt(index)}
 						>
 							<XIcon />

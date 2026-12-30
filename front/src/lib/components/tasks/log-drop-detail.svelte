@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { onMount } from "svelte";
-	import PackageIcon from "@lucide/svelte/icons/package";
-	import { items, itemName } from "$lib/api/items.svelte.js";
-	import ItemIcon from "$lib/components/resources/item-icon.svelte";
-	import type { DropStat } from "$lib/tasks/subtask-log.js";
+	import { onMount } from 'svelte';
+	import PackageIcon from '@lucide/svelte/icons/package';
+	import { items, itemName } from '$lib/api/items.svelte.js';
+	import ItemIcon from '$lib/components/resources/item-icon.svelte';
+	import type { DropStat } from '$lib/tasks/subtask-log.js';
 
 	let { stats }: { stats: DropStat[] } = $props();
 
@@ -21,7 +21,10 @@
 			{#if item}
 				<ItemIcon {item} class="size-8" />
 			{:else}
-				<span class="text-muted-foreground flex size-8 items-center justify-center" aria-hidden="true">
+				<span
+					class="flex size-8 items-center justify-center text-muted-foreground"
+					aria-hidden="true"
+				>
 					<PackageIcon class="size-5" />
 				</span>
 			{/if}

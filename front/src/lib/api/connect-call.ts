@@ -1,8 +1,8 @@
-import { apiFetch } from "./client.js";
-import { ws } from "./ws.svelte.js";
-import type { AsyncCallPayload, ConnectAccepted, ConnectRequestBody } from "./types.js";
+import { apiFetch } from './client.js';
+import { ws } from './ws.svelte.js';
+import type { AsyncCallPayload, ConnectAccepted, ConnectRequestBody } from './types.js';
 
-export type ConnectCallOutcome = "success" | "failed" | "timeout" | "aborted";
+export type ConnectCallOutcome = 'success' | 'failed' | 'timeout' | 'aborted';
 
 /** 连接结果软超时（与连接设置页一致：无取消/查询 API，到点交还控制权） */
 export const CONNECT_CALL_TIMEOUT_MS = 60_000;
@@ -14,11 +14,11 @@ export const CONNECT_CALL_TIMEOUT_MS = 60_000;
  */
 export async function connectAndWait(
 	body: ConnectRequestBody,
-	options: { signal?: AbortSignal; timeoutMs?: number } = {},
+	options: { signal?: AbortSignal; timeoutMs?: number } = {}
 ): Promise<ConnectCallOutcome> {
 	const { signal, timeoutMs = CONNECT_CALL_TIMEOUT_MS } = options;
 	if (signal?.aborted) {
-		return "aborted";
+		return 'aborted';
 	}
 
 	let callId: number | null = null;
@@ -30,10 +30,10 @@ export async function connectAndWait(
 		resolveResult = resolve;
 	});
 
-	const onAbort = () => finish("aborted");
-	const unsubscribe = ws.on("async_call", (data) => {
+	const onAbort = () => finish('aborted');
+	const unsubscribe = ws.on('async_call', (data) => {
 		const payload = data as Partial<AsyncCallPayload>;
-		if (payload?.what !== "Connect" || typeof payload.async_call_id !== "number") {
+		if (payload?.what !== 'Connect' || typeof payload.async_call_id !== 'number') {
 			return;
 		}
 		const ok = payload.details?.ret === true;
@@ -43,7 +43,7 @@ export async function connectAndWait(
 			return;
 		}
 		if (payload.async_call_id === callId) {
-			finish(ok ? "success" : "failed");
+			finish(ok ? 'success' : 'failed');
 		}
 	});
 
@@ -53,7 +53,7 @@ export async function connectAndWait(
 			clearTimeout(timer);
 			timer = null;
 		}
-		signal?.removeEventListener("abort", onAbort);
+		signal?.removeEventListener('abort', onAbort);
 	}
 
 	function finish(outcome: ConnectCallOutcome): void {
@@ -65,19 +65,19 @@ export async function connectAndWait(
 		resolveResult(outcome);
 	}
 
-	signal?.addEventListener("abort", onAbort, { once: true });
+	signal?.addEventListener('abort', onAbort, { once: true });
 
 	let accepted: ConnectAccepted;
 	try {
-		accepted = await apiFetch<ConnectAccepted>("/api/connect", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
+		accepted = await apiFetch<ConnectAccepted>('/api/connect', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify(body),
-			signal,
+			signal
 		});
 	} catch (error) {
 		if (settled || signal?.aborted) {
-			finish("aborted");
+			finish('aborted');
 			return result;
 		}
 		cleanup();
@@ -89,9 +89,9 @@ export async function connectAndWait(
 	}
 	callId = accepted.call_id;
 	if (earlyResults.has(callId)) {
-		finish(earlyResults.get(callId) ? "success" : "failed");
+		finish(earlyResults.get(callId) ? 'success' : 'failed');
 		return result;
 	}
-	timer = setTimeout(() => finish("timeout"), timeoutMs);
+	timer = setTimeout(() => finish('timeout'), timeoutMs);
 	return result;
 }

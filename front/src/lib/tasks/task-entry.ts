@@ -1,11 +1,8 @@
-import { t, type MessageKey } from "$lib/i18n/index.svelte.js";
-import type { TaskEntry, TaskTypeDescriptor } from "$lib/api/types.js";
+import { t, type MessageKey } from '$lib/i18n/index.svelte.js';
+import type { TaskEntry, TaskTypeDescriptor } from '$lib/api/types.js';
 
 /** 类型标签（描述符缺席时回退原始 type） */
-export function taskTypeLabel(
-	type: string,
-	descriptor: TaskTypeDescriptor | undefined,
-): string {
+export function taskTypeLabel(type: string, descriptor: TaskTypeDescriptor | undefined): string {
 	if (!descriptor) {
 		return type;
 	}
@@ -14,7 +11,7 @@ export function taskTypeLabel(
 
 /** 自定义名（trim 后非空才视为已设置） */
 export function customTaskName(entry: TaskEntry): string | null {
-	if (typeof entry.name !== "string") {
+	if (typeof entry.name !== 'string') {
 		return null;
 	}
 	const name = entry.name.trim();
@@ -24,14 +21,14 @@ export function customTaskName(entry: TaskEntry): string | null {
 /** 队列显示名：自定义名优先，无名称回退类型标签（对齐 WPF NameOrTaskType） */
 export function taskEntryDisplayName(
 	entry: TaskEntry,
-	descriptor: TaskTypeDescriptor | undefined,
+	descriptor: TaskTypeDescriptor | undefined
 ): string {
 	return customTaskName(entry) ?? taskTypeLabel(entry.type, descriptor);
 }
 
 /** 与后端一致的名称规范化：去 CR/LF 并 trim */
 export function normalizeTaskName(raw: string): string {
-	return raw.replace(/[\r\n]+/g, "").trim();
+	return raw.replace(/[\r\n]+/g, '').trim();
 }
 
 /**
@@ -40,7 +37,7 @@ export function normalizeTaskName(raw: string): string {
  */
 export function nextCopyName(
 	sourceDisplayName: string,
-	existingDisplayNames: readonly string[],
+	existingDisplayNames: readonly string[]
 ): string {
 	const source = sourceDisplayName.trim();
 	const suffix = /^(.*) \((\d+)\)$/.exec(source);

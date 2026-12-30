@@ -1,14 +1,14 @@
 <script lang="ts">
-	import { Router } from "sv-router";
-	import { navigate, route } from "sv-router/generated";
-	import * as Tabs from "$lib/components/ui/tabs/index.js";
-	import * as Drawer from "$lib/components/ui/drawer/index.js";
-	import { Button } from "$lib/components/ui/button/index.js";
-	import MenuIcon from "@lucide/svelte/icons/menu";
-	import ConnectionDot from "$lib/components/connection-dot.svelte";
-	import { cn } from "$lib/utils.js";
-	import { navItems } from "$lib/nav.js";
-	import { t } from "$lib/i18n/index.svelte.js";
+	import { Router } from 'sv-router';
+	import { navigate, route } from 'sv-router/generated';
+	import * as Tabs from '$lib/components/ui/tabs/index.js';
+	import * as Drawer from '$lib/components/ui/drawer/index.js';
+	import { Button } from '$lib/components/ui/button/index.js';
+	import MenuIcon from '@lucide/svelte/icons/menu';
+	import ConnectionDot from '$lib/components/connection-dot.svelte';
+	import { cn } from '$lib/utils.js';
+	import { navItems } from '$lib/nav.js';
+	import { t } from '$lib/i18n/index.svelte.js';
 
 	let drawerOpen = $state(false);
 
@@ -17,15 +17,15 @@
 	const activePath = $derived.by(() => {
 		const pathname = route.pathname;
 		const matched = navItems.find((item) =>
-			item.path === "/"
-				? pathname === "/"
+			item.path === '/'
+				? pathname === '/'
 				: pathname === item.path || pathname.startsWith(`${item.path}/`)
 		);
-		return matched?.path ?? "/";
+		return matched?.path ?? '/';
 	});
 	const activeLabel = $derived.by(() => {
 		const matched = navItems.find((item) => item.path === activePath);
-		return matched ? t(matched.labelKey) : "MaaWeb";
+		return matched ? t(matched.labelKey) : 'MaaWeb';
 	});
 </script>
 
@@ -33,7 +33,7 @@
 	<!-- 桌面（≥md）：全宽 Tabs 即页面最高层，选中值与 URL 双向同步 -->
 	<Tabs.Root
 		value={activePath}
-		onValueChange={(value) => navigate(value as (typeof navItems)[number]["path"])}
+		onValueChange={(value) => navigate(value as (typeof navItems)[number]['path'])}
 		class="hidden w-full border-b bg-background md:flex"
 	>
 		<!-- Root 基类在横向模式是 flex-col（垂直页签用），故 List 与状态点
@@ -56,7 +56,7 @@
 		<Button
 			variant="ghost"
 			size="icon"
-			aria-label={t("Web.Nav.Open")}
+			aria-label={t('Web.Nav.Open')}
 			onclick={() => (drawerOpen = true)}
 		>
 			<MenuIcon />
@@ -69,16 +69,13 @@
 		<Drawer.Content>
 			<Drawer.Header>
 				<Drawer.Title>MaaWeb</Drawer.Title>
-				<Drawer.Description class="sr-only">{t("Web.Nav.SwitchPage")}</Drawer.Description>
+				<Drawer.Description class="sr-only">{t('Web.Nav.SwitchPage')}</Drawer.Description>
 			</Drawer.Header>
 			<nav class="flex flex-col gap-1 px-2 pb-4">
 				{#each navItems as item (item.path)}
 					<Button
 						variant="ghost"
-						class={cn(
-							"w-full justify-start",
-							item.path === activePath && "bg-muted font-semibold"
-						)}
+						class={cn('w-full justify-start', item.path === activePath && 'bg-muted font-semibold')}
 						onclick={() => {
 							drawerOpen = false;
 							if (item.path !== activePath) navigate(item.path);

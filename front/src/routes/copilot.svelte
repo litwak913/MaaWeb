@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { t } from "$lib/i18n/index.svelte.js";
+	import { t } from '$lib/i18n/index.svelte.js';
 </script>
 
-<p class="text-muted-foreground p-4 text-sm">{t("Web.Copilot.Placeholder")}</p>
+<p class="p-4 text-sm text-muted-foreground">{t('Web.Copilot.Placeholder')}</p>

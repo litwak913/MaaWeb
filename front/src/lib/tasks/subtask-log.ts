@@ -1,30 +1,30 @@
-import type { LogEntry } from "$lib/api/run-log.svelte.js";
-import { t, tm, type MessageKey } from "$lib/i18n/index.svelte.js";
-import { facilityLabelKey } from "./param-schema.js";
+import type { LogEntry } from '$lib/api/run-log.svelte.js';
+import { t, tm, type MessageKey } from '$lib/i18n/index.svelte.js';
+import { facilityLabelKey } from './param-schema.js';
 
 // MaaWpfGui GetLocalizedWhy + StageDropsTaskPlugin 直接上报的两种错误。
 const WHY_KEYS = new Map<string, MessageKey>([
-	["recognition error", "Asst.Recruit.IdentifyTheMistakes"],
-	["refresh count reached the limit", "Asst.Recruit.RefreshLimitReached"],
-	["UnknownStage", "Asst.Drop.PenguinUploadUnknownStage"],
-	["NotThreeStars", "Asst.Drop.PenguinUploadNotThreeStars"],
-	["UnknownTimes", "Asst.Drop.PenguinUploadUnknownTimes"],
-	["UnknownDropType", "Asst.Drop.PenguinUploadUnknownDropType"],
-	["UnknownDrops", "Asst.Drop.PenguinUploadUnknownDrops"],
-	["drop recognition error", "Asst.Drop.RecognitionError"],
-	["stage without reward", "Asst.Fight.TheEx"],
+	['recognition error', 'Asst.Recruit.IdentifyTheMistakes'],
+	['refresh count reached the limit', 'Asst.Recruit.RefreshLimitReached'],
+	['UnknownStage', 'Asst.Drop.PenguinUploadUnknownStage'],
+	['NotThreeStars', 'Asst.Drop.PenguinUploadNotThreeStars'],
+	['UnknownTimes', 'Asst.Drop.PenguinUploadUnknownTimes'],
+	['UnknownDropType', 'Asst.Drop.PenguinUploadUnknownDropType'],
+	['UnknownDrops', 'Asst.Drop.PenguinUploadUnknownDrops'],
+	['drop recognition error', 'Asst.Drop.RecognitionError'],
+	['stage without reward', 'Asst.Fight.TheEx']
 ]);
 
 function isCount(value: unknown, min = 0): value is number {
-	return typeof value === "number" && Number.isSafeInteger(value) && value >= min;
+	return typeof value === 'number' && Number.isSafeInteger(value) && value >= min;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
+	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function text(value: unknown): string {
-	return typeof value === "string" ? value.trim() : "";
+	return typeof value === 'string' ? value.trim() : '';
 }
 
 export interface DropStat {
@@ -42,15 +42,15 @@ export function stageDropStats(value: unknown): DropStat[] {
 		if (!isRecord(item)) continue;
 		const name = text(item.itemName);
 		// WPF 用家具零件的图标代表家具掉落，名称仍显示「家具」。
-		const furniture = name === "furni";
-		const id = furniture ? "3401" : text(item.itemId);
+		const furniture = name === 'furni';
+		const id = furniture ? '3401' : text(item.itemId);
 		if (!name && !id) continue;
 		stats.push({
 			id,
-			name: furniture ? t("Asst.Drop.Furniture") : name || id,
+			name: furniture ? t('Asst.Drop.Furniture') : name || id,
 			furniture,
 			quantity: isCount(item.quantity) ? item.quantity : 0,
-			addQuantity: isCount(item.addQuantity) ? item.addQuantity : 0,
+			addQuantity: isCount(item.addQuantity) ? item.addQuantity : 0
 		});
 	}
 	return stats.sort((a, b) => b.addQuantity - a.addQuantity || b.quantity - a.quantity);
@@ -59,7 +59,7 @@ export function stageDropStats(value: unknown): DropStat[] {
 function tagNames(value: unknown): string[] {
 	return Array.isArray(value)
 		? value
-				.filter((tag): tag is string => typeof tag === "string" && tag.trim() !== "")
+				.filter((tag): tag is string => typeof tag === 'string' && tag.trim() !== '')
 				.map((tag) => tag.trim())
 		: [];
 }
@@ -74,8 +74,8 @@ function starLevel(value: unknown): number {
 	return isCount(value, 1) && value <= 6 ? value : 0;
 }
 
-function recruitOperators(value: unknown): RecruitCombination["opers"] {
-	const opers: RecruitCombination["opers"] = [];
+function recruitOperators(value: unknown): RecruitCombination['opers'] {
+	const opers: RecruitCombination['opers'] = [];
 	if (!Array.isArray(value)) return opers;
 	for (const oper of value) {
 		const data: Record<string, unknown> = isRecord(oper) ? oper : { name: oper };
@@ -88,14 +88,15 @@ function recruitOperators(value: unknown): RecruitCombination["opers"] {
 }
 
 /** Native 顶层 tags 是全部识别项，卡面只展示首组；result 缺失或不可用时退回扁平 tags/opers。 */
-export function recruitLogResult(params: LogEntry["params"]) {
+export function recruitLogResult(params: LogEntry['params']) {
 	const rows: unknown[] = Array.isArray(params.result) ? params.result : [];
 	const nativeGroups: RecruitCombination[] = [];
 	for (const row of rows) {
 		if (!isRecord(row)) continue;
 		const tags = tagNames(row.tags);
 		const opers = recruitOperators(row.opers);
-		if (tags.length || opers.length) nativeGroups.push({ tags, opers, level: starLevel(row.level) });
+		if (tags.length || opers.length)
+			nativeGroups.push({ tags, opers, level: starLevel(row.level) });
 	}
 	const native = nativeGroups.length > 0;
 	const groups: RecruitCombination[] = [...nativeGroups];
@@ -109,135 +110,135 @@ export function recruitLogResult(params: LogEntry["params"]) {
 		level,
 		rare: level >= 5,
 		tags: groups[0]?.tags ?? [],
-		opers: native ? [] : groups[0]?.opers ?? [],
+		opers: native ? [] : (groups[0]?.opers ?? []),
 		groups,
 		// 单组且无候选时详情只会重复卡面标签，不开放浮层；开放时必有分组或候选内容。
-		hasDetail: groups.length > 1 || groups.some((group) => group.opers.length > 0),
+		hasDetail: groups.length > 1 || groups.some((group) => group.opers.length > 0)
 	};
 }
 
 export function recruitLogTags({ kind, params }: LogEntry): string[] {
 	switch (kind) {
-		case "recruit_tags_detected":
-		case "recruit_tags_selected":
+		case 'recruit_tags_detected':
+		case 'recruit_tags_selected':
 			return tagNames(params.tags);
-		case "recruit_special_tag":
-		case "recruit_preserved_tag":
-		case "recruit_robot_tag":
+		case 'recruit_special_tag':
+		case 'recruit_preserved_tag':
+		case 'recruit_robot_tag':
 			return tagNames([params.tag]);
 		default:
 			return [];
 	}
 }
 
-function formatFacility({ facility, index }: LogEntry["params"]): string {
-	if (typeof facility !== "string" || !facility) {
-		return "";
+function formatFacility({ facility, index }: LogEntry['params']): string {
+	if (typeof facility !== 'string' || !facility) {
+		return '';
 	}
 	const key = facilityLabelKey(facility);
 	const name = key ? t(key) : facility;
-	return isCount(index) ? `${name} ${String(index + 1).padStart(2, "0")}` : name;
+	return isCount(index) ? `${name} ${String(index + 1).padStart(2, '0')}` : name;
 }
 
-function formatFightTimes(params: LogEntry["params"]): string {
+function formatFightTimes(params: LogEntry['params']): string {
 	const { times_finished, series, sanity_cost, finished } = params;
 	const parts: string[] = [];
 	if (isCount(times_finished)) {
-		parts.push(t("Web.Log.Fight.Completed", { count: times_finished }));
+		parts.push(t('Web.Log.Fight.Completed', { count: times_finished }));
 	}
 	// 达限时 core 也可能上报下一轮的倍率和消耗，但不会实际开战。
 	if (finished === true) {
-		parts.push(t("Web.Log.Fight.Finished"));
+		parts.push(t('Web.Log.Fight.Finished'));
 	} else {
 		if (isCount(series, 1)) {
-			parts.push(t("Web.Log.Fight.Series", { count: series }));
+			parts.push(t('Web.Log.Fight.Series', { count: series }));
 		}
 		if (isCount(sanity_cost)) {
-			parts.push(t("Web.Log.Fight.Cost", { cost: sanity_cost }));
+			parts.push(t('Web.Log.Fight.Cost', { cost: sanity_cost }));
 		}
 	}
-	return parts.length ? parts.join(" · ") : t("Web.Log.Fight.CountUnavailable");
+	return parts.length ? parts.join(' · ') : t('Web.Log.Fight.CountUnavailable');
 }
 
 function subtaskErrorLabel({ message, params, what, why }: LogEntry): string {
-	const name = typeof params.subtask === "string" ? params.subtask.trim() : "";
-	const label = name ? t("Web.Log.SubtaskFailed", { name }) : tm(message);
+	const name = typeof params.subtask === 'string' ? params.subtask.trim() : '';
+	const label = name ? t('Web.Log.SubtaskFailed', { name }) : tm(message);
 	return what?.trim() && what !== name && what !== why ? `${label} · ${what}` : label;
 }
 
 function formatError(entry: LogEntry): string {
 	const { kind, message, why } = entry;
-	const label = kind === "subtask_error" ? subtaskErrorLabel(entry) : tm(message);
-	if (!why?.trim() || (kind === "drops_recognition_error" && why === "recognition error")) {
+	const label = kind === 'subtask_error' ? subtaskErrorLabel(entry) : tm(message);
+	if (!why?.trim() || (kind === 'drops_recognition_error' && why === 'recognition error')) {
 		return label;
 	}
 	const key = WHY_KEYS.get(why);
 	if (key === message.key) {
 		return label;
 	}
-	if (kind === "check_stage_invalid" && key === "Asst.Fight.TheEx") {
+	if (kind === 'check_stage_invalid' && key === 'Asst.Fight.TheEx') {
 		return t(key);
 	}
-	return t("Web.Log.WithReason", { message: label, reason: key ? t(key) : why });
+	return t('Web.Log.WithReason', { message: label, reason: key ? t(key) : why });
 }
 
 /** 只在渲染时翻译；每条日志独立使用自身的参数，允许 WS 丢帧或中途加入。 */
 export function formatSubtask(entry: LogEntry): string {
 	const { kind, params, message } = entry;
 	const { exec_times, current_sanity, max_sanity, stars } = params;
-	const stage = typeof params.stage_code === "string" ? params.stage_code : "";
+	const stage = typeof params.stage_code === 'string' ? params.stage_code : '';
 	switch (kind) {
-		case "mission_started":
+		case 'mission_started':
 			// StartButton2 / AnnihilationConfirm 的执行次数是轮次，连战时一轮包含多次作战。
+			return isCount(exec_times, 1) ? t('Web.Log.Fight.Round', { round: exec_times }) : tm(message);
+		case 'stone_used':
 			return isCount(exec_times, 1)
-				? t("Web.Log.Fight.Round", { round: exec_times })
+				? t('Web.Log.Fight.StoneUsed', { count: exec_times })
 				: tm(message);
-		case "stone_used":
-			return isCount(exec_times, 1)
-				? t("Web.Log.Fight.StoneUsed", { count: exec_times })
-				: tm(message);
-		case "sanity_before_stage":
+		case 'sanity_before_stage':
 			if (!isCount(current_sanity)) {
-				return t("Web.Log.Fight.SanityUnavailable");
+				return t('Web.Log.Fight.SanityUnavailable');
 			}
-			return t("Web.Log.Fight.Sanity", {
-				value: isCount(max_sanity, 1) ? `${current_sanity}/${max_sanity}` : current_sanity,
+			return t('Web.Log.Fight.Sanity', {
+				value: isCount(max_sanity, 1) ? `${current_sanity}/${max_sanity}` : current_sanity
 			});
-		case "fight_times":
+		case 'fight_times':
 			return formatFightTimes(params);
-		case "stage_queue_mission_completed": {
-			const rating = isCount(stars, 1) ? t("Web.Task.Field.StarLevel", { level: stars }) : "";
-			return [stage, tm(message), rating].filter(Boolean).join(" · ");
+		case 'stage_queue_mission_completed': {
+			const rating = isCount(stars, 1) ? t('Web.Task.Field.StarLevel', { level: stars }) : '';
+			return [stage, tm(message), rating].filter(Boolean).join(' · ');
 		}
-		case "stage_queue_unable_to_agent":
-			return [stage, tm(message)].filter(Boolean).join(" · ");
-		case "recruit_support_operator":
-			return typeof params.name === "string" && params.name.trim()
-				? t("Asst.Recruit.SupportOperator", [params.name])
+		case 'stage_queue_unable_to_agent':
+			return [stage, tm(message)].filter(Boolean).join(' · ');
+		case 'recruit_support_operator':
+			return typeof params.name === 'string' && params.name.trim()
+				? t('Asst.Recruit.SupportOperator', [params.name])
 				: tm(message);
-		case "recruit_tags_refreshed":
+		case 'recruit_tags_refreshed':
 			return isCount(params.count)
-				? t("Web.Log.Recruit.Refreshed", { count: params.count })
+				? t('Web.Log.Recruit.Refreshed', { count: params.count })
 				: tm(message);
-		case "recruit_no_permit":
-			if (typeof params.continue !== "boolean") {
+		case 'recruit_no_permit':
+			if (typeof params.continue !== 'boolean') {
 				return tm(message);
 			}
-			return t(params.continue ? "Asst.Recruit.ContinueRefresh" : "Asst.Recruit.NoRecruitmentPermit");
-		case "recruit_permit_reserved":
+			return t(
+				params.continue ? 'Asst.Recruit.ContinueRefresh' : 'Asst.Recruit.NoRecruitmentPermit'
+			);
+		case 'recruit_permit_reserved':
 			return isCount(params.current)
-				? t("Asst.Recruit.PermitReserved", [params.current])
+				? t('Asst.Recruit.PermitReserved', [params.current])
 				: tm(message);
-		case "not_enough_staff":
-			return [formatFacility(params), tm(message)].filter(Boolean).join(" · ");
-		case "penguin_upload_skipped":
-			return [stage, formatError(entry)].filter(Boolean).join(" · ");
-		case "subtask_error":
-		case "recruit_error":
-		case "drops_recognition_error":
-		case "check_stage_invalid":
-		case "start_game_failed":
-		case "stop_game_failed":
+		case 'not_enough_staff':
+			return [formatFacility(params), tm(message)].filter(Boolean).join(' · ');
+		case 'penguin_upload_skipped':
+			return [stage, formatError(entry)].filter(Boolean).join(' · ');
+		case 'subtask_error':
+		case 'recruit_error':
+		case 'drops_recognition_error':
+		case 'check_stage_invalid':
+		case 'start_game_failed':
+		case 'stop_game_failed':
 			return formatError(entry);
 		default:
 			return tm(message);

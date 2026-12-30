@@ -1,17 +1,17 @@
 <script lang="ts">
-	import { get } from "svelte/store";
-	import { createVirtualizer } from "@tanstack/svelte-virtual";
-	import * as Card from "$lib/components/ui/card/index.js";
-	import * as Empty from "$lib/components/ui/empty/index.js";
-	import { Button } from "$lib/components/ui/button/index.js";
-	import { Spinner } from "$lib/components/ui/spinner/index.js";
-	import UnlinkIcon from "@lucide/svelte/icons/unlink";
-	import { getStatus } from "$lib/api/status.svelte.js";
-	import { runLog } from "$lib/api/run-log.svelte.js";
-	import { tasksSession } from "$lib/api/tasks.svelte.js";
-	import { t } from "$lib/i18n/index.svelte.js";
-	import LogCard from "./log-card.svelte";
-	import RunSummary from "./run-summary.svelte";
+	import { get } from 'svelte/store';
+	import { createVirtualizer } from '@tanstack/svelte-virtual';
+	import * as Card from '$lib/components/ui/card/index.js';
+	import * as Empty from '$lib/components/ui/empty/index.js';
+	import { Button } from '$lib/components/ui/button/index.js';
+	import { Spinner } from '$lib/components/ui/spinner/index.js';
+	import UnlinkIcon from '@lucide/svelte/icons/unlink';
+	import { getStatus } from '$lib/api/status.svelte.js';
+	import { runLog } from '$lib/api/run-log.svelte.js';
+	import { tasksSession } from '$lib/api/tasks.svelte.js';
+	import { t } from '$lib/i18n/index.svelte.js';
+	import LogCard from './log-card.svelte';
+	import RunSummary from './run-summary.svelte';
 
 	let scrollEl: HTMLDivElement | null = $state(null);
 	let follow = $state(true);
@@ -21,7 +21,7 @@
 			tasksSession.linking ||
 			tasksSession.starting ||
 			tasksSession.stopping ||
-			tasksSession.disconnecting,
+			tasksSession.disconnecting
 	);
 
 	const virtualizer = createVirtualizer<HTMLDivElement, HTMLDivElement>({
@@ -31,7 +31,7 @@
 		// 下一帧再校正行高，避免批量追加日志或快速滚动时在 ResizeObserver 内反复触发布局。
 		useAnimationFrameWithResizeObserver: true,
 		overscan: 8,
-		getItemKey: (index) => runLog.entries[index]?.id ?? index,
+		getItemKey: (index) => runLog.entries[index]?.id ?? index
 	});
 
 	// 条目数量或队尾 id 变化都同步给虚拟列表（环形缓冲满 1000 后长度不变但内容位移）
@@ -44,7 +44,7 @@
 		const instance = get(virtualizer);
 		instance.setOptions({
 			count,
-			getItemKey: (index) => entries[index]?.id ?? index,
+			getItemKey: (index) => entries[index]?.id ?? index
 		});
 	});
 
@@ -80,56 +80,56 @@
 	}
 
 	function measureRow(node: HTMLDivElement, index: number) {
-		node.setAttribute("data-index", String(index));
+		node.setAttribute('data-index', String(index));
 		const instance = get(virtualizer);
 		instance.measureElement(node);
 		return {
 			update(nextIndex: number) {
-				node.setAttribute("data-index", String(nextIndex));
+				node.setAttribute('data-index', String(nextIndex));
 				instance.measureElement(node);
 			},
 			destroy() {
 				instance.measureElement(null);
-			},
+			}
 		};
 	}
 </script>
 
 <Card.Root class="flex h-full min-h-0 flex-col">
 	<Card.Header class="flex flex-row items-center justify-between gap-2">
-		<Card.Title>{t("Web.Tasks.LogTitle")}</Card.Title>
+		<Card.Title>{t('Web.Tasks.LogTitle')}</Card.Title>
 		{#if connected}
 			<Button
 				variant="outline"
 				size="sm"
 				disabled={disconnectDisabled}
-				title={t("Web.Tasks.DisconnectHint")}
+				title={t('Web.Tasks.DisconnectHint')}
 				onclick={() => void tasksSession.disconnect()}
 			>
 				{#if tasksSession.disconnecting}
 					<Spinner data-icon="inline-start" />
-					{t("Web.Tasks.Disconnecting")}
+					{t('Web.Tasks.Disconnecting')}
 				{:else}
 					<UnlinkIcon data-icon="inline-start" />
-					{t("Web.Tasks.Disconnect")}
+					{t('Web.Tasks.Disconnect')}
 				{/if}
 			</Button>
 		{/if}
 	</Card.Header>
 	<Card.Content class="flex min-h-0 flex-1 flex-col overflow-hidden p-0">
 		{#if tasksSession.summary}
-			<div class="border-border/60 shrink-0 border-b p-2" data-run-summary="completed">
+			<div class="shrink-0 border-b border-border/60 p-2" data-run-summary="completed">
 				<RunSummary summary={tasksSession.summary} />
 			</div>
 		{:else if tasksSession.running && tasksSession.chains.length > 0}
-			<div class="border-border/60 shrink-0 border-b p-2" data-run-summary="live">
+			<div class="shrink-0 border-b border-border/60 p-2" data-run-summary="live">
 				<RunSummary summary={{ chains: tasksSession.chains }} live />
 			</div>
 		{/if}
 		{#if runLog.entries.length === 0}
 			<Empty.Root class="min-h-0 flex-1">
 				<Empty.Header>
-					<Empty.Description>{t("Web.Tasks.LogPlaceholder")}</Empty.Description>
+					<Empty.Description>{t('Web.Tasks.LogPlaceholder')}</Empty.Description>
 				</Empty.Header>
 			</Empty.Root>
 		{:else}
@@ -147,13 +147,13 @@
 							use:measureRow={row.index}
 						>
 							{#if entry}
-								{#if entry.kind === "completed"}
+								{#if entry.kind === 'completed'}
 									<RunSummary
 										summary={{
 											ts: entry.at.getTime(),
 											duration_ms: entry.duration_ms ?? 0,
 											finished_tasks: entry.finished_tasks ?? [],
-											chains: entry.chains ?? [],
+											chains: entry.chains ?? []
 										}}
 									/>
 								{:else}

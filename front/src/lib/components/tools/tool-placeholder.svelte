@@ -1,7 +1,7 @@
 <script lang="ts">
-	import * as Empty from "$lib/components/ui/empty/index.js";
-	import ConstructionIcon from "@lucide/svelte/icons/construction";
-	import { t, type MessageKey } from "$lib/i18n/index.svelte.js";
+	import * as Empty from '$lib/components/ui/empty/index.js';
+	import ConstructionIcon from '@lucide/svelte/icons/construction';
+	import { t, type MessageKey } from '$lib/i18n/index.svelte.js';
 
 	let { labelKey }: { labelKey: MessageKey } = $props();
 </script>
@@ -13,7 +13,7 @@
 				<ConstructionIcon />
 			</Empty.Media>
 			<Empty.Title>{t(labelKey)}</Empty.Title>
-			<Empty.Description>{t("Web.Tools.ComingSoon")}</Empty.Description>
+			<Empty.Description>{t('Web.Tools.ComingSoon')}</Empty.Description>
 		</Empty.Header>
 	</Empty.Root>
 </div>

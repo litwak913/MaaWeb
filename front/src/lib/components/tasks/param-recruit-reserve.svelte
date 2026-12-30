@@ -1,11 +1,15 @@
 <script lang="ts">
-	import MinusIcon from "@lucide/svelte/icons/minus";
-	import PlusIcon from "@lucide/svelte/icons/plus";
-	import * as InputGroup from "$lib/components/ui/input-group/index.js";
-	import { t, type MessageKey } from "$lib/i18n/index.svelte.js";
+	import MinusIcon from '@lucide/svelte/icons/minus';
+	import PlusIcon from '@lucide/svelte/icons/plus';
+	import * as InputGroup from '$lib/components/ui/input-group/index.js';
+	import { t, type MessageKey } from '$lib/i18n/index.svelte.js';
 
 	let {
-		value, disabled, invalid, onchange, onDraftError,
+		value,
+		disabled,
+		invalid,
+		onchange,
+		onDraftError
 	}: {
 		value: number;
 		disabled: boolean;
@@ -17,7 +21,7 @@
 	const valid = $derived(Number.isInteger(draft) && draft >= 1 && draft <= 999);
 
 	$effect(() => {
-		onDraftError(valid || disabled ? null : "Web.Recruit.ReserveRange");
+		onDraftError(valid || disabled ? null : 'Web.Recruit.ReserveRange');
 	});
 	$effect(() => () => onDraftError(null));
 
@@ -31,7 +35,7 @@
 	<InputGroup.Addon>
 		<InputGroup.Button
 			size="icon-xs"
-			aria-label={t("Web.Recruit.Decrease")}
+			aria-label={t('Web.Recruit.Decrease')}
 			disabled={disabled || value <= 1}
 			onclick={() => update(value - 1)}
 		>
@@ -45,14 +49,14 @@
 		step={1}
 		value={draft}
 		{disabled}
-		aria-label={t("Recruit.Level3PermitReserve")}
+		aria-label={t('Recruit.Level3PermitReserve')}
 		aria-invalid={invalid || !valid}
 		oninput={(e) => update(e.currentTarget.valueAsNumber)}
 	/>
 	<InputGroup.Addon align="inline-end">
 		<InputGroup.Button
 			size="icon-xs"
-			aria-label={t("Web.Recruit.Increase")}
+			aria-label={t('Web.Recruit.Increase')}
 			disabled={disabled || value >= 999}
 			onclick={() => update(value + 1)}
 		>

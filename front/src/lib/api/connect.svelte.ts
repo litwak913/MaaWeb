@@ -1,18 +1,18 @@
-import { apiFetch } from "./client.js";
-import { apiErrorText, apiErrorToMessage } from "./error-message.js";
-import { ws } from "./ws.svelte.js";
-import { refreshStatus } from "./status.svelte.js";
-import { t, tm, type Message } from "$lib/i18n/index.svelte.js";
+import { apiFetch } from './client.js';
+import { apiErrorText, apiErrorToMessage } from './error-message.js';
+import { ws } from './ws.svelte.js';
+import { refreshStatus } from './status.svelte.js';
+import { t, tm, type Message } from '$lib/i18n/index.svelte.js';
 import type {
 	AsyncCallPayload,
 	ConfigDocument,
 	ConnectAccepted,
 	ConnectRequestBody,
-	ConnectionInfoPayload,
-} from "./types.js";
+	ConnectionInfoPayload
+} from './types.js';
 
 /** 连接会话阶段：定音靠 async_call 帧（details.ret）；unknown = 软超时收口 */
-export type ConnectPhase = "idle" | "pending" | "success" | "failed" | "unknown";
+export type ConnectPhase = 'idle' | 'pending' | 'success' | 'failed' | 'unknown';
 
 /** 过程日志行：connection 帧逐条（UuidGot/Connected/ConnectFailed…），失败原因在 why */
 export interface ConnectLogLine {
@@ -41,12 +41,12 @@ const LOG_LIMIT = 50;
  * 模块级常驻订阅两条 WS 帧——离开页面再回来，pending 会话不丢。
  */
 class ConnectSession {
-	phase = $state<ConnectPhase>("idle");
+	phase = $state<ConnectPhase>('idle');
 	form = $state<ConnectFormValues>({
-		adb_path: "",
-		address: "",
-		touch_mode: "adb",
-		extras: "",
+		adb_path: '',
+		address: '',
+		touch_mode: 'adb',
+		extras: ''
 	});
 	/** GET /api/config 预填完成（只拉一次，不回填用户后续编辑） */
 	formLoaded = $state(false);
@@ -62,41 +62,41 @@ class ConnectSession {
 	}
 
 	#callId: number | null = null;
-	#lastWhy = "";
+	#lastWhy = '';
 	#timer: ReturnType<typeof setTimeout> | null = null;
 	#nextLogId = 0;
 
 	constructor() {
-		ws.on("connection", (data) => {
+		ws.on('connection', (data) => {
 			// 仅在本次连接等待结果期间记录过程日志。
-			if (this.phase !== "pending") {
+			if (this.phase !== 'pending') {
 				return;
 			}
 			const payload = data as Partial<ConnectionInfoPayload>;
-			if (typeof payload?.what !== "string") {
+			if (typeof payload?.what !== 'string') {
 				return;
 			}
-			if (typeof payload.why === "string") {
+			if (typeof payload.why === 'string') {
 				this.#lastWhy = payload.why;
 			}
 			this.log.push({
 				id: this.#nextLogId++,
 				at: new Date(),
 				what: payload.what,
-				why: typeof payload.why === "string" ? payload.why : "",
+				why: typeof payload.why === 'string' ? payload.why : ''
 			});
 			if (this.log.length > LOG_LIMIT) {
 				this.log.splice(0, this.log.length - LOG_LIMIT);
 			}
 		});
-		ws.on("async_call", (data) => {
+		ws.on('async_call', (data) => {
 			const payload = data as Partial<AsyncCallPayload>;
 			// 防串台：只认 pending 中的 call_id（截图等其它异步调用不消费）。
 			// 202 响应（loopback RTT 毫秒级）恒先于 core 首个回调帧（Stub ≥150ms 步进、
 			// native adb 秒级），callId 已就位；极限乱序由 60s 软超时兜底。
 			if (
 				this.#callId === null ||
-				payload?.what !== "Connect" ||
+				payload?.what !== 'Connect' ||
 				payload.async_call_id !== this.#callId
 			) {
 				return;
@@ -111,20 +111,20 @@ class ConnectSession {
 			return;
 		}
 		try {
-			const doc = await apiFetch<ConfigDocument>("/api/config");
+			const doc = await apiFetch<ConfigDocument>('/api/config');
 			const conn = doc.connection;
-			if (typeof conn?.adb_path === "string") {
+			if (typeof conn?.adb_path === 'string') {
 				this.form.adb_path = conn.adb_path;
 			}
-			if (typeof conn?.address === "string") {
+			if (typeof conn?.address === 'string') {
 				this.form.address = conn.address;
 			}
-			if (typeof conn?.touch_mode === "string" && conn.touch_mode) {
+			if (typeof conn?.touch_mode === 'string' && conn.touch_mode) {
 				this.form.touch_mode = conn.touch_mode;
 			}
 			// extras 回填：非空对象 → 格式化进文本域；空/缺席 → 文本域留空
 			if (
-				typeof conn?.extras === "object" &&
+				typeof conn?.extras === 'object' &&
 				conn.extras !== null &&
 				!Array.isArray(conn.extras) &&
 				Object.keys(conn.extras).length > 0
@@ -145,30 +145,30 @@ class ConnectSession {
 		}
 		try {
 			const parsed: unknown = JSON.parse(raw);
-			if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-				return { ok: false, error: { key: "Web.Connection.ExtrasMustBeObject" } };
+			if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+				return { ok: false, error: { key: 'Web.Connection.ExtrasMustBeObject' } };
 			}
 			return { ok: true, value: parsed as Record<string, unknown> };
 		} catch (e) {
 			return {
 				ok: false,
 				error: {
-					key: "Web.Connection.ExtrasInvalidJson",
+					key: 'Web.Connection.ExtrasInvalidJson',
 					params: {
-						message: e instanceof Error ? e.message : t("Web.Connection.ParseFailed"),
-					},
-				},
+						message: e instanceof Error ? e.message : t('Web.Connection.ParseFailed')
+					}
+				}
 			};
 		}
 	}
 
 	/** 提交连接：字段校验 → POST /api/connect → 202+call_id 转 pending */
 	async submit(): Promise<void> {
-		if (this.phase === "pending") {
+		if (this.phase === 'pending') {
 			return;
 		}
 		if (!this.form.adb_path.trim() || !this.form.address.trim()) {
-			this.#failNow({ key: "Web.Connection.Error.MissingField" });
+			this.#failNow({ key: 'Web.Connection.Error.MissingField' });
 			return;
 		}
 		const extras = this.parseExtras();
@@ -180,26 +180,26 @@ class ConnectSession {
 			adb_path: this.form.adb_path.trim(),
 			address: this.form.address.trim(),
 			touch_mode: this.form.touch_mode,
-			...(Object.keys(extras.value).length > 0 ? { extras: extras.value } : {}),
+			...(Object.keys(extras.value).length > 0 ? { extras: extras.value } : {})
 		};
 		// 新会话：清上次日志与结果
 		this.log.splice(0, this.log.length);
-		this.#lastWhy = "";
+		this.#lastWhy = '';
 		this.persistWarning = null;
-		this.phase = "pending";
-		this.result = { key: "Connection.Connecting" };
+		this.phase = 'pending';
+		this.result = { key: 'Connection.Connecting' };
 		try {
-			const accepted = await apiFetch<ConnectAccepted>("/api/connect", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(body),
+			const accepted = await apiFetch<ConnectAccepted>('/api/connect', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(body)
 			});
 			this.#callId = accepted.call_id;
 			this.#timer = setTimeout(() => {
 				this.#timer = null;
 				this.#callId = null;
-				this.phase = "unknown";
-				this.result = { key: "Web.Connection.Timeout" };
+				this.phase = 'unknown';
+				this.result = { key: 'Web.Connection.Timeout' };
 				void refreshStatus();
 			}, SOFT_TIMEOUT_MS);
 		} catch (e) {
@@ -215,14 +215,14 @@ class ConnectSession {
 		}
 		this.#callId = null;
 		if (ok) {
-			this.phase = "success";
-			this.result = { key: "Web.Connection.Success" };
+			this.phase = 'success';
+			this.result = { key: 'Web.Connection.Success' };
 			void this.#persist();
 		} else {
-			this.phase = "failed";
+			this.phase = 'failed';
 			this.result = this.#lastWhy
-				? { key: "Web.Connection.FailedWithReason", params: { why: this.#lastWhy } }
-				: { key: "Web.Connection.FailedUnknown" };
+				? { key: 'Web.Connection.FailedWithReason', params: { why: this.#lastWhy } }
+				: { key: 'Web.Connection.FailedUnknown' };
 		}
 		void refreshStatus();
 	}
@@ -230,16 +230,16 @@ class ConnectSession {
 	/** 连接成功后 merge-PUT 持久化（best-effort，失败不回滚连接） */
 	async #persist(): Promise<void> {
 		try {
-			const doc = await apiFetch<ConfigDocument>("/api/config");
+			const doc = await apiFetch<ConfigDocument>('/api/config');
 			const conn: Record<string, unknown> = {
 				...(doc.connection ?? {}),
 				adb_path: this.form.adb_path.trim(),
 				address: this.form.address.trim(),
-				touch_mode: this.form.touch_mode,
+				touch_mode: this.form.touch_mode
 			};
 			// 全局客户端类型已落在 game.client_type 时清理旧 connection.client_type；
 			// 旧配置尚无 game 块时保留回退值，避免未迁移用户丢失选择。
-			if (typeof doc.game?.client_type === "string" && doc.game.client_type) {
+			if (typeof doc.game?.client_type === 'string' && doc.game.client_type) {
 				delete conn.client_type;
 			}
 			// extras 序列化为对象入配置（MaaFw 常客路径免重复粘贴）；
@@ -251,22 +251,22 @@ class ConnectSession {
 				delete conn.extras;
 			}
 			doc.connection = conn;
-			await apiFetch("/api/config", {
-				method: "PUT",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(doc),
+			await apiFetch('/api/config', {
+				method: 'PUT',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(doc)
 			});
 		} catch (e) {
 			this.persistWarning = {
-				key: "Web.Connection.PersistWarning",
-				params: { reason: apiErrorText(e) },
+				key: 'Web.Connection.PersistWarning',
+				params: { reason: apiErrorText(e) }
 			};
 		}
 	}
 
 	/** 未发出请求就失败（本地校验/网络错误）：留在 failed 相位但不进 pending */
 	#failNow(error: Message): void {
-		this.phase = "failed";
+		this.phase = 'failed';
 		this.result = error;
 	}
 }

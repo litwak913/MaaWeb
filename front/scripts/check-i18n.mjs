@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // 校验前端文案目录：重复键、语言间键集合一致性、{key=...} 嵌套引用可解析。
 // 由 `pnpm check` 调用，也可单独 `pnpm i18n:check`。
-import { readFileSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const LOCALES = ["zh-cn", "en-us"];
-const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/lib/i18n/locales");
+const LOCALES = ['zh-cn', 'en-us'];
+const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/lib/i18n/locales');
 // 键值均为双引号字符串字面量，允许值跨行书写
 const ENTRY_RE = /"((?:[^"\\]|\\.)+)"\s*:\s*"((?:[^"\\]|\\.)*)"/gs;
 
@@ -16,7 +16,7 @@ const catalogs = {};
 for (const locale of LOCALES) {
 	const file = path.join(dir, `${locale}.ts`);
 	const entries = new Map();
-	const source = readFileSync(file, "utf8").replace(/^\s*\/\/.*$/gm, "");
+	const source = readFileSync(file, 'utf8').replace(/^\s*\/\/.*$/gm, '');
 	for (const match of source.matchAll(ENTRY_RE)) {
 		const key = JSON.parse(`"${match[1]}"`);
 		if (entries.has(key)) {

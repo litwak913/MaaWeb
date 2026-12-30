@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { untrack } from "svelte";
-	import { Textarea } from "$lib/components/ui/textarea/index.js";
-	import type { FieldDescriptor } from "$lib/api/types.js";
-	import type { MessageKey } from "$lib/i18n/index.svelte.js";
+	import { untrack } from 'svelte';
+	import { Textarea } from '$lib/components/ui/textarea/index.js';
+	import type { FieldDescriptor } from '$lib/api/types.js';
+	import type { MessageKey } from '$lib/i18n/index.svelte.js';
 
 	let {
 		field,
@@ -11,7 +11,7 @@
 		inputId,
 		invalid,
 		onchange,
-		onDraftError,
+		onDraftError
 	}: {
 		field: FieldDescriptor;
 		value: unknown;
@@ -24,14 +24,14 @@
 
 	function formatValue(current: unknown): string {
 		if (current === undefined) {
-			return "";
+			return '';
 		}
-		return JSON.stringify(current, null, 2) ?? "";
+		return JSON.stringify(current, null, 2) ?? '';
 	}
 
 	function valueKey(current: unknown): string {
 		if (current === undefined) {
-			return "__undefined__";
+			return '__undefined__';
 		}
 		return JSON.stringify(current) ?? String(current);
 	}
@@ -61,7 +61,7 @@
 		if (disabled) {
 			return;
 		}
-		if (raw.trim() === "") {
+		if (raw.trim() === '') {
 			parseError = null;
 			syncedKey = valueKey(undefined);
 			onchange(undefined);
@@ -71,7 +71,7 @@
 		try {
 			parsed = JSON.parse(raw);
 		} catch {
-			parseError = "Web.Tasks.ParamsJsonInvalid";
+			parseError = 'Web.Tasks.ParamsJsonInvalid';
 			return;
 		}
 		parseError = null;
@@ -80,15 +80,15 @@
 	}
 
 	const placeholder = $derived(
-		field.default !== undefined ? JSON.stringify(field.default) : undefined,
+		field.default !== undefined ? JSON.stringify(field.default) : undefined
 	);
 </script>
 
 <Textarea
 	id={inputId}
 	value={draft}
-	placeholder={placeholder}
-	disabled={disabled}
+	{placeholder}
+	{disabled}
 	aria-invalid={invalid || parseError !== null}
 	rows={4}
 	spellcheck={false}

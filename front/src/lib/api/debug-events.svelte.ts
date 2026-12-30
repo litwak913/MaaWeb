@@ -1,6 +1,6 @@
-import { untrack } from "svelte";
-import { ws } from "./ws.svelte.js";
-import type { WsEventType, WsFrame } from "./types.js";
+import { untrack } from 'svelte';
+import { ws } from './ws.svelte.js';
+import type { WsEventType, WsFrame } from './types.js';
 
 /** 环形缓冲上限，限制调试页保留的事件数 */
 const BUFFER_LIMIT = 200;
@@ -22,7 +22,7 @@ class DebugEventStore {
 
 	#nextId = 0;
 	#started = false;
-	#wasOnline = ws.connection === "online";
+	#wasOnline = ws.connection === 'online';
 
 	start(): void {
 		if (this.#started) {
@@ -33,7 +33,7 @@ class DebugEventStore {
 
 		$effect.root(() => {
 			$effect(() => {
-				const online = ws.connection === "online";
+				const online = ws.connection === 'online';
 				const entered = online && !this.#wasOnline;
 				this.#wasOnline = online;
 				if (entered) {
@@ -49,14 +49,14 @@ class DebugEventStore {
 	}
 
 	#record(frame: WsFrame): void {
-		if (frame.type === "heartbeat") {
+		if (frame.type === 'heartbeat') {
 			this.heartbeatCount += 1;
 		}
 		this.events.push({
 			id: this.#nextId++,
 			type: frame.type,
 			data: frame.data,
-			at: new Date(),
+			at: new Date()
 		});
 		if (this.events.length > BUFFER_LIMIT) {
 			this.events.splice(0, this.events.length - BUFFER_LIMIT);

@@ -1,4 +1,4 @@
-import type { MessageKey } from "$lib/i18n/index.svelte.js";
+import type { MessageKey } from '$lib/i18n/index.svelte.js';
 
 // 参数表单本地草稿错误（数字/JSON 输入中的未落盘非法文本）：
 // 保存预检据此阻断 PUT，避免静默保存旧值。

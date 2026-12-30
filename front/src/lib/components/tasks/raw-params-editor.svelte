@@ -1,15 +1,15 @@
 <script lang="ts">
-	import { untrack } from "svelte";
-	import * as Field from "$lib/components/ui/field/index.js";
-	import { Textarea } from "$lib/components/ui/textarea/index.js";
-	import { t, type MessageKey } from "$lib/i18n/index.svelte.js";
+	import { untrack } from 'svelte';
+	import * as Field from '$lib/components/ui/field/index.js';
+	import { Textarea } from '$lib/components/ui/textarea/index.js';
+	import { t, type MessageKey } from '$lib/i18n/index.svelte.js';
 
 	let {
 		entryType,
 		params,
 		disabled,
 		onchange,
-		onDraftError,
+		onDraftError
 	}: {
 		entryType: string;
 		params: Record<string, unknown>;
@@ -18,7 +18,7 @@
 		onDraftError: (error: MessageKey | null) => void;
 	} = $props();
 
-	let draft = $state(untrack(() => JSON.stringify(params, null, 2) ?? "{}"));
+	let draft = $state(untrack(() => JSON.stringify(params, null, 2) ?? '{}'));
 	let syncedSnapshot = $state(untrack(() => JSON.stringify(params)));
 	let parseError = $state<MessageKey | null>(null);
 
@@ -28,7 +28,7 @@
 			return;
 		}
 		syncedSnapshot = snapshot;
-		draft = JSON.stringify(params, null, 2) ?? "{}";
+		draft = JSON.stringify(params, null, 2) ?? '{}';
 		parseError = null;
 	});
 
@@ -47,11 +47,11 @@
 		try {
 			parsed = JSON.parse(raw);
 		} catch {
-			parseError = "Web.Tasks.ParamsJsonInvalid";
+			parseError = 'Web.Tasks.ParamsJsonInvalid';
 			return;
 		}
-		if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-			parseError = "Web.Tasks.ParamsJsonObject";
+		if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+			parseError = 'Web.Tasks.ParamsJsonObject';
 			return;
 		}
 		parseError = null;
@@ -63,12 +63,12 @@
 
 <Field.Field data-invalid={parseError !== null} data-disabled={disabled}>
 	<Field.FieldLabel for="task-params-json">
-		{t("Web.Tasks.ParamsJsonLabel")}
+		{t('Web.Tasks.ParamsJsonLabel')}
 	</Field.FieldLabel>
 	<Textarea
 		id="task-params-json"
 		value={draft}
-		disabled={disabled}
+		{disabled}
 		aria-invalid={parseError !== null}
 		rows={14}
 		spellcheck={false}
@@ -79,6 +79,6 @@
 	{#if parseError}
 		<Field.FieldError>{t(parseError)}</Field.FieldError>
 	{:else}
-		<Field.FieldDescription>{t("Web.Tasks.ParamsJsonHint")}</Field.FieldDescription>
+		<Field.FieldDescription>{t('Web.Tasks.ParamsJsonHint')}</Field.FieldDescription>
 	{/if}
 </Field.Field>

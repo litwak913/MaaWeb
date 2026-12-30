@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { acquireAvatar, operatorName } from "$lib/api/operators.svelte.js";
-	import type { Operator } from "$lib/api/types.js";
-	import * as Avatar from "$lib/components/ui/avatar/index.js";
+	import { acquireAvatar, operatorName } from '$lib/api/operators.svelte.js';
+	import type { Operator } from '$lib/api/types.js';
+	import * as Avatar from '$lib/components/ui/avatar/index.js';
 
 	let { operator, class: className }: { operator: Operator; class?: string } = $props();
 	let src = $state<string>();
@@ -19,7 +19,9 @@
 				url = URL.createObjectURL(blob);
 				src = url;
 			},
-			() => { /* 文件已移除或请求失败时保留占位 */ },
+			() => {
+				/* 文件已移除或请求失败时保留占位 */
+			}
 		);
 		return () => {
 			active = false;
@@ -31,5 +33,5 @@
 
 <Avatar.Root class={className}>
 	<Avatar.Image {src} alt={name} />
-	<Avatar.Fallback>{Array.from(name).slice(0, 2).join("")}</Avatar.Fallback>
+	<Avatar.Fallback>{Array.from(name).slice(0, 2).join('')}</Avatar.Fallback>
 </Avatar.Root>

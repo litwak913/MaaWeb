@@ -1,24 +1,24 @@
 <script lang="ts">
-	import { navigate } from "sv-router/generated";
-	import * as Alert from "$lib/components/ui/alert/index.js";
-	import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
-	import { Badge } from "$lib/components/ui/badge/index.js";
-	import { Button, buttonVariants } from "$lib/components/ui/button/index.js";
-	import * as Card from "$lib/components/ui/card/index.js";
-	import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
-	import * as Empty from "$lib/components/ui/empty/index.js";
-	import { Spinner } from "$lib/components/ui/spinner/index.js";
-	import PlusIcon from "@lucide/svelte/icons/plus";
-	import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
-	import XIcon from "@lucide/svelte/icons/x";
-	import { getStatus } from "$lib/api/status.svelte.js";
-	import { ADDABLE_TASK_TYPES, tasksSession } from "$lib/api/tasks.svelte.js";
-	import { taskEntryDisplayName, taskTypeLabel } from "$lib/tasks/task-entry.js";
-	import { cn } from "$lib/utils.js";
-	import { t, type MessageKey } from "$lib/i18n/index.svelte.js";
-	import type { TaskEntry, TaskTypeDescriptor } from "$lib/api/types.js";
-	import QueueItem from "./queue-item.svelte";
-	import RenameTaskDialog from "./rename-task-dialog.svelte";
+	import { navigate } from 'sv-router/generated';
+	import * as Alert from '$lib/components/ui/alert/index.js';
+	import * as AlertDialog from '$lib/components/ui/alert-dialog/index.js';
+	import { Badge } from '$lib/components/ui/badge/index.js';
+	import { Button, buttonVariants } from '$lib/components/ui/button/index.js';
+	import * as Card from '$lib/components/ui/card/index.js';
+	import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
+	import * as Empty from '$lib/components/ui/empty/index.js';
+	import { Spinner } from '$lib/components/ui/spinner/index.js';
+	import PlusIcon from '@lucide/svelte/icons/plus';
+	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
+	import XIcon from '@lucide/svelte/icons/x';
+	import { getStatus } from '$lib/api/status.svelte.js';
+	import { ADDABLE_TASK_TYPES, tasksSession } from '$lib/api/tasks.svelte.js';
+	import { taskEntryDisplayName, taskTypeLabel } from '$lib/tasks/task-entry.js';
+	import { cn } from '$lib/utils.js';
+	import { t, type MessageKey } from '$lib/i18n/index.svelte.js';
+	import type { TaskEntry, TaskTypeDescriptor } from '$lib/api/types.js';
+	import QueueItem from './queue-item.svelte';
+	import RenameTaskDialog from './rename-task-dialog.svelte';
 
 	const snapshot = $derived(getStatus());
 	const running = $derived(tasksSession.running);
@@ -34,49 +34,47 @@
 	let renameOpen = $state(false);
 	let renameIndex = $state<number | null>(null);
 	const renameEntry = $derived(
-		renameIndex !== null ? (tasksSession.queue[renameIndex] ?? null) : null,
+		renameIndex !== null ? (tasksSession.queue[renameIndex] ?? null) : null
 	);
 	const renameTypeLabel = $derived(
-		renameEntry
-			? taskTypeLabel(renameEntry.type, tasksSession.descriptorFor(renameEntry.type))
-			: "",
+		renameEntry ? taskTypeLabel(renameEntry.type, tasksSession.descriptorFor(renameEntry.type)) : ''
 	);
 
 	let removeOpen = $state(false);
 	let removeTarget = $state<{ index: number; positionLabel: string; name: string } | null>(null);
 	const removeMessage = $derived(
 		removeTarget
-			? t("TaskQueue.ConfirmDeleteTaskMessage", [removeTarget.positionLabel, removeTarget.name])
-			: "",
+			? t('TaskQueue.ConfirmDeleteTaskMessage', [removeTarget.positionLabel, removeTarget.name])
+			: ''
 	);
 
 	let dragIndex = $state<number | null>(null);
 	let dropIndex = $state<number | null>(null);
 
-	const statusKind = $derived<"idle" | "connected" | "running" | "connecting">(
+	const statusKind = $derived<'idle' | 'connected' | 'running' | 'connecting'>(
 		running
-			? "running"
+			? 'running'
 			: linking || snapshot?.starting
-				? "connecting"
+				? 'connecting'
 				: snapshot?.connected
-					? "connected"
-					: "idle",
+					? 'connected'
+					: 'idle'
 	);
 	const statusKey = $derived<MessageKey>(
-		statusKind === "running"
-			? "Web.Tasks.Status.Running"
-			: statusKind === "connecting"
-				? "Web.Tasks.Status.Connecting"
-				: statusKind === "connected"
-					? "Web.Tasks.Status.Connected"
-					: "Web.Tasks.Status.Idle",
+		statusKind === 'running'
+			? 'Web.Tasks.Status.Running'
+			: statusKind === 'connecting'
+				? 'Web.Tasks.Status.Connecting'
+				: statusKind === 'connected'
+					? 'Web.Tasks.Status.Connected'
+					: 'Web.Tasks.Status.Idle'
 	);
 	const currentChain = $derived(tasksSession.currentChain ?? snapshot?.current_chain ?? null);
 
 	const addableTypes = $derived.by(() =>
 		ADDABLE_TASK_TYPES.map((type) => tasksSession.descriptorFor(type)).filter(
-			(descriptor): descriptor is TaskTypeDescriptor => descriptor !== undefined,
-		),
+			(descriptor): descriptor is TaskTypeDescriptor => descriptor !== undefined
+		)
 	);
 
 	function labelFor(entry: TaskEntry, descriptor: TaskTypeDescriptor | undefined): string {
@@ -107,7 +105,7 @@
 		removeTarget = {
 			index,
 			positionLabel: `${index + 1}-${taskTypeLabel(entry.type, descriptor)}`,
-			name: labelFor(entry, descriptor),
+			name: labelFor(entry, descriptor)
 		};
 		removeOpen = true;
 	}
@@ -124,7 +122,7 @@
 
 	function goToConnection(): void {
 		tasksSession.dismissConnectionRequired();
-		navigate("/settings/connection");
+		navigate('/settings/connection');
 	}
 
 	function resetDrag(): void {
@@ -140,8 +138,8 @@
 		dragIndex = index;
 		dropIndex = null;
 		if (event.dataTransfer) {
-			event.dataTransfer.effectAllowed = "move";
-			event.dataTransfer.setData("text/plain", String(index));
+			event.dataTransfer.effectAllowed = 'move';
+			event.dataTransfer.setData('text/plain', String(index));
 		}
 	}
 
@@ -156,7 +154,7 @@
 		const rect = event.currentTarget.getBoundingClientRect();
 		dropIndex = event.clientY < rect.top + rect.height / 2 ? index : index + 1;
 		if (event.dataTransfer) {
-			event.dataTransfer.dropEffect = "move";
+			event.dataTransfer.dropEffect = 'move';
 		}
 	}
 
@@ -183,10 +181,10 @@
 
 <Card.Root class="flex h-full min-h-0 flex-col">
 	<Card.Header>
-		<Card.Title>{t("Web.Tasks.QueueTitle")}</Card.Title>
+		<Card.Title>{t('Web.Tasks.QueueTitle')}</Card.Title>
 		<Card.Action>
 			{#if dirty}
-				<Badge variant="outline">{t("Web.Tasks.Unsaved")}</Badge>
+				<Badge variant="outline">{t('Web.Tasks.Unsaved')}</Badge>
 			{/if}
 		</Card.Action>
 	</Card.Header>
@@ -195,14 +193,14 @@
 		{#if tasksSession.structureConflict}
 			<Alert.Root variant="destructive">
 				<TriangleAlertIcon />
-				<Alert.Title>{t("Web.Tasks.StructureLockedTitle")}</Alert.Title>
-				<Alert.Description>{t("Web.Tasks.StructureLockedDescription")}</Alert.Description>
+				<Alert.Title>{t('Web.Tasks.StructureLockedTitle')}</Alert.Title>
+				<Alert.Description>{t('Web.Tasks.StructureLockedDescription')}</Alert.Description>
 				<Alert.Action>
 					<Button
 						variant="ghost"
 						size="icon-xs"
-						aria-label={t("Web.Tasks.Dismiss")}
-						title={t("Web.Tasks.Dismiss")}
+						aria-label={t('Web.Tasks.Dismiss')}
+						title={t('Web.Tasks.Dismiss')}
 						onclick={() => tasksSession.dismissStructureConflict()}
 					>
 						<XIcon />
@@ -212,29 +210,29 @@
 		{/if}
 
 		{#if locked}
-			<p class="text-muted-foreground text-xs">{t("Web.Tasks.QueueLockedHint")}</p>
+			<p class="text-xs text-muted-foreground">{t('Web.Tasks.QueueLockedHint')}</p>
 		{/if}
 
 		<div class="min-h-0 flex-1 overflow-y-auto">
 			{#if !tasksSession.loaded}
-				<p class="text-muted-foreground p-2 text-sm">{t("Web.Tasks.Loading")}</p>
+				<p class="p-2 text-sm text-muted-foreground">{t('Web.Tasks.Loading')}</p>
 			{:else if tasksSession.queue.length === 0}
 				<Empty.Root class="p-4">
 					<Empty.Header>
-						<Empty.Title>{t("Web.Tasks.QueueEmpty")}</Empty.Title>
-						<Empty.Description>{t("Web.Tasks.QueueEmptyHint")}</Empty.Description>
+						<Empty.Title>{t('Web.Tasks.QueueEmpty')}</Empty.Title>
+						<Empty.Description>{t('Web.Tasks.QueueEmptyHint')}</Empty.Description>
 					</Empty.Header>
 				</Empty.Root>
 			{:else}
 				<ul
 					class="flex flex-col gap-1"
-					title={locked ? undefined : t("Common.LabelSequence.Tip")}
+					title={locked ? undefined : t('Common.LabelSequence.Tip')}
 					ondragover={handleListDragOver}
 					ondrop={handleDrop}
 				>
 					{#each tasksSession.queue as entry, index (index)}
 						<li
-							class={cn("relative", dragIndex === index && "opacity-50")}
+							class={cn('relative', dragIndex === index && 'opacity-50')}
 							draggable={!locked}
 							ondragstart={(event) => handleDragStart(event, index)}
 							ondragover={(event) => handleDragOver(event, index)}
@@ -242,7 +240,7 @@
 						>
 							{#if dragIndex !== null && dropIndex === index}
 								<span
-									class="bg-primary pointer-events-none absolute inset-x-1 -top-1 z-10 h-0.5 rounded-full"
+									class="pointer-events-none absolute inset-x-1 -top-1 z-10 h-0.5 rounded-full bg-primary"
 									aria-hidden="true"
 								></span>
 							{/if}
@@ -253,7 +251,7 @@
 								selected={tasksSession.selectedIndex === index}
 								{locked}
 								{canRun}
-								canCopy={!locked && entry.type !== "StartUp"}
+								canCopy={!locked && entry.type !== 'StartUp'}
 								status={tasksSession.entryStatus(index)}
 								isCurrent={tasksSession.currentEntryIndex === index}
 								label={labelFor(entry, tasksSession.descriptorFor(entry.type))}
@@ -268,7 +266,7 @@
 							/>
 							{#if dragIndex !== null && dropIndex === tasksSession.queue.length && index === tasksSession.queue.length - 1}
 								<span
-									class="bg-primary pointer-events-none absolute inset-x-1 -bottom-1 z-10 h-0.5 rounded-full"
+									class="pointer-events-none absolute inset-x-1 -bottom-1 z-10 h-0.5 rounded-full bg-primary"
 									aria-hidden="true"
 								></span>
 							{/if}
@@ -284,13 +282,10 @@
 		<div class="grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)] items-stretch">
 			<DropdownMenu.Root>
 				<DropdownMenu.Trigger
-					class={cn(
-						buttonVariants({ variant: "outline", size: "icon" }),
-						"rounded-r-none",
-					)}
+					class={cn(buttonVariants({ variant: 'outline', size: 'icon' }), 'rounded-r-none')}
 					disabled={locked || !tasksSession.loaded || !tasksSession.descriptorsLoaded}
-					aria-label={t("TaskQueue.AddTask")}
-					title={t("TaskQueue.AddTask")}
+					aria-label={t('TaskQueue.AddTask')}
+					title={t('TaskQueue.AddTask')}
 				>
 					<PlusIcon />
 				</DropdownMenu.Trigger>
@@ -298,14 +293,14 @@
 					<DropdownMenu.Group>
 						{#each addableTypes as descriptor (descriptor.type)}
 							<DropdownMenu.Item
-								disabled={descriptor.type === "StartUp" && hasStartUp}
+								disabled={descriptor.type === 'StartUp' && hasStartUp}
 								onSelect={() => tasksSession.addTask(descriptor.type)}
 							>
 								<span class="min-w-0 flex-1 truncate">
 									{t(descriptor.label_key as MessageKey)}
 								</span>
 								{#if descriptor.fields.length === 0}
-									<Badge variant="outline">{t("Web.Tasks.JsonAdvanced")}</Badge>
+									<Badge variant="outline">{t('Web.Tasks.JsonAdvanced')}</Badge>
 								{/if}
 							</DropdownMenu.Item>
 						{/each}
@@ -318,7 +313,7 @@
 				disabled={locked || !tasksSession.loaded || tasksSession.queue.length === 0}
 				onclick={() => tasksSession.selectAllEnabled()}
 			>
-				{t("TaskQueue.SelectAll")}
+				{t('TaskQueue.SelectAll')}
 			</Button>
 			<Button
 				variant="outline"
@@ -326,17 +321,17 @@
 				disabled={locked || !tasksSession.loaded || tasksSession.queue.length === 0}
 				onclick={() => tasksSession.invertEnabled()}
 			>
-				{t("TaskQueue.InverseClear.Inverse")}
+				{t('TaskQueue.InverseClear.Inverse')}
 			</Button>
 		</div>
 
 		<div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-			<Badge variant={statusKind === "running" ? "default" : "secondary"}>
+			<Badge variant={statusKind === 'running' ? 'default' : 'secondary'}>
 				{t(statusKey)}
 			</Badge>
 			{#if running && currentChain}
-				<span class="text-muted-foreground min-w-0 truncate">
-					{t("Web.Tasks.CurrentChain", { chain: currentChain })}
+				<span class="min-w-0 truncate text-muted-foreground">
+					{t('Web.Tasks.CurrentChain', { chain: currentChain })}
 				</span>
 			{/if}
 		</div>
@@ -344,11 +339,11 @@
 		{#if tasksSession.connectionRequired}
 			<Alert.Root>
 				<TriangleAlertIcon />
-				<Alert.Title>{t("Web.Tasks.ConnectionRequiredTitle")}</Alert.Title>
-				<Alert.Description>{t("Web.Tasks.ConnectionRequiredDescription")}</Alert.Description>
+				<Alert.Title>{t('Web.Tasks.ConnectionRequiredTitle')}</Alert.Title>
+				<Alert.Description>{t('Web.Tasks.ConnectionRequiredDescription')}</Alert.Description>
 				<Alert.Action>
 					<Button variant="outline" size="sm" onclick={goToConnection}>
-						{t("Web.Tasks.GoToConnection")}
+						{t('Web.Tasks.GoToConnection')}
 					</Button>
 				</Alert.Action>
 			</Alert.Root>
@@ -362,9 +357,9 @@
 		>
 			{#if saving}
 				<Spinner data-icon="inline-start" />
-				{t("Web.Tasks.Saving")}
+				{t('Web.Tasks.Saving')}
 			{:else}
-				{t("Web.Tasks.Save")}
+				{t('Web.Tasks.Save')}
 			{/if}
 		</Button>
 
@@ -378,11 +373,11 @@
 			>
 				{#if stopping}
 					<Spinner data-icon="inline-start" />
-					{t("Web.Tasks.Stopping")}
+					{t('Web.Tasks.Stopping')}
 				{:else if linking}
-					{t("Web.Tasks.CancelConnecting")}
+					{t('Web.Tasks.CancelConnecting')}
 				{:else}
-					{t("Common.Stop")}
+					{t('Common.Stop')}
 				{/if}
 			</Button>
 		{:else}
@@ -394,9 +389,9 @@
 			>
 				{#if starting}
 					<Spinner data-icon="inline-start" />
-					{t("Web.Tasks.Starting")}
+					{t('Web.Tasks.Starting')}
 				{:else}
-					{t("TaskQueue.LinkStart")}
+					{t('TaskQueue.LinkStart')}
 				{/if}
 			</Button>
 		{/if}
@@ -414,13 +409,13 @@
 <AlertDialog.Root bind:open={removeOpen}>
 	<AlertDialog.Content>
 		<AlertDialog.Header>
-			<AlertDialog.Title>{t("TaskQueue.ConfirmDeleteTask")}</AlertDialog.Title>
+			<AlertDialog.Title>{t('TaskQueue.ConfirmDeleteTask')}</AlertDialog.Title>
 			<AlertDialog.Description>{removeMessage}</AlertDialog.Description>
 		</AlertDialog.Header>
 		<AlertDialog.Footer>
-			<AlertDialog.Cancel variant="outline">{t("Common.No")}</AlertDialog.Cancel>
+			<AlertDialog.Cancel variant="outline">{t('Common.No')}</AlertDialog.Cancel>
 			<AlertDialog.Action variant="destructive" disabled={locked} onclick={confirmRemove}>
-				{t("Common.Yes")}
+				{t('Common.Yes')}
 			</AlertDialog.Action>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>

@@ -1,29 +1,29 @@
 <script lang="ts">
-	import * as Alert from "$lib/components/ui/alert/index.js";
-	import { Badge } from "$lib/components/ui/badge/index.js";
-	import * as Card from "$lib/components/ui/card/index.js";
-	import * as Collapsible from "$lib/components/ui/collapsible/index.js";
-	import * as Empty from "$lib/components/ui/empty/index.js";
-	import * as Field from "$lib/components/ui/field/index.js";
-	import * as Tabs from "$lib/components/ui/tabs/index.js";
-	import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
-	import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
-	import LockIcon from "@lucide/svelte/icons/lock";
-	import type { FieldDescriptor, TaskEntry } from "$lib/api/types.js";
-	import { tasksSession } from "$lib/api/tasks.svelte.js";
-	import { t, type MessageKey } from "$lib/i18n/index.svelte.js";
+	import * as Alert from '$lib/components/ui/alert/index.js';
+	import { Badge } from '$lib/components/ui/badge/index.js';
+	import * as Card from '$lib/components/ui/card/index.js';
+	import * as Collapsible from '$lib/components/ui/collapsible/index.js';
+	import * as Empty from '$lib/components/ui/empty/index.js';
+	import * as Field from '$lib/components/ui/field/index.js';
+	import * as Tabs from '$lib/components/ui/tabs/index.js';
+	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
+	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
+	import LockIcon from '@lucide/svelte/icons/lock';
+	import type { FieldDescriptor, TaskEntry } from '$lib/api/types.js';
+	import { tasksSession } from '$lib/api/tasks.svelte.js';
+	import { t, type MessageKey } from '$lib/i18n/index.svelte.js';
 	import {
 		createFieldRuleContext,
 		fieldGroup,
 		isFieldDisabled,
 		isFieldVisible,
-		type FieldRuleContext,
-	} from "$lib/tasks/param-layout.js";
-	import { validateTaskEntry } from "$lib/tasks/param-schema.js";
-	import { setParamDraftError } from "$lib/tasks/param-form-status.svelte.js";
-	import ParamField from "./param-field.svelte";
-	import ParamStarsField from "./param-stars-field.svelte";
-	import RawParamsEditor from "./raw-params-editor.svelte";
+		type FieldRuleContext
+	} from '$lib/tasks/param-layout.js';
+	import { validateTaskEntry } from '$lib/tasks/param-schema.js';
+	import { setParamDraftError } from '$lib/tasks/param-form-status.svelte.js';
+	import ParamField from './param-field.svelte';
+	import ParamStarsField from './param-stars-field.svelte';
+	import RawParamsEditor from './raw-params-editor.svelte';
 
 	const entry = $derived(tasksSession.selectedEntry);
 	const entryIndex = $derived(tasksSession.selectedIndex);
@@ -33,30 +33,28 @@
 			? descriptor
 				? t(descriptor.label_key as MessageKey)
 				: entry.type
-			: t("TaskQueue.TaskSettings"),
+			: t('TaskQueue.TaskSettings')
 	);
 
 	const isRawJson = $derived(descriptor ? descriptor.fields.length === 0 : entry !== null);
 	const runtimeLocked = $derived(
-		tasksSession.running && (!descriptor || !descriptor.runtime_params_supported),
+		tasksSession.running && (!descriptor || !descriptor.runtime_params_supported)
 	);
 	const runtimeEditableHint = $derived(
-		tasksSession.running && !runtimeLocked && descriptor !== undefined,
+		tasksSession.running && !runtimeLocked && descriptor !== undefined
 	);
 
-	const issues = $derived(
-		descriptor && entry ? validateTaskEntry(descriptor, entry.params) : [],
-	);
+	const issues = $derived(descriptor && entry ? validateTaskEntry(descriptor, entry.params) : []);
 	const issueByField = $derived(
-		new Map(issues.map((issue) => [issue.field, issue.reason] as const)),
+		new Map(issues.map((issue) => [issue.field, issue.reason] as const))
 	);
 	const ruleContext = $derived(
-		entry && descriptor ? createFieldRuleContext(entry.params, descriptor.fields) : null,
+		entry && descriptor ? createFieldRuleContext(entry.params, descriptor.fields) : null
 	);
 
 	interface DisplayField {
 		field: FieldDescriptor;
-		group: "basic" | "advanced";
+		group: 'basic' | 'advanced';
 		visible: boolean;
 		disabled: boolean;
 		issue: MessageKey | null;
@@ -75,14 +73,10 @@
 					group: fieldGroup(entry.type, field.name),
 					visible,
 					disabled: isFieldDisabled(entry.type, field.name, ruleContext),
-					issue,
+					issue
 				};
 			})
-			.filter(
-				(row) =>
-					row.group === "basic" &&
-					(row.visible || row.issue !== null),
-			);
+			.filter((row) => row.group === 'basic' && (row.visible || row.issue !== null));
 	});
 
 	const advancedFields = $derived.by<DisplayField[]>(() => {
@@ -98,31 +92,25 @@
 					group: fieldGroup(entry.type, field.name),
 					visible,
 					disabled: isFieldDisabled(entry.type, field.name, ruleContext),
-					issue,
+					issue
 				};
 			})
-			.filter(
-				(row) =>
-					row.group === "advanced" &&
-					(row.visible || row.issue !== null),
-			);
+			.filter((row) => row.group === 'advanced' && (row.visible || row.issue !== null));
 	});
 
 	// 当前选中条目的本地草稿错误（数字未完成输入 / JSON 解析失败等），由 ParamField 上报
 	let draftErrors = $state<Record<string, MessageKey>>({});
-	const contextKey = $derived(
-		entry && entryIndex !== null ? `${entryIndex}:${entry.type}` : null,
-	);
+	const contextKey = $derived(entry && entryIndex !== null ? `${entryIndex}:${entry.type}` : null);
 	let syncedContext: string | null = null;
-	let activeTab = $state("basic");
+	let activeTab = $state('basic');
 	let rawJsonOpen = $state(false);
 
 	const hasBasic = $derived(basicFields.length > 0);
 	const hasAdvanced = $derived(advancedFields.length > 0);
-	const rawDraftError = $derived("__raw__" in draftErrors);
+	const rawDraftError = $derived('__raw__' in draftErrors);
 	const basicErrorCount = $derived.by(() => {
 		let count = basicFields.filter(
-			(row) => row.issue !== null || row.field.name in draftErrors,
+			(row) => row.issue !== null || row.field.name in draftErrors
 		).length;
 		if (!hasAdvanced && rawDraftError) {
 			count += 1;
@@ -131,7 +119,7 @@
 	});
 	const advancedErrorCount = $derived.by(() => {
 		let count = advancedFields.filter(
-			(row) => row.issue !== null || row.field.name in draftErrors,
+			(row) => row.issue !== null || row.field.name in draftErrors
 		).length;
 		if (hasAdvanced && rawDraftError) {
 			count += 1;
@@ -147,7 +135,7 @@
 		if (key !== syncedContext) {
 			syncedContext = key;
 			draftErrors = {};
-			activeTab = "basic";
+			activeTab = 'basic';
 			rawJsonOpen = false;
 			lastBasicIssue = false;
 			lastAdvancedIssue = false;
@@ -157,14 +145,9 @@
 		const basicHasIssue = basicFields.some((row) => row.issue !== null);
 		const advancedHasIssue = advancedFields.some((row) => row.issue !== null);
 		if (basicHasIssue && !lastBasicIssue) {
-			activeTab = "basic";
-		} else if (
-			advancedHasIssue &&
-			!lastAdvancedIssue &&
-			hasAdvanced &&
-			!basicHasIssue
-		) {
-			activeTab = "advanced";
+			activeTab = 'basic';
+		} else if (advancedHasIssue && !lastAdvancedIssue && hasAdvanced && !basicHasIssue) {
+			activeTab = 'advanced';
 		}
 		lastBasicIssue = basicHasIssue;
 		lastAdvancedIssue = advancedHasIssue;
@@ -172,10 +155,10 @@
 
 	// 当前分区无可展示字段时回落到另一分区（如联动规则隐藏了某分区全部字段）
 	$effect(() => {
-		if (activeTab === "advanced" && !hasAdvanced) {
-			activeTab = "basic";
-		} else if (activeTab === "basic" && !hasBasic && hasAdvanced) {
-			activeTab = "advanced";
+		if (activeTab === 'advanced' && !hasAdvanced) {
+			activeTab = 'basic';
+		} else if (activeTab === 'basic' && !hasBasic && hasAdvanced) {
+			activeTab = 'advanced';
 		}
 	});
 
@@ -200,7 +183,7 @@
 	}
 
 	function handleRawDraftError(error: MessageKey | null): void {
-		reportDraftError("__raw__", error);
+		reportDraftError('__raw__', error);
 	}
 
 	function updateParam(fieldName: string, value: unknown): void {
@@ -234,17 +217,17 @@
 	index: number,
 	running: boolean,
 	locked: boolean,
-	ctx: FieldRuleContext,
+	ctx: FieldRuleContext
 )}
 	<Field.FieldGroup>
 		{#each rows as row (row.field.name)}
 			{@const disabled = locked || (running && !row.field.runtime_editable) || row.disabled}
-			{#if task.type === "Recruit" && ["select", "confirm", "recruitment_time"].includes(row.field.name)}
-				{#if row.field.name === "recruitment_time"}
+			{#if task.type === 'Recruit' && ['select', 'confirm', 'recruitment_time'].includes(row.field.name)}
+				{#if row.field.name === 'recruitment_time'}
 					<ParamStarsField
 						entry={task}
 						{disabled}
-						errorKey={row.issue ?? issueByField.get("select") ?? issueByField.get("confirm")}
+						errorKey={row.issue ?? issueByField.get('select') ?? issueByField.get('confirm')}
 						onchange={(next) => tasksSession.setRecruitOptions(index, next)}
 					/>
 				{/if}
@@ -267,21 +250,17 @@
 	</Field.FieldGroup>
 {/snippet}
 
-{#snippet rawJsonSection(
-	taskType: string,
-	params: Record<string, unknown>,
-	locked: boolean,
-)}
+{#snippet rawJsonSection(taskType: string, params: Record<string, unknown>, locked: boolean)}
 	<Collapsible.Root bind:open={rawJsonOpen}>
 		<Collapsible.Trigger
-			class="hover:bg-muted/50 flex w-full items-center gap-1.5 rounded-md border px-2 py-1.5 text-left text-sm font-medium transition-colors"
+			class="flex w-full items-center gap-1.5 rounded-md border px-2 py-1.5 text-left text-sm font-medium transition-colors hover:bg-muted/50"
 		>
 			{#if rawJsonOpen}
 				<ChevronDownIcon class="size-4" />
 			{:else}
 				<ChevronRightIcon class="size-4" />
 			{/if}
-			{t("Web.Tasks.RawJsonAdvanced")}
+			{t('Web.Tasks.RawJsonAdvanced')}
 		</Collapsible.Trigger>
 		<Collapsible.Content class="pt-3">
 			{#if rawJsonOpen}
@@ -304,7 +283,7 @@
 			<Card.Description>
 				<span class="font-mono">{entry.type}</span>
 				{#if descriptor && descriptor.fields.length === 0}
-					<Badge variant="outline" class="ml-2">{t("Web.Tasks.JsonAdvanced")}</Badge>
+					<Badge variant="outline" class="ml-2">{t('Web.Tasks.JsonAdvanced')}</Badge>
 				{/if}
 			</Card.Description>
 		{/if}
@@ -312,11 +291,11 @@
 
 	<Card.Content class="min-h-0 flex-1 overflow-y-auto">
 		{#if !tasksSession.loaded}
-			<p class="text-muted-foreground text-sm">{t("Web.Tasks.Loading")}</p>
+			<p class="text-sm text-muted-foreground">{t('Web.Tasks.Loading')}</p>
 		{:else if !entry}
 			<Empty.Root>
 				<Empty.Header>
-					<Empty.Title>{t("Web.Tasks.SelectTask")}</Empty.Title>
+					<Empty.Title>{t('Web.Tasks.SelectTask')}</Empty.Title>
 				</Empty.Header>
 			</Empty.Root>
 		{:else}
@@ -324,14 +303,14 @@
 				{#if runtimeLocked}
 					<Alert.Root>
 						<LockIcon />
-						<Alert.Title>{t("Web.Tasks.RuntimeLockedTitle")}</Alert.Title>
+						<Alert.Title>{t('Web.Tasks.RuntimeLockedTitle')}</Alert.Title>
 						<Alert.Description>
-							{t("Web.Tasks.RuntimeUnsupportedHint")}
+							{t('Web.Tasks.RuntimeUnsupportedHint')}
 						</Alert.Description>
 					</Alert.Root>
 				{:else if runtimeEditableHint}
-					<p class="text-muted-foreground text-xs">
-						{t("Web.Tasks.RuntimeEditableHint")}
+					<p class="text-xs text-muted-foreground">
+						{t('Web.Tasks.RuntimeEditableHint')}
 					</p>
 				{/if}
 
@@ -350,23 +329,17 @@
 						<Tabs.Root bind:value={activeTab} class="gap-3">
 							<Tabs.List class="grid w-full grid-cols-2">
 								<Tabs.Trigger value="basic" disabled={!hasBasic}>
-									{t("TaskQueue.GeneralSettings")}
+									{t('TaskQueue.GeneralSettings')}
 									{#if basicErrorCount > 0}
-										<Badge
-											variant="destructive"
-											class="h-4 min-w-4 px-1 text-[10px]"
-										>
+										<Badge variant="destructive" class="h-4 min-w-4 px-1 text-[10px]">
 											{basicErrorCount}
 										</Badge>
 									{/if}
 								</Tabs.Trigger>
 								<Tabs.Trigger value="advanced" disabled={!hasAdvanced}>
-									{t("TaskQueue.AdvancedSettings")}
+									{t('TaskQueue.AdvancedSettings')}
 									{#if advancedErrorCount > 0}
-										<Badge
-											variant="destructive"
-											class="h-4 min-w-4 px-1 text-[10px]"
-										>
+										<Badge variant="destructive" class="h-4 min-w-4 px-1 text-[10px]">
 											{advancedErrorCount}
 										</Badge>
 									{/if}
@@ -382,15 +355,11 @@
 											entryIndex ?? 0,
 											tasksSession.running,
 											runtimeLocked,
-											ruleContext,
+											ruleContext
 										)}
 									{/if}
 									{#if !hasAdvanced}
-										{@render rawJsonSection(
-											entry.type,
-											entry.params,
-											runtimeLocked,
-										)}
+										{@render rawJsonSection(entry.type, entry.params, runtimeLocked)}
 									{/if}
 								</div>
 							</Tabs.Content>
@@ -404,13 +373,9 @@
 											entryIndex ?? 0,
 											tasksSession.running,
 											runtimeLocked,
-											ruleContext,
+											ruleContext
 										)}
-										{@render rawJsonSection(
-											entry.type,
-											entry.params,
-											runtimeLocked,
-										)}
+										{@render rawJsonSection(entry.type, entry.params, runtimeLocked)}
 									{/if}
 								</div>
 							</Tabs.Content>

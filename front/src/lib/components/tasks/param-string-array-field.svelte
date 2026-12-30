@@ -1,16 +1,16 @@
 <script lang="ts">
-	import { Badge } from "$lib/components/ui/badge/index.js";
-	import { Button } from "$lib/components/ui/button/index.js";
-	import * as InputGroup from "$lib/components/ui/input-group/index.js";
-	import XIcon from "@lucide/svelte/icons/x";
-	import { t } from "$lib/i18n/index.svelte.js";
+	import { Badge } from '$lib/components/ui/badge/index.js';
+	import { Button } from '$lib/components/ui/button/index.js';
+	import * as InputGroup from '$lib/components/ui/input-group/index.js';
+	import XIcon from '@lucide/svelte/icons/x';
+	import { t } from '$lib/i18n/index.svelte.js';
 
 	let {
 		value,
 		disabled,
 		inputId,
 		invalid,
-		onchange,
+		onchange
 	}: {
 		value: unknown;
 		disabled: boolean;
@@ -20,12 +20,10 @@
 	} = $props();
 
 	const tags = $derived(
-		Array.isArray(value)
-			? value.filter((item): item is string => typeof item === "string")
-			: [],
+		Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
 	);
 
-	let newTag = $state("");
+	let newTag = $state('');
 
 	function addTags(): void {
 		if (disabled) {
@@ -46,7 +44,7 @@
 				onchange(next);
 			}
 		}
-		newTag = "";
+		newTag = '';
 	}
 
 	function removeTag(index: number): void {
@@ -60,7 +58,7 @@
 		if (event.isComposing) {
 			return;
 		}
-		if (event.key === "Enter") {
+		if (event.key === 'Enter') {
 			event.preventDefault();
 			addTags();
 		}
@@ -76,9 +74,9 @@
 					<Button
 						variant="ghost"
 						size="icon-xs"
-						disabled={disabled}
-						aria-label={t("Common.Delete")}
-						title={t("Common.Delete")}
+						{disabled}
+						aria-label={t('Common.Delete')}
+						title={t('Common.Delete')}
 						onclick={() => removeTag(index)}
 					>
 						<XIcon />
@@ -92,18 +90,14 @@
 		<InputGroup.Input
 			id={inputId}
 			bind:value={newTag}
-			placeholder={t("Web.Task.Field.AddTag")}
-			disabled={disabled}
+			placeholder={t('Web.Task.Field.AddTag')}
+			{disabled}
 			aria-invalid={invalid}
 			onkeydown={handleKeydown}
 		/>
 		<InputGroup.Addon align="inline-end">
-			<InputGroup.Button
-				size="sm"
-				disabled={disabled || newTag.trim() === ""}
-				onclick={addTags}
-			>
-				{t("Web.Task.Field.Add")}
+			<InputGroup.Button size="sm" disabled={disabled || newTag.trim() === ''} onclick={addTags}>
+				{t('Web.Task.Field.Add')}
 			</InputGroup.Button>
 		</InputGroup.Addon>
 	</InputGroup.Root>

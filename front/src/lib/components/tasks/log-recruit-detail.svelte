@@ -1,15 +1,15 @@
 <script lang="ts">
-	import { onMount } from "svelte";
-	import { operators, operatorName } from "$lib/api/operators.svelte.js";
-	import { recruitTags } from "$lib/api/recruit-tags.svelte.js";
-	import OperatorAvatar from "$lib/components/resources/operator-avatar.svelte";
-	import * as Accordion from "$lib/components/ui/accordion/index.js";
-	import { Badge } from "$lib/components/ui/badge/index.js";
-	import { getLocale, t } from "$lib/i18n/index.svelte.js";
-	import type { RecruitCombination } from "$lib/tasks/subtask-log.js";
+	import { onMount } from 'svelte';
+	import { operators, operatorName } from '$lib/api/operators.svelte.js';
+	import { recruitTags } from '$lib/api/recruit-tags.svelte.js';
+	import OperatorAvatar from '$lib/components/resources/operator-avatar.svelte';
+	import * as Accordion from '$lib/components/ui/accordion/index.js';
+	import { Badge } from '$lib/components/ui/badge/index.js';
+	import { getLocale, t } from '$lib/i18n/index.svelte.js';
+	import type { RecruitCombination } from '$lib/tasks/subtask-log.js';
 
 	let { groups }: { groups: RecruitCombination[] } = $props();
-	let expanded = $state(["0"]);
+	let expanded = $state(['0']);
 
 	onMount(() => {
 		if (!operators.catalog && groups.some((group) => group.opers.some((oper) => oper.id))) {
@@ -39,7 +39,7 @@
 				<Accordion.Trigger class="items-center gap-2">
 					<span class="flex min-w-0 flex-1 flex-wrap items-center gap-1">
 						{#if group.level}
-							{t("Web.Task.Field.StarLevel", { level: group.level })}
+							{t('Web.Task.Field.StarLevel', { level: group.level })}
 						{/if}
 						{#each group.tags as tag, i (i)}
 							<Badge variant="secondary" class="max-w-full">
@@ -47,8 +47,8 @@
 							</Badge>
 						{/each}
 					</span>
-					<span class="text-muted-foreground text-xs whitespace-nowrap">
-						{t("Web.Log.Recruit.Candidates", { count: group.opers.length })}
+					<span class="text-xs whitespace-nowrap text-muted-foreground">
+						{t('Web.Log.Recruit.Candidates', { count: group.opers.length })}
 					</span>
 				</Accordion.Trigger>
 				<Accordion.Content>
@@ -62,17 +62,19 @@
 										{#if operator}
 											<OperatorAvatar {operator} class="size-6 shrink-0" />
 										{/if}
-										<span class="min-w-0 wrap-anywhere">{operator ? operatorName(operator) : oper.name}</span>
+										<span class="min-w-0 wrap-anywhere">
+											{operator ? operatorName(operator) : oper.name}
+										</span>
 										{#if oper.level}
-											<span class="text-muted-foreground shrink-0">
-												{t("Web.Task.Field.StarLevel", { level: oper.level })}
+											<span class="shrink-0 text-muted-foreground">
+												{t('Web.Task.Field.StarLevel', { level: oper.level })}
 											</span>
 										{/if}
 									</li>
 								{/each}
 							</ul>
 						{:else}
-							<p class="text-muted-foreground text-xs">{t("Web.Log.Recruit.NoCandidates")}</p>
+							<p class="text-xs text-muted-foreground">{t('Web.Log.Recruit.NoCandidates')}</p>
 						{/if}
 					{/if}
 				</Accordion.Content>
@@ -80,5 +82,5 @@
 		{/each}
 	</Accordion.Root>
 {:else}
-	<p class="text-muted-foreground text-xs">{t("Web.Log.Recruit.NoCandidates")}</p>
+	<p class="text-xs text-muted-foreground">{t('Web.Log.Recruit.NoCandidates')}</p>
 {/if}

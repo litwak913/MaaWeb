@@ -1,7 +1,7 @@
-import { apiFetch, apiFetchBlob } from "./client.js";
-import { apiErrorToMessage } from "./error-message.js";
-import type { Operator, OperatorCatalog } from "./types.js";
-import { getLocale, type Message } from "$lib/i18n/index.svelte.js";
+import { apiFetch, apiFetchBlob } from './client.js';
+import { apiErrorToMessage } from './error-message.js';
+import type { Operator, OperatorCatalog } from './types.js';
+import { getLocale, type Message } from '$lib/i18n/index.svelte.js';
 
 class Operators {
 	catalog = $state.raw<OperatorCatalog | null>(null);
@@ -14,7 +14,7 @@ class Operators {
 		if (this.#request) return this.#request;
 		this.loading = true;
 		this.error = null;
-		this.#request = apiFetch<OperatorCatalog>("/api/resources/operators", { cache: "no-store" })
+		this.#request = apiFetch<OperatorCatalog>('/api/resources/operators', { cache: 'no-store' })
 			.then((catalog) => {
 				this.catalog = catalog;
 			})
@@ -54,7 +54,7 @@ export function acquireAvatar(op: Operator) {
 	if (!request) {
 		const controller = new AbortController();
 		const blob = apiFetchBlob(`/api/resources/operators/${encodeURIComponent(op.id)}/avatar`, {
-			signal: controller.signal,
+			signal: controller.signal
 		});
 		request = { controller, blob, users: 0 };
 		avatars.set(op, request);
@@ -68,6 +68,6 @@ export function acquireAvatar(op: Operator) {
 				avatars.delete(op);
 				shared.controller.abort();
 			}
-		},
+		}
 	};
 }
