@@ -108,3 +108,14 @@ endif()
 if(BUILD_TESTING)
     add_subdirectory(tests)
 endif()
+
+if(MAAWEB_BUILD_DOCS)
+    set(DOXYGEN_PROJECT_NAME "MaaWeb WebUI")
+    set(DOXYGEN_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/docs")
+    list(APPEND DOXYGEN_EXCLUDE_PATTERNS "*/include/core/asst/*")
+    doxygen_add_docs(
+        webui-docs
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        COMMENT "Generating Doxygen documentation for MaaWebUI"
+    )
+endif()
