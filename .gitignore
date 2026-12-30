@@ -1,6 +1,11 @@
 # 构建产物
 build/
 build-embed/
+build-debug/
+build-relwithdebinfo/
+build-embed-debug/
+build-embed-release/
+build-embed-relwithdebinfo/
 cmake-build-debug/
 
 # IDE

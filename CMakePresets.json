@@ -17,6 +17,47 @@
         "MAAWEB_EMBED_FRONT": "ON",
         "BUILD_TESTING": "OFF"
       }
+    },
+    {
+      "name": "vcpkg-debug",
+      "inherits": "vcpkg",
+      "binaryDir": "${sourceDir}/build-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "vcpkg-relwithdebinfo",
+      "inherits": "vcpkg",
+      "binaryDir": "${sourceDir}/build-relwithdebinfo",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+      }
+    },
+    {
+      "name": "vcpkg-embed-debug",
+      "inherits": "vcpkg-embed",
+      "binaryDir": "${sourceDir}/build-embed-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "vcpkg-embed-relwithdebinfo",
+      "inherits": "vcpkg-embed",
+      "binaryDir": "${sourceDir}/build-embed-relwithdebinfo",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+      }
+    },
+
+    {
+      "name": "vcpkg-embed-release",
+      "inherits": "vcpkg-embed",
+      "binaryDir": "${sourceDir}/build-embed-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
     }
   ]
 }
