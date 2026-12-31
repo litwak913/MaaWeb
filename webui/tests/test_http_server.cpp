@@ -135,21 +135,24 @@ TEST_CASE("POST /api/shutdown 并发重复请求返回 202 且停机回调只执
 
 TEST_CASE("HttpServer 析构 join 在途停机回调，不在对象销毁后留下后台线程")
 {
-    std::atomic<int> finished { 0 };
     std::mutex mutex;
     std::condition_variable cv;
-    bool entered = false;
+    bool callback_entered = false;
+    bool release_callback = false;
+    bool callback_exited = false;
+    bool destroy_returned = false;
+    bool exited_before_destroy_returned = false;
 
     HttpServerConfig config;
     config.shutdown = [&] {
         {
-            std::lock_guard<std::mutex> lock(mutex);
-            entered = true;
+            std::unique_lock<std::mutex> lock(mutex);
+            callback_entered = true;
+            cv.notify_all();
+            (void)cv.wait_for(lock, std::chrono::seconds(5), [&] { return release_callback; });
+            callback_exited = true;
         }
         cv.notify_all();
-        // 模拟回调内触发停机所需的一小段时间：若 worker 未 join，析构会先于回调结束返回
-        std::this_thread::sleep_for(std::chrono::milliseconds(150));
-        ++finished;
     };
 
     int port = 0;
@@ -161,16 +164,35 @@ TEST_CASE("HttpServer 析构 join 在途停机回调，不在对象销毁后留�
 
     {
         std::unique_lock<std::mutex> lock(mutex);
-        REQUIRE(cv.wait_for(lock, std::chrono::seconds(2), [&] { return entered; }));
+        REQUIRE(cv.wait_for(lock, std::chrono::seconds(5), [&] { return callback_entered; }));
     }
-    const auto begin = std::chrono::steady_clock::now();
-    server.reset(); // ~HttpServer → stop() → join_shutdown_worker()
-    const auto elapsed_ms
-        = std::chrono::duration_cast<std::chrono::milliseconds>(
-              std::chrono::steady_clock::now() - begin)
-              .count();
-    CHECK(elapsed_ms >= 100);
-    CHECK(finished == 1);
+
+    // 独立线程销毁对象：回调受控阻塞时析构必须先等待 join，不能提前返回。
+    std::thread destroyer([&] {
+        server.reset(); // ~HttpServer → stop() → join_shutdown_worker()
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            exited_before_destroy_returned = callback_exited;
+            destroy_returned = true;
+        }
+        cv.notify_all();
+    });
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        const bool returned_while_blocked = cv.wait_for(lock, std::chrono::milliseconds(100),
+            [&] { return destroy_returned; });
+        CHECK_FALSE(returned_while_blocked);
+        release_callback = true;
+        cv.notify_all();
+    }
+    destroyer.join();
+
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        CHECK(callback_exited);
+        CHECK(destroy_returned);
+        CHECK(exited_before_destroy_returned);
+    }
 }
 
 TEST_CASE("Copilot HTTP 路由传递请求体，超过 httplib 上限保留 JSON 413")
