@@ -437,6 +437,19 @@ NormalizeOutput EventNormalizer::operator()(const RawEvent& raw)
     case Category::SubExtra: {
         const std::string what = string_field(parsed, "what");
         const auto& details = details_object(parsed);
+        if (what == "OperBoxInfo" && string_field(parsed, "taskchain") == "OperBox") {
+            // 每次翻页都包含完整干员目录。只交给识别监听者，日志仅记数量。
+            const auto id = int_field(parsed, "taskid");
+            const bool done = details.contains("done") && details.at("done") == true;
+            const auto own = details.find("own_opers");
+            const auto count = own != details.end() && own->is_array() ? own->size() : 0;
+            json summary = { { "ts", ts }, { "task_id", id }, { "count", count } };
+            json payload = { { "task_id", id }, { "task_chain", "OperBox" },
+                { "done", done }, { "count", count } };
+            if (done && count)
+                payload["own_opers"] = std::move(parsed["details"]["own_opers"]);
+            return { NormalizeKind::Internal, { "operbox.info", std::move(payload) }, std::move(summary) };
+        }
         if (const auto curated = classify_extra(what, details)) {
             json payload = make_subtask_payload(
                 raw, parsed, ts, curated->kind, curated->level, details);

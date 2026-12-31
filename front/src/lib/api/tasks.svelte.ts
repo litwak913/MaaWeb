@@ -17,6 +17,7 @@ import type {
 	CopilotStartRequest,
 	CopilotTaskType,
 	EntryRunStatus,
+	RecognitionType,
 	PutTasksResponse,
 	StartAccepted,
 	StartFailedPayload,
@@ -174,15 +175,12 @@ class TasksSession {
 
 	running = $state(false);
 	toolRun = $state(false);
-	/** 工具连接阶段没有链名，只有发起本次请求的客户端可以认领。 */
+	toolType = $state<string | null>(null);
+	#runRevision = 0;
 	copilotRun = $state<CopilotRun | null>(null);
 
 	get copilotActive(): boolean {
-		return (
-			this.toolRun &&
-			(isCopilotChain(this.currentChain) ||
-				(!this.currentChain && this.copilotRun?.status === 'pending'))
-		);
+		return this.toolRun && isCopilotChain(this.toolType);
 	}
 	/** 自动连接→启动进行中（/api/start 202 connecting；可取消） */
 	linking = $state(false);
@@ -1002,19 +1000,22 @@ class TasksSession {
 	}
 
 	/** 工具不保存队列草稿，不触碰队列进度；202 后以快照收敛自动连接与极快完成。 */
-	async startDepot(): Promise<void> {
+	async startRecognition(type: RecognitionType): Promise<void> {
 		try {
-			await this.#startTool();
+			await this.#startTool(type);
 		} catch (error) {
 			this.#toastError(error);
 		}
 	}
 
 	startCopilot(request: CopilotStartRequest): Promise<void> {
-		return this.#startTool(request);
+		return this.#startTool(request.task_type ?? 'Copilot', request);
 	}
 
-	async #startTool(copilot?: CopilotStartRequest): Promise<void> {
+	async #startTool(
+		type: RecognitionType | CopilotTaskType,
+		copilot?: CopilotStartRequest
+	): Promise<void> {
 		if (this.running || this.linking || this.starting || this.stopping || this.disconnecting) {
 			throw new ApiError(409, 'task_running');
 		}
@@ -1023,7 +1024,7 @@ class TasksSession {
 		if (copilot) this.copilotRun = { status: 'pending' };
 		try {
 			const accepted = await apiFetch<StartAccepted>(
-				copilot ? '/api/copilot' : '/api/tools/depot/start',
+				copilot ? '/api/copilot' : `/api/tools/${type.toLowerCase()}/start`,
 				{
 					method: 'POST',
 					...(copilot && {
@@ -1035,6 +1036,7 @@ class TasksSession {
 			// 只在尚未收到链事件时使用 202，避免把极快完成/失败的作业复活。
 			if (copilot && this.copilotRun?.status === 'pending') {
 				this.toolRun = true;
+				this.toolType = type;
 				this.linking = !!accepted.connecting;
 				this.running = accepted.started;
 				this.#startPolling();
@@ -1154,9 +1156,10 @@ class TasksSession {
 
 	async #syncStatus(): Promise<void> {
 		// 请求在途时 WS 可能已经开链、停止或完成。过期快照不能覆盖新一轮或终态。
+		const revision = ++this.#runRevision;
 		const run = this.copilotRun;
 		const snapshot = await refreshStatus();
-		if (!snapshot || run !== this.copilotRun) {
+		if (!snapshot || revision !== this.#runRevision || run !== this.copilotRun) {
 			return;
 		}
 		this.#applySnapshot(snapshot);
@@ -1170,6 +1173,7 @@ class TasksSession {
 		this.currentChain = snapshot.running ? snapshot.current_chain : null;
 		const wasTool = this.toolRun;
 		this.toolRun = snapshot.run_source === 'tool';
+		this.toolType = this.toolRun ? (snapshot.tool_type ?? this.currentChain) : null;
 		const copilotStatus = this.copilotRun?.status;
 		if (this.toolRun && isCopilotChain(this.currentChain)) {
 			if (copilotStatus !== 'running') this.copilotRun = { status: 'running' };
@@ -1238,7 +1242,7 @@ class TasksSession {
 					? { key: 'Web.Tasks.AutoConnectFailedWithReason', params: { why } }
 					: { key: 'Web.Tasks.AutoConnectFailed' }
 				: apiCodeToMessage(code, payload.params);
-		if (payload.run_source === 'tool' && this.copilotRun?.status === 'pending') {
+		if (isCopilotChain(payload.tool_type) && this.copilotRun?.status === 'pending') {
 			this.copilotRun = { status: 'error', error: message, errorCode: code };
 		}
 		if (!this.running) {
@@ -1299,7 +1303,9 @@ class TasksSession {
 				};
 			}
 			if (action === 'start') {
+				this.#runRevision++;
 				this.toolRun = true;
+				this.toolType = payload.task_chain ?? null;
 				this.running = true;
 				this.linking = false;
 				this.currentChain = payload.task_chain ?? null;
@@ -1326,7 +1332,9 @@ class TasksSession {
 		const namedChain = typeof payload.task_chain === 'string' ? payload.task_chain : '';
 
 		if (action === 'start') {
+			this.#runRevision++;
 			this.toolRun = false;
+			this.toolType = null;
 			if (!this.#runLive) {
 				this.chains = [];
 				this.summary = null;

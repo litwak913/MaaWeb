@@ -6,6 +6,7 @@
 	import { probeAuth } from '$lib/api/client.js';
 	import { ws } from '$lib/api/ws.svelte.js';
 	import { debugEvents } from '$lib/api/debug-events.svelte.js';
+	import { initScans } from '$lib/api/recognition.svelte.js';
 	import { runLog } from '$lib/api/run-log.svelte.js';
 	import { tasksSession } from '$lib/api/tasks.svelte.js';
 	import { Toaster } from '$lib/components/ui/sonner/index.js';
@@ -21,6 +22,7 @@
 	runLog.start();
 	// 队列会话：监听 WS 重连自拉 status/队列，页面切换不丢运行态
 	tasksSession.init();
+	initScans();
 
 	let authState = $state<'checking' | 'authorized' | 'unauthorized'>('checking');
 

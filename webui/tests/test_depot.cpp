@@ -1,11 +1,11 @@
-#include "depot/depot_store.h"
+#include "recognition/recognition_store.h"
 #include "tasks/task_run_tracker.h"
 #include "test_util.h"
 
 namespace {
 using maaweb::test::TempDir;
-using maaweb::webui::depot::DepotStore;
-using maaweb::webui::depot::read_snapshot;
+using maaweb::webui::recognition::RecognitionStore;
+using maaweb::webui::recognition::read_snapshot;
 using maaweb::webui::tasks::TaskRunTracker;
 using Json = nlohmann::json;
 
@@ -25,7 +25,7 @@ Json scan(const TempDir& tmp, Json data, const char* action = "completed", bool 
 {
     std::vector<Json> events;
     {
-        DepotStore store(tmp.path, [&](const Json& e) { events.push_back(e); });
+        RecognitionStore store(tmp.path, [&](const std::string&, const Json& e) { events.push_back(e); });
         Json start = chain("start");
         start["client_type"] = "Official";
         start["core_mode"] = "stub";
@@ -105,4 +105,84 @@ TEST_CASE("仓库：工具链隔离队列下标、热更与运行事件")
     tracker.register_active_tasks({ { 0, "Fight", 43 } });
     CHECK_FALSE(tracker.tool_run());
     CHECK(tracker.active_task_id(0) == 43);
+}
+
+TEST_CASE("公招与干员识别：仅提交匹配任务的成功快照，按来源隔离")
+{
+    using maaweb::webui::recognition::Kind;
+    TempDir tmp;
+    const auto recruit = Json::parse(R"({
+        "task_chain":"Recruit","task_id":17,"kind":"recruit_result",
+        "params":{"level":4,"tags":["治疗","近战位"],"result":[{"tags":["治疗","近战位"],
+            "level":4,"opers":[{"id":"char_196_sunbr","name":"古米","level":4}]}]}
+    })");
+    const auto box = Json::parse(R"({
+        "task_chain":"OperBox","task_id":17,"done":true,"count":1,"own_opers":[
+            {"id":"char_002_amiya","name":"阿米娅","own":true,"level":80,"elite":2,"potential":6,"rarity":5}]
+    })");
+    const auto run = [&](Json payload, bool tool, const char* action = "completed") {
+        std::vector<Json> events;
+        const bool calc = payload.at("task_chain") == "Recruit";
+        const char* type = calc ? "subtask" : "operbox.info";
+        {
+            RecognitionStore store(tmp.path, [&](const std::string& name, const Json& e) {
+                events.push_back({ { "name", name }, { "event", e } });
+            });
+            Json lifecycle = { { "task_chain", payload.at("task_chain") }, { "task_id", 17 },
+                { "action", "start" }, { "client_type", "Official" }, { "core_mode", "stub" } };
+            if (tool)
+                lifecycle["run_source"] = "tool";
+            store.on_event("task_chain", lifecycle);
+            store.on_event(type, payload);
+            auto stale = payload;
+            stale["task_id"] = 16;
+            stale[calc ? "params" : "own_opers"] = nullptr;
+            store.on_event(type, stale);
+            lifecycle["action"] = action;
+            store.on_event("task_chain", lifecycle);
+            store.on_event(type, payload);
+        }
+        return events;
+    };
+    const auto snapshot = [&](Kind kind) { return read_snapshot(tmp.path, "Official", "stub", kind); };
+    CHECK(run(recruit, false).empty());
+    CHECK(snapshot(Kind::Recruit).at("available") == false);
+    auto events = run(recruit, true);
+    REQUIRE(events.size() == 2);
+    CHECK(events.back().at("name") == "recruit");
+    CHECK(events.back().at("event").at("state") == "saved");
+    const auto calc = snapshot(Kind::Recruit);
+    CHECK(calc.at("result") == recruit.at("params").at("result"));
+    auto changed = recruit;
+    changed["params"]["tags"] = { "输出" };
+    CHECK(run(changed, false).empty());
+    CHECK(run(changed, true, "error").back().at("event").at("code") == "recruit_failed");
+    changed["params"]["result"] = Json::array();
+    CHECK(run(changed, true).back().at("event").at("code") == "recruit_empty");
+    CHECK(snapshot(Kind::Recruit) == calc);
+    events = run(box, false);
+    REQUIRE(events.size() == 2);
+    CHECK(events.back().at("name") == "operbox");
+    CHECK(events.back().at("event").at("state") == "saved");
+    const auto saved = snapshot(Kind::OperBox);
+    CHECK(saved.at("source") == "local");
+    CHECK(saved.at("own_opers") == box.at("own_opers"));
+    CHECK_FALSE(saved.at("own_opers").front().contains("skills"));
+    CHECK(read_snapshot(tmp.path, "Official", "native", Kind::OperBox).at("available") == false);
+    CHECK(read_snapshot(tmp.path, "Bilibili", "stub", Kind::OperBox).at("available") == false);
+    auto partial = box;
+    partial["own_opers"][0]["level"] = 42;
+    CHECK(run(partial, true, "stopped").back().at("event").at("state") == "stopped");
+    partial["done"] = false;
+    CHECK(run(partial, true).back().at("event").at("code") == "operbox_empty");
+    partial["done"] = true;
+    partial.erase("own_opers");
+    partial["count"] = 0;
+    CHECK(run(partial, true).back().at("event").at("code") == "operbox_empty");
+    partial = box;
+    partial["own_opers"][0]["id"] = "";
+    CHECK(run(partial, true).back().at("event").at("code") == "operbox_empty");
+    CHECK(snapshot(Kind::OperBox) == saved);
+    maaweb::test::write_text(tmp.path / "data/operbox/stub/Official/OperBoxData.json", "broken");
+    CHECK(snapshot(Kind::OperBox).at("available") == false);
 }

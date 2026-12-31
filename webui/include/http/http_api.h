@@ -34,7 +34,7 @@ void bind_resources_api(HttpServerConfig& config, resources::RecruitTagCatalog& 
     resources::OperatorCatalog& operators, resources::ItemCatalog& items,
     resources::StageCatalog& stages);
 
-void bind_depot_api(HttpServerConfig& config, app::DaemonContext ctx,
+void bind_recognition_api(HttpServerConfig& config, app::DaemonContext ctx,
     const std::filesystem::path& data_dir);
 
 } // namespace maaweb::webui::http

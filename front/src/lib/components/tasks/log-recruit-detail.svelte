@@ -7,7 +7,7 @@
 	import * as Accordion from '$lib/components/ui/accordion/index.js';
 	import { Badge } from '$lib/components/ui/badge/index.js';
 	import { getLocale, t } from '$lib/i18n/index.svelte.js';
-	import type { RecruitCombination } from '$lib/tasks/subtask-log.js';
+	import type { RecruitCombination } from '$lib/api/types.js';
 
 	let { groups }: { groups: RecruitCombination[] } = $props();
 	let expanded = $state(['0']);

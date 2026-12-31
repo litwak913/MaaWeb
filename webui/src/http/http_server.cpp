@@ -275,6 +275,10 @@ void HttpServer::Impl::configure()
     server.Post("/api/connect", api_handler(config.connect));
     server.Post("/api/disconnect", api_handler(config.disconnect));
     server.Post("/api/start", api_handler(config.start));
+    server.Post("/api/tools/recruit/start", api_handler(config.start_recruit));
+    server.Get("/api/recruit", api_handler(config.get_recruit));
+    server.Post("/api/tools/operbox/start", api_handler(config.start_operbox));
+    server.Get("/api/operbox", api_handler(config.get_operbox));
     server.Post("/api/tools/depot/start", api_handler(config.start_depot));
     server.Get("/api/depot", api_handler(config.get_depot));
     server.Post("/api/stop", api_handler(config.stop));

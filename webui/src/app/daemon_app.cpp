@@ -7,12 +7,12 @@
 #include "config/config_store.h"
 #include "core/core_native.h"
 #include "core/core_stub.h"
-#include "depot/depot_store.h"
 #include "http/http_api.h"
 #include "http/http_server.h"
 #include "main/heartbeat.h"
 #include "main/logging.h"
 #include "net/http_queue.h"
+#include "recognition/recognition_store.h"
 #include "resources/activity_source.h"
 #include "resources/item_catalog.h"
 #include "resources/operator_catalog.h"
@@ -69,7 +69,7 @@ struct DaemonApp::Impl {
     std::unique_ptr<bus::EventBus> event_bus;
     std::unique_ptr<tasks::ReportHandler> report_handler;
     std::unique_ptr<net::HttpQueue> http_queue;
-    std::unique_ptr<depot::DepotStore> depot_store;
+    std::unique_ptr<recognition::RecognitionStore> recognition_store;
     std::unique_ptr<core::MaaCoreAdapter> core_adapter;
     std::jthread heartbeat;
     bool stopped = false;
@@ -160,7 +160,7 @@ struct DaemonApp::Impl {
         http::bind_copilot_api(http_config, context, data_dir);
         http::bind_resources_api(http_config, *recruit_tag_catalog, *operator_catalog, *item_catalog,
             *stage_catalog);
-        http::bind_depot_api(http_config, context, data_dir);
+        http::bind_recognition_api(http_config, context, data_dir);
 
         http_server = std::make_unique<http::HttpServer>(std::move(http_config));
         if (!http_server->start()) {
@@ -188,9 +188,9 @@ struct DaemonApp::Impl {
         } else {
             spdlog::warn("libcurl 初始化失败，已禁用数据上报");
         }
-        depot_store = std::make_unique<depot::DepotStore>(data_dir,
-            [bus_ptr](const nlohmann::json& payload) { bus_ptr->publish("depot", payload); });
-        event_bus->add_listener(std::bind_front(&depot::DepotStore::on_event, depot_store.get()));
+        recognition_store = std::make_unique<recognition::RecognitionStore>(data_dir,
+            [bus_ptr](const std::string& type, const nlohmann::json& payload) { bus_ptr->publish(type, payload); });
+        event_bus->add_listener(std::bind_front(&recognition::RecognitionStore::on_event, recognition_store.get()));
         tasks::StartCoordinator* const coordinator_ptr = start_coordinator.get();
         event_bus->add_listener(
             [coordinator_ptr](const std::string& type, const nlohmann::json& payload) {
@@ -301,7 +301,7 @@ struct DaemonApp::Impl {
         if (event_bus) {
             event_bus->request_stop_and_drain();
             report_handler.reset(); // 退出前完成已接收的 ID 回写
-            depot_store.reset();
+            recognition_store.reset();
             spdlog::info("事件总线已停止");
         }
         if (task_tracker) {

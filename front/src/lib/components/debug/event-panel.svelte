@@ -13,12 +13,16 @@
 		'subtask',
 		'async_call',
 		'completed',
+		'recruit',
+		'operbox',
 		'depot',
 		'start_failed',
 		'heartbeat'
 	];
 
 	const TYPE_STYLES: Record<WsEventType, string> = {
+		recruit: 'bg-primary/10 text-primary',
+		operbox: 'bg-primary/10 text-primary',
 		depot: 'bg-primary/10 text-primary',
 		heartbeat: 'bg-muted text-muted-foreground',
 		connection: 'bg-blue-500/15 text-blue-600 dark:text-blue-400',
@@ -35,6 +39,8 @@
 		subtask: true,
 		async_call: true,
 		completed: true,
+		recruit: true,
+		operbox: true,
 		depot: true,
 		start_failed: true,
 		heartbeat: false // 默认折叠，只显计数

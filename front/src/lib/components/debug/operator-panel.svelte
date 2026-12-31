@@ -1,4 +1,5 @@
 <script lang="ts">
+	import RecognitionPanel from './recognition-panel.svelte';
 	import { onMount } from 'svelte';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import { matchesOperator, operatorName, operators } from '$lib/api/operators.svelte.js';
@@ -142,6 +143,7 @@
 			{t('Web.Operators.Refresh')}
 		</Button>
 	</header>
+	<RecognitionPanel type="OperBox" />
 
 	{#if operators.loading}
 		<p role="status" class="text-muted-foreground">{t('Web.Tasks.Loading')}</p>

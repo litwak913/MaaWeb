@@ -733,6 +733,19 @@ export const zhCn = {
 
 	// ---- Debug 页 ----
 	'Web.Debug.Title': '事件流',
+	'Web.Scan.Start': '开始识别',
+	'Web.Scan.Stub': '模拟数据',
+	'Web.Scan.Synced': '上次同步：{time} · {count} 条结果',
+	'Web.Scan.NoResult': '暂无已保存的识别结果。',
+	'Web.Scan.Progress': '已识别 {count} 条，等待识别完成…',
+	'Web.Scan.Saved': '已保存本次识别结果。',
+	'Web.Scan.RecruitHint': '请先进入公招标签选择界面。仅计算组合，不选标签、不调时间、不确认招募。',
+	'Web.Scan.OperHint':
+		'请先进入游戏主界面。识别会操作当前设备，成功后覆盖此客户端上次保存的干员数据。',
+	'Web.Scan.Attributes': '精英 {elite} · 等级 {level} · 潜能 {potential}',
+	'Web.Scan.Empty': '未收到完整有效的识别结果，已保留上次快照。',
+	'Web.Scan.Failed': '识别失败，已保留上次快照。',
+	'Web.Scan.WriteFailed': '无法保存识别结果，请检查数据目录写入权限。',
 	'Web.Items.Title': '材料与仓库',
 	'Web.Items.Summary': '{total} 种物品 · {icons} 张图标 · {drops} 种掉落候选',
 	'Web.Items.Search': '搜索物品名称或 ID',

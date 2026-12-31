@@ -40,7 +40,8 @@ public:
     // 清空上一轮的链状态/当前链/run 标志并写入新的下标 ↔ TaskId 映射。
     void register_active_tasks(std::vector<ActiveTaskInfo> tasks, bool tool = false,
         std::string_view client_type = { }, std::string_view core_mode = { });
-    bool tool_run() const;
+    std::string tool_type() const;
+    bool tool_run() const { return !tool_type().empty(); }
 
     // 清空活动映射（start 失败回滚 / stop / 运行结束）
     void clear_active_tasks();

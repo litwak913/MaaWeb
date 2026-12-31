@@ -310,24 +310,38 @@ struct CoreStub::Impl {
                         } }) } }) });
             script.push_back({ AsstMsg::SubTaskCompleted, infrast });
         } else if (task.type == "Recruit") {
+            using Json = nlohmann::json;
+            const auto confirm = task.params.find("confirm");
+            const bool calc = confirm != task.params.end() && confirm->is_array()
+                && std::find(confirm->begin(), confirm->end(), -1) != confirm->end();
             const auto recruit = process_task_info(task, "RecruitConfirm", 1);
-            script.push_back({ AsstMsg::SubTaskStart, recruit });
+            if (!calc)
+                script.push_back({ AsstMsg::SubTaskStart, recruit });
+            Json details = { { "tags", { "近战位", "治疗", "防护", "输出", "费用回复" } } };
             script.push_back({ AsstMsg::SubTaskExtraInfo,
-                extra_info(task, "AutoRecruitTask", "RecruitTagsDetected",
-                    { { "tags", nlohmann::json::array({ "近战位", "治疗", "支援机械" }) } }) });
+                extra_info(task, "AutoRecruitTask", "RecruitTagsDetected", details) });
+            details["level"] = 4;
+            details["result"] = Json::parse(R"([
+                {"tags":["近战位","治疗"],"level":4,"opers":[
+                    {"id":"char_196_sunbr","name":"古米","level":4}]},
+                {"tags":["费用回复"],"level":3,"opers":[
+                    {"id":"char_123_fang","name":"芬","level":3}]}
+            ])");
             script.push_back({ AsstMsg::SubTaskExtraInfo,
-                extra_info(task, "AutoRecruitTask", "RecruitResult",
-                    {
-                        { "level", 4 },
-                        { "tags", nlohmann::json::array({ "近战位", "治疗" }) },
-                        { "opers",
-                            nlohmann::json::array({ {
-                                { "id", "char_196_sunbr" },
-                                { "name", "古米" },
-                                { "level", 4 },
-                            } }) },
-                    }) });
-            script.push_back({ AsstMsg::SubTaskCompleted, recruit });
+                extra_info(task, "AutoRecruitTask", "RecruitResult", details) });
+            if (!calc)
+                script.push_back({ AsstMsg::SubTaskCompleted, recruit });
+        } else if (task.type == "OperBox") {
+            add_subtask("OperBoxBegin");
+            auto own = nlohmann::json::parse(R"([
+                {"id":"char_002_amiya","name":"阿米娅","own":true,"level":80,"elite":2,"potential":6,"rarity":5},
+                {"id":"char_123_fang","name":"芬","own":true,"level":55,"elite":1,"potential":4,"rarity":3}
+            ])");
+            for (bool done : { false, true }) {
+                script.push_back({ AsstMsg::SubTaskExtraInfo,
+                    extra_info(task, "OperBoxRecognitionTask", "OperBoxInfo",
+                        { { "done", done }, { "own_opers", done ? own : nlohmann::json::array({ own.front() }) } }) });
+            }
         } else if (task.type == "Copilot" || task.type == "ParadoxCopilot" || task.type == "SSSCopilot") {
             for (const auto* action : { "Deploy", "UseSkill", "Retreat" }) {
                 script.push_back({ AsstMsg::SubTaskExtraInfo,

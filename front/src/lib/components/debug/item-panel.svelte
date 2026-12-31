@@ -1,18 +1,11 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
-	import { navigate } from 'sv-router/generated';
+	import RecognitionPanel from './recognition-panel.svelte';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
-	import ScanLineIcon from '@lucide/svelte/icons/scan-line';
-	import { apiCodeToMessage } from '$lib/api/error-message.js';
 	import { itemName, items, matchesItem } from '$lib/api/items.svelte.js';
-	import { tasksSession as tasks } from '$lib/api/tasks.svelte.js';
-	import type { DepotEvent } from '$lib/api/types.js';
 	import { ws } from '$lib/api/ws.svelte.js';
 	import ItemIcon from '$lib/components/resources/item-icon.svelte';
-	import * as Alert from '$lib/components/ui/alert/index.js';
 	import { Badge } from '$lib/components/ui/badge/index.js';
 	import { Button } from '$lib/components/ui/button/index.js';
-	import * as Card from '$lib/components/ui/card/index.js';
 	import * as Dialog from '$lib/components/ui/dialog/index.js';
 	import * as Empty from '$lib/components/ui/empty/index.js';
 	import * as Field from '$lib/components/ui/field/index.js';
@@ -61,9 +54,6 @@
 	const pages = $derived(Math.max(1, Math.ceil(filtered.length / pageSize)));
 	const current = $derived(Math.min(page, pages));
 	const visible = $derived(filtered.slice((current - 1) * pageSize, current * pageSize));
-	const depot = $derived(items.depot);
-	const event = $derived(items.event);
-	const busy = $derived(tasks.running || tasks.linking || tasks.starting || tasks.stopping);
 	const choices = $derived({
 		category: [
 			{ value: 'all', label: t('Web.Items.Categories') },
@@ -98,19 +88,8 @@
 		if (list && list.getBoundingClientRect().top < 0) list.scrollIntoView();
 	}
 
-	onMount(() =>
-		ws.on('depot', (data) => {
-			const update = data as DepotEvent;
-			if (update.state === 'saved') {
-				if (update.client_type !== items.catalog?.client_type) void items.load();
-				else void items.loadDepot();
-			}
-			if (update.client_type === items.catalog?.client_type) items.event = update;
-		})
-	);
-
 	$effect(() => {
-		if (ws.connection === 'online') void items.load();
+		if (ws.connection === 'online') void items.loadCatalog();
 	});
 </script>
 
@@ -167,67 +146,7 @@
 			{t('Web.Operators.Refresh')}
 		</Button>
 	</header>
-	<Card.Root size="sm">
-		<Card.Header>
-			<Card.Title class="flex flex-wrap items-center gap-2">
-				{t('Depot.Title')}
-				{#if depot?.source === 'stub'}<Badge variant="outline">{t('Web.Items.Stub')}</Badge>{/if}
-			</Card.Title>
-			<Card.Description>
-				{#if depot?.available && depot.synced_at}
-					{t('Web.Items.Synced', {
-						time: new Date(depot.synced_at).toLocaleString(getLocale()),
-						count: Object.keys(depot.items).length
-					})}
-				{:else}
-					{t('Web.Items.NoStock')}
-				{/if}
-			</Card.Description>
-		</Card.Header>
-		<Card.Content class="flex flex-wrap items-center gap-3">
-			{#if tasks.toolRun && busy}
-				<Button variant="destructive" disabled={tasks.stopping} onclick={() => void tasks.stop()}>
-					<Spinner aria-hidden="true" data-icon="inline-start" />
-					{t(tasks.linking ? 'Web.Tasks.CancelConnecting' : 'Common.Stop')}
-				</Button>
-			{:else}
-				<Button
-					disabled={busy || ws.connection !== 'online'}
-					onclick={() => {
-						items.event = null;
-						void tasks.startDepot();
-					}}
-				>
-					<ScanLineIcon data-icon="inline-start" />{t('Web.Items.Scan')}
-				</Button>
-			{/if}
-			{#if tasks.connectionRequired}
-				<Button variant="outline" onclick={() => navigate('/settings/connection')}>
-					{t('Web.Peep.GoConnection')}
-				</Button>
-			{/if}
-			<span class="text-sm text-muted-foreground" role="status">
-				{#if tasks.toolRun && tasks.linking}
-					{t('Web.Tasks.Status.Connecting')}
-				{:else if event?.state === 'progress'}
-					{t('Web.Items.Progress', { count: event.count })}
-				{:else if event?.state === 'stopped'}
-					{t('Web.Log.ChainStatus.stopped')}
-				{:else if event?.state === 'saved'}
-					{t('Web.Items.Saved')}
-				{:else if depot?.source === 'native'}
-					{t('Web.Items.ScanHint')}
-				{/if}
-			</span>
-			{#if items.depotError || event?.state === 'failed'}
-				<Alert.Root variant="destructive">
-					<Alert.Description>
-						{tm(items.depotError ?? apiCodeToMessage(event?.code ?? 'depot_failed'))}
-					</Alert.Description>
-				</Alert.Root>
-			{/if}
-		</Card.Content>
-	</Card.Root>
+	<RecognitionPanel type="Depot" />
 	{#if items.loading}
 		<p role="status">{t('Web.Tasks.Loading')}</p>
 	{:else if !items.catalog?.available}

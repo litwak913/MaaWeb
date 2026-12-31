@@ -5,6 +5,7 @@
 #include "core/core_paths.h"
 #include "core/core_stub.h"
 #include "core/maa_core_adapter.h"
+#include "recognition/recognition_store.h"
 #include "resources/stage_catalog.h"
 #include "tasks/fight.h"
 #include "test_util.h"
@@ -49,6 +50,10 @@ void check_task_params_contract(core::MaaCoreAdapter& adapter)
     CHECK(adapter.append_task("NotATask", json::object()) == core::kInvalidTaskId);
     CHECK_FALSE(adapter.set_task_params(999999, json::object()));
     CHECK(adapter.append_task("Depot", json::object()) > 0);
+    CHECK(adapter.append_task("OperBox", json::object()) > 0);
+    auto calc = maaweb::webui::recognition::recruit_params();
+    maaweb::webui::tasks::apply_derived_task_params("Recruit", calc, "Official");
+    CHECK(adapter.append_task("Recruit", calc) > 0);
 
     // 公招参数在未连接、未启动时即可通过真实 core 验证，避免消耗许可。
     json recruit = {

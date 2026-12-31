@@ -784,6 +784,20 @@ export const enUs = {
 
 	// ---- Debug page ----
 	'Web.Debug.Title': 'Event stream',
+	'Web.Scan.Start': 'Start scan',
+	'Web.Scan.Stub': 'Simulated data',
+	'Web.Scan.Synced': 'Last sync: {time} · {count} results',
+	'Web.Scan.NoResult': 'No saved results yet.',
+	'Web.Scan.Progress': 'Found {count} so far…',
+	'Web.Scan.Saved': 'Scan results saved.',
+	'Web.Scan.RecruitHint':
+		'Open the recruitment tag screen. This only calculates combinations. It leaves tags and time unchanged and never confirms recruitment.',
+	'Web.Scan.OperHint':
+		'Open the game home screen. The scan controls this device and replaces the saved operator list for this client on success.',
+	'Web.Scan.Attributes': 'Elite {elite} · Level {level} · Potential {potential}',
+	'Web.Scan.Empty': 'No complete results received. Previous results kept.',
+	'Web.Scan.Failed': 'Scan failed. Previous results kept.',
+	'Web.Scan.WriteFailed': 'Could not save results. Check write access to the data directory.',
 	'Web.Items.Title': 'Items & depot',
 	'Web.Items.Summary': '{total} items · {icons} icons · {drops} drop candidates',
 	'Web.Items.Search': 'Search by item name or ID',

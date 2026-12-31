@@ -1,7 +1,7 @@
 # 017 · 工具箱对齐计划（对标 MaaWpfGui）
 
 > 基准：`MaaWpfGui/Views/UI/ToolboxView.xaml`、`ViewModels/UI/ToolboxViewModel.cs`、`Views/UserControl/Toolbox/*`、`ViewModels/UserControl/Toolbox/*`、`Services/StageManager.cs`、`Configuration/Single/Settings/{Peep,Gacha,MiniGame,Reclamation,Toolbox,OperBox}.cs`、`Models/TutorialChallenge/*`、`Models/MiniGameEntry.cs`。
-> 现状：`front/src/routes/tools/` 已按 WPF 顺序提供 7 个子路由（`recruit/operbox/depot/gacha/peep/minigame/tutorial-challenge`），仅 `peep` 可用（`GET /api/screenshot` 拉帧 + 目标 FPS 存 `localStorage`）；仓库单次识别和快照接口可在 Debug 测试。
+> 现状：`front/src/routes/tools/` 已按 WPF 顺序提供 7 个子路由（`recruit/operbox/depot/gacha/peep/minigame/tutorial-challenge`），仅 `peep` 可用（`GET /api/screenshot` 拉帧 + 目标 FPS 存 `localStorage`）；Debug 已提供公招、干员、仓库三类单次识别和快照验证。
 > 关联：[backlog](003-backlog.md)、[任务队列 / 添加菜单范围](011-taskqueue-parity.md)、[全局客户端/第三方](013-task-settings-linkage.md)、[资源/关卡/活动数据](archive/014-resource-data-api.md)、[出站 HTTP](015-outbound-http-queue.md)、[Copilot / 干员数据](016-copilot-parity.md)、[全局设置 / 第三方 / 界面](018-global-settings-parity.md)。
 > 性质：工具箱从「6 Tab 骨架 + 牛牛监控」扩展为对齐 WPF 当前 7 Tab 的独立计划；`003-backlog.md` 中工具箱条目并入本文。既有决策不变。
 
@@ -30,16 +30,18 @@
 ## P1 · 公共底座与 API
 
 - [x] **路由与布局** 已按 WPF 顺序补齐 7 个 Tab，`/tools/tutorial-challenge` 复用占位页。`/tools` 默认进入当前可用的 `/tools/peep`。窄屏支持横向滚动，直达、切换和窗口变窄时选中项自动入视区。见[架构说明](001-architecture.md)。
-- [ ] **工具箱任务触发契约**（同步 [001](001-architecture.md)）：明确工具箱一次性任务如何提交 core（建议与任务队列共用 `MaaCoreAdapter::append_task/start` 或提供 `POST /api/tools/run`，但必须复用现有运行态互斥、连接自动建立、停止与日志/事件归一化；运行中是否允许工具箱任务需定策略并在 [001](001-architecture.md) 写清）。不得绕过单实例 `runtime_mutex` 与 core 回调线程规则。
-- [ ] **结果回流**：识别结果（公招/干员/仓库）通过 WS 事件或独立结果端点返回；结构化数据持久化到数据目录（`OperBoxData.json` 等），供刷新后展示与 [016](016-copilot-parity.md) 使用；任务/结果状态在页面切换后不丢。
+- [x] **工具箱任务触发契约**：`POST /api/tools/{recruit,operbox,depot}/start` 共用队列与 Copilot 的运行互斥、自动连接、停止和回滚。`GET /api/status` 的 `tool_type` 在连接阶段即可识别工具。公招采用 MaaCore 与 WPF 的 `confirm=[-1]` 计算模式，当前固定不选标签、不调时间。见 [001](001-architecture.md#工具箱一次性任务与识别结果)。
+- [x] **结果回流**：WS `recruit`、`operbox`、`depot` 通知进度和保存状态，`GET /api/{recruit,operbox,depot}` 返回最近成功快照。按客户端及 core 模式隔离，队列干员和仓库识别同步更新，队列公招保留手动计算快照。干员数据按 WPF 本地格式写入 `OperBoxData.json`。Debug 页面提供验证入口。
 - [ ] **资源扩展**：结合[资源接口计划](archive/014-resource-data-api.md)，把 `StageActivityV2.json` 的 `miniGame` 解析/缓存纳入 `resources/` 模块（或由工具箱直接读取同一缓存文件，避免两条网络/缓存实现）；提供 `GET /api/resources/minigames`（分类、时间窗、`MinimumRequired`、图标/文案 key），同步资源接口计划与[架构说明](001-architecture.md)。
 - [ ] **配置持久化**：按页拆配置域（`tools.peep.target_fps` 替代/兼容现有 localStorage；`tools.gacha`、`tools.minigame`、`tools.reclamation` 等），写入 `maaweb.json` 前更新 [001](001-architecture.md) schema 与校验。
 
 **验收**：七个 Tab 路由可达且顺序对齐 WPF；任一工具箱任务提交时与队列页运行状态互斥/协作正确，日志与结果可回流；刷新页面后结果/配置回显；`miniGame` 数据来源有单一实现。
 
+**触发与回流验证（2026-12-31）**：隔离 Stub + 无头 Chromium 覆盖三类启动、停止保留旧值、队列与 Copilot 互斥、自动公招隔离、队列干员同步、运行中刷新后停止、重启重连、客户端切换、中英文及窄屏。连续切换 Debug 识别面板 510 次后，再次识别仅触发一次快照回读。Native 使用 v6.24.0-beta.2 验证三类参数追加和清空，未操作设备。实际识别准确性留待真机比对。
+
 ## P1 · 公招识别 / 干员识别 / 仓库识别
 
-- [ ] **公招识别（RecruitStartCalc）**：触发只计算不招募的 `Recruit` 任务（`times=0`、空 `confirm` 等 core 合法参数）；前端解析/渲染 tag 组合、星级、干员、潜能（对齐 WPF `UpdateRecruitResult`）；设置区含自动选择 3/4/5/6 星 Tag、`AutoSettingTime` 联动任务队列的 Recruit 条目；导出结果（文本/剪贴板，浏览器能力限制内）。
+- [ ] **公招识别（RecruitStartCalc）**：触发只计算不招募的 `Recruit` 任务（`times=0`、`confirm=[-1]`，见公共底座）；前端解析/渲染 tag 组合、星级、干员、潜能（对齐 WPF `UpdateRecruitResult`）；设置区含自动选择 3/4/5/6 星 Tag、`AutoSettingTime` 联动任务队列的 Recruit 条目；导出结果（文本/剪贴板，浏览器能力限制内）。
 - [ ] **干员识别（OperBox）**：触发 `OperBox` 任务并解析结果；有/未拥有分组、等级/精英化/技能专精/模组展示、头像模式与名称语言（依赖 [013](013-task-settings-linkage.md)/[018](018-global-settings-parity.md) 本地化偏好）；导出；识别数据落盘 `OperBoxData.json`（schema 对齐 WPF：`source`/`syncTime`/`own_opers`/技能/模组等），供 `EnableOperBoxAssist` 判定。
 - [ ] **干员数据外部来源**：接入 [018](018-global-settings-parity.md) 的第三方设置 `YituliuOpenApiToken` / `OperBoxUseYituliuApi`；通过 [015](015-outbound-http-queue.md) `HttpClient` 拉取一图流 OpenAPI 干员练度并落盘；提供「同步干员数据」动作与上次同步时间展示；本地识别/一图流来源切换与可用性提示。
 - [x] **仓库识别（Depot）后端与 Debug 验证入口**：`POST /api/tools/depot/start` 共用自动连接、运行互斥和停止；`GET /api/depot` 与 WS `depot` 提供库存快照和识别进度，详见 [001](001-architecture.md#物品目录与仓库库存)。

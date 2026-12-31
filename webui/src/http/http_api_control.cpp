@@ -2,15 +2,16 @@
 
 #include "config/config_store.h"
 #include "core/maa_core_adapter.h"
-#include "depot/depot_store.h"
 #include "http/http_reply.h"
 #include "main/version.h"
+#include "recognition/recognition_store.h"
 #include "tasks/connect_request.h"
 #include "tasks/queue_control.h"
 #include "tasks/task_executor.h"
 
 #include <spdlog/spdlog.h>
 
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -20,10 +21,10 @@
 
 namespace maaweb::webui::http {
 
-void bind_depot_api(HttpServerConfig& config, app::DaemonContext ctx,
+void bind_recognition_api(HttpServerConfig& config, app::DaemonContext ctx,
     const std::filesystem::path& data_dir)
 {
-    config.get_depot = [ctx, data_dir]() -> ApiReply {
+    const auto get = [ctx, data_dir](recognition::Kind kind) -> ApiReply {
         std::string client;
         std::string mode;
         {
@@ -33,8 +34,11 @@ void bind_depot_api(HttpServerConfig& config, app::DaemonContext ctx,
             mode = ctx.core_adapter->mode();
             client = config::doc_client_type(ctx.config_store.document());
         }
-        return json_reply(200, depot::read_snapshot(data_dir, client, mode));
+        return json_reply(200, recognition::read_snapshot(data_dir, client, mode, kind));
     };
+    config.get_recruit = std::bind_front(get, recognition::Kind::Recruit);
+    config.get_operbox = std::bind_front(get, recognition::Kind::OperBox);
+    config.get_depot = std::bind_front(get, recognition::Kind::Depot);
 }
 
 namespace {
@@ -80,7 +84,7 @@ namespace {
             lock.unlock();
             const auto catalog = ctx.stage_catalog ? ctx.stage_catalog->snapshot()
                                                    : resources::StageCatalog({ }, [client] { return client; }).snapshot();
-            const auto depot = need_depot ? depot::read_snapshot(ctx.data_dir, client, mode)
+            const auto depot = need_depot ? recognition::read_snapshot(ctx.data_dir, client, mode)
                                           : nlohmann::json::object();
             lock.lock();
             if (!ctx.core_adapter)
@@ -246,7 +250,8 @@ void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
         const bool connected = ctx.core_adapter->connected();
         const bool running = ctx.core_adapter->running();
         const bool starting = ctx.start_coordinator.pending();
-        const bool tool = starting ? ctx.start_coordinator.pending_tool() : ctx.task_tracker.tool_run();
+        const auto tool = starting ? ctx.start_coordinator.pending_tool_type()
+                                   : running ? ctx.task_tracker.tool_type() : "";
         // 空闲语义优先于 Tracker 短暂滞后：core 已停但停止事件仍在 bus
         // 队列中时，current_chain 也必须为 null。
         const std::optional<std::string> current_chain
@@ -272,7 +277,8 @@ void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
             { "connected", connected },
             { "running", running },
             { "starting", starting },
-            { "run_source", running || starting ? nlohmann::json(tool ? "tool" : "queue") : nlohmann::json(nullptr) },
+            { "run_source", running || starting ? nlohmann::json(tool.empty() ? "queue" : "tool") : nlohmann::json(nullptr) },
+            { "tool_type", tool.empty() ? nlohmann::json(nullptr) : nlohmann::json(tool) },
             { "current_chain", current_chain ? nlohmann::json(*current_chain) : nlohmann::json(nullptr) },
             { "active_tasks", std::move(active_tasks) },
         };
@@ -337,6 +343,8 @@ void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
     };
 
     config.start = [ctx](const std::string& body) { return start_tasks(ctx, body, std::nullopt); };
+    config.start_recruit = [ctx] { return start_tool(ctx, "Recruit", recognition::recruit_params()); };
+    config.start_operbox = [ctx] { return start_tool(ctx, "OperBox", nlohmann::json::object()); };
     config.start_depot = [ctx] { return start_tool(ctx, "Depot", nlohmann::json::object()); };
 
     // stop：立即受理 AsstStop（只发停止标记，不阻塞等 core 线程收尾）；

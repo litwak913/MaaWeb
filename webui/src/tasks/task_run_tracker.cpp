@@ -33,7 +33,9 @@ bool TaskRunTracker::observe(std::string_view type, nlohmann::json& payload)
         payload["run_source"] = "tool";
     }
     if (type == "task_chain") {
-        if (payload.value("task_chain", "") == "Depot" && payload.value("action", "") == "start"
+        const auto chain = payload.value("task_chain", "");
+        if ((chain == "Depot" || chain == "OperBox" || (tool_ && chain == "Recruit"))
+            && payload.value("action", "") == "start"
             && owns_task(int_or_zero(payload, "task_id"))) {
             payload["client_type"] = client_type_;
             payload["core_mode"] = core_mode_;
@@ -76,10 +78,10 @@ void TaskRunTracker::register_active_tasks(std::vector<ActiveTaskInfo> tasks, bo
     spdlog::debug("运行跟踪器登记活动任务: {} 条", active_tasks_.size());
 }
 
-bool TaskRunTracker::tool_run() const
+std::string TaskRunTracker::tool_type() const
 {
     std::lock_guard lock(mutex_);
-    return tool_;
+    return tool_ && !active_tasks_.empty() ? active_tasks_.front().type : "";
 }
 
 void TaskRunTracker::clear_active_tasks()

@@ -652,3 +652,24 @@ TEST_CASE("Copilot 动作保留步骤详情，读取失败与地图不支持可�
     CHECK(stage.at("level") == "error");
     CHECK(stage.at("params").at("stage_name") == "x");
 }
+
+TEST_CASE("OperBoxInfo：仅内部传递拥有列表，不广播全量干员或写入事件日志")
+{
+    Harness h;
+    const auto details = nlohmann::json::parse(R"({
+        "done":true,"own_opers":[{"id":"char_002_amiya"}],"all_opers":[{"name":"阿米娅"}]
+    })");
+    const auto out = h.raw(AsstMsg::SubTaskExtraInfo,
+        subtask_details("OperBox", 9, "OperBoxRecognitionTask", "OperBoxInfo", details));
+    REQUIRE(out.kind == bus::NormalizeKind::Internal);
+    CHECK(out.event.type == "operbox.info");
+    CHECK(out.event.payload.at("own_opers") == details.at("own_opers"));
+    auto progress = details;
+    progress["done"] = false;
+    const auto partial = h.raw(AsstMsg::SubTaskExtraInfo,
+        subtask_details("OperBox", 9, "OperBoxRecognitionTask", "OperBoxInfo", progress));
+    CHECK(partial.event.payload.at("count") == 1);
+    CHECK_FALSE(partial.event.payload.contains("own_opers"));
+    CHECK_FALSE(out.event.payload.contains("all_opers"));
+    CHECK(out.internal_log == nlohmann::json { { "ts", 1000 }, { "task_id", 9 }, { "count", 1 } });
+}

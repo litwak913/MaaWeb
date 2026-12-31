@@ -6,6 +6,8 @@ export type WsEventType =
 	| 'subtask' // SubTask* → 日志卡片
 	| 'async_call' // 异步连接/截图结果
 	| 'completed' // AllTasksCompleted
+	| 'recruit'
+	| 'operbox'
 	| 'depot'
 	| 'start_failed' // 自动连接→启动失败（phase = connect | start）
 	| 'heartbeat'; // 联调心跳（1s 一发，兼作 WS 应用层存活探测）
@@ -39,6 +41,7 @@ export interface StatusSnapshot {
 	connected: boolean;
 	running: boolean;
 	run_source: 'queue' | 'tool' | null;
+	tool_type: string | null;
 	/** 自动连接→启动进行中（/api/start 未连接路径的 202 connecting 阶段） */
 	starting?: boolean;
 	current_chain: string | null;
@@ -191,7 +194,41 @@ export interface DepotSnapshot {
 	items: Record<string, number>;
 }
 
-export interface DepotEvent {
+export type RecognitionType = 'Recruit' | 'OperBox' | 'Depot';
+
+interface RecognitionSnapshot {
+	available: boolean;
+	core_mode: 'stub' | 'native';
+	client_type: string;
+	synced_at: string | null;
+}
+
+export interface RecruitCombination {
+	tags: string[];
+	level: number;
+	opers: { id: string; name: string; level: number }[];
+}
+
+export interface RecruitSnapshot extends RecognitionSnapshot {
+	tags: string[];
+	level: number;
+	result: RecruitCombination[];
+}
+
+export interface OperBoxSnapshot extends RecognitionSnapshot {
+	source: 'local';
+	own_opers: {
+		id: string;
+		name: string;
+		own: boolean;
+		elite: number;
+		level: number;
+		potential: number;
+		rarity: number;
+	}[];
+}
+
+export interface RecognitionEvent {
 	task_id: number;
 	client_type: string;
 	state: 'progress' | 'saved' | 'failed' | 'stopped';
@@ -253,6 +290,7 @@ export interface StopAccepted {
 
 /** WS start_failed 帧负载（自动连接→启动失败；可由任意客户端观测） */
 export interface StartFailedPayload {
+	tool_type?: string;
 	run_source?: 'tool';
 	phase: 'connect' | 'start';
 	code: string;

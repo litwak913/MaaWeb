@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resetScans } from '$lib/api/recognition.svelte.js';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import * as Card from '$lib/components/ui/card/index.js';
@@ -75,6 +76,7 @@
 			});
 			doc = response.config ?? next;
 			savedClientType = clientType;
+			resetScans();
 			toast.success(t('Web.Settings.Game.Saved'));
 			// 客户端类型切换会在空闲已连接时断开旧连接，刷新顶栏状态点
 			await refreshStatus();

@@ -1,3 +1,4 @@
+import type { RecruitCombination } from '$lib/api/types.js';
 import type { LogEntry } from '$lib/api/run-log.svelte.js';
 import { t, tm, type MessageKey } from '$lib/i18n/index.svelte.js';
 import { facilityLabelKey } from './param-schema.js';
@@ -62,12 +63,6 @@ function tagNames(value: unknown): string[] {
 				.filter((tag): tag is string => typeof tag === 'string' && tag.trim() !== '')
 				.map((tag) => tag.trim())
 		: [];
-}
-
-export interface RecruitCombination {
-	tags: string[];
-	level: number;
-	opers: { id: string; name: string; level: number }[];
 }
 
 function starLevel(value: unknown): number {

@@ -748,3 +748,66 @@ TEST_CASE("Fight：直接与自动连接启动遵守选区、周计划、一次�
     CHECK(h.log.by_type("task_chain").front().at("index") == 1);
     CHECK(h.store.document().at("task_queue") == doc.at("task_queue"));
 }
+
+TEST_CASE("识别工具：自动连接期间保留身份、互斥，固定公招参数，队列草稿不参与执行")
+{
+    using Json = nlohmann::json;
+    Harness h;
+    http::HttpServerConfig api;
+    const std::function<void()> shutdown;
+    const maaweb::webui::app::DaemonContext ctx {
+        h.runtime_mutex, h.store, h.adapter, h.tracker, *h.coordinator, shutdown
+    };
+    http::bind_control_api(api, ctx);
+    http::bind_recognition_api(api, ctx, h.dir.path);
+    h.set_connection(connection_doc("127.0.0.1:5555"));
+    const auto before = h.store.document();
+    const auto status = [&] { return Json::parse(api.get_status().body); };
+    CHECK(Json::parse(api.get_operbox().body).at("available") == false);
+    CHECK(Json::parse(api.get_recruit().body).at("available") == false);
+    CHECK(status().at("tool_type").is_null());
+
+    SUBCASE("计算不选标签、不调时间、不招募")
+    {
+        REQUIRE(api.start_recruit().status == 202);
+        CHECK(status().at("tool_type") == "Recruit");
+        CHECK(api.start_operbox().status == 409);
+        CHECK(api.start_depot().status == 409);
+        CHECK(api.start("").status == 409);
+        h.coordinator->start();
+        REQUIRE(eventually_true([&] { return !h.log.by_type("completed").empty(); }));
+        CHECK(h.stub->params_snapshot().at(0) == Json::parse(R"({
+            "times":0,"select":[],"confirm":[-1],"set_time":false,
+            "refresh":false,"expedite":false,"server":"CN"
+        })"));
+        const auto steps = h.log.by_type("subtask");
+        REQUIRE(steps.size() == 2);
+        CHECK(steps.front().at("kind") == "recruit_tags_detected");
+        CHECK(steps.back().at("params").at("result").size() == 2);
+        CHECK(status().at("tool_type").is_null());
+        REQUIRE(api.start_operbox().status == 202);
+        CHECK(status().at("tool_type") == "OperBox");
+        CHECK(h.stub->params_snapshot().back() == Json::object());
+        CHECK_FALSE(h.tracker.active_task_id(0));
+        CHECK(api.stop().status == 202);
+    }
+    SUBCASE("取消自动连接")
+    {
+        REQUIRE(api.start_operbox().status == 202);
+        CHECK(status().at("tool_type") == "OperBox");
+        CHECK(Json::parse(api.stop().body).at("cancelled") == true);
+        CHECK(status().at("tool_type").is_null());
+        CHECK(h.stub->appended_types().empty());
+    }
+    SUBCASE("异步启动失败回滚")
+    {
+        h.stub->fault = RecordingStub::Fault::Start;
+        h.coordinator->start();
+        REQUIRE(api.start_operbox().status == 202);
+        REQUIRE(eventually_true([&] { return !h.log.by_type("start_failed").empty(); }));
+        CHECK(h.log.by_type("start_failed").front().at("tool_type") == "OperBox");
+        CHECK(status().at("tool_type").is_null());
+        CHECK_FALSE(h.stub->CoreStub::start());
+    }
+    CHECK(h.store.document() == before);
+}

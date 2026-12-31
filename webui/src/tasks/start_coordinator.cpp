@@ -78,6 +78,8 @@ ConnectSubmitError StartCoordinator::begin(const nlohmann::json& normalized_queu
     ++generation_;
     pending_ = true;
     pending_call_id_ = call_id;
+    // worker 取走 queue 后，状态查询和启动失败事件仍需要工具类型。
+    pending_tool_type_ = selection.tool ? queue.at(0).at("type").get<std::string>() : "";
     pending_queue_ = std::move(queue);
     pending_selection_ = std::move(selection);
     pending_why_.clear();
@@ -104,10 +106,10 @@ bool StartCoordinator::pending() const
     return pending_;
 }
 
-bool StartCoordinator::pending_tool() const
+std::string StartCoordinator::pending_tool_type() const
 {
     std::lock_guard lock(state_mutex_);
-    return pending_ && pending_selection_.tool;
+    return pending_ ? pending_tool_type_ : "";
 }
 
 void StartCoordinator::clear_pending(std::uint64_t generation)
@@ -134,8 +136,10 @@ void StartCoordinator::publish_failure(const char* phase, const char* code,
         { "phase", phase },
         { "code", code },
     };
-    if (pending_tool())
+    if (auto tool = pending_tool_type(); !tool.empty()) {
         data["run_source"] = "tool";
+        data["tool_type"] = std::move(tool);
+    }
     if (!params.is_null() && !params.empty()) {
         data["params"] = params;
     }
