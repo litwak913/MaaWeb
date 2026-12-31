@@ -94,7 +94,8 @@ namespace resources {
     };
 
     // StageActivityV2 单一拉取/缓存来源：同步直连 HttpTransport（不进 HttpQueue），
-    // 自带 ETag、主备切换、原子缓存写盘与单 worker 后台刷新。非线程安全问题由内部锁保证。
+    // 自带 ETag（仅关联当前正文的来源 URL）、主备切换、原子缓存写盘与单 worker 后台刷新。
+    // 非线程安全问题由内部锁保证。
     class StageActivitySource {
     public:
         StageActivitySource(net::HttpTransport* transport, ActivitySourceOptions options,

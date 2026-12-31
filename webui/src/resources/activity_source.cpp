@@ -319,7 +319,8 @@ struct StageActivitySource::Impl {
     std::shared_ptr<const StageActivityDocument> doc;
     std::string source = "none";
     std::optional<std::int64_t> fetched_at;
-    std::map<std::string, std::string, std::less<>> etags;
+    std::string body_url;
+    std::string body_etag;
     std::string current_body_hash;
     std::size_t current_body_size = 0;
     bool body_persisted = false;
@@ -391,7 +392,8 @@ struct StageActivitySource::Impl {
 
         const std::string content_hash = hash_hex(content);
         std::optional<std::int64_t> meta_fetched_at;
-        std::map<std::string, std::string, std::less<>> meta_etags;
+        std::string meta_body_url;
+        std::string meta_body_etag;
         const std::string meta_text
             = util::read_file_bytes(meta_path, options.max_response_bytes).value_or("");
         if (!meta_text.empty()) {
@@ -410,12 +412,13 @@ struct StageActivitySource::Impl {
                     if (fetched_it != meta.end() && fetched_it->is_number_integer()) {
                         meta_fetched_at = fetched_it->get<std::int64_t>();
                     }
-                    const auto etags_it = meta.find("etags");
-                    if (etags_it != meta.end() && etags_it->is_object()) {
-                        for (const auto& item : etags_it->items()) {
-                            if (item.value().is_string() && !item.value().get_ref<const std::string&>().empty()) {
-                                meta_etags[item.key()] = item.value().get<std::string>();
-                            }
+                    // 仅采信与当前正文显式关联的单一来源标签；旧格式 etags 表无法证明归属，直接舍弃。
+                    const auto url_it = meta.find("source_url");
+                    if (url_it != meta.end() && url_it->is_string()) {
+                        meta_body_url = url_it->get<std::string>();
+                        const auto etag_it = meta.find("etag");
+                        if (etag_it != meta.end() && etag_it->is_string()) {
+                            meta_body_etag = etag_it->get<std::string>();
                         }
                     }
                 }
@@ -425,15 +428,16 @@ struct StageActivitySource::Impl {
         doc = std::make_shared<const StageActivityDocument>(std::move(*parsed));
         source = "cache";
         fetched_at = meta_fetched_at.has_value() ? meta_fetched_at : util::file_mtime_ms(body_path);
-        etags = std::move(meta_etags);
+        body_url = std::move(meta_body_url);
+        body_etag = std::move(meta_body_etag);
         current_body_hash = content_hash;
         current_body_size = content.size();
         body_persisted = true;
         spdlog::info("StageActivityV2 已从磁盘缓存加载: {}", util::path_to_utf8(body_path));
     }
 
-    void write_meta(std::int64_t fetched_at_value, const std::map<std::string, std::string, std::less<>>& etags_value,
-        std::size_t body_size, const std::string& body_hash)
+    void write_meta(std::int64_t fetched_at_value, const std::string& source_url,
+        const std::string& source_etag, std::size_t body_size, const std::string& body_hash)
     {
         if (options.cache_dir.empty()) {
             return;
@@ -442,11 +446,9 @@ struct StageActivitySource::Impl {
             { "fetched_at", fetched_at_value },
             { "body_size", body_size },
             { "hash", body_hash },
-            { "etags", Json::object() },
+            { "source_url", source_url },
+            { "etag", source_etag },
         };
-        for (const auto& [url, etag] : etags_value) {
-            meta["etags"][url] = etag;
-        }
         std::string error;
         if (!util::write_atomic_json(meta_path, meta, /*make_bak=*/false, error)) {
             spdlog::warn("StageActivityV2 元数据写盘失败（下次启动将忽略旧 ETag）: {}", error);
@@ -469,10 +471,12 @@ struct StageActivitySource::Impl {
             return false;
         }
 
-        std::map<std::string, std::string, std::less<>> base_etags;
+        std::string base_body_url;
+        std::string base_body_etag;
         {
             std::lock_guard lock(mutex);
-            base_etags = etags;
+            base_body_url = body_url;
+            base_body_etag = body_etag;
         }
 
         const auto steady_deadline = std::chrono::steady_clock::now() + shared_budget;
@@ -507,10 +511,9 @@ struct StageActivitySource::Impl {
                 req.method = "GET";
                 req.url = url;
                 req.headers = { { "Accept", "application/json" } };
-                const auto etag_it = base_etags.find(url);
-                const bool has_etag = etag_it != base_etags.end() && !etag_it->second.empty();
-                if (round == 0 && has_etag) {
-                    req.headers.emplace_back("If-None-Match", etag_it->second);
+                const bool sent_etag = round == 0 && url == base_body_url && !base_body_etag.empty();
+                if (sent_etag) {
+                    req.headers.emplace_back("If-None-Match", base_body_etag);
                 }
                 req.connect_timeout_ms = connect_timeout;
                 req.total_timeout_ms = total_timeout;
@@ -527,7 +530,14 @@ struct StageActivitySource::Impl {
                 }
 
                 if (res.transport_ok && res.status == 304) {
-                    std::map<std::string, std::string, std::less<>> next_etags;
+                    if (!sent_etag) {
+                        if (round == 0) {
+                            continue; // 未携带与当前正文匹配的条件头 → 无条件 GET 自愈
+                        }
+                        break;
+                    }
+                    std::string verified_url;
+                    std::string verified_etag;
                     std::string body_hash;
                     std::size_t body_size = 0;
                     bool write_disk_meta = false;
@@ -535,15 +545,16 @@ struct StageActivitySource::Impl {
                     const std::int64_t verified_at = now_ms();
                     {
                         std::lock_guard lock(mutex);
-                        if (doc != nullptr) {
+                        if (doc != nullptr && body_url == base_body_url && body_etag == base_body_etag) {
                             usable = true;
                             if (const auto tag = header_value(res, "etag"); tag.has_value() && !tag->empty()) {
-                                etags[url] = *tag;
+                                body_etag = *tag;
                             }
                             fetched_at = verified_at;
                             source = "cache";
                             next_retry_after_ms = 0;
-                            next_etags = etags;
+                            verified_url = body_url;
+                            verified_etag = body_etag;
                             body_hash = current_body_hash;
                             body_size = current_body_size;
                             write_disk_meta = body_persisted && !body_hash.empty();
@@ -551,12 +562,12 @@ struct StageActivitySource::Impl {
                     }
                     if (usable) {
                         if (write_disk_meta) {
-                            write_meta(verified_at, next_etags, body_size, body_hash);
+                            write_meta(verified_at, verified_url, verified_etag, body_size, body_hash);
                         }
                         return true;
                     }
                     if (round == 0) {
-                        continue; // 孤立 304（本地无有效正文）→ 无条件 GET 自愈
+                        continue;
                     }
                     break;
                 }
@@ -574,11 +585,9 @@ struct StageActivitySource::Impl {
                     }
 
                     const std::int64_t fetched = now_ms();
-                    std::map<std::string, std::string, std::less<>> next_etags = base_etags;
+                    std::string new_etag;
                     if (const auto tag = header_value(res, "etag"); tag.has_value() && !tag->empty()) {
-                        next_etags[url] = *tag;
-                    } else {
-                        next_etags.erase(url);
+                        new_etag = *tag;
                     }
                     const std::string new_hash = hash_hex(res.body);
                     std::string write_error;
@@ -594,16 +603,17 @@ struct StageActivitySource::Impl {
                         doc = std::make_shared<const StageActivityDocument>(std::move(*parsed));
                         source = "network";
                         fetched_at = fetched;
-                        etags = next_etags;
+                        body_url = url;
+                        body_etag = new_etag;
                         current_body_hash = new_hash;
                         current_body_size = res.body.size();
                         body_persisted = disk_ok;
                         next_retry_after_ms = 0;
                     }
                     if (disk_ok) {
-                        write_meta(fetched, next_etags, res.body.size(), new_hash);
+                        write_meta(fetched, url, new_etag, res.body.size(), new_hash);
                     }
-                    spdlog::info("StageActivityV2 已从网络更新（携带 ETag={}）", has_etag);
+                    spdlog::info("StageActivityV2 已从网络更新（携带 ETag={}）", sent_etag);
                     return true;
                 }
 

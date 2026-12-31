@@ -361,6 +361,197 @@ TEST_CASE("StageActivitySource：主备切换、错误 JSON/截断拒绝写盘�
     CHECK(source.get("Official").stale == false);
 }
 
+TEST_CASE("StageActivitySource：正文 ETag 仅关联来源 URL，主备切回与重启不复用旧标签")
+{
+    SUBCASE("主站 A → 备站 B → 切回主站取回 A，同源 304 只更新元数据")
+    {
+        TempDir tmp;
+        const auto cache_dir = tmp.path / "cache" / "gui";
+        const auto body_path = cache_dir / "StageActivityV2.json";
+        const auto meta_path = cache_dir / "StageActivityV2.meta.json";
+        AtomicClock clock;
+        FakeTransport transport;
+        int phase = 0;
+        auto options = make_options(cache_dir);
+        transport.handler = [&](const HttpRequest& req, std::stop_token) -> HttpResponse {
+            const bool primary = req.url == options.primary_url;
+            if (phase == 0) {
+                return primary ? http_200(activity_body("A"), "\"a\"") : http_status(500);
+            }
+            if (phase == 1) {
+                return primary ? http_status(500) : http_200(activity_body("B"), "\"b\"");
+            }
+            if (phase == 2) {
+                if (!primary) {
+                    return http_status(500);
+                }
+                // 若仍带旧主站标签 a，服务端会误判正文仍是 A 并返回 304。
+                if (has_header_value(req, "If-None-Match", "\"a\"")) {
+                    return http_status(304);
+                }
+                return http_200(activity_body("A"), "\"a\"");
+            }
+            if (phase == 3) {
+                if (!primary) {
+                    return http_status(500);
+                }
+                if (has_header_value(req, "If-None-Match", "\"a\"")) {
+                    return http_status(304);
+                }
+                return http_status(412);
+            }
+            return http_status(500);
+        };
+
+        StageActivitySource source(&transport, options, [&] { return clock.get(); });
+        REQUIRE(source.get("Official").available());
+        CHECK(first_stage_value(source.get("Official").document) == "A");
+
+        phase = 1;
+        clock.add(13LL * 60 * 60 * 1000);
+        REQUIRE(source.refresh_once());
+        CHECK(first_stage_value(source.get("Official").document) == "B");
+        {
+            const Json meta = Json::parse(read_text(meta_path));
+            CHECK(meta["source_url"] == options.fallback_url);
+            CHECK(meta["etag"] == "\"b\"");
+            CHECK(!meta.contains("etags"));
+        }
+        auto reqs = transport.snapshot_requests();
+        REQUIRE(reqs.size() == 3);
+        CHECK(reqs[2].url == options.fallback_url);
+        CHECK(!has_header_key(reqs[2], "If-None-Match"));
+
+        phase = 2;
+        REQUIRE(source.refresh_once());
+        CHECK(first_stage_value(source.get("Official").document) == "A");
+        reqs = transport.snapshot_requests();
+        REQUIRE(reqs.size() == 4);
+        CHECK(reqs.back().url == options.primary_url);
+        CHECK(!has_header_key(reqs.back(), "If-None-Match"));
+        {
+            const Json meta = Json::parse(read_text(meta_path));
+            CHECK(meta["source_url"] == options.primary_url);
+            CHECK(meta["etag"] == "\"a\"");
+        }
+
+        phase = 3;
+        const std::string disk_body_before = read_text(body_path);
+        const auto old_fetched = source.get("Official").fetched_at;
+        clock.add(1000);
+        REQUIRE(source.refresh_once());
+        reqs = transport.snapshot_requests();
+        REQUIRE(reqs.size() == 5);
+        CHECK(has_header_value(reqs.back(), "If-None-Match", "\"a\""));
+        const auto verified = source.get("Official");
+        CHECK(first_stage_value(verified.document) == "A");
+        CHECK(verified.source == "cache");
+        CHECK(verified.fetched_at == clock.get());
+        CHECK(verified.fetched_at != old_fetched);
+        CHECK(read_text(body_path) == disk_body_before);
+        {
+            const Json meta = Json::parse(read_text(meta_path));
+            CHECK(meta["fetched_at"] == clock.get());
+            CHECK(meta["source_url"] == options.primary_url);
+            CHECK(meta["etag"] == "\"a\"");
+        }
+    }
+
+    SUBCASE("备站返回无标签正文后重启读盘仍不携带旧主站标签")
+    {
+        TempDir tmp;
+        const auto cache_dir = tmp.path / "cache" / "gui";
+        const auto meta_path = cache_dir / "StageActivityV2.meta.json";
+        AtomicClock clock;
+        auto options = make_options(cache_dir);
+        FakeTransport transport;
+        int phase = 0;
+        transport.handler = [&](const HttpRequest& req, std::stop_token) -> HttpResponse {
+            const bool primary = req.url == options.primary_url;
+            if (phase == 0) {
+                return primary ? http_200(activity_body("A"), "\"a\"") : http_status(500);
+            }
+            return primary ? http_status(500) : http_200(activity_body("B"));
+        };
+        {
+            StageActivitySource source(&transport, options, [&] { return clock.get(); });
+            REQUIRE(source.get("Official").available());
+            phase = 1;
+            REQUIRE(source.refresh_once());
+            CHECK(first_stage_value(source.get("Official").document) == "B");
+            const Json meta = Json::parse(read_text(meta_path));
+            CHECK(meta["source_url"] == options.fallback_url);
+            CHECK(meta["etag"] == "");
+        }
+
+        bool saw_conditional = false;
+        FakeTransport restored_transport;
+        restored_transport.handler = [&](const HttpRequest& req, std::stop_token) {
+            if (req.url == options.primary_url) {
+                if (has_header_key(req, "If-None-Match")) {
+                    saw_conditional = true;
+                    return http_status(304);
+                }
+                return http_200(activity_body("A2"), "\"a2\"");
+            }
+            return http_status(500);
+        };
+        StageActivitySource restored(&restored_transport, options, [&] { return clock.get(); });
+        const auto loaded = restored.get("Official");
+        REQUIRE(loaded.available());
+        CHECK(loaded.source == "cache");
+        CHECK(first_stage_value(loaded.document) == "B");
+        REQUIRE(restored.refresh_once());
+        CHECK(!saw_conditional);
+        CHECK(first_stage_value(restored.get("Official").document) == "A2");
+    }
+
+    SUBCASE("旧格式 etags 表无法证明与正文关联时保留正文并舍弃标签")
+    {
+        TempDir tmp;
+        const auto cache_dir = tmp.path / "cache" / "gui";
+        const auto meta_path = cache_dir / "StageActivityV2.meta.json";
+        AtomicClock clock;
+        auto options = make_options(cache_dir);
+        FakeTransport first_transport;
+        first_transport.handler = [&](const HttpRequest&, std::stop_token) {
+            return http_200(activity_body("A"), "\"a\"");
+        };
+        {
+            StageActivitySource source(&first_transport, options, [&] { return clock.get(); });
+            REQUIRE(source.get("Official").available());
+        }
+        {
+            Json meta = Json::parse(read_text(meta_path));
+            meta.erase("source_url");
+            meta.erase("etag");
+            meta["etags"] = Json::object();
+            meta["etags"][options.primary_url] = "\"a\"";
+            write_text(meta_path, meta.dump());
+        }
+
+        FakeTransport legacy_transport;
+        bool saw_legacy_tag = false;
+        legacy_transport.handler = [&](const HttpRequest& req, std::stop_token) {
+            if (req.url == options.primary_url) {
+                if (has_header_key(req, "If-None-Match")) {
+                    saw_legacy_tag = true;
+                    return http_status(304);
+                }
+                return http_200(activity_body("REFRESHED"), "\"new\"");
+            }
+            return http_status(500);
+        };
+        StageActivitySource legacy(&legacy_transport, options, [&] { return clock.get(); });
+        const auto kept = legacy.get("Official");
+        REQUIRE(kept.available());
+        CHECK(first_stage_value(kept.document) == "A");
+        REQUIRE(legacy.refresh_once());
+        CHECK(!saw_legacy_tag);
+        CHECK(first_stage_value(legacy.get("Official").document) == "REFRESHED");
+    }
+}
+
 TEST_CASE("StageActivitySource：损坏磁盘缓存、孤立 304 无条件自愈与写盘失败内存降级")
 {
     TempDir tmp;
