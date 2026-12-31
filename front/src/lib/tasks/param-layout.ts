@@ -163,9 +163,6 @@ const MODE_RL_BLACKFLOW_START_RUN = 30003;
 
 const RULES: Record<string, FieldRule> = {
 	// ---- Fight ----
-	'Fight.medicine_expire_days': {
-		disabled: (ctx) => ctx.number('medicine') <= 0
-	},
 	'Fight.penguin_id': {
 		visible: (ctx) => ctx.bool('report_to_penguin')
 	},

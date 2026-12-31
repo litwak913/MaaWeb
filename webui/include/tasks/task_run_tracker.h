@@ -1,5 +1,6 @@
 #pragma once
 
+#include "tasks/fight.h"
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -19,6 +20,7 @@ struct ActiveTaskInfo {
     std::string type;
     std::int64_t task_id = 0;
     std::string status = "pending";
+    std::optional<FightRun> fight;
 };
 
 // 运行跟踪者：在 drain 线程串行消费归一化事件，维护当前链、各链起止时间/
@@ -46,6 +48,8 @@ public:
     // 运行中可热更新的条目：仅 pending/running 返回 task_id；disabled/已完成/
     // 无映射返回 nullopt（改参仅落盘，不触达 core）。
     std::optional<std::int64_t> active_task_id(std::size_t index) const;
+
+    std::optional<FightRun> fight_run(std::int64_t id) const;
 
     // 当前活动条目快照（/api/status.active_tasks；线程安全）
     std::vector<ActiveTaskInfo> active_tasks() const;

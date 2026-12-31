@@ -40,6 +40,7 @@ add_library(
     src/resources/recruit_tag_catalog.cpp
     src/resources/stage_catalog.cpp
     src/tasks/connect_request.cpp
+    src/tasks/fight.cpp
     src/tasks/queue_control.cpp
     src/tasks/report_handler.cpp
     src/tasks/start_coordinator.cpp

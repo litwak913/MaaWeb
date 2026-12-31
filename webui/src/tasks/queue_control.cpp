@@ -71,6 +71,14 @@ std::optional<QueueControlError> LiveParamUpdates::apply_one(core::MaaCoreAdapte
     }
     const auto& type = entry.at("type").get_ref<const std::string&>();
     auto params = entry.at("params");
+    if (type == "Fight") {
+        if (const auto run = tracker.fight_run(*task_id)) {
+            if (!run->accepts(entry))
+                return QueueControlError { QueueControlError::Kind::TaskParamsRejected, index, { }, { }, type };
+            run->apply(params);
+            run->apply(old_params);
+        }
+    }
     apply_derived_task_params(type, params, client_type);
     apply_derived_task_params(type, old_params, client_type);
     const auto id = static_cast<core::TaskId>(*task_id);
@@ -102,6 +110,12 @@ std::optional<QueueControlError> LiveParamUpdates::apply_changes(core::MaaCoreAd
     for (std::size_t index = 0; index < incoming_queue.size(); ++index) {
         const nlohmann::json& incoming = incoming_queue.at(index);
         auto& old_params = current_queue.at(index).at("params");
+        if (incoming.at("type") == "Fight" && incoming.at("params") == old_params && incoming != current_queue.at(index)) {
+            if (const auto id = tracker.active_task_id(index)) {
+                if (const auto run = tracker.fight_run(*id); run && !run->accepts(incoming))
+                    return QueueControlError { QueueControlError::Kind::TaskParamsRejected, index, { }, { }, "Fight" };
+            }
+        }
         if (incoming.at("params") == old_params) {
             continue;
         }

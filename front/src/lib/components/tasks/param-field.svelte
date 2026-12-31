@@ -27,7 +27,6 @@
 	import ParamFacilityField from './param-facility-field.svelte';
 	import ParamJsonField from './param-json-field.svelte';
 	import ParamNumberField from './param-number-field.svelte';
-	import ParamStageField from './param-stage-field.svelte';
 	import ParamRecruitReserve from './param-recruit-reserve.svelte';
 	import ParamRecruitTags from './param-recruit-tags.svelte';
 	import ParamStringArrayField from './param-string-array-field.svelte';
@@ -43,7 +42,6 @@
 
 	/** 特化渲染器注册表：`(type, field)` 键；未注册字段走通用控件 */
 	const SPECIALIZED_RENDERERS: Record<string, Component<SpecializedProps>> = {
-		'Fight.stage': ParamStageField,
 		'Infrast.facility': ParamFacilityField,
 		'SwitchTheme.themes': ParamThemesField
 	};
@@ -117,9 +115,6 @@
 	const isBool = $derived(!Specialized && field.kind === 'bool');
 
 	const hint = $derived.by<string | null>(() => {
-		if (specializedKey === 'Fight.stage') {
-			return t('Web.Task.Field.StageHint');
-		}
 		if (specializedKey === 'Infrast.facility') {
 			return t('Web.Task.Field.FacilityHint');
 		}

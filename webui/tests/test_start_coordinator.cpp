@@ -682,3 +682,69 @@ TEST_CASE("Copilot API：原始作业上传、类型选择、临时任务与自�
         CHECK(h.log.by_type("task_chain").back().at("action") == "stopped");
     }
 }
+
+TEST_CASE("Fight：直接与自动连接启动遵守选区、周计划、一次性碎石和原下标")
+{
+    using Json = nlohmann::json;
+    Harness h;
+    h.set_connection(connection_doc("127.0.0.1:5555"));
+    const std::function<void()> shutdown;
+    http::HttpServerConfig api;
+    Json logs = Json::array();
+    maaweb::webui::app::DaemonContext ctx { h.runtime_mutex, h.store, h.adapter, h.tracker, *h.coordinator, shutdown };
+    ctx.publish_skip = [&](const Json& payload) { logs.push_back(payload); };
+    http::bind_control_api(api, ctx);
+    auto doc = h.store.document();
+    doc["task_queue"] = Json::parse(R"([
+        {"type":"Fight","enabled":true,"params":{},"gui":{"fight":{"use_weekly_schedule":true,"weekly_schedule":[]}}},
+        {"type":"Fight","enabled":true,"params":{"stage":"1-7","medicine":5}}])");
+    REQUIRE(h.store.apply(doc).ok);
+    const Json once = { { "index", 1 }, { "count", 2 }, { "entry", doc.at("task_queue").at(1) } };
+    Json body = { { "fight_stone_once", Json::array({ once }) } };
+    SUBCASE("无可执行任务在连接前跳过")
+    {
+        const auto reply = api.start(R"({"mode":"once","index":0})");
+        CHECK(reply.status == 409);
+        CHECK(Json::parse(reply.body).at("error") == "no_runnable_tasks");
+        CHECK_FALSE(h.coordinator->pending());
+        REQUIRE(logs.size() == 1);
+        CHECK(logs[0].at("kind") == "fight_skipped_weekly_schedule");
+        return;
+    }
+    SUBCASE("快照不一致、重复、越界与选区外不允许临时启用")
+    {
+        auto bad = body;
+        bad["fight_stone_once"][0]["entry"]["params"]["stage"] = "1-8";
+        CHECK(api.start(bad.dump()).status == 400);
+        bad = body;
+        bad["fight_stone_once"].push_back(once);
+        CHECK(api.start(bad.dump()).status == 400);
+        bad = body;
+        bad["fight_stone_once"][0]["count"] = 1000;
+        CHECK(api.start(bad.dump()).status == 400);
+        body["mode"] = "once";
+        body["index"] = 0;
+        CHECK(api.start(body.dump()).status == 400);
+        CHECK_FALSE(h.coordinator->pending());
+        return;
+    }
+    SUBCASE("已连接，从此处运行")
+    {
+        REQUIRE(h.stub->async_connect({ "adb", "127.0.0.1:5555" }) > 0);
+        REQUIRE(eventually_true([&] { return h.stub->connected(); }));
+        body["mode"] = "from_here";
+        body["index"] = 0;
+    }
+    SUBCASE("自动连接，全队运行") { h.coordinator->start(); }
+    const auto reply = api.start(body.dump());
+    REQUIRE(reply.status == 202);
+    CHECK(Json::parse(reply.body).at("skipped_indices") == Json::array({ 0 }));
+    REQUIRE(eventually_true([&] { return !h.log.by_type("completed").empty(); }));
+    const auto params = h.stub->params_snapshot();
+    REQUIRE(params.size() == 1);
+    CHECK(params[0].at("medicine") == 999);
+    CHECK(params[0].at("stone") == 2);
+    CHECK_FALSE(params[0].contains("gui"));
+    CHECK(h.log.by_type("task_chain").front().at("index") == 1);
+    CHECK(h.store.document().at("task_queue") == doc.at("task_queue"));
+}

@@ -11,10 +11,12 @@
 
 #include <spdlog/spdlog.h>
 
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace maaweb::webui::http {
 
@@ -37,19 +39,102 @@ void bind_depot_api(HttpServerConfig& config, app::DaemonContext ctx,
 
 namespace {
 
+    // 直接启动和等待连接共用一次预检。准备结果随选区传递，不写回已保存队列。
+    std::optional<ApiReply> prepare_fights(const app::DaemonContext& ctx, std::unique_lock<std::mutex>& lock,
+        const nlohmann::json& doc, const nlohmann::json& queue, tasks::StartSelection& selection,
+        const nlohmann::json& stone_once, nlohmann::json& skipped)
+    {
+        const auto client = config::doc_client_type(doc);
+        std::map<std::size_t, int> stones;
+        for (const auto& item : stone_once) {
+            if (!item.contains("index") || !item.at("index").is_number_unsigned()
+                || item.at("index") >= queue.size() || !item.contains("count")
+                || !item.at("count").is_number_integer() || item.at("count") < 1
+                || item.at("count") > 999 || !item.contains("entry"))
+                return error_reply(400, "invalid_start_request");
+            const auto index = item.at("index").get<std::size_t>();
+            if (!tasks::in_start_selection(queue, selection, index)
+                || queue.at(index).at("type") != "Fight" || queue.at(index) != item.at("entry")
+                || queue.at(index).at("params").value("stone", 0) != 0
+                || !stones.emplace(index, item.at("count").get<int>()).second)
+                return error_reply(400, "invalid_start_request");
+        }
+        std::vector<std::size_t> fights;
+        bool need_depot = false;
+        std::size_t selected = 0;
+        for (std::size_t i = 0; i < queue.size(); ++i) {
+            if (!tasks::in_start_selection(queue, selection, i))
+                continue;
+            ++selected;
+            const auto& entry = queue.at(i);
+            if (entry.at("type") != "Fight")
+                continue;
+            fights.push_back(i);
+            if (entry.contains("gui") && entry.at("gui").contains("fight")
+                && entry.at("gui").at("fight").contains("inventory_target"))
+                need_depot = true;
+        }
+        if (!fights.empty()) {
+            const std::string mode(ctx.core_adapter->mode());
+            // 活动源冷启动可能等待网络。重新加锁后验证配置、客户端和启动互斥。
+            lock.unlock();
+            const auto catalog = ctx.stage_catalog ? ctx.stage_catalog->snapshot()
+                                                   : resources::StageCatalog({ }, [client] { return client; }).snapshot();
+            const auto depot = need_depot ? depot::read_snapshot(ctx.data_dir, client, mode)
+                                          : nlohmann::json::object();
+            lock.lock();
+            if (!ctx.core_adapter)
+                return error_reply(503, "core_not_ready");
+            if (ctx.core_adapter->running() || ctx.start_coordinator.pending())
+                return error_reply(409, "task_running");
+            const auto current = ctx.config_store.document();
+            if (catalog.at("client_type") != client || config::doc_client_type(current) != client
+                || current.value("task_queue", nlohmann::json()) != doc.value("task_queue", nlohmann::json())
+                || current.value("connection", nlohmann::json()) != doc.value("connection", nlohmann::json()))
+                return error_reply(409, "task_structure_locked");
+            for (const auto index : fights) {
+                auto run = tasks::resolve_fight(queue.at(index), catalog, depot, stones[index]);
+                if (!run.skip.empty()) {
+                    skipped.push_back(index);
+                    const auto ts = catalog.at("now");
+                    spdlog::info("跳过理智作战 index={} kind={}", index, run.skip);
+                    if (ctx.publish_skip)
+                        ctx.publish_skip({
+                            { "ts", ts },
+                            { "task_chain", "Fight" },
+                            { "task_id", 0 },
+                            { "kind", run.skip },
+                            { "level", run.skip == "fight_inventory_unavailable" ? "warning" : "info" },
+                            { "params", { { "index", index } } },
+                        });
+                }
+                selection.fights.emplace(index, std::move(run));
+            }
+        }
+        if (skipped.size() == selected)
+            return error_reply(409, "no_runnable_tasks");
+        return std::nullopt;
+    }
+
     ApiReply start_tasks(app::DaemonContext ctx, const std::string& body,
         std::optional<nlohmann::json> tool)
     {
-        std::lock_guard lock(ctx.runtime_mutex);
+        std::unique_lock lock(ctx.runtime_mutex);
         if (!ctx.core_adapter) {
             return error_reply(503, "core_not_ready");
         }
-        const auto start_reply = [](const tasks::StartQueueResult& result) -> ApiReply {
+        auto skipped = nlohmann::json::array();
+        const auto accepted = [&](nlohmann::json body) {
+            if (!skipped.empty())
+                body["skipped_indices"] = skipped;
+            return json_reply(202, body);
+        };
+        const auto start_reply = [&](const tasks::StartQueueResult& result) -> ApiReply {
             using tasks::StartQueueError;
             const auto code = tasks::start_queue_error_code(result.error);
             switch (result.error) {
             case StartQueueError::None:
-                return json_reply(202, { { "started", true } });
+                return accepted({ { "started", true } });
             case StartQueueError::TaskRunning:
             case StartQueueError::NotConnected:
             case StartQueueError::NoEnabledTasks:
@@ -70,12 +155,18 @@ namespace {
         // 可选 body：{ mode: "all" | "once" | "from_here", index }。
         // 空 body 等价 all（兼容既有调用方）；once/from_here 必须带非负整数 index。
         tasks::StartSelection selection;
+        auto stone_once = nlohmann::json::array();
         if (!body.empty()) {
             const nlohmann::json parsed
                 = nlohmann::json::parse(body, nullptr, /*allow_exceptions=*/false);
             if (parsed.is_discarded() || !parsed.is_object()) {
                 spdlog::warn("POST /api/start 请求体不是合法 JSON 对象");
                 return error_reply(400, "invalid_start_request");
+            }
+            if (parsed.contains("fight_stone_once")) {
+                stone_once = parsed.at("fight_stone_once");
+                if (!stone_once.is_array())
+                    return error_reply(400, "invalid_start_request");
             }
             const auto mode_it = parsed.find("mode");
             std::string mode = "all";
@@ -110,20 +201,20 @@ namespace {
         } else if (const auto error = tasks::normalized_current_queue(doc, queue)) {
             return queue_error_reply(*error);
         }
-        if (ctx.core_adapter->connected()) {
-            return start_reply(tasks::start_task_queue(*ctx.core_adapter, queue,
-                ctx.task_tracker, selection, config::doc_client_type(doc)));
-        }
-
-        // 自动连接前先排除无任务或越界，成功后由协调器启动同一快照队列。
         if (const auto check = tasks::validate_start_selection(queue, selection); !check.ok()) {
             return start_reply(check);
+        }
+        const auto client = config::doc_client_type(doc);
+        if (auto error = prepare_fights(ctx, lock, doc, queue, selection, stone_once, skipped))
+            return *error;
+        if (ctx.core_adapter->connected()) {
+            return start_reply(tasks::start_task_queue(*ctx.core_adapter, queue, ctx.task_tracker, selection, client));
         }
         core::AsyncCallId call_id = core::kInvalidAsyncCallId;
         switch (ctx.start_coordinator.begin(queue, selection, call_id)) {
         case tasks::ConnectSubmitError::None:
             spdlog::info("POST /api/start：已用保存的 connection 配置提交自动连接 call_id={}", call_id);
-            return json_reply(202, { { "started", false }, { "connecting", true }, { "call_id", call_id } });
+            return accepted({ { "started", false }, { "connecting", true }, { "call_id", call_id } });
         case tasks::ConnectSubmitError::NotConfigured:
         case tasks::ConnectSubmitError::InvalidTouchMode:
         case tasks::ConnectSubmitError::InvalidExtras:
@@ -169,6 +260,8 @@ void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
                     { "task_id", task.task_id },
                     { "status", task.status },
                 });
+                if (task.fight && task.fight->stone_once > 0)
+                    active_tasks.back()["stone_once"] = true;
             }
         }
         const nlohmann::json body = {

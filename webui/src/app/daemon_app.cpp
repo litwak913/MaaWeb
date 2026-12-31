@@ -150,6 +150,9 @@ struct DaemonApp::Impl {
             *task_tracker,
             *start_coordinator,
             request_shutdown,
+            stage_catalog.get(),
+            data_dir,
+            [this](const nlohmann::json& payload) { event_bus->publish("subtask", payload); },
         };
         http::bind_config_api(http_config, context, options);
         http::bind_tasks_api(http_config, context);

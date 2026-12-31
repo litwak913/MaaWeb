@@ -246,83 +246,6 @@ export function enumValueLabel(
 	return typeof value === 'string' ? value : JSON.stringify(value);
 }
 
-/** Fight.stage 特化：前端内置常用关卡集（不随资源热更） */
-export interface StageOption {
-	value: string;
-	labelKey?: MessageKey;
-	showCode?: boolean;
-}
-
-export interface StageGroup {
-	labelKey: MessageKey;
-	options: readonly StageOption[];
-}
-
-export const STAGE_DEFAULT_VALUE = '';
-
-export const STAGE_GROUPS: readonly StageGroup[] = [
-	{
-		labelKey: 'Web.Task.Stage.Group.Main',
-		options: [
-			{ value: '1-7', labelKey: 'TaskQueue.Stage.1-7' },
-			{ value: 'R8-11' },
-			{ value: '12-17-HARD' }
-		]
-	},
-	{
-		labelKey: 'Web.Task.Stage.Group.Resource',
-		options: [
-			{ value: 'CE', labelKey: 'TaskQueue.Stage.CE', showCode: true },
-			{ value: 'LS', labelKey: 'TaskQueue.Stage.LS', showCode: true },
-			{ value: 'CA', labelKey: 'TaskQueue.Stage.CA', showCode: true },
-			{ value: 'AP', labelKey: 'TaskQueue.Stage.AP', showCode: true },
-			{ value: 'SK', labelKey: 'TaskQueue.Stage.SK', showCode: true },
-			{ value: 'PR-A-1', labelKey: 'TaskQueue.Stage.PR-A-1', showCode: true },
-			{ value: 'PR-A-2', labelKey: 'TaskQueue.Stage.PR-A-2', showCode: true },
-			{ value: 'PR-B-1', labelKey: 'TaskQueue.Stage.PR-B-1', showCode: true },
-			{ value: 'PR-B-2', labelKey: 'TaskQueue.Stage.PR-B-2', showCode: true },
-			{ value: 'PR-C-1', labelKey: 'TaskQueue.Stage.PR-C-1', showCode: true },
-			{ value: 'PR-C-2', labelKey: 'TaskQueue.Stage.PR-C-2', showCode: true },
-			{ value: 'PR-D-1', labelKey: 'TaskQueue.Stage.PR-D-1', showCode: true },
-			{ value: 'PR-D-2', labelKey: 'TaskQueue.Stage.PR-D-2', showCode: true }
-		]
-	},
-	{
-		labelKey: 'Web.Task.Stage.Group.Annihilation',
-		options: [
-			{ value: 'Annihilation', labelKey: 'TaskQueue.Annihilation.Mode' },
-			{
-				value: 'Chernobog@Annihilation',
-				labelKey: 'TaskQueue.Annihilation.Chernobog'
-			},
-			{
-				value: 'LungmenOutskirts@Annihilation',
-				labelKey: 'TaskQueue.Annihilation.LungmenOutskirts'
-			},
-			{
-				value: 'LungmenDowntown@Annihilation',
-				labelKey: 'TaskQueue.Annihilation.LungmenDowntown'
-			}
-		]
-	}
-];
-
-export const STAGE_VALUES: ReadonlySet<string> = new Set([
-	STAGE_DEFAULT_VALUE,
-	...STAGE_GROUPS.flatMap((group) => group.options.map((option) => option.value))
-]);
-
-export function stageOptionLabel(
-	option: StageOption,
-	translate: (key: MessageKey) => string
-): string {
-	const label = option.labelKey ? translate(option.labelKey) : option.value;
-	if (option.showCode && label !== option.value) {
-		return `${option.value} · ${label}`;
-	}
-	return label;
-}
-
 /** Infrast.facility 特化：设施取值与 WPF 顺序（正常模式固定顺序） */
 export interface FacilityOption {
 	value: string;
@@ -423,6 +346,16 @@ function validateField(
 		return field.required ? 'Web.Error.TaskReason.MissingField' : null;
 	}
 
+	if (taskType === 'Fight' && field.name === 'drops') {
+		if (!value || typeof value !== 'object' || Array.isArray(value))
+			return 'Web.Error.TaskReason.InvalidType';
+		if (
+			Object.entries(value).some(
+				([id, n]) => !id || !Number.isInteger(n) || n < 1 || n > 2147483647
+			)
+		)
+			return 'Web.Error.TaskReason.InvalidRange';
+	}
 	if (taskType === 'Recruit' && field.name === 'recruitment_time') {
 		if (!value || typeof value !== 'object' || Array.isArray(value)) {
 			return 'Web.Error.TaskReason.InvalidType';

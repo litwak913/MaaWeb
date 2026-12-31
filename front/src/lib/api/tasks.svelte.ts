@@ -154,6 +154,8 @@ class TasksSession {
 	descriptors = $state<TaskTypeDescriptor[]>([]);
 	descriptorsLoaded = $state(false);
 	queue = $state<TaskEntry[]>([]);
+	// 跟随条目对象移动，不随 JSON、复制或重新加载传播。
+	stoneOnce = new SvelteSet<TaskEntry>();
 	loaded = $state(false);
 	/** 当前选中条目下标（master-detail 选择源；模块单例保证切路由不丢） */
 	selectedIndex = $state<number | null>(null);
@@ -324,7 +326,11 @@ class TasksSession {
 		if (type === 'StartUp' && this.hasStartUp) {
 			return false;
 		}
-		this.queue.push(type === 'Recruit' ? newRecruit() : { type, enabled: true, params: {} });
+		this.queue.push(
+			type === 'Recruit'
+				? newRecruit()
+				: { type, enabled: true, params: type === 'Fight' ? { series: 0 } : {} }
+		);
 		if (this.entryStatuses.length > 0) {
 			this.entryStatuses.push('idle');
 		}
@@ -387,6 +393,7 @@ class TasksSession {
 		if (this.running || index < 0 || index >= this.queue.length) {
 			return false;
 		}
+		this.stoneOnce.delete(this.queue[index]);
 		this.queue.splice(index, 1);
 		if (this.entryStatuses.length > index) {
 			this.entryStatuses.splice(index, 1);
@@ -514,7 +521,24 @@ class TasksSession {
 		if (!entry) {
 			return false;
 		}
-		if (entry.type === 'Recruit') {
+		if (entry.type === 'Fight') {
+			const fight = entry.gui?.fight;
+			const stage = params.stage ?? '';
+			if (fight?.stage_plan && typeof stage === 'string') {
+				fight.stage_plan[0] = stage;
+			}
+			if (
+				params.drops &&
+				typeof params.drops === 'object' &&
+				Object.keys(params.drops).length &&
+				fight
+			) {
+				delete fight.inventory_target;
+				delete fight.disabled_drop;
+			}
+			if (Number(params.stone) > 0) this.stoneOnce.delete(entry);
+			entry.params = params;
+		} else if (entry.type === 'Recruit') {
 			this.queue[index] = reconcileRecruitCache({ ...entry, params });
 		} else {
 			entry.params = params;
@@ -603,6 +627,7 @@ class TasksSession {
 			try {
 				const res = await apiFetch<TasksResponse>('/api/tasks');
 				const next = Array.isArray(res?.queue) ? cloneQueue(res.queue) : [];
+				this.stoneOnce.clear();
 				this.queue = next;
 				this.#baseline = cloneQueue(next);
 				this.loaded = true;
@@ -759,6 +784,13 @@ class TasksSession {
 			if (!descriptor) {
 				continue;
 			}
+			if (
+				entry.type === 'Fight' &&
+				Number(entry.params.stone) > 0 &&
+				!entry.gui?.fight?.allow_use_stone_save
+			) {
+				return { key: 'Web.Fight.StoneConfirm' };
+			}
 			const issue = validateTaskEntry(descriptor, entry.params)[0];
 			if (!issue) {
 				continue;
@@ -801,7 +833,13 @@ class TasksSession {
 					(entry, index) =>
 						entry.type === previous[index]?.type && entry.enabled === previous[index]?.enabled
 				);
+			const once = previous.map((entry) => this.stoneOnce.has(entry));
+			this.stoneOnce.clear();
 			this.queue = next;
+			if (sameStructure)
+				this.queue.forEach((entry, i) => {
+					if (once[i]) this.stoneOnce.add(entry);
+				});
 			this.#baseline = cloneQueue(next);
 			if (!this.running) {
 				if (!sameStructure) {
@@ -884,19 +922,36 @@ class TasksSession {
 		this.starting = true;
 		this.#startFailedBeforeAccepted = false;
 		try {
+			if (!this.dirty) {
+				const error = this.#preflightError();
+				if (error) {
+					toast.error(tm(error));
+					return false;
+				}
+			}
 			if (this.dirty) {
 				const saved = await this.save();
 				if (!saved) {
 					return false;
 				}
 			}
-			const selected = this.#selectionFor(mode, index);
+			const selected =
+				this.#selectionFor(mode, index) ??
+				new SvelteSet(this.queue.flatMap((entry, i) => (entry.enabled ? [i] : [])));
+			const fight_stone_once = [...selected].flatMap((i) => {
+				const entry = this.queue[i];
+				return this.stoneOnce.has(entry)
+					? [{ index: i, count: entry.gui?.fight?.disabled_stone ?? 1, entry }]
+					: [];
+			});
 			const init: RequestInit = { method: 'POST' };
-			if (mode !== 'all') {
+			if (mode !== 'all' || fight_stone_once.length) {
 				init.headers = { 'Content-Type': 'application/json' };
-				init.body = JSON.stringify({ mode, index });
+				init.body = JSON.stringify({ mode, index, fight_stone_once });
 			}
 			const accepted = await apiFetch<StartAccepted>('/api/start', init);
+			for (const item of fight_stone_once) this.stoneOnce.delete(item.entry);
+			for (const skipped of accepted.skipped_indices ?? []) selected.delete(skipped);
 			if (!this.#runLive) {
 				this.chains = [];
 				this.summary = null;
@@ -1276,6 +1331,8 @@ class TasksSession {
 				this.chains = [];
 				this.summary = null;
 				this.#runLive = true;
+				// 自动连接期间的快照没有活动任务。首条链开始后立即同步本轮覆盖和选区。
+				if (!this.activeTasks.length) this.#requestStatusSync();
 			}
 			this.running = true;
 			this.linking = false;
@@ -1284,6 +1341,8 @@ class TasksSession {
 				this.currentChain = namedChain;
 			}
 			this.#upsertChain(taskId, namedChain, 'start');
+			if (typeof payload.index === 'number' && taskId > 0)
+				this.#taskIdToIndex.set(taskId, payload.index);
 			let entryIndex = taskId > 0 ? this.#taskIdToIndex.get(taskId) : undefined;
 			if (entryIndex === undefined && taskId > 0) {
 				entryIndex = this.#claimPendingIndexForTask(taskId);

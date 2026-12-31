@@ -79,7 +79,7 @@ ConnectSubmitError StartCoordinator::begin(const nlohmann::json& normalized_queu
     pending_ = true;
     pending_call_id_ = call_id;
     pending_queue_ = std::move(queue);
-    pending_selection_ = selection;
+    pending_selection_ = std::move(selection);
     pending_why_.clear();
     pending_result_.reset();
     return ConnectSubmitError::None;
@@ -92,6 +92,8 @@ bool StartCoordinator::cancel_pending()
         return false;
     }
     pending_ = false;
+    pending_selection_ = { };
+    pending_queue_.clear();
     ++generation_;
     return true;
 }
@@ -201,7 +203,7 @@ void StartCoordinator::worker_loop()
             job.generation = generation_;
             job.call_id = pending_call_id_;
             job.queue = std::move(pending_queue_);
-            job.selection = pending_selection_;
+            job.selection = std::move(pending_selection_);
         }
 
         std::lock_guard runtime_lock(runtime_mutex_);

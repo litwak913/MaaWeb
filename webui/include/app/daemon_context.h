@@ -5,6 +5,8 @@
 #include "tasks/start_coordinator.h"
 #include "tasks/task_run_tracker.h"
 
+#include "resources/stage_catalog.h"
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -22,6 +24,9 @@ struct DaemonContext {
     tasks::StartCoordinator& start_coordinator;
     // POST /api/shutdown 触发的优雅停机请求（由 run_daemon 注入 ShutdownSignal）
     const std::function<void()>& request_shutdown;
+    resources::StageCatalog* stage_catalog = nullptr;
+    std::filesystem::path data_dir;
+    std::function<void(const nlohmann::json&)> publish_skip;
 };
 
 } // namespace maaweb::webui::app

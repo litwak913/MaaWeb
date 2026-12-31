@@ -41,6 +41,8 @@ void bind_config_api(HttpServerConfig& config, app::DaemonContext ctx,
         if (task_queue != parsed.end()) {
             *task_queue = tasks::validate_task_queue(*task_queue).normalized;
         }
+        if (ctx.start_coordinator.pending() && parsed.value("task_queue", nlohmann::json()) != before.value("task_queue", nlohmann::json()))
+            return error_reply(409, "task_running");
         const std::string before_client_type = config::doc_client_type(before);
         const std::string after_client_type = config::doc_client_type(parsed);
         if (before_client_type != after_client_type) {

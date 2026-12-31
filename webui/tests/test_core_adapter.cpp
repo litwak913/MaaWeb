@@ -5,6 +5,8 @@
 #include "core/core_paths.h"
 #include "core/core_stub.h"
 #include "core/maa_core_adapter.h"
+#include "resources/stage_catalog.h"
+#include "tasks/fight.h"
 #include "test_util.h"
 #include "util/path_encoding.h"
 
@@ -71,6 +73,22 @@ void check_task_params_contract(core::MaaCoreAdapter& adapter)
     }
     recruit["level3_recruitment_permit_reserve"] = 0;
     CHECK(adapter.set_task_params(recruit_id, recruit));
+
+    // 使用真实的选关与库存换算路径，仅追加、改参，不连接设备。
+    const json fight = json::parse(R"({"params":{"stage":"1-7","series":0,"times":1},
+        "gui":{"fight":{"inventory_target":{"id":"30013","count":100}}}})");
+    const auto stages = maaweb::webui::resources::StageCatalog({ }, [] { return "Official"; }).snapshot();
+    const auto run = maaweb::webui::tasks::resolve_fight(fight, stages,
+        { { "available", true }, { "items", { { "30013", 36 } } } });
+    auto actual = fight.at("params");
+    run.apply(actual);
+    maaweb::webui::tasks::apply_derived_task_params("Fight", actual, "Official");
+    REQUIRE(actual.at("drops").at("30013") == 64);
+    const auto fight_id = adapter.append_task("Fight", actual);
+    REQUIRE(fight_id > 0);
+    actual["series"] = 1;
+    actual["medicine_expire_days"] = 2;
+    CHECK(adapter.set_task_params(fight_id, actual));
 
     for (const auto& empty : { json(), json(json::value_t::discarded), json::object() }) {
         const auto fight = adapter.append_task("Fight", empty);

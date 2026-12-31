@@ -21,6 +21,7 @@ export type EntryRunStatus =
 
 /** 当前轮队列条目 ↔ core TaskId 活动映射（运行中改参定位 + 进度展示） */
 export interface ActiveTaskStatus {
+	stone_once?: boolean;
 	/** 配置队列原下标（含 disabled 跳过项） */
 	index: number;
 	type: string;
@@ -70,6 +71,58 @@ export interface TaskTypeDescriptor {
 
 export interface TaskTypesResponse {
 	types: TaskTypeDescriptor[];
+}
+
+export interface FightDrop {
+	id: string;
+	count: number;
+	inventory?: boolean;
+}
+export interface FightGui {
+	stage_plan?: string[];
+	is_stage_manually?: boolean;
+	use_optional_stage?: boolean;
+	stage_reset_mode?: 'current' | 'ignore';
+	hide_unavailable_stage?: boolean;
+	use_weekly_schedule?: boolean;
+	weekly_schedule?: number[];
+	use_custom_annihilation?: boolean;
+	annihilation_stage?: string;
+	hide_series?: boolean;
+	allow_use_stone_save?: boolean;
+	use_expire_medicine_for_activity?: boolean;
+	disabled_medicine?: number;
+	disabled_stone?: number;
+	disabled_times?: number;
+	disabled_medicine_expire_days?: number;
+	before_stone_medicine?: number;
+	disabled_drop?: FightDrop;
+	inventory_target?: FightDrop;
+}
+export interface StageRow {
+	value: string;
+	display: string;
+	label_key: string | null;
+	group: 'main' | 'resource' | 'chip' | 'annihilation' | 'side_story';
+	status: 'open' | 'closed_today' | 'expired' | 'upcoming';
+	hidden: boolean;
+	activity_id: string | null;
+	open_days: number[];
+}
+export interface StageActivity {
+	status: 'open' | 'expired' | 'upcoming';
+	tip: string;
+	expire_at: number;
+	start_at: number;
+}
+export interface StageCatalog {
+	now: number;
+	client_type: string;
+	day_of_week: number;
+	activity_data: { available: boolean; stale: boolean };
+	activities: (StageActivity & { id: string; stage_name: string })[];
+	resource_collection: StageActivity | null;
+	stages: StageRow[];
 }
 
 export interface RecruitGui {
@@ -152,7 +205,7 @@ export interface TaskEntry {
 	enabled: boolean;
 	params: Record<string, unknown>;
 	name?: string;
-	gui?: { recruit?: RecruitGui; [key: string]: unknown };
+	gui?: { fight?: FightGui; recruit?: RecruitGui; [key: string]: unknown };
 }
 
 /** GET /api/tasks 响应 */
@@ -186,6 +239,7 @@ export interface CopilotStartRequest {
 
 /** POST /api/start 202 响应：同步启动 started=true；自动连接中 connecting=true */
 export interface StartAccepted {
+	skipped_indices?: number[];
 	started: boolean;
 	connecting?: boolean;
 	call_id?: number;
@@ -229,6 +283,7 @@ export interface SubtaskPayload {
 
 /** WS task_chain 帧负载（action 稳定；完成/错误/停止带 duration_ms，extra 展平 what/why/params） */
 export interface TaskChainPayload {
+	index?: number;
 	run_source?: 'tool';
 	action: TaskChainAction;
 	task_chain: string;

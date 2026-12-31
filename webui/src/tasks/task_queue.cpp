@@ -1,4 +1,5 @@
 #include "tasks/task_queue.h"
+#include "tasks/fight.h"
 
 #include <algorithm>
 #include <string>
@@ -138,11 +139,16 @@ EntryValidation validate_task_entry(const nlohmann::json& entry)
     if (!name.empty()) {
         normalized["name"] = std::move(name);
     }
-    if (const auto it = entry.find("gui"); it != entry.end()) {
-        if (!it->is_object()) {
+    if (entry.contains("gui") || type == "Fight") {
+        auto gui = entry.value("gui", nlohmann::json::object());
+        if (!gui.is_object()) {
             return { false, "gui", "invalid_type", nlohmann::json() };
         }
-        auto gui = *it;
+        if (type == "Fight") {
+            const auto result = normalize_fight(normalized.at("params"), gui);
+            if (!result.ok)
+                return { false, result.field, result.reason, nlohmann::json() };
+        }
         if (type == "Recruit") {
             const auto result = normalize_recruit_gui(gui, normalized.at("params"));
             if (!result.ok) {

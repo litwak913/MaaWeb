@@ -77,6 +77,10 @@ export const SUBTASK_KIND_KEYS = {
 	switch_theme_already_set: 'TaskQueue.SwitchTheme.AlreadySet',
 	switch_theme_locked: 'TaskQueue.SwitchTheme.Locked',
 	switch_theme_skipped: 'TaskQueue.SwitchTheme.Skipped',
+	fight_skipped_weekly_schedule: 'TaskQueue.Fight.SkippedWeeklySchedule',
+	fight_skipped_no_open_stage: 'TaskQueue.Fight.SkippedNoOpenStage',
+	fight_inventory_unavailable: 'TaskQueue.Fight.SpecifiedDropsInventoryUnavailable',
+	fight_inventory_enough: 'TaskQueue.Fight.SpecifiedDropsInventoryEnough',
 	switch_theme_not_found: 'TaskQueue.SwitchTheme.NotFound',
 	mall_visit_ignored: 'Web.Log.Kind.mall_visit_ignored',
 	game_drop: 'Asst.TaskQueue.GameDrop',
@@ -237,9 +241,11 @@ class RunLogStore {
 					key: 'Web.Log.Kind.core_event',
 					params: { what: what ?? kind, ...(why ? { why } : {}) }
 				}
-			: themeInSentence
-				? { key, params: [asString(params.theme)] }
-				: { key };
+			: kind.startsWith('fight_') && typeof params.index === 'number'
+				? { key, params: { position: params.index + 1 } }
+				: themeInSentence
+					? { key, params: [asString(params.theme)] }
+					: { key };
 
 		const taskChain = asString(payload.task_chain) || undefined;
 		const taskId = asNumber(payload.task_id);

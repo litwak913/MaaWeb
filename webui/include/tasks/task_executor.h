@@ -2,7 +2,9 @@
 
 #include "core/maa_core_adapter.h"
 
+#include "tasks/fight.h"
 #include <cstddef>
+#include <map>
 #include <string>
 #include <string_view>
 
@@ -37,6 +39,7 @@ struct StartSelection {
     StartSelectionKind kind = StartSelectionKind::AllEnabled;
     std::size_t index = 0;
     bool tool = false; // 仅内部工具入口设置；临时任务无配置队列下标
+    std::map<std::size_t, FightRun> fights;
 };
 
 struct StartQueueResult {
@@ -49,11 +52,13 @@ struct StartQueueResult {
     nlohmann::json error_params() const;
 };
 
+bool in_start_selection(const nlohmann::json& queue, const StartSelection& selection, std::size_t index);
+
 // 选区校验（不触碰 core）：队列须已经 validate_task_queue 规范化。
 // 返回 None / NoEnabledTasks / IndexOutOfRange（其余错误不会出现）。
 // /api/start 先校验选区再决定是否自动连接，避免无任务时白连设备。
 StartQueueResult validate_start_selection(const nlohmann::json& normalized_queue,
-    StartSelection selection);
+    const StartSelection& selection);
 
 // 队列编排：调用方须先用 validate_task_queue 规范化队列。
 // 顺序：
@@ -63,6 +68,6 @@ StartQueueResult validate_start_selection(const nlohmann::json& normalized_queue
 // 在 start() 前登记 active 映射（事件可能早于 start 返回），启动失败时清理。
 StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
     const nlohmann::json& normalized_queue, TaskRunTracker& tracker,
-    StartSelection selection, std::string_view client_type);
+    const StartSelection& selection, std::string_view client_type);
 
 } // namespace maaweb::webui::tasks

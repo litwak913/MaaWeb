@@ -10,7 +10,7 @@
 - 差异化优先（D1）：核心闭环（连接 → 编排 → Start/Stop → 实时日志）优先于全功能对齐。
 - 能前端单独做的先做；需要后端 schema/API/资源接口的单独标明改动面，不混成前端任务。
 - 原版 WPF 中属于工具箱或其它页面的能力（Copilot、生息演算、卫戍协议、仓库/干员识别、教程关等）不进入本页缺口，分别按 [016](016-copilot-parity.md)/[017](017-toolbox-parity.md) 等独立计划处理。
-- 显式保存、`squad` 文本输入、移动端堆叠、添加菜单范围与 `Fight.stage` 内置清单等见文末「有意取舍」。
+- 显式保存、`squad` 文本输入、移动端堆叠、添加菜单范围等见文末「有意取舍」。
 
 ## 优先级总表
 
@@ -110,12 +110,12 @@
 - [ ] **最新 WPF 序列化对账（pull 后必做）**：按当前 `MaaWpfGui/Models/AsstTasks/*` 与 `Configuration/Single/MaaTask/*` 重新核对 descriptor 与字段类型/默认值/运行中可编辑性：
   - `Award`：新增月度兑换字段（见 P2.4）；
   - [x] `Recruit`：GUI 开关、星级时间、Tag 规范化、派生字段与运行中改参已核对，见 P2.1；
-  - `Fight`：核对关卡归一化后的 `stage_plan`/`IsStageManually` 等 GUI 字段与 core 字段分离（见 P2.3）；
+  - [x] `Fight` 已核对关卡归一化、GUI 偏好与 core 字段分离、启停和运行中改参，见 P2.3。
   - `Roguelike`：核对最新 `RoguelikeTask`/`AsstRoguelikeTask` 字段（`StartingOpers` 数组、`FindPlaytimeTarget`、BlackFlow 结局/快进/开局动物、Sami 密文板、`stop_at_final_boss`/`stop_when_deposit_full`/`stop_when_level_max`、`start_with_seed`/`seed` 等），不沿用旧清单；
   - `DepotMaintain`/`UserDataUpdate` 字段按 P3.4 当前 WPF 配置对账。
 - [ ] **资源/数据接口**（需后端或配置提供；关卡/活动切片已落地并[归档](archive/014-resource-data-api.md)，工具箱/小游戏数据见 [017](017-toolbox-parity.md)）：
-  - [x] 关卡清单与今日开放/过期状态、活动到期信息：`GET /api/resources/stages` 常驻骨架 + `stages.json` 元数据 + `StageActivityV2` 联网/缓存、活动状态与 `resourceCollection` 联动已于 2026-12-30 在 daemon 落地（014）；前端替换硬编码 `STAGE_GROUPS` 归 P2.3，尚未接入；
-  - [x] 材料清单与图标、仓库库存：`GET /api/resources/items`、`GET /api/resources/items/{id}/icon`、`GET /api/depot` 与单次识别已落地。Debug → 材料与仓库可试算目标库存缺口，见 [001](001-architecture.md#物品目录与仓库库存)。Fight 表单和掉落增量回写归 P2.3；
+  - [x] 关卡清单与今日开放/过期状态、活动到期信息：`GET /api/resources/stages` 常驻骨架 + `stages.json` 元数据 + `StageActivityV2` 联网/缓存、活动状态与 `resourceCollection` 联动已于 2026-12-30 在 daemon 落地（014）。P2.3 已接入动态关卡目录。
+  - [x] 材料清单与图标、仓库库存：`GET /api/resources/items`、`GET /api/resources/items/{id}/icon`、`GET /api/depot` 与单次识别已落地。Debug → 材料与仓库可试算目标库存缺口，见 [001](001-architecture.md#物品目录与仓库库存)。Fight 表单见 P2.3，同轮掉落增量回写另列待办。
   - [x] 公招 Tag 字典（用于优先级/保留标签多选）：`GET /api/resources/recruit-tags` 已落地（[001](001-architecture.md) 契约已同步，2026-12-29）；前端选择器见 P2.1；
   - [x] 干员列表与头像：`GET /api/resources/operators` 和 `GET /api/resources/operators/{id}/avatar` 已落地，支持在 Debug → 干员资源测试，见 [001](001-architecture.md#干员目录与头像)。培养计划、Roguelike 开局干员、Fiammetta 目标的候选限制与表单接入分别归 P3.4、P3.3、P2.2；
   - [ ] 编队列表、基建方案文件列表、主题列表等。
@@ -159,15 +159,19 @@
 
 ### P2.3 Fight 理智作战
 
-- [ ] **关卡数据与选择器**：改为完整关卡清单（随资源热更，移除硬编码 `STAGE_GROUPS`），标注今日开放/关闭/过期，支持「隐藏不可用关卡」；保留自定义关卡输入。**最新 WPF 语义**：常规资源关改为无编号 `CE/LS/CA/AP/SK` 自动最高可代理关，旧 `CE-6` 等需迁移或归一化（对齐 `ResourceStageMigrationConverter`/`StageManager.NormalizeStage`），`IsStageManually` 手动输入模式与下拉互斥；见 [014](archive/014-resource-data-api.md) 资源接口同步。
-- [ ] **备选关卡计划**：`UseOptionalStage` 开关、候选关卡列表（添加/删除/拖拽排序）、`StageResetMode`（当前/上次 vs 不切换）；补 `stage_plan` 任务级字段/params 承载（按 WPF 实际序列化行为定并更新 [001](001-architecture.md)）。
-- [ ] **每周排班**：`UseWeeklySchedule` + 按星期开关；非排班日跳过并写日志（日志 kind 对齐）。
-- [ ] **时效药品**：`UseExpiringMedicine` + `medicine_expire_days` 选择器；`UseExpireMedicineForActivity` 为「活动结束前 48 小时内使用当周过期的理智药」语义 + 活动信息/到期提示（依赖 [014](archive/014-resource-data-api.md) 活动数据）。
-- [ ] **指定掉落物**：物品下拉（图标 + 名称 + 搜索）、数量模式 vs 目标库存模式、当前库存/实际需求数量展示与换算；替换 `drops` JSON 文本框（仍需保留原始 JSON 逃生口）；库存数据依赖 [014](archive/014-resource-data-api.md)/[017](017-toolbox-parity.md) 资源接口。
-- [ ] **剿灭与其余高级项**：`UseCustomAnnihilation` + `AnnihilationStage` 自定剿灭关；`HideSeries`、`UseStoneAllowSave`/`AllowUseStoneSave`、`HideSeries` 等开关联动；`series` 改用带文案下拉；`UseMedicine`/`MedicineCount`、`UseStone`/`StoneCount` 的启用复选框语义对齐 WPF（区别于仅发送数量）；补关键 tooltip。
-- [ ] **提示区**：今日开放关卡 Tip/活动剩余天数、仓库同步时间 tooltip。
+2026-12-31 对照 MaaAssistantArknights `0e0b59cabc` 的 `FightTask`、`AsstFightTask`、`StageManager` 与 `FightTaskUserControl` 实现常规和高级设置。字段与启动契约见 [001](001-architecture.md#理智作战011-p23)。
 
-**验收**：可选活动/资源关卡并看到开放状态，旧 `CE-6` 等配置可正确归一化；自动最高资源关与手动输入切换正确；备选关卡与排班保存/回读正确、非开放日跳过；临期药 48h 活动语义与剿灭自定关生效；掉落指定可用下拉与库存模式完成；native 跑一次指定关卡验证生成参数被 core 接受。
+- [x] **关卡数据与选择器**接入 [014](archive/014-resource-data-api.md) 的关卡目录，显示开放状态并可隐藏不可用项。下拉模式将旧版 CE-6、LS-6、CA-5、AP-5、SK-5 迁移为自动选关，手动模式保留编号。
+- [x] **备选关卡计划**支持增删、拖拽和按钮排序。主关与 `gui.fight.stage_plan` 首项同步。按顺序选首个可用关，默认忽略过期项，显式选择「当前/上次」才在下拉关卡过期时回退。
+- [x] **每周排班**按客户端游戏日判断。单次、从此处和整队启动均遵守排班。跳过原因写入实时日志，实际执行条目沿用原队列下标。
+- [x] **时效药品**支持独立设置临期天数。首个进行中的活动剩余不足 48 小时时，可使用当周过期药剂，与普通临期天数取较大值。
+- [x] **指定掉落物**支持图标、名称和 ID 搜索、指定数量或目标库存。启动时按客户端和 core 模式读取库存，缺快照或已达标则跳过。原始 JSON 可编辑多材料，切换为单材料前要求确认。
+- [x] **剿灭与高级项**支持自定剿灭、代理倍率与隐藏开关、药剂和次数限制。新启用源石默认仅本轮有效，持久启用需确认，旧配置正数保持生效。表单启用源石时药剂锁定为 999，关闭后恢复。
+- [x] **提示区**展示今日开放的资源关与芯片关、活动剩余时间、预计选关、仓库同步时间和实际缺口。
+
+**验收进度**见 [002](002-mvp.md)。已用 Stub 和 Chromium 验证表单、保存回读、启动及跳过日志。Native 离线契约已验证 1-7 的实际生成参数可追加、更新和清空，真机作战待验。
+
+**后续待办** 另行评估将同轮已获得的掉落物增量计入后续任务库存。当前同一轮所有目标均使用启动时的仓库快照。
 
 ### P2.4 Mall / Award / StartUp
 
@@ -241,7 +245,6 @@ MaaWeb 将 core 参数放在 `task_queue[].params`，界面偏好放在条目级
 
 - **显式保存 + dirty 标记**：保留，不改为 WPF 自动保存。
 - **Roguelike `squad` 文本输入**：P3.3 之前的已知简化，后续再改下拉。
-- **`Fight.stage` 硬编码常用关卡**：沿用 [M3 前端范围](archive/005-m3-frontend.md)，P2.3 随资源接口升级时移除。
 - **添加菜单仅 9 项**：工具箱/其它页面任务不进入添加菜单；P3.4 的 UserDataUpdate/DepotMaintain 属例外，需要后端注册后评估是否入菜单。
 - **截图预览/截图测试按钮**：归 `004-connection-settings.md` C2，不在此重复。
 - **窄屏上下堆叠**：已实现，属预期形态。

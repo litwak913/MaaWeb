@@ -189,6 +189,64 @@ export const enUs = {
 	'TaskQueue.NotSwitch': "Don't Switch",
 	'TaskQueue.Award.ReceiveSignInEvent.Tip':
 		'Only standard horizontal layouts are supported; other layouts are unsupported and may not work correctly',
+	'TaskQueue.Annihilation.Current': 'Current annihilation',
+	'TaskQueue.Annihilation.UseCustom': 'Custom annihilation stage',
+	'TaskQueue.CustomStageCode': 'Enter stage codes manually',
+	'TaskQueue.Fight.AddCandidateStage': 'Add candidate',
+	'TaskQueue.Fight.UseAlternateStage': 'Use alternative stages',
+	'TaskQueue.Fight.StageResetMode': 'When event stages expire',
+	'TaskQueue.Fight.HideUnavailableStage': 'Hide unavailable stages',
+	'TaskQueue.Fight.HideSeries': 'Hide proxy multiplier',
+	'TaskQueue.Fight.AllowUseStoneSave': 'Remember Originite Prime use',
+	'TaskQueue.Fight.UseExpireMedicineForActivity':
+		'Use potions expiring this week in the last 48 hours of an event',
+	'TaskQueue.UseWeeklySchedule': 'Use weekly schedule',
+	'TaskQueue.Fight.SkippedWeeklySchedule':
+		'Skipped combat at position {position}. Today is off schedule.',
+	'TaskQueue.Fight.SkippedNoOpenStage':
+		'Skipped combat at position {position}. No planned stage is open.',
+	'TaskQueue.Fight.SpecifiedDropsInventoryUnavailable':
+		'Skipped combat at position {position}. No depot snapshot is available.',
+	'TaskQueue.Fight.SpecifiedDropsInventoryEnough':
+		'Skipped combat at position {position}. Stock target reached.',
+	'Web.Fight.Open': 'Open',
+	'Web.Fight.Closed': 'Closed today',
+	'Web.Fight.Expired': 'Expired',
+	'Web.Fight.Upcoming': 'Upcoming',
+	'Web.Fight.Chip': 'Chips',
+	'Web.Fight.Activity': 'Event stages',
+	'Web.Fight.Today': 'Open today',
+	'Web.Fight.Auto': 'Automatic (AUTO)',
+	'Web.Fight.Preview': 'Expected stage · {stage}',
+	'Web.Fight.Blocked': 'Candidates after a permanent stage will never be chosen.',
+	'Web.Fight.Stale': 'Using cached event data.',
+	'Web.Fight.NoActivity': 'Event data unavailable. Refresh to retry.',
+	'Web.Fight.OffDay': 'Off schedule today. This task will be skipped.',
+	'Web.Fight.NoStage': 'No planned stage is open. This task will be skipped.',
+	'Web.Fight.NoWindow': 'No active event',
+	'Web.Fight.Remaining': 'About {hours} h left',
+	'Web.Fight.Effective': 'Effective expiry window · {days} days',
+	'Web.Fight.StoneConfirm': 'Confirm persistent Originite Prime use in Advanced first.',
+	'Web.Fight.StoneTip':
+		'Applies once by default. Enabling this sets the potion limit to 999 and may spend Originite Prime after potions run out.',
+	'Web.Fight.StoneWarning':
+		'Once enabled, the use of Originite Prime can be saved. Every future run of this task may spend Originite Prime.',
+	'Web.Fight.OnceActive': 'Originite Prime is enabled for this run only.',
+	'Web.Fight.Once': 'Originite Prime is enabled once. Refreshing clears this choice.',
+	'Web.Fight.Saved': 'Originite Prime use is saved and may apply on every run.',
+	'Web.Fight.WeeklyTip': 'Days change at 04:00 server time. Run once also respects this schedule.',
+	'Web.Fight.ManualTip':
+		'Leave blank for the current or last stage. Type CE-6 to specify a level, or select CE for the highest available proxy stage.',
+	'Web.Fight.Legacy': 'Saved value retained',
+	'Web.Fight.Replace': 'Use one item',
+	'Web.Fight.ReplaceTip':
+		'Only the first item will be kept. All other drop targets will be removed.',
+	'Web.Fight.Multiple': '{count} target items. Edit the raw JSON in Advanced.',
+	'Web.Fight.NoDepot': 'No depot snapshot. This task will be skipped. Sync the depot in Debug.',
+	'Web.Fight.Enough': 'Target met. Will skip.',
+	'Web.Fight.Remainder':
+		'The battle limit is not divisible by the multiplier. Some runs may be skipped.',
+	'Web.Fight.NoRunnable': 'All selected tasks were skipped. See the run log for details.',
 	'TaskQueue.Fight.CandidateStages': 'Candidates',
 	'TaskQueue.Fight.Quantity': 'Farm',
 	'TaskQueue.Fight.TargetInventory': 'Goal',
@@ -199,7 +257,7 @@ export const enUs = {
 	'TaskQueue.Fight.Series.Tip':
 		'• AUTO:\nAutomatically identify the maximum proxy multiplier of the level, maintain the maximum proxy multiplier and do not overflow sanity after using sanity potion\n\n• Value (1~10):\nExecute proxy according to the set multiplier\nIf the current sanity is not enough to complete the set multiplier (such as only enough for 5 times but set to 6 times), you cannot enter the battle\nOr\nIf the number of battles is not enough to complete the set multiplier (such as only enough for 5 times but set to 6 times), you will not be able to enter the battle\n\n• {key=TaskQueue.NotSwitch}:\nDo not adjust the proxy multiplier setting in the game',
 	'TaskQueue.Fight.SpecifiedDrops.Tip':
-		"The stage entered is still determined by the options below: ｢{key=TaskQueue.Fight.StageSelect}｣ / ｢{key=TaskQueue.Fight.CandidateStages}｣.\n• {key=TaskQueue.Fight.Quantity}: uses the selected material's drop count in this combat task as the target, and stops when the set amount is reached.\n• {key=TaskQueue.Fight.TargetInventory}: uses the saved inventory data from ｢{key=Toolbox.Title}-{key=Depot.Title}｣ and only farms until the target stock is reached.\n  • Inventory data is cached and may differ from your real stock after manual farming, crafting, or material use. Sync it with ｢{key=TaskQueue.Task.UserDataUpdate}｣ or ｢{key=Toolbox.Title}-{key=Depot.Title}｣.\n  • Inventory is updated in real time based on drops during a run; materials farmed by earlier tasks will reduce the deficit of subsequent tasks.",
+		'The stage plan determines where to fight. Farm counts drops from this task. Goal uses the depot snapshot at queue start. Drops during this run do not update stock. Sync the depot in Debug.',
 	'Recruit.PreserveTags': 'Preserve selected tags',
 	'Recruit.SelectStrategy.DefaultNoExtraTags': 'Additional Tags are not selected by default',
 	'Recruit.SelectStrategy.ExtraTags': 'If higher ★ tags appear, always select 3 tags',
@@ -619,8 +677,7 @@ export const enUs = {
 	'Web.Task.Field.SwitchThemesHint':
 		'With multiple themes, one is picked at random each run; the task is skipped when no non-empty theme name is entered.',
 	'Web.Task.Field.JsonHint': 'Enter valid JSON; leave empty to use the default.',
-	'Web.Task.Field.StageHint':
-		'Stage presets are a built-in common set and do not hot-update with resources; choose Custom for other stages.',
+	'Web.Fight.Days': 'About {days} days left',
 	'Web.Task.Field.Custom': 'Custom',
 	'Web.Task.Field.CustomStage': 'Custom stage',
 	'Web.Task.Field.CustomStagePlaceholder': 'e.g. 4-10, CE-6, H10-1-Hard',

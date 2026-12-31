@@ -21,6 +21,7 @@
 	} from '$lib/tasks/param-layout.js';
 	import { validateTaskEntry } from '$lib/tasks/param-schema.js';
 	import { setParamDraftError } from '$lib/tasks/param-form-status.svelte.js';
+	import FightForm from './fight-form.svelte';
 	import ParamField from './param-field.svelte';
 	import ParamStarsField from './param-stars-field.svelte';
 	import RawParamsEditor from './raw-params-editor.svelte';
@@ -314,6 +315,11 @@
 					</p>
 				{/if}
 
+				{#if entry.type === 'Fight' && issues.length}
+					{#each issues as issue (issue.field)}<Field.FieldError>
+							{issue.field} · {t(issue.reason)}
+						</Field.FieldError>{/each}
+				{/if}
 				{#if isRawJson}
 					{#key contextKey}
 						<RawParamsEditor
@@ -348,7 +354,9 @@
 
 							<Tabs.Content value="basic">
 								<div class="flex flex-col gap-4">
-									{#if hasBasic}
+									{#if entry.type === 'Fight'}
+										<FightForm {entry} running={tasksSession.running} onError={reportDraftError} />
+									{:else if hasBasic}
 										{@render fieldRows(
 											basicFields,
 											entry,
@@ -359,7 +367,11 @@
 										)}
 									{/if}
 									{#if !hasAdvanced}
-										{@render rawJsonSection(entry.type, entry.params, runtimeLocked)}
+										{@render rawJsonSection(
+											entry.type,
+											entry.params,
+											runtimeLocked || (entry.type === 'Fight' && tasksSession.running)
+										)}
 									{/if}
 								</div>
 							</Tabs.Content>
@@ -367,15 +379,36 @@
 							<Tabs.Content value="advanced">
 								<div class="flex flex-col gap-4">
 									{#if hasAdvanced}
+										{#if entry.type === 'Fight'}
+											<FightForm
+												{entry}
+												advanced
+												running={tasksSession.running}
+												onError={reportDraftError}
+											/>
+										{/if}
 										{@render fieldRows(
-											advancedFields,
+											entry.type === 'Fight'
+												? advancedFields.filter((row) =>
+														[
+															'report_to_penguin',
+															'penguin_id',
+															'report_to_yituliu',
+															'yituliu_id'
+														].includes(row.field.name)
+													)
+												: advancedFields,
 											entry,
 											entryIndex ?? 0,
 											tasksSession.running,
 											runtimeLocked,
 											ruleContext
 										)}
-										{@render rawJsonSection(entry.type, entry.params, runtimeLocked)}
+										{@render rawJsonSection(
+											entry.type,
+											entry.params,
+											runtimeLocked || (entry.type === 'Fight' && tasksSession.running)
+										)}
 									{/if}
 								</div>
 							</Tabs.Content>

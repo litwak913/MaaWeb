@@ -38,6 +38,15 @@ bool TaskRunTracker::observe(std::string_view type, nlohmann::json& payload)
             payload["client_type"] = client_type_;
             payload["core_mode"] = core_mode_;
         }
+        if (!tool_) {
+            const auto task_id = int_or_zero(payload, "task_id");
+            for (const auto& task : active_tasks_) {
+                if (task.task_id == task_id) {
+                    payload["index"] = task.index;
+                    break;
+                }
+            }
+        }
         return observe_task_chain(payload);
     }
     if (type == "completed") {
@@ -95,6 +104,16 @@ std::optional<std::int64_t> TaskRunTracker::active_task_id(std::size_t index) co
         }
     }
     return std::nullopt;
+}
+
+std::optional<FightRun> TaskRunTracker::fight_run(std::int64_t id) const
+{
+    std::lock_guard lock(mutex_);
+    for (const auto& task : active_tasks_) {
+        if (task.task_id == id)
+            return task.fight;
+    }
+    return { };
 }
 
 std::vector<ActiveTaskInfo> TaskRunTracker::active_tasks() const

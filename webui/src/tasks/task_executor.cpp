@@ -12,16 +12,26 @@
 
 namespace maaweb::webui::tasks {
 
+bool in_start_selection(const nlohmann::json& queue, const StartSelection& selection, std::size_t index)
+{
+    if (index >= queue.size())
+        return false;
+    if (selection.kind == StartSelectionKind::Once)
+        return index == selection.index;
+    return (selection.kind == StartSelectionKind::AllEnabled || index >= selection.index)
+        && queue.at(index).at("enabled").get<bool>();
+}
+
 namespace {
 
     // 调用前已检查下标。按需遍历原下标，预检只需找到第一条。
-    auto selected_indices(const nlohmann::json& queue, StartSelection selection)
+    auto selected_indices(const nlohmann::json& queue, const StartSelection& selection)
     {
         const auto first = selection.kind == StartSelectionKind::AllEnabled ? 0 : selection.index;
         const bool once = selection.kind == StartSelectionKind::Once;
         return std::views::iota(first, once ? first + 1 : queue.size())
-            | std::views::filter([&queue, once](std::size_t index) {
-                  return once || queue.at(index).at("enabled").get<bool>();
+            | std::views::filter([&](std::size_t index) {
+                  return in_start_selection(queue, selection, index);
               });
     }
 
@@ -60,7 +70,7 @@ nlohmann::json StartQueueResult::error_params() const
 }
 
 StartQueueResult validate_start_selection(const nlohmann::json& normalized_queue,
-    StartSelection selection)
+    const StartSelection& selection)
 {
     if (selection.kind != StartSelectionKind::AllEnabled && selection.index >= normalized_queue.size()) {
         return { StartQueueError::IndexOutOfRange, selection.index };
@@ -73,7 +83,7 @@ StartQueueResult validate_start_selection(const nlohmann::json& normalized_queue
 
 StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
     const nlohmann::json& normalized_queue, TaskRunTracker& tracker,
-    StartSelection selection, std::string_view client_type)
+    const StartSelection& selection, std::string_view client_type)
 {
     if (core_adapter.running()) {
         return { StartQueueError::TaskRunning };
@@ -96,9 +106,14 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
     std::vector<ActiveTaskInfo> active;
     std::string ids;
     for (const auto index : selected_indices(normalized_queue, selection)) {
+        const auto fight = selection.fights.find(index);
+        if (fight != selection.fights.end() && !fight->second.skip.empty())
+            continue;
         const auto& entry = normalized_queue.at(index);
         const auto& type = entry.at("type").get_ref<const std::string&>();
         auto params = entry.at("params");
+        if (fight != selection.fights.end())
+            fight->second.apply(params);
         apply_derived_task_params(type, params, client_type);
         const core::TaskId task_id = core_adapter.append_task(type, params);
         if (task_id <= core::kInvalidTaskId) {
@@ -109,6 +124,8 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
         spdlog::debug("任务已加入 core 待跑队列: index={} type={} task_id={}", index, type,
             task_id);
         active.push_back({ index, type, task_id });
+        if (fight != selection.fights.end())
+            active.back().fight = fight->second;
         if (!ids.empty()) {
             ids += ", ";
         }

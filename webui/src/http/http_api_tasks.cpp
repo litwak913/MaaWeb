@@ -113,6 +113,11 @@ void bind_tasks_api(HttpServerConfig& config, app::DaemonContext ctx)
         }
         auto& entry = current_queue.at(index);
         auto old_params = std::exchange(entry.at("params"), *params_it);
+        // 单项 PUT 整份替换 params。删除 stage 也要清空候选首项，避免旧计划恢复它。
+        if (entry.at("type") == "Fight" && !params_it->contains("stage")
+            && entry.contains("gui") && entry.at("gui").contains("fight")
+            && entry.at("gui").at("fight").contains("stage_plan"))
+            entry["gui"]["fight"]["stage_plan"][0] = "";
         tasks::EntryValidation validation = tasks::validate_task_entry(entry);
         if (!validation.ok) {
             spdlog::warn("PUT /api/tasks/{}/params 参数无效: field={} reason={}", index,

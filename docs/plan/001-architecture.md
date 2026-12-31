@@ -137,7 +137,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 | `PUT /api/tasks` | `{queue}` → `{queue, live_indices}` | 整份替换。`400 invalid_task_queue`、`409 task_structure_locked`；共用错误见下文 |
 | `PUT /api/tasks/{index}/params` | `{params:{…}}` → `{index, entry, live}` | 整份替换参数。`400 invalid_task_index`、`400 invalid_task_params`、`404 task_not_found`；共用错误见下文 |
 | `GET /api/tasks/types` | `{types:[{type, label_key, runtime_params_supported, fields:[{name, kind, default, required?, values?, min?, max?, runtime_editable}]}]}` | 不含全局派生字段；`fields:[]` 使用原始 JSON 对象编辑器 |
-| `POST /api/start` | 可选 `{mode?, index?}` → `202 {started:true}` 或 `202 {started:false, connecting:true, call_id}` | `400 invalid_start_request`、`404 task_not_found`、`409 task_running` / `no_enabled_tasks` / `not_connected` / `connection_not_configured`、`502 connect_submit_failed` / `task_append_failed` / `start_failed` |
+| `POST /api/start` | 可选 `{mode?, index?, fight_stone_once?}` → `202 {started:true, skipped_indices?}` 或 `202 {started:false, connecting:true, call_id, skipped_indices?}` | `400 invalid_start_request`、`404 task_not_found`、`409 task_running` / `no_enabled_tasks` / `no_runnable_tasks` / `task_structure_locked` / `not_connected` / `connection_not_configured`、`502 connect_submit_failed` / `task_append_failed` / `start_failed` |
 | `POST /api/stop` | `202 {stopping:true, cancelled?}` | 异步停止或取消待启动任务。`409 not_running`、`502 stop_failed` |
 | `POST /api/shutdown` | `202 {shutting_down:true}` | 任意状态可受理，先响应再触发 `ShutdownSignal`，重复请求幂等 |
 | `GET /api/screenshot` | 同步刷新，返回 `image/png`，`Cache-Control: no-store` | 运行中可用，慢截图不阻塞状态查询或停止。刷新失败可能返回旧帧或黑帧。`409 not_connected`、`502 screenshot_failed` |
@@ -165,9 +165,9 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 
 ### 状态与启停
 
-- **状态**：按 `running`、`starting`、`connected` 的顺序判断运行、自动连接启动、已连接，否则为空闲。`active_tasks` 仅在运行中列出本轮选中条目 `{index, type, task_id, status}`。`index` 是配置队列原下标，`status` 为 `pending`、`running`、`completed`、`error` 或 `stopped`。
-- **选区**：无请求体或缺省 `mode` 按 `all` 运行全部启用项。`once` 只运行 `index` 指定项，忽略 `enabled`；`from_here` 从该项起运行启用项。后两者须提供非负整数下标。连接前校验队列和选区，拒绝越界或无可运行项，选区不写回配置。
-- **自动连接**：未连接时按保存的 `connection` 提交连接，`StartCoordinator` 保存队列和选区快照。`starting=true` 期间，连接、断开、再次启动和 `PUT /api/tasks*` 均返回 `409 task_running`。连接成功后启动快照；连接或启动失败时清除 `starting`，通过 WS `start_failed` 通知。
+- **状态**：按 `running`、`starting`、`connected` 的顺序判断运行、自动连接启动、已连接，否则为空闲。`active_tasks` 仅在运行中列出本轮已追加条目 `{index, type, task_id, status, stone_once?}`。仅临时启用源石的 Fight 带 `stone_once:true`。`index` 是配置队列原下标，`status` 为 `pending`、`running`、`completed`、`error` 或 `stopped`。
+- **选区**：无请求体或缺省 `mode` 按 `all` 运行全部启用项。`once` 只运行 `index` 指定项，忽略 `enabled`；`from_here` 从该项起运行启用项。后两者须提供非负整数下标。连接前校验队列和选区，拒绝越界或无可运行项，选区不写回配置。Fight 预检读取资源后复核客户端、队列和连接配置，期间发生变化则返回 `409 task_structure_locked`。部分跳过时响应附 `skipped_indices` 原下标数组。
+- **自动连接**：未连接时按保存的 `connection` 提交连接，`StartCoordinator` 保存队列和选区快照。`starting=true` 期间，连接、断开、再次启动、`PUT /api/tasks*` 和改变队列的 `PUT /api/config` 均返回 `409 task_running`。连接成功后启动快照；连接或启动失败时清除 `starting`，通过 WS `start_failed` 通知。
 - **执行**：直接启动与自动连接成功后都在 `runtime_mutex` 内清空残留任务，按原下标顺序追加并启动。追加或启动失败时用 `clear_tasks` 回滚整轮。任务异步执行。
 - **停止**：自动连接期间仅取消后续启动，返回 `cancelled:true`，已提交的连接仍可能完成。运行中受理停止后 `running` 可能暂时为真；手动停止保留连接，当前链发 `task_chain(stopped)`，不发 `completed`。
 
@@ -191,9 +191,16 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 
 ### 任务级 GUI 状态与自动公招
 
-- `task_queue[].gui` 与顶层 `gui` 独立。整队/整份配置保存和回读包含它，单项 `PUT /api/tasks/{index}/params` 只替换参数。`gui` 的未知字段保留；空对象省略。允许运行中修改，单独改变 `gui` 不触发整队热更新。追加、热更新及回滚只使用 `params` 加派生字段。复制任务时深拷贝公招偏好，删除、排序随条目处理。
+- `task_queue[].gui` 与顶层 `gui` 独立。整队/整份配置保存和回读包含它，单项 `PUT /api/tasks/{index}/params` 只替换参数。`gui` 的未知字段保留；空对象省略。除下节列出的 Fight 启动时锁定项外，允许运行中修改。单独改变 `gui` 不触发整队热更新。追加、热更新及回滚只使用 `params` 加派生字段。复制任务时深拷贝公招和理智作战偏好，临时碎石开关不复制，删除、排序随条目处理。
 - Recruit 的 `gui.recruit` 只在开关关闭时缓存原值：`disabled_first_tags`、`disabled_preserve_tags` 为字符串数组（含空数组），`disabled_level3_recruitment_permit_reserve` 为 1–999 整数。对应 `params` 写 `[]`、`[]`、`0`。开启后恢复值并删除对应缓存。手动写入非空数组或正数优先，规范化时清除冲突缓存。`preserve_tags` 缺席时才解释旧 `skip_robot:true` 为保留「支援机械」。
 - `Recruit.select`、`confirm` 必填、允许空数字数组；`times` 为非负整数；`recruitment_time` 的 `"3"` 至 `"6"` 键如存在必须是整数分钟。新建任务的 WPF 初值由前端设置，旧条目不补写。误填到 Recruit `params` 的 `gui`、`PreferTagEnabled`、`PreserveTagEnabled`、`Level3RecruitmentPermitReserveEnabled` 在规范化时移除。序列化对账见 [011 P2.1](011-taskqueue-parity.md#p21-recruit-自动公招)。
+
+### 理智作战（011 P2.3）
+
+- 可选 `gui.fight` 保留未知字段。`params.stage` 是主关，存在非空字符串数组 `stage_plan` 时与首项同步，冲突时以 params 为准。单项替换 params 时省略 stage 会清空候选首项。`use_optional_stage` 关闭时只执行首项。`is_stage_manually` 保留资源关编号，否则迁移 CE-6、LS-6、CA-5、AP-5、SK-5。支持 `hide_unavailable_stage`、`stage_reset_mode`（默认 ignore，可选 current）、`use_custom_annihilation` / `annihilation_stage`、`use_weekly_schedule` / `weekly_schedule`（ISO 1–7，默认全选）和 `hide_series`。
+- `disabled_medicine/stone/times/medicine_expire_days` 分别缓存关闭时数值，`disabled_drop` 缓存关闭的单材料。普通模式写 `params.drops`，非空时优先于 `inventory_target:{id,count}`。每轮按同客户端、同 core 模式的仓库快照换算缺口，不累计同轮掉落。`use_expire_medicine_for_activity` 在第一个进行中活动剩余不足 48h 时取 8 减鹰历星期，与普通临期药天数取最大值。
+- `allow_use_stone_save` 由用户确认后启用，已有正数 stone 的旧配置继续有效。新表单启用碎石强制药量 999，持久启用时用 `before_stone_medicine` 暂存原值，关闭后恢复。`POST /api/start` 可带 `fight_stone_once:[{index,count,entry}]`，仅接受本次选区内匹配已保存条目快照的 Fight，数量 1–999。一次性覆盖仅存于本轮，自动连接沿用启动时准备的同一快照。
+- 三种启动入口均按周计划、首个开放关和库存判断，空关卡为当前/上次。过期活动默认跳过，current 仅对已确认过期的下拉关卡回退。跳过产生 `subtask` 日志，kind 为 `fight_skipped_weekly_schedule`、`fight_skipped_no_open_stage`、`fight_inventory_unavailable` 或 `fight_inventory_enough`，params 含原 index。全部跳过返回 409 no_runnable_tasks。队列 task_chain 可附原 index，跳过项不参与运行映射和汇总。运行中锁定选关、排班、活动临期药开关、库存目标与单次碎石，热更新与回滚复用本轮派生值。
 
 ### 公招 Tag 词典
 
@@ -232,11 +239,11 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - **`activity_data` 语义**：`{available, source, fetched_at, stale}`。`source:"network"` 表示当前正文来自本进程一次成功的网络 200；`"cache"` 表示当前正文来自磁盘缓存、304 校验后的本地正文或刷新失败后沿用的旧正文；无有效数据时 `available:false, source:"none", fetched_at:null, stale:false`。`fetched_at` 为最近一次成功 200/304 时间（手工缓存未校验前取 sidecar 或文件 mtime）；`stale` 表示超 12h TTL 或跨当前客户端鹰历日界，304 成功更新 `fetched_at` 后恢复 `false`。
 - **`resource_collection` 与 `activities`**：`resource_collection` 无有效项时为 `null`，否则 `{tip, start_at, expire_at, status}`；`activities` 按 API 原分组顺序包含所有有效分组（含未开始与已过期），每项 `{id, stage_name, tip, start_at, expire_at, status}`。解析用 `ordered_json` 后存入有序 `vector`，不丢原 key 顺序。
 - `stages` 返回 19 个常驻骨架项（顺序 `main → resource → chip → annihilation`，末尾为 `hidden:true` 的常驻活动关 `OF-1`/`OF-F3`）后追加 SideStory 活动关，项结构为 `{value, display, label_key, group, stage_id, ap_cost, open_days, activity_id, status, hidden, tip_key, drop}`。`group` 取 `main | resource | chip | annihilation | side_story`；`open_days` 为 ISO 星期数组（`[]` 表示每天开放）：
-  - 常驻 `resource` 与 `chip` 项关联 `resource_collection`：其状态为 `open` 时直接 `status:"open"`，为 `upcoming/expired/null` 时回落各自 `open_days`（在 `open_days` 内或数组为空 → `open`，否则 `closed_today`）。主线、剿灭及常驻隐藏项不关联 `resource_collection`。常驻 `tip_key` 按 WPF 原键下发（部分 `.Tip` 键前端译文由 P2.3 补齐）。
+  - 常驻 `resource` 与 `chip` 项关联 `resource_collection`：其状态为 `open` 时直接 `status:"open"`，为 `upcoming/expired/null` 时回落各自 `open_days`（在 `open_days` 内或数组为空 → `open`，否则 `closed_today`）。主线、剿灭及常驻隐藏项不关联 `resource_collection`。常驻 `tip_key` 按 WPF 原键下发，今日开放摘要按 `label_key` 翻译关卡名称。
   - 活动关 `group:"side_story"`、`open_days:[]`、`activity_id` 为分组 key、`label_key/tip_key` 为 `null`、`display/drop` 取 API 原值（`Display` 空回落 `Value`，非字符串 `Drop` 为 `null`），同样用 `stages.json` 补 `stage_id/ap_cost`，`status` 取所属活动 `upcoming/open/expired`；已过期活动关仍返回，由前端按 P2.3 语义过滤。相同 `value`（含撞常驻代号）按 API 顺序保留首条。
   - `MinimumRequired`（兼容小写键，关级缺失回落组级）保留在内部 `ActivityStageItem` 且首版**不按 core 版本过滤**；`miniGame` 原始节点保存在 `ActivityClientSection::mini_game` 供 017 直接复用同一缓存/解析模型，不建第二套下载器。
 - `resource/stages.json` 仅做元数据补全、不做全量下拉源（也不向 `stages` 混入 `stages.json` 里的历史活动关）：按大小写不敏感 `code` 建索引（同一 `code` 的普通行与 `stageId` 以 `tough_` 开头的磨难行分开保存，同类多条取首条）。无编号 `CE/LS/CA/AP/SK` 不在表中，其 API `stage_id/ap_cost` 保持 null；`12-17-HARD` 等无精确行且以 `-HARD` 结尾的值去后缀优先取 `tough_` 行；其余精确命中返回原 `stageId` 与原 `apCost`（含剧情关的 `0`）。`stages.json` 缺失时元数据为空；文件存在但损坏（非 JSON 数组）时保留上一份有效内存数据并告警。
-- 缓存失效同时检查 `stages.json` 与 `version.json` 指纹（存在性/大小/mtime）：因 zip 解压可能保留原 mtime，对齐 WPF `StageApCostHelper` 把 `version.json`（`last_updated` 提交标记）作为资源更新信号，并保留 mtime/size 兜底手工替换。模块另提供对齐 WPF `StageApCostHelper.GetApCost` 的内部查询 `ap_cost_for`（大小写不敏感、去末尾 `-Hard/-Normal`、仅 `apCost>0`、`CE/LS/CA/AP/SK` 返回系列最低消耗下界）与纯函数 `migrate_legacy_resource_stage`（仅 `CE-6→CE`、`LS-6→LS`、`CA-5→CA`、`AP-5→AP`、`SK-5→SK`），供后续理智判断/P2.3 归一化复用，当前不修改配置中的 `Fight.stage`。
+- 缓存失效同时检查 `stages.json` 与 `version.json` 指纹（存在性/大小/mtime）：因 zip 解压可能保留原 mtime，对齐 WPF `StageApCostHelper` 把 `version.json`（`last_updated` 提交标记）作为资源更新信号，并保留 mtime/size 兜底手工替换。模块另提供对齐 WPF `StageApCostHelper.GetApCost` 的内部查询 `ap_cost_for`（大小写不敏感、去末尾 `-Hard/-Normal`、仅 `apCost>0`、`CE/LS/CA/AP/SK` 返回系列最低消耗下界）与纯函数 `migrate_legacy_resource_stage`（仅 `CE-6→CE`、`LS-6→LS`、`CA-5→CA`、`AP-5→AP`、`SK-5→SK`），用于 P2.3 非手动模式的关卡规范化。
 - `resource_dir` 解析同公招词典：`--core-dir > MAA_CORE_DIR > 可执行文件目录` 探测命中（含 `--skip-core`）即取其 `resource/`；未命中或目录不可用时仅按空元数据返回常驻骨架。`client_type` 每次请求读取当前配置，客户端切换下一次请求生效。活动缓存目录固定为 `data_dir / "cache" / "gui"`（不受 core 是否装载或 `--skip-core` 影响）。
 
 ### 鉴权与错误
@@ -248,7 +255,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - Copilot 上传与执行见 [Copilot 单作业](#copilot-单作业)。
 - 连接：`missing_field` / `invalid_touch_mode` / `invalid_config` / `invalid_extras` / `connect_submit_failed` / `connection_not_configured`；`task_running` 共用 409
 - 配置：`config_not_object` / `config_version_invalid {supported}` / `config_version_unsupported {version,supported}` / `config_listen_missing` / `config_listen_invalid` / `config_token_invalid` / `config_game_invalid` / `config_client_type_invalid` / `config_third_party_invalid` / `config_write_failed` / `invalid_task_queue` / `invalid_task_entry {index,field,reason}`
-- 任务队列 / 状态机：`not_connected` / `task_running` / `not_running` / `no_enabled_tasks` / `task_append_failed {index,type}` / `start_failed` / `stop_failed` / `disconnect_failed` / `invalid_task_params` / `task_not_found {index}` / `task_structure_locked` / `task_params_rejected {index,type}` / `client_type_locked` / `screenshot_failed`
+- 任务队列 / 状态机：`not_connected` / `task_running` / `not_running` / `no_enabled_tasks` / `no_runnable_tasks` / `task_append_failed {index,type}` / `start_failed` / `stop_failed` / `disconnect_failed` / `invalid_task_params` / `task_not_found {index}` / `task_structure_locked` / `task_params_rejected {index,type}` / `client_type_locked` / `screenshot_failed`
 
 前端 `lib/api/error-message.ts` 统一将 `code` 映射为 `Message`：连接专属码用 `Web.Connection.Error.*`，其余用 `Web.Error.*`，`invalid_task_entry.reason` 用 `Web.Error.TaskReason.*`，未知码、非 JSON 响应和网络异常有兜底文案。
 

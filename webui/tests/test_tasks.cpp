@@ -346,7 +346,7 @@ TEST_CASE("队列：空数组通过、顺序保留、允许重复 type")
         CHECK(r.normalized.at(0).at("type") == "StartUp");
         CHECK(r.normalized.at(1).at("params").at("stage") == "1-7");
         CHECK(r.normalized.at(2).at("type") == "Fight");
-        CHECK(r.normalized.at(2).at("params").at("stage") == "CE-6");
+        CHECK(r.normalized.at(2).at("params").at("stage") == "CE");
         CHECK(r.normalized.at(3).at("enabled") == false);
     }
 }
@@ -551,7 +551,7 @@ TEST_CASE("队列热更新：下发被拒或写盘失败时补偿已受理的改
         bool set_task_params(core::TaskId id, const json& params) override
         {
             calls.emplace_back(id, params);
-            return id != 23 && !(reject_rollback && id == 21 && params.at("stage") == "CE-6");
+            return id != 23 && !(reject_rollback && id == 21 && params.at("stage") == "CE");
         }
     };
     TempDir tmp;
@@ -581,9 +581,9 @@ TEST_CASE("队列热更新：下发被拒或写盘失败时补偿已受理的改
     auto incoming = before;
     auto& next = incoming["task_queue"];
     next[1]["params"] = next[2]["params"] = { { "stage", "1-7" }, { "times", 2 } };
-    const json first_old = { { "stage", "LS-6" }, { "client_type", "YoStarEN" }, { "server", "US" } };
+    const json first_old = { { "stage", "LS" }, { "client_type", "YoStarEN" }, { "server", "US" } };
     auto second_old = first_old;
-    second_old["stage"] = "CE-6";
+    second_old["stage"] = "CE";
     const json new_params = { { "stage", "1-7" }, { "times", 2 },
         { "client_type", "YoStarEN" }, { "server", "US" } };
 
@@ -591,6 +591,43 @@ TEST_CASE("队列热更新：下发被拒或写盘失败时补偿已受理的改
         CHECK(store.document() == before);
         CHECK(json::parse(read_text(file)) == before);
     };
+    SUBCASE("本轮选关和临时碎石在热更新与补偿中保持不变")
+    {
+        auto current = tasks::validate_task_queue(queue).normalized;
+        auto& entry = current[1];
+        entry["gui"]["fight"] = { { "stage_plan", { "CE", "1-7" } }, { "use_optional_stage", true } };
+        entry["params"]["stage"] = "CE";
+        entry["params"]["medicine"] = 5;
+        const auto catalog = json::parse(R"({"day_of_week":1,"stages":[{"value":"CE","status":"closed_today"}],"activities":[]})");
+        const auto run = tasks::resolve_fight(entry, catalog, json::object(), 2);
+        tracker.register_active_tasks({ { 1, "Fight", 17, "running", run } });
+        REQUIRE(store.apply_task_queue(current).ok);
+        auto changed = entry.at("params");
+        changed["times"] = 3;
+        auto other = changed;
+        other["stage"] = "AP";
+        CHECK(api.put_task_params(1, json { { "params", other } }.dump()).status == 409);
+        other.erase("stage");
+        CHECK(api.put_task_params(1, json { { "params", other } }.dump()).status == 409);
+        CHECK(stub.calls.empty());
+        {
+            tasks::LiveParamUpdates updates;
+            auto incoming_entry = entry;
+            incoming_entry["params"] = changed;
+            REQUIRE_FALSE(updates.apply_one(stub, tracker, 1, incoming_entry, entry.at("params"), "YoStarEN"));
+        }
+        REQUIRE(stub.calls.size() == 2);
+        CHECK(stub.calls[0].second.at("times") == 3);
+        CHECK_FALSE(stub.calls[1].second.contains("times"));
+        for (const auto& [id, params] : stub.calls) {
+            CHECK(id == 17);
+            CHECK(params.at("stage") == "1-7");
+            CHECK(params.at("medicine") == 999);
+            CHECK(params.at("stone") == 2);
+        }
+        CHECK(api.put_task_params(1, json { { "params", changed } }.dump()).status == 200);
+        CHECK(store.document().at("task_queue").at(1).at("params") == changed);
+    }
     SUBCASE("批量中途拒绝：逆序恢复已受理项，回滚失败不覆盖原错误")
     {
         stub.reject_rollback = true;
@@ -634,4 +671,91 @@ TEST_CASE("队列热更新：下发被拒或写盘失败时补偿已受理的改
         CHECK(stub.calls == Calls { { 17, first_old }, { 17, new_params }, { 21, new_params } });
         CHECK(store.document().at("task_queue").at(1).at("params") == next[1]["params"]);
     }
+}
+
+TEST_CASE("Fight：旧关卡迁移、手动保留编号、GUI 与原始参数冲突")
+{
+    using Json = nlohmann::json;
+    Json entry = Json::parse(R"({
+        "type":"Fight","params":{"stage":"CE-6","stone":2,"expiring_medicine":1,
+        "drops":{"30013":5,"30012":4},"stage_plan":[],"future":3},
+        "gui":{"fight":{"stage_plan":["AP-5","LS-6","CA-5","AP-5","SK-5","CE-4"],
+        "inventory_target":{"id":"30013","count":100},"future":42}}})");
+    const auto checked = tasks::validate_task_entry(entry);
+    REQUIRE(checked.ok);
+    const auto& gui = checked.normalized.at("gui").at("fight");
+    CHECK(gui.at("stage_plan") == Json::array({ "CE", "LS", "CA", "AP", "SK", "CE-4" }));
+    CHECK(gui.at("allow_use_stone_save") == true);
+    CHECK(gui.at("future") == 42);
+    CHECK_FALSE(gui.contains("inventory_target"));
+    CHECK(checked.normalized.at("params") == Json::parse(R"({"stage":"CE","stone":2,"medicine_expire_days":2,"drops":{"30013":5,"30012":4},"future":3})"));
+    entry["gui"]["fight"]["is_stage_manually"] = true;
+    const auto manual = tasks::validate_task_entry(entry);
+    REQUIRE(manual.ok);
+    CHECK(manual.normalized.at("params").at("stage") == "CE-6");
+    CHECK(manual.normalized.at("gui").at("fight").at("stage_plan").at(1) == "LS-6");
+    for (const auto* bad : { R"({"weekly_schedule":[0]})", R"({"weekly_schedule":[1.5]})",
+             R"({"inventory_target":{"id":"","count":1}})", R"({"stage_plan":[]})",
+             R"({"stage_plan":[1]})", R"({"allow_use_stone_save":false})",
+             R"({"stage_reset_mode":"unknown"})", R"({"annihilation_stage":"1-7"})" }) {
+        entry["params"].erase("drops");
+        entry["gui"]["fight"] = Json::parse(bad);
+        CHECK_FALSE(tasks::validate_task_entry(entry).ok);
+    }
+}
+
+TEST_CASE("Fight：候选、排班、库存快照、临期药和运行中派生参数")
+{
+    using Json = nlohmann::json;
+    Json entry = Json::parse(R"({"type":"Fight","params":{"stage":"CE","medicine":3,"medicine_expire_days":2},
+        "gui":{"fight":{"use_optional_stage":true,"stage_plan":["CE","ZZ-2","Annihilation"],
+        "use_custom_annihilation":true,"annihilation_stage":"Chernobog@Annihilation",
+        "use_weekly_schedule":true,"weekly_schedule":[1],"use_expire_medicine_for_activity":true,
+        "inventory_target":{"id":"30013","count":100}}}})");
+    auto& gui = entry["gui"]["fight"];
+    Json catalog = Json::parse(R"({"day_of_week":1,"now":1000,"activities":[{"status":"open","expire_at":172801000}],
+        "stages":[{"value":"CE","status":"closed_today","activity_id":null},{"value":"ZZ-2","activity_id":"Z","status":"expired"},
+        {"value":"UR-1","activity_id":"U","status":"open"}]})");
+    Json depot = { { "available", true }, { "items", { { "30013", 36 } } } };
+    auto resolve = [&] { return tasks::resolve_fight(entry, catalog, depot, 2); };
+    CHECK(resolve().stage == "Chernobog@Annihilation");
+    CHECK(resolve().activity_days == 0);
+    gui["stage_reset_mode"] = "current";
+    CHECK(resolve().stage.empty());
+    gui["is_stage_manually"] = true;
+    gui["stage_plan"] = Json::array({ "ce-4", "ssreopen-ur", "1-7" });
+    CHECK(resolve().stage == "SSReopen-UR");
+    gui["stage_plan"][1] = "ur-5";
+    CHECK(resolve().stage == "UR-5");
+    gui["stage_plan"] = Json::array({ "ce-4", "ZX-5" });
+    CHECK(resolve().skip == "fight_skipped_no_open_stage");
+    catalog["stages"][0]["status"] = "open";
+    catalog["activities"][0]["expire_at"] = 172800999;
+    auto run = resolve();
+    CHECK(run.stage == "CE-4");
+    CHECK(run.activity_days == 7);
+    auto params = entry.at("params");
+    run.apply(params);
+    CHECK(params == Json::parse(R"({"stage":"CE-4","medicine":999,"stone":2,"medicine_expire_days":7,"drops":{"30013":64}})"));
+    CHECK(run.accepts(entry));
+    entry["params"]["times"] = 5;
+    CHECK(run.accepts(entry));
+    gui["inventory_target"]["count"] = 101;
+    CHECK_FALSE(run.accepts(entry));
+    gui["inventory_target"]["count"] = 100;
+    catalog["day_of_week"] = 7;
+    CHECK(resolve().skip == "fight_skipped_weekly_schedule");
+    gui["weekly_schedule"].push_back(7);
+    params = entry.at("params");
+    resolve().apply(params);
+    CHECK(params.at("medicine_expire_days") == 2);
+    gui["use_expire_medicine_for_activity"] = false;
+    CHECK(resolve().activity_days == 0);
+    depot["items"]["30013"] = 100;
+    CHECK(resolve().skip == "fight_inventory_enough");
+    depot["items"].erase("30013");
+    CHECK(resolve().drops.at("30013") == 100);
+    depot["available"] = false;
+    CHECK(resolve().skip == "fight_inventory_unavailable");
+    CHECK(run.drops.at("30013") == 64);
 }

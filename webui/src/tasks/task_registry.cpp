@@ -86,10 +86,10 @@ namespace {
                 spec.runtime_params_supported = true;
                 spec.fields = {
                     f_str("stage"),
-                    f_int("medicine", 0, std::nullopt, std::nullopt, false, true),
-                    f_int("medicine_expire_days", 0, 0, std::nullopt, false, true),
-                    f_int("stone", 0, std::nullopt, std::nullopt, false, true),
-                    f_int("times", 2147483647LL, std::nullopt, std::nullopt, false, true),
+                    f_int("medicine", 0, 0, 2147483647LL, false, true),
+                    f_int("medicine_expire_days", 0, 0, 2147483647LL, false, true),
+                    f_int("stone", 0, 0, 2147483647LL, false, true),
+                    f_int("times", 2147483647LL, 0, 2147483647LL, false, true),
                     f_int("series", 1, -1, 10, false, true),
                     f_bool("report_to_penguin", false, false, true),
                     f_str("penguin_id", "", false, true),
