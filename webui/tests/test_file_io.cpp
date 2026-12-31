@@ -71,10 +71,31 @@ TEST_CASE("util 原子写 JSON：dump 格式与 .bak 滚动时机")
 
     REQUIRE(util::write_atomic_json(file, v2, /*make_bak=*/false, error));
     CHECK_FALSE(std::filesystem::exists(file.string() + ".bak"));
+#ifndef _WIN32
+    std::filesystem::permissions(file, std::filesystem::perms::all);
+#endif
 
     REQUIRE(util::write_atomic_json(file, v3, /*make_bak=*/true, error));
     CHECK(maaweb::test::read_text(file) == v3.dump(2) + "\n");
     CHECK(maaweb::test::read_text(file.string() + ".bak") == v2.dump(2) + "\n");
+#ifndef _WIN32
+    const auto expected = std::filesystem::perms::owner_read | std::filesystem::perms::owner_write;
+    CHECK(std::filesystem::status(file.string() + ".bak").permissions() == expected);
+#endif
+
+    // 覆盖备份同样保留旧主文件原始字节且为 0600
+    const std::string raw_v3 = "{ \"version\": 3 }\n";
+    write_text(file, raw_v3);
+#ifndef _WIN32
+    std::filesystem::permissions(file, std::filesystem::perms::all);
+#endif
+    const Json v4 { { "version", 4 } };
+    REQUIRE(util::write_atomic_json(file, v4, /*make_bak=*/true, error));
+    CHECK(maaweb::test::read_text(file) == v4.dump(2) + "\n");
+    CHECK(maaweb::test::read_text(file.string() + ".bak") == raw_v3);
+#ifndef _WIN32
+    CHECK(std::filesystem::status(file.string() + ".bak").permissions() == expected);
+#endif
 
     // .bak 无法写入时整体失败且主文件保持原样
     std::filesystem::remove(file.string() + ".bak");
@@ -82,7 +103,18 @@ TEST_CASE("util 原子写 JSON：dump 格式与 .bak 滚动时机")
     error.clear();
     CHECK_FALSE(util::write_atomic_json(file, v1, /*make_bak=*/true, error));
     CHECK_FALSE(error.empty());
-    CHECK(maaweb::test::read_text(file) == v3.dump(2) + "\n");
+    CHECK(maaweb::test::read_text(file) == v4.dump(2) + "\n");
+
+    // 主文件存在却无法读取时中止提交，不覆盖主文件
+    const auto unreadable = tmp.path / "unreadable.json";
+    REQUIRE(std::filesystem::create_directory(unreadable));
+    const auto marker = tmp.path / "unreadable.json.bak";
+    write_text(marker, "keep");
+    error.clear();
+    CHECK_FALSE(util::write_atomic_json(unreadable, v1, /*make_bak=*/true, error));
+    CHECK_FALSE(error.empty());
+    CHECK(std::filesystem::is_directory(unreadable));
+    CHECK(maaweb::test::read_text(marker) == "keep");
 }
 
 TEST_CASE("util 限长读取：大小边界、空文件与非法路径")

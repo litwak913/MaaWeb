@@ -142,12 +142,15 @@ bool write_atomic_json(const std::filesystem::path& file, const nlohmann::json& 
     if (make_bak) {
         // 主文件存在才滚动 .bak（首建/恢复回写路径不碰备份——恢复源即 .bak 本身）
         if (std::filesystem::exists(file, ec)) {
+            const auto old_bytes = read_file_bytes(file, kDefaultMaxJsonBytes);
+            if (!old_bytes) {
+                error = "备份读取失败（" + path_to_utf8(file) + "）";
+                return false;
+            }
             std::filesystem::path backup = file;
             backup += ".bak";
-            std::filesystem::copy_file(file, backup,
-                std::filesystem::copy_options::overwrite_existing, ec);
-            if (ec) {
-                error = "备份写入失败: " + ec.message();
+            if (!write_atomic_bytes(backup, *old_bytes, error)) {
+                error = "备份写入失败: " + error;
                 return false;
             }
         }
