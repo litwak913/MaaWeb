@@ -18,6 +18,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -286,6 +287,53 @@ TEST_CASE("start 后 request_stop_and_drain 按序排空全部残余并干净停
         CHECK(nlohmann::json::parse(line) == nlohmann::json { { "type", "heartbeat" }, { "data", { { "ts", logged_count - 1 } } } });
     }
     CHECK(logged_count == 10);
+}
+
+TEST_CASE("停机排空预算约束积压队列，仅按序处理前缀")
+{
+    std::ostringstream stream;
+    std::mutex mutex;
+    std::vector<RecordedEvent> broadcasted;
+    maaweb::webui::bus::EventBus bus {
+        [&](const std::string& type, const nlohmann::json& payload) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            std::lock_guard lock(mutex);
+            broadcasted.emplace_back(type, payload);
+        },
+        memory_events_log(stream),
+    };
+
+    for (int i = 0; i < 30; ++i) {
+        bus.publish("slow", nlohmann::json { { "seq", i } });
+    }
+
+    const auto begin = std::chrono::steady_clock::now();
+    bus.start();
+    bus.request_stop_and_drain();
+    const auto elapsed = std::chrono::steady_clock::now() - begin;
+
+    std::vector<RecordedEvent> recorded;
+    {
+        std::lock_guard lock(mutex);
+        recorded = broadcasted;
+    }
+    // 30 * 20ms 的积压不能无限排空；预算内只处理有序前缀
+    REQUIRE(!recorded.empty());
+    CHECK(recorded.size() < 30);
+    CHECK(elapsed < std::chrono::seconds(1));
+    for (std::size_t i = 0; i < recorded.size(); ++i) {
+        CHECK(recorded[i] == RecordedEvent { "slow", nlohmann::json { { "seq", static_cast<int>(i) } } });
+    }
+
+    std::istringstream lines { stream.str() };
+    std::string line;
+    std::size_t logged_count = 0;
+    while (std::getline(lines, line)) {
+        CHECK(nlohmann::json::parse(line) == nlohmann::json {
+            { "type", "slow" }, { "data", { { "seq", static_cast<int>(logged_count) } } } });
+        ++logged_count;
+    }
+    CHECK(logged_count == recorded.size());
 }
 
 TEST_CASE("normalizer 抛异常不终止 drain 线程，后续事件继续消费")

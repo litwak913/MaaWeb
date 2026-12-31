@@ -138,32 +138,32 @@ struct EventBus::Impl {
                 // 队列空；与迟来生产者的竞态可接受（生产者由 daemon 先行停止）
                 return;
             }
-            process(item);
             if (std::chrono::steady_clock::now() >= deadline) {
                 spdlog::debug("停机排空预算已耗尽，残余事件被丢弃");
                 return;
             }
+            process(item);
         }
     }
 
     void run()
     {
         for (;;) {
+            // 连续取件之间检查停机位；观察到请求即转入限时排空，不再无限消费积压
+            if (stop_requested.load()) {
+                bounded_drain();
+                return;
+            }
             QueueItem item;
             if (queue.try_dequeue(item)) {
                 process(item);
                 continue;
-            }
-            if (stop_requested.load()) {
-                break;
             }
             // 空闲阻塞消费，停机位置起后最长 kIdleTick 内感知
             if (queue.wait_dequeue_timed(item, kIdleTickUs)) {
                 process(item);
             }
         }
-        // 残余写盘留痕；广播侧 http 已停，落空无害
-        bounded_drain();
     }
 };
 
