@@ -673,6 +673,98 @@ TEST_CASE("队列热更新：下发被拒或写盘失败时补偿已受理的改
     }
 }
 
+TEST_CASE("禁用项单次运行：三条改参路径共用锁定检查，普通参数仅保存")
+{
+    using nlohmann::json;
+    struct ParamStub : core::CoreStub {
+        using CoreStub::CoreStub;
+        std::vector<json> calls;
+        bool running() const override { return true; }
+        bool set_task_params(core::TaskId, const json& params) override
+        {
+            calls.push_back(params);
+            return true;
+        }
+    };
+    TempDir tmp;
+    const auto file = tmp.path / "maaweb.json";
+    cfg::ConfigStore store { file };
+    REQUIRE(store.load_and_init().ok);
+    const json raw_queue = json::array({ {
+        { "type", "Fight" },
+        { "enabled", false },
+        { "params", { { "stage", "1-7" }, { "times", 2 } } },
+        { "gui", { { "fight", { { "weekly_schedule", { 1 } } } } } },
+    } });
+    const auto validated = tasks::validate_task_queue(raw_queue);
+    REQUIRE(validated.ok);
+    REQUIRE(store.apply_task_queue(validated.normalized).ok);
+    const json stored_queue = store.document().at("task_queue");
+
+    std::unique_ptr<core::MaaCoreAdapter> adapter = std::make_unique<ParamStub>(core::CoreCallbacks { });
+    auto& stub = static_cast<ParamStub&>(*adapter);
+    std::mutex mutex;
+    tasks::TaskRunTracker tracker;
+    tasks::FightRun run;
+    run.stage = "1-7";
+    run.locked = { { "stage", "1-7" }, { "weekly_schedule", { 1 } } };
+    tracker.register_active_tasks({ { 0, "Fight", 17, "running", run } });
+    tasks::StartCoordinator coordinator(store, adapter, tracker, mutex);
+    const std::function<void()> shutdown;
+    const maaweb::webui::app::DaemonContext ctx { mutex, store, adapter, tracker, coordinator, shutdown };
+    http::HttpServerConfig api;
+    http::bind_tasks_api(api, ctx);
+    http::bind_config_api(api, ctx, { });
+
+    const json before = store.document();
+    const auto rejected = [&](const http::ApiReply& reply) {
+        CHECK(reply.status == 409);
+        CHECK(json::parse(reply.body).at("error") == "task_params_rejected");
+        CHECK(store.document() == before);
+        CHECK(json::parse(read_text(file)) == before);
+    };
+
+    auto locked = stored_queue;
+    locked[0]["gui"]["fight"]["weekly_schedule"] = { 1, 2 };
+    rejected(api.put_tasks(json { { "queue", locked } }.dump()));
+
+    locked = stored_queue;
+    locked[0]["params"]["times"] = 3;
+    locked[0]["gui"]["fight"]["weekly_schedule"] = { 1, 2 };
+    rejected(api.put_tasks(json { { "queue", locked } }.dump()));
+
+    auto doc = store.document();
+    doc["task_queue"] = locked;
+    rejected(api.put_config(doc.dump()));
+
+    const json locked_params = { { "stage", "CE-6" }, { "times", 2 } };
+    rejected(api.put_task_params(0, json { { "params", locked_params } }.dump()));
+    CHECK(stub.calls.empty());
+
+    const json saved_params = { { "stage", "1-7" }, { "times", 4 } };
+    const auto single = api.put_task_params(0, json { { "params", saved_params } }.dump());
+    REQUIRE(single.status == 200);
+    CHECK(json::parse(single.body).at("live") == false);
+    CHECK(store.document().at("task_queue").at(0).at("params") == saved_params);
+    CHECK(stub.calls.empty());
+
+    auto batch_queue = store.document().at("task_queue");
+    batch_queue[0]["params"]["times"] = 5;
+    const auto batch = api.put_tasks(json { { "queue", batch_queue } }.dump());
+    REQUIRE(batch.status == 200);
+    CHECK(json::parse(batch.body).at("live_indices") == json::array());
+    CHECK(store.document().at("task_queue").at(0).at("params").at("times") == 5);
+    CHECK(stub.calls.empty());
+
+    auto config_doc = store.document();
+    config_doc["task_queue"][0]["params"]["times"] = 6;
+    const auto config_saved = api.put_config(config_doc.dump());
+    REQUIRE(config_saved.status == 200);
+    CHECK(json::parse(config_saved.body).at("live_indices") == json::array());
+    CHECK(store.document().at("task_queue").at(0).at("params").at("times") == 6);
+    CHECK(stub.calls.empty());
+}
+
 TEST_CASE("Fight：旧关卡迁移、手动保留编号、GUI 与原始参数冲突")
 {
     using Json = nlohmann::json;

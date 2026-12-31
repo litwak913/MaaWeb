@@ -58,41 +58,64 @@ std::vector<std::size_t> LiveParamUpdates::commit()
     return indices;
 }
 
-std::optional<QueueControlError> LiveParamUpdates::apply_one(core::MaaCoreAdapter& adapter,
-    const TaskRunTracker& tracker, std::size_t index, const nlohmann::json& entry,
-    nlohmann::json old_params, std::string_view client_type)
+std::optional<QueueControlError> LiveParamUpdates::resolve_target(const TaskRunTracker& tracker,
+    std::size_t index, const nlohmann::json& entry, Target& target)
 {
-    if (!entry.at("enabled").get<bool>()) {
-        return std::nullopt;
-    }
+    target = { };
     const auto task_id = tracker.active_task_id(index);
-    if (!task_id) {
+    if (!task_id)
         return std::nullopt;
+    const auto& type = entry.at("type").get_ref<const std::string&>();
+    if (type == "Fight") {
+        target.fight = tracker.fight_run(*task_id);
+        if (target.fight && !target.fight->accepts(entry))
+            return QueueControlError {
+                QueueControlError::Kind::TaskParamsRejected, index, { }, { }, type
+            };
     }
+    if (!entry.at("enabled").get<bool>())
+        return std::nullopt;
+    target.live = true;
+    target.task_id = static_cast<core::TaskId>(*task_id);
+    return std::nullopt;
+}
+
+std::optional<QueueControlError> LiveParamUpdates::dispatch(core::MaaCoreAdapter& adapter,
+    std::size_t index, const nlohmann::json& entry, nlohmann::json old_params,
+    std::string_view client_type, Target target)
+{
+    if (!target.live)
+        return std::nullopt;
     const auto& type = entry.at("type").get_ref<const std::string&>();
     auto params = entry.at("params");
-    if (type == "Fight") {
-        if (const auto run = tracker.fight_run(*task_id)) {
-            if (!run->accepts(entry))
-                return QueueControlError { QueueControlError::Kind::TaskParamsRejected, index, { }, { }, type };
-            run->apply(params);
-            run->apply(old_params);
-        }
+    if (target.fight) {
+        target.fight->apply(params);
+        target.fight->apply(old_params);
     }
     apply_derived_task_params(type, params, client_type);
     apply_derived_task_params(type, old_params, client_type);
-    const auto id = static_cast<core::TaskId>(*task_id);
-    snapshots_.push_back({ adapter, index, id, std::move(old_params) });
-    if (!adapter.set_task_params(id, params)) {
+    snapshots_.push_back({ adapter, index, target.task_id, std::move(old_params) });
+    if (!adapter.set_task_params(target.task_id, params)) {
         snapshots_.pop_back();
         spdlog::warn("任务参数热更新被 core 拒绝: index={} type={} task_id={}",
-            index, type, *task_id);
+            index, type, target.task_id);
         return QueueControlError {
             QueueControlError::Kind::TaskParamsRejected, index, { }, { }, type
         };
     }
-    spdlog::info("任务参数热更新已下发: index={} type={} task_id={}", index, type, *task_id);
+    spdlog::info("任务参数热更新已下发: index={} type={} task_id={}", index, type,
+        target.task_id);
     return std::nullopt;
+}
+
+std::optional<QueueControlError> LiveParamUpdates::apply_one(core::MaaCoreAdapter& adapter,
+    const TaskRunTracker& tracker, std::size_t index, const nlohmann::json& entry,
+    nlohmann::json old_params, std::string_view client_type)
+{
+    Target target;
+    if (auto error = resolve_target(tracker, index, entry, target))
+        return error;
+    return dispatch(adapter, index, entry, std::move(old_params), client_type, std::move(target));
 }
 
 std::optional<QueueControlError> LiveParamUpdates::apply_changes(core::MaaCoreAdapter& adapter,
@@ -109,18 +132,20 @@ std::optional<QueueControlError> LiveParamUpdates::apply_changes(core::MaaCoreAd
     }
     for (std::size_t index = 0; index < incoming_queue.size(); ++index) {
         const nlohmann::json& incoming = incoming_queue.at(index);
-        auto& old_params = current_queue.at(index).at("params");
-        if (incoming.at("type") == "Fight" && incoming.at("params") == old_params && incoming != current_queue.at(index)) {
-            if (const auto id = tracker.active_task_id(index)) {
-                if (const auto run = tracker.fight_run(*id); run && !run->accepts(incoming))
-                    return QueueControlError { QueueControlError::Kind::TaskParamsRejected, index, { }, { }, "Fight" };
-            }
+        nlohmann::json& current = current_queue.at(index);
+        auto& old_params = current.at("params");
+        if (incoming == current) {
+            continue;
+        }
+        Target target;
+        if (auto error = resolve_target(tracker, index, incoming, target)) {
+            return error;
         }
         if (incoming.at("params") == old_params) {
             continue;
         }
-        if (auto error = apply_one(adapter, tracker, index, incoming,
-                std::move(old_params), client_type)) {
+        if (auto error = dispatch(adapter, index, incoming, std::move(old_params), client_type,
+                std::move(target))) {
             return error;
         }
     }
