@@ -1,3 +1,4 @@
+import { svelteDevtools } from '@sveltejs/vite-devtools-svelte';
 import tailwindcss from '@tailwindcss/vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vite';
@@ -11,9 +12,10 @@ const webui = process.env.MAAWEB_DEV_SERVER ?? 'http://127.0.0.1:9527';
 export default defineConfig({
 	devtools: {
 		// Remove this `apply` property to enable devtools for build as well
-		apply: 'serve'
+		apply: 'serve',
+		clientAuth: true
 	},
-	plugins: [tailwindcss(), svelte(), router()],
+	plugins: [svelteDevtools(), tailwindcss(), svelte(), router()],
 	server: { proxy: { '/api': webui, '/ws': { target: webui, ws: true } } },
 	resolve: {
 		alias: {
