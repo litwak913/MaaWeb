@@ -704,6 +704,98 @@ TEST_CASE("Fight：旧关卡迁移、手动保留编号、GUI 与原始参数冲
     }
 }
 
+TEST_CASE("Fight：规范化幂等，迁移与碎石状态确定后清理冲突缓存")
+{
+    using Json = nlohmann::json;
+    const auto normalized = [](const Json& entry) {
+        const auto first = tasks::validate_task_entry(entry);
+        REQUIRE(first.ok);
+        const auto second = tasks::validate_task_entry(first.normalized);
+        REQUIRE(second.ok);
+        CHECK(second.normalized == first.normalized);
+        return first.normalized;
+    };
+
+    // 旧临期药字段迁移出有效值后，同轮清理停用缓存。
+    CHECK(normalized(Json::parse(R"({
+        "type":"Fight","params":{"stage":"1-7","expiring_medicine":1},
+        "gui":{"fight":{"disabled_medicine_expire_days":5,"future":7}}})"))
+        == Json::parse(R"({
+        "type":"Fight","enabled":true,"params":{"stage":"1-7","medicine_expire_days":2},
+        "gui":{"fight":{"future":7}}})"));
+
+    // 旧字段与显式新字段并存时显式值优先，并清理缓存。
+    CHECK(normalized(Json::parse(R"({
+        "type":"Fight","params":{"stage":"1-7","expiring_medicine":1,"medicine_expire_days":4},
+        "gui":{"fight":{"disabled_medicine_expire_days":5,"future":7}}})"))
+        == Json::parse(R"({
+        "type":"Fight","enabled":true,"params":{"stage":"1-7","medicine_expire_days":4},
+        "gui":{"fight":{"future":7}}})"));
+
+    // 关闭临期药迁移结果仍为默认值，保留停用缓存。
+    CHECK(normalized(Json::parse(R"({
+        "type":"Fight","params":{"stage":"1-7","expiring_medicine":0},
+        "gui":{"fight":{"disabled_medicine_expire_days":5}}})"))
+        == Json::parse(R"({
+        "type":"Fight","enabled":true,"params":{"stage":"1-7","medicine_expire_days":0},
+        "gui":{"fight":{"disabled_medicine_expire_days":5}}})"));
+
+    // 关闭碎石后先清理 before_stone_medicine，再按有效药量清理停用缓存。
+    CHECK(normalized(Json::parse(R"({
+        "type":"Fight","params":{"stage":"1-7","medicine":3,"stone":0},
+        "gui":{"fight":{"before_stone_medicine":2,"disabled_medicine":5,"future":42}}})"))
+        == Json::parse(R"({
+        "type":"Fight","enabled":true,"params":{"stage":"1-7","medicine":3,"stone":0},
+        "gui":{"fight":{"future":42}}})"));
+
+    // 碎石仍启用时保留 before_stone_medicine 与药量停用缓存。
+    CHECK(normalized(Json::parse(R"({
+        "type":"Fight","params":{"stage":"1-7","medicine":999,"stone":2},
+        "gui":{"fight":{"before_stone_medicine":2,"disabled_medicine":5,"future":42}}})"))
+        == Json::parse(R"({
+        "type":"Fight","enabled":true,"params":{"stage":"1-7","medicine":999,"stone":2},
+        "gui":{"fight":{"before_stone_medicine":2,"disabled_medicine":5,"future":42,"allow_use_stone_save":true}}})"));
+}
+
+TEST_CASE("Fight：整队和整份配置保存规范化结果并稳定回读")
+{
+    using nlohmann::json;
+    TempDir tmp;
+    const auto file = tmp.path / "maaweb.json";
+    cfg::ConfigStore store { file };
+    REQUIRE(store.load_and_init().ok);
+    std::unique_ptr<core::MaaCoreAdapter> adapter = std::make_unique<core::CoreStub>(core::CoreCallbacks { });
+    std::mutex mutex;
+    tasks::TaskRunTracker tracker;
+    tasks::StartCoordinator coordinator(store, adapter, tracker, mutex);
+    const std::function<void()> shutdown;
+    const maaweb::webui::app::DaemonContext ctx { mutex, store, adapter, tracker, coordinator, shutdown };
+    http::HttpServerConfig api;
+    http::bind_tasks_api(api, ctx);
+    http::bind_config_api(api, ctx, { });
+
+    const json raw_queue = json::parse(R"([{
+        "type":"Fight","enabled":true,
+        "params":{"stage":"1-7","expiring_medicine":1},
+        "gui":{"fight":{"disabled_medicine_expire_days":5,"future":7}}},
+        {"type":"Award"}])");
+    const auto validated = tasks::validate_task_queue(raw_queue);
+    REQUIRE(validated.ok);
+    REQUIRE(tasks::validate_task_queue(validated.normalized).normalized == validated.normalized);
+
+    const auto batch = api.put_tasks(json { { "queue", raw_queue } }.dump());
+    REQUIRE(batch.status == 200);
+    CHECK(json::parse(api.get_tasks().body).at("queue") == validated.normalized);
+    CHECK(json::parse(read_text(file)).at("task_queue") == validated.normalized);
+
+    auto doc = store.document();
+    doc["task_queue"] = raw_queue;
+    REQUIRE(api.put_config(doc.dump()).status == 200);
+    CHECK(store.document().at("task_queue") == validated.normalized);
+    CHECK(json::parse(api.get_tasks().body).at("queue") == validated.normalized);
+    CHECK(json::parse(read_text(file)).at("task_queue") == validated.normalized);
+}
+
 TEST_CASE("Fight：候选、排班、库存快照、临期药和运行中派生参数")
 {
     using Json = nlohmann::json;

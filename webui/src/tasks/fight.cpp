@@ -146,9 +146,6 @@ ParamFailure normalize_fight(Json& params, Json& gui)
         params.erase(key);
         if (fight.contains(key) && !in_range(fight[key], 0, INT_MAX))
             return { false, "gui.fight." + key, "invalid_range" };
-        if (params.contains(name) && params.at(name) != (name == "times" ? INT_MAX : 0)
-            && !(name == "medicine" && fight.contains("before_stone_medicine")))
-            fight.erase(key);
     }
     if (params.contains("expiring_medicine") && params["expiring_medicine"].is_number_integer()) {
         if (!params.contains("medicine_expire_days"))
@@ -164,6 +161,12 @@ ParamFailure normalize_fight(Json& params, Json& gui)
         fight["allow_use_stone_save"] = true;
     if (params.value("stone", 0) == 0)
         fight.erase("before_stone_medicine");
+    for (const std::string name : { "medicine", "stone", "times", "medicine_expire_days" }) {
+        const auto key = "disabled_" + name;
+        if (params.contains(name) && params.at(name) != (name == "times" ? INT_MAX : 0)
+            && !(name == "medicine" && fight.contains("before_stone_medicine")))
+            fight.erase(key);
+    }
     if (params.contains("drops") && !params.at("drops").empty()) {
         for (const auto& [key, value] : params.at("drops").items()) {
             if (key.empty() || !in_range(value, 1, INT_MAX))
