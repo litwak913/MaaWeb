@@ -67,6 +67,12 @@ cmake --build build-windows-release
 cmake --install build-windows-release
 cmake --build build-windows-release --target package
 
+# Linux x86_64 增量包（先构建 front/dist，需 GTK 3、WebKitGTK 4.1 开发文件，见 D26）
+cmake --preset linux-release
+cmake --build build-linux-release
+cmake --install build-linux-release
+cmake --build build-linux-release --target package
+
 # 前端
 cd front
 pnpm install

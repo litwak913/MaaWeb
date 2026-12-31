@@ -34,8 +34,7 @@ add_subdirectory(webui)
 add_subdirectory(desktop)
 add_subdirectory(entry)
 
-if(WIN32 AND MAAWEB_EMBED_FRONT AND CMAKE_BUILD_TYPE STREQUAL "Release"
-        AND VCPKG_TARGET_TRIPLET STREQUAL "x64-windows-static-md")
+if(MAAWEB_EMBED_FRONT AND CMAKE_BUILD_TYPE STREQUAL "Release")
     include(cmake/Packaging.cmake)
 endif()
 

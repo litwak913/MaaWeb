@@ -295,6 +295,12 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 
 `windows-release` 通过 CMake install 和 CPack ZIP 使用同一份运行时文件清单。将 `MaaWeb.exe`、`MaaWebUI.dll`、`MaaWebDesktop.dll` 平铺至原版 MAA 根目录，复用同目录的核心和资源。第三方库静态链接，系统提供 MSVC CRT 和 WebView2 Runtime。新增依赖时需检查发布产物的 DLL 导入表，避免触发原版启动器的未知 DLL 检查。
 
+## Linux x86_64 增量发布（D26）
+
+`linux-release` 继承嵌入式 Release 构建，使用 vcpkg `x64-linux` 和系统 GTK、WebKitGTK。CMake install 与 CPack TGZ 将 `MaaWeb`、`libMaaWebUI.so`、`libMaaWebDesktop.so` 平铺至官方 MAA 解压目录，保留原版 `maa`、核心及资源。
+
+安装时将 `MaaWeb` 的 `INSTALL_RPATH` 设为 `$ORIGIN`，让动态加载器从入口所在目录解析两个共享库。MaaCore 仍由 Native 适配器按完整路径动态装载。验收时清除 `LD_LIBRARY_PATH`、`MAA_CORE_DIR`、`MAAWEB_FRONT_DIR`，从其他目录启动并确认 `/api/status` 报告 `native`。
+
 ## core 装载约定
 
 查找顺序（与配置三层优先级原则一致，CLI 显式最高）：`--core-dir` 启动参数 → `MAA_CORE_DIR` 环境变量 → 可执行文件同目录。

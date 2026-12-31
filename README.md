@@ -94,6 +94,35 @@ cmake --build build-windows-release --target package
 
 包内仅有 `MaaWeb.exe`、`MaaWebUI.dll` 和 `MaaWebDesktop.dll`。专用预设通过 `x64-windows-static-md` 静态链接第三方库，避免原版启动器拒绝未知 DLL。请勿将普通开发构建的依赖 DLL 一并复制到原版目录。
 
+### Linux x86_64 增量包
+
+在 Linux x86_64 上准备好 `VCPKG_ROOT`、Ninja、pkg-config、GTK 3 和 WebKitGTK 4.1 开发文件。从仓库根目录执行以下命令。
+
+```bash
+pnpm --dir front install
+pnpm --dir front build
+cmake --preset linux-release
+cmake --build build-linux-release
+cmake --install build-linux-release
+cmake --build build-linux-release --target package
+```
+
+安装目录为 `build-linux-release/install/`。CPack 生成 `build-linux-release/MaaWeb-v<版本>-linux-x86_64.tar.gz`。两者根目录都只有 `MaaWeb`、`libMaaWebUI.so`、`libMaaWebDesktop.so`。
+
+将官方 Linux x86_64 tar.gz 解压到可写目录（以下以 `~/maarel` 为例），确认目录内有 `libMaaCore.so` 和 `resource/`。退出 MaaWeb 窗口及后台 daemon 后，任选一种方式安装或升级。
+
+```bash
+# 解压增量包，按实际版本替换文件名
+tar -xzf build-linux-release/MaaWeb-v0.1.0-linux-x86_64.tar.gz -C "$HOME/maarel"
+
+# 本机构建后也可直接安装
+cmake --install build-linux-release --prefix "$HOME/maarel"
+```
+
+运行 `~/maarel/MaaWeb` 开窗，或运行 `~/maarel/MaaWeb --no-gui` 仅启动服务。入口通过 `$ORIGIN` 查找两个共享库，无需设置 `LD_LIBRARY_PATH`。未设置 `MAA_CORE_DIR` 时自动装载同目录核心，可通过 `/api/status` 确认 `core_mode` 为 `native`。原版 `maa` 和用户配置均保留。
+
+运行环境需提供与构建时匹配的 GTK 和 WebKitGTK（默认 GTK 3、WebKitGTK 4.1），包括 `--no-gui` 模式。构建机的工具链会影响所需的 glibc 和 libstdc++ 版本。在 Arch Linux 等较新系统构建的包可能无法在旧发行版运行，跨发行版分发前请在目标环境验证。
+
 ## core 装载
 
 daemon 启动时按以下顺序查找 MaaCore：

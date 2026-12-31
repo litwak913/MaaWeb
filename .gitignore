@@ -6,6 +6,7 @@ build-relwithdebinfo/
 build-embed-debug/
 build-embed-release/
 build-windows-release/
+build-linux-release/
 build-embed-relwithdebinfo/
 cmake-build-debug/
 

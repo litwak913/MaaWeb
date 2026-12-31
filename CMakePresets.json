@@ -66,6 +66,16 @@
         "VCPKG_TARGET_TRIPLET": "x64-windows-static-md",
         "CMAKE_INSTALL_PREFIX": "${sourceDir}/build-windows-release/install"
       }
+    },
+    {
+      "name": "linux-release",
+      "inherits": "vcpkg-embed-release",
+      "binaryDir": "${sourceDir}/build-linux-release",
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-linux",
+        "MAAWEB_PACKAGE_LINUX": "ON",
+        "CMAKE_INSTALL_PREFIX": "${sourceDir}/build-linux-release/install"
+      }
     }
   ]
 }
