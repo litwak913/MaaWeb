@@ -309,10 +309,16 @@ struct StageActivitySource::Impl {
     std::stop_source stop_source;
     std::jthread worker;
 
+    enum class RefreshState {
+        Idle,
+        InitialSync,
+        Background,
+    };
+
     bool disk_loaded = false;
     bool worker_started = false;
     bool stopping = false;
-    bool in_flight = false;
+    RefreshState refresh_state = RefreshState::Idle;
     bool refresh_requested = false;
     bool initial_sync_done = false;
 
@@ -457,8 +463,8 @@ struct StageActivitySource::Impl {
 
     void request_bg_locked(std::int64_t now)
     {
-        if (transport == nullptr || !worker_started || stopping || in_flight
-            || now < next_retry_after_ms) {
+        if (transport == nullptr || !worker_started || stopping
+            || refresh_state != RefreshState::Idle || now < next_retry_after_ms) {
             return;
         }
         refresh_requested = true;
@@ -641,14 +647,15 @@ struct StageActivitySource::Impl {
         while (!stop.stop_requested()) {
             {
                 std::unique_lock lock(mutex);
-                if (!cv.wait(lock, stop, [this] { return stopping || (refresh_requested && !in_flight); })) {
+                if (!cv.wait(lock, stop,
+                        [this] { return stopping || (refresh_requested && refresh_state == RefreshState::Idle); })) {
                     return;
                 }
                 if (stopping || stop.stop_requested()) {
                     return;
                 }
                 refresh_requested = false;
-                in_flight = true;
+                refresh_state = RefreshState::Background;
             }
 
             try {
@@ -661,7 +668,7 @@ struct StageActivitySource::Impl {
 
             {
                 std::lock_guard lock(mutex);
-                in_flight = false;
+                refresh_state = RefreshState::Idle;
             }
             cv.notify_all();
         }
@@ -712,15 +719,21 @@ struct StageActivitySource::Impl {
                 return view;
             }
 
-            if (in_flight) {
+            if (refresh_state == RefreshState::Background) {
+                // 后台刷新在途不阻塞读取，直接返回当前视图（无正文即不可用）
+                return make_view_locked(now, client);
+            }
+
+            if (refresh_state == RefreshState::InitialSync) {
+                // 仅首次同步允许并发读者合并等待同一在途请求
                 cv.wait_for(lock, options.initial_sync_budget + std::chrono::milliseconds(500),
-                    [this] { return !in_flight || stopping; });
+                    [this] { return refresh_state != RefreshState::InitialSync || stopping; });
                 continue;
             }
 
             if (!initial_sync_done && now >= next_retry_after_ms) {
                 initial_sync_done = true;
-                in_flight = true;
+                refresh_state = RefreshState::InitialSync;
                 lock.unlock();
                 try {
                     (void)run_cycle(stop_source.get_token(), options.initial_sync_budget);
@@ -730,12 +743,12 @@ struct StageActivitySource::Impl {
                     spdlog::warn("StageActivityV2 首次拉取未知异常");
                 }
                 lock.lock();
-                in_flight = false;
+                refresh_state = RefreshState::Idle;
                 cv.notify_all();
                 continue;
             }
 
-            // 冷启动已尝试过且仍在失败冷却期：尝试排入后台刷新（到冷却期后才真正执行）并立即返回。
+            // 冷启动已尝试过且仍在失败冷却期：尝试排入后台刷新并立即返回当前视图。
             request_bg_locked(now);
             return make_view_locked(now, client);
         }
@@ -750,11 +763,12 @@ struct StageActivitySource::Impl {
         if (!disk_loaded) {
             load_disk_locked();
         }
-        if (in_flight) {
-            cv.wait(lock, stop_source.get_token(), [this] { return !in_flight || stopping; });
+        if (refresh_state != RefreshState::Idle) {
+            cv.wait(lock, stop_source.get_token(),
+                [this] { return refresh_state == RefreshState::Idle || stopping; });
             return !stopping && doc != nullptr;
         }
-        in_flight = true;
+        refresh_state = RefreshState::Background;
         initial_sync_done = true;
         lock.unlock();
 
@@ -768,7 +782,7 @@ struct StageActivitySource::Impl {
         }
 
         lock.lock();
-        in_flight = false;
+        refresh_state = RefreshState::Idle;
         cv.notify_all();
         return ok;
     }

@@ -241,9 +241,9 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - **缓存文件与 ETag**：正文落盘于 `<data_dir>/cache/gui/StageActivityV2.json`（原始响应字节 tmp+rename 原子替换，保留分组顺序、POSIX 0600、无 `.bak`），与 WPF 主缓存路径一致，兼容手工拷入；主备共享一份正文，不另建 `.api2`。sidecar `<data_dir>/cache/gui/StageActivityV2.meta.json` 保存 `{fetched_at, body_size, hash, source_url, etag}`，只为当前正文保留提供它的 URL 与 ETag（200 无标签则清空）；仅当 `body_size` 与 FNV-1a 64 hash 同当前正文匹配时才采信 sidecar 的 `fetched_at` 与显式关联标签，否则忽略旧 ETag 且 `fetched_at` 回落文件 mtime。旧格式 `etags` 表无法证明标签归属，保留正文但舍弃标签。因此 ETag 不跨主备串用，也不会覆盖 WPF 全局 `cache/etag.json`。
 - **刷新策略与并发/停机**：
   - `StageActivitySource` 内存保存全量 5 个客户端分节解析结果（`shared_ptr<const StageActivityDocument>`），`Bilibili` 查 `Official` 分节，其余按客户端名查对应分节；运行时 `game.client_type` 切换后下一次 GET 直接用内存文档切换分节，无需重新联网。
-  - 无有效数据时首次 `GET` 在 4s 主备共享预算内做一次同步拉取（主失败用剩余预算试备），并发冷启动经 CV 合并等待同一在途请求；成功返回 `source:"network"`。
-  - 有有效数据时立即返回当前内存视图；若距 `fetched_at` 超过 12h TTL 或按当前客户端时区跨过鹰历 04:00 日界（比较鹰历日序号），标记 `stale:true` 并非阻塞唤醒后台 worker 刷新。`in_flight` 标志保证同时最多一个刷新周期（含并发请求与 worker 不叠加）。
-  - 后台 `connect_timeout_ms=2000`、`total_timeout_ms=5000`；刷新失败设 60s 冷却（`next_retry_after_ms`），冷却内 GET 立即返回旧数据且不再重复排入后台。`StageCatalog` 在自身 `stages.json` 锁外调用 `activity_source->get()`，避免网络首拉阻塞本地元数据锁。
+  - 无有效数据时首次 `GET` 在 4s 主备共享预算内做一次同步拉取（主失败用剩余预算试备），仅这次首次同步允许并发读者经 CV 合并等待同一在途请求（定时等待 `initial_sync_budget+500ms`，未绑定停止令牌，超时后循环复核）；成功返回 `source:"network"`。
+  - 有有效数据时立即返回当前内存视图；若距 `fetched_at` 超过 12h TTL 或按当前客户端时区跨过鹰历 04:00 日界（比较鹰历日序号），标记 `stale:true` 并非阻塞唤醒后台 worker 刷新。单飞状态区分首次同步与后台刷新，同一时刻最多一轮刷新（首次同步、后台刷新与 `refresh_once` 不叠加）；后台在途时 GET 不等待，直接返回当前视图，无正文则 `available:false`。
+  - 后台 `connect_timeout_ms=2000`、`total_timeout_ms=5000`；刷新失败设 60s 冷却（`next_retry_after_ms`），冷却内 GET 立即返回当前视图且不再重复排入后台；冷却不会自动预约到期刷新，只在下一次访问时触发一次补拉。`StageCatalog` 在自身 `stages.json` 锁外调用 `activity_source->get()`，避免网络首拉阻塞本地元数据锁。
 - **条件请求、容错写盘与回落**：
   - 仅当请求目标是当前正文的来源 URL 时才携带其关联 ETag 发 `If-None-Match`。304 仅在本次请求确实携带与当前正文匹配的条件头时视为成功：更新 `fetched_at` 与 sidecar、`source` 变为 `"cache"`、不重写正文；其余孤立 304 自动对该 URL 补发一次无条件 GET。200 仅在 `transport_ok && !body_truncated` 且解析通过最小结构校验（根为对象且至少含一个已知客户端对象分节）时替换内存与正文/sidecar，并把来源 URL 与响应 ETag（缺失即清空）收敛到该正文；错误 JSON（如限流对象）不覆盖旧缓存。正文写盘失败时内存数据仍生效，但不写新 sidecar。
   - 活动 `Tip/StageName` 为 API 原文（随数据分节语言），daemon 不翻译；`UtcStartTime/UtcExpireTime` 严格按 `yyyy/MM/dd HH:mm:ss`（合法日历日期、精确 19 字符）与 `TimeZone` 整数小时偏移（`-14..14`）换算 epoch ms。活动窗口状态为 `now <= start → upcoming`、`start < now < expire → open`、`now >= expire → expired`。`resourceCollection` 非法仅置空该节；分组时间非法跳过该组并告警，其余组保留；兼容 WPF `activity/stages/minimumRequired` 小写别名。

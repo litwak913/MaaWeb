@@ -316,6 +316,7 @@ TEST_CASE("StageActivitySource：主备切换、错误 JSON/截断拒绝写盘�
 {
     TempDir tmp;
     const auto cache_dir = tmp.path / "cache" / "gui";
+    AtomicClock clock;
     FakeTransport transport;
     transport.handler = [](const HttpRequest& req, std::stop_token) {
         if (req.url.find("primary.test") != std::string::npos) {
@@ -324,7 +325,8 @@ TEST_CASE("StageActivitySource：主备切换、错误 JSON/截断拒绝写盘�
         return http_200(activity_body("FALLBACK-OK"), "\"fb-etag\"");
     };
     auto options = make_options(cache_dir);
-    StageActivitySource source(&transport, options);
+    StageActivitySource source(&transport, options, [&] { return clock.get(); });
+    source.start();
     const auto first = source.get("Official");
     REQUIRE(first.available());
     CHECK(first.source == "network");
@@ -335,7 +337,7 @@ TEST_CASE("StageActivitySource：主备切换、错误 JSON/截断拒绝写盘�
     CHECK(first_reqs[1].url.find("fallback.test") != std::string::npos);
     const std::string good_disk = read_text(cache_dir / "StageActivityV2.json");
 
-    // 主返回错误 JSON、备返回截断正文：都不能覆盖有效缓存。
+    // 缓存过期后由 get 排入后台刷新；主返回错误 JSON、备返回截断正文：都不能覆盖有效缓存。
     transport.handler = [](const HttpRequest& req, std::stop_token) -> HttpResponse {
         if (req.url.find("primary.test") != std::string::npos) {
             return http_200(R"({"error":"rate_limit"})", "\"bad-etag\"");
@@ -344,21 +346,112 @@ TEST_CASE("StageActivitySource：主备切换、错误 JSON/截断拒绝写盘�
         res.body_truncated = true;
         return res;
     };
-    CHECK(source.refresh_once() == false);
-    CHECK(first_stage_value(source.get("Official").document) == "FALLBACK-OK");
+    clock.add(13LL * 60 * 60 * 1000);
+    const auto stale_view = source.get("Official");
+    CHECK(stale_view.available());
+    CHECK(stale_view.stale == true);
+    REQUIRE(eventually_true([&] { return source.get("Official").source == "cache"; }));
+    const auto failed_reqs = transport.snapshot_requests();
+    REQUIRE(failed_reqs.size() == 4);
+    CHECK(failed_reqs[2].url.find("primary.test") != std::string::npos);
+    CHECK(failed_reqs[3].url.find("fallback.test") != std::string::npos);
+    CHECK(source.get("Official").available());
     CHECK(source.get("Official").source == "cache");
+    CHECK(first_stage_value(source.get("Official").document) == "FALLBACK-OK");
     CHECK(read_text(cache_dir / "StageActivityV2.json") == good_disk);
 
-    // 备返回合法新 JSON 后成功恢复。
+    // 失败冷却内重复访问不再排入后台刷新。
+    clock.add(30'000);
+    CHECK(source.get("Official").available());
+    CHECK(source.get("Official").stale == true);
+    CHECK_FALSE(eventually_true([&] { return transport.calls.load() > 4; }, std::chrono::milliseconds(100)));
+
+    // 冷却到期后首次访问触发且只触发一次补拉，备返回合法新 JSON 后成功恢复。
+    clock.add(31'000);
     transport.handler = [](const HttpRequest& req, std::stop_token) {
         if (req.url.find("primary.test") != std::string::npos) {
             return http_200("not json at all", "\"x\"");
         }
         return http_200(activity_body("RECOVERED"), "\"fb-2\"");
     };
-    CHECK(source.refresh_once() == true);
-    CHECK(first_stage_value(source.get("Official").document) == "RECOVERED");
-    CHECK(source.get("Official").stale == false);
+    const auto after_cooldown = source.get("Official");
+    CHECK(after_cooldown.available());
+    CHECK(after_cooldown.stale == true);
+    for (int i = 0; i < 3; ++i) {
+        CHECK(source.get("Official").available());
+    }
+    REQUIRE(eventually_true([&] {
+        const auto view = source.get("Official");
+        return view.available() && !view.stale && first_stage_value(view.document) == "RECOVERED";
+    }));
+    CHECK(transport.calls.load() == 6); // 初次 2 + 失败刷新 2 + 到期单次补拉 2
+    source.stop();
+}
+
+TEST_CASE("StageActivitySource：无缓存首拉失败后冷却到期仅补拉一次，后台在途不阻塞读取")
+{
+    TempDir tmp;
+    const auto cache_dir = tmp.path / "cache" / "gui";
+    AtomicClock clock;
+    FakeTransport transport;
+    transport.handler = [](const HttpRequest&, std::stop_token) { return http_status(500); };
+    auto options = make_options(cache_dir);
+    StageActivitySource source(&transport, options, [&] { return clock.get(); });
+    source.start();
+
+    const auto failed = source.get("Official");
+    CHECK(!failed.available());
+    CHECK(failed.source == "none");
+    CHECK(failed.fetched_at == std::nullopt);
+    CHECK(transport.calls.load() == 2); // 主备各一次
+
+    // 冷却内重复访问不触发补拉。
+    clock.add(30'000);
+    CHECK(!source.get("Official").available());
+    CHECK_FALSE(eventually_true([&] { return transport.calls.load() > 2; }, std::chrono::milliseconds(100)));
+
+    // 冷却到期后首次访问立即返回不可用，并排入唯一一次后台补拉。
+    Gate gate;
+    transport.handler = [&](const HttpRequest&, std::stop_token stop) {
+        if (!gate.wait(stop)) {
+            HttpResponse cancelled;
+            cancelled.error_kind = HttpError::Cancelled;
+            return cancelled;
+        }
+        return http_200(activity_body("BACKFILL"), "\"bf\"");
+    };
+    clock.add(31'000);
+    const auto trigger_begin = std::chrono::steady_clock::now();
+    const auto triggered = source.get("Official");
+    const auto trigger_elapsed = std::chrono::steady_clock::now() - trigger_begin;
+    CHECK(!triggered.available());
+    CHECK(trigger_elapsed < std::chrono::milliseconds(500));
+    REQUIRE(eventually_true([&] { return gate.has_entered(); }));
+    CHECK(transport.calls.load() == 3);
+
+    // 后台在途时并发读取立即返回当前（无）视图，不等待受控传输放行。
+    std::atomic<bool> done { false };
+    maaweb::webui::resources::ActivityDataView concurrent;
+    std::jthread reader([&] {
+        concurrent = source.get("Official");
+        done.store(true);
+    });
+    const bool returned_before_release
+        = eventually_true([&] { return done.load(); }, std::chrono::milliseconds(1000));
+    gate.open();
+    reader.join();
+    REQUIRE(returned_before_release);
+    CHECK(!concurrent.available());
+    CHECK(concurrent.source == "none");
+    CHECK(transport.calls.load() == 3);
+
+    // 放行后正文更新；冷却到期后的补拉只执行这一轮。
+    REQUIRE(eventually_true([&] {
+        const auto view = source.get("Official");
+        return view.available() && first_stage_value(view.document) == "BACKFILL";
+    }));
+    CHECK(transport.calls.load() == 3);
+    source.stop();
 }
 
 TEST_CASE("StageActivitySource：正文 ETag 仅关联来源 URL，主备切回与重启不复用旧标签")
