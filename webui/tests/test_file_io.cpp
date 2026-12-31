@@ -2,8 +2,14 @@
 
 #include "test_util.h"
 
+#include <atomic>
 #include <chrono>
 #include <system_error>
+#include <thread>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace {
 using Json = nlohmann::json;
@@ -134,6 +140,83 @@ TEST_CASE("util 限长读取：大小边界、空文件与非法路径")
     REQUIRE(empty_bytes.has_value());
     CHECK(empty_bytes->empty());
 }
+
+TEST_CASE("util 读取快照：原子替换轮换只读到完整旧版或新版")
+{
+    TempDir tmp;
+    const auto file = tmp.path / "snapshot.json";
+    const Json short_json { { "version", 1 }, { "items", Json::array() } };
+    const Json long_json { { "version", 2 }, { "items", std::string(8192, 'x') } };
+    const auto short_bytes = short_json.dump();
+    const auto long_bytes = long_json.dump();
+    REQUIRE(short_bytes.size() != long_bytes.size());
+    std::string error;
+    REQUIRE(util::write_atomic_bytes(file, short_bytes, error));
+
+    std::atomic<bool> done { false };
+    std::atomic<int> write_failures { 0 };
+    std::thread writer([&] {
+        std::string err;
+        for (int i = 0; i < 1500; ++i) {
+            const auto& bytes = (i % 2 == 0) ? long_bytes : short_bytes;
+            if (!util::write_atomic_bytes(file, bytes, err)) {
+                write_failures.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+        done.store(true, std::memory_order_release);
+    });
+
+    std::size_t reads = 0;
+    std::size_t old_reads = 0;
+    std::size_t new_reads = 0;
+    bool mismatch = false;
+    std::string bad;
+    while (!done.load(std::memory_order_acquire)) {
+        const auto got = util::read_file_bytes(file, util::kDefaultMaxJsonBytes);
+        ++reads;
+        if (!got) {
+            mismatch = true;
+            bad = "<nullopt>";
+            break;
+        }
+        if (*got == short_bytes) {
+            ++old_reads;
+        } else if (*got == long_bytes) {
+            ++new_reads;
+        } else {
+            mismatch = true;
+            bad = "partial/other size=" + std::to_string(got->size());
+            break;
+        }
+    }
+    writer.join();
+
+    CHECK_MESSAGE(!mismatch, bad);
+    CHECK(write_failures.load() == 0);
+    CHECK(reads > 0);
+    CHECK(old_reads > 0);
+    CHECK(new_reads > 0);
+}
+
+#ifdef _WIN32
+TEST_CASE("util 读取：Windows 打开文件期间允许原子替换")
+{
+    TempDir tmp;
+    const auto file = tmp.path / "snapshot.json";
+    write_text(file, R"({"version":1})");
+    const HANDLE handle = ::CreateFileW(file.c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    REQUIRE(handle != INVALID_HANDLE_VALUE);
+
+    std::string error;
+    const bool replaced = util::write_atomic_bytes(file, R"({"version":2})", error);
+    ::CloseHandle(handle);
+
+    REQUIRE_MESSAGE(replaced, error);
+    CHECK(util::read_file_bytes(file, 100) == std::optional<std::string>(R"({"version":2})"));
+}
+#endif
 
 TEST_CASE("util JSON 读取：顶层类型透传、损坏拒绝与 max_bytes 约束")
 {

@@ -13,10 +13,12 @@
 
 #ifdef _WIN32
 #include <process.h>
+#include <windows.h>
 #else
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -29,22 +31,73 @@ std::optional<std::string> read_file_bytes(const std::filesystem::path& path, st
     if (!std::filesystem::is_regular_file(path, ec)) {
         return std::nullopt;
     }
-    const auto size = std::filesystem::file_size(path, ec);
-    if (ec || size > max_bytes) {
+    // 长度与内容取自同一个已打开的文件对象，避免按路径取长度后文件被原子替换导致错配。
+#ifdef _WIN32
+    // 允许读期间被原子替换（重命名覆盖），否则 Windows 上替换会因共享模式失败。
+    const HANDLE handle = ::CreateFileW(path.c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
         return std::nullopt;
     }
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
+    LARGE_INTEGER file_size { };
+    if (!::GetFileSizeEx(handle, &file_size) || file_size.QuadPart < 0) {
+        ::CloseHandle(handle);
         return std::nullopt;
     }
-    std::string content(size, '\0');
-    if (size > 0) {
-        in.read(content.data(), static_cast<std::streamsize>(size));
-        if (in.bad() || in.gcount() != static_cast<std::streamsize>(size)) {
+    const auto size = static_cast<std::uintmax_t>(file_size.QuadPart);
+    if (size > max_bytes || size > std::string().max_size()) {
+        ::CloseHandle(handle);
+        return std::nullopt;
+    }
+    std::string content(static_cast<std::size_t>(size), '\0');
+    std::size_t offset = 0;
+    while (offset < content.size()) {
+        const auto remaining = content.size() - offset;
+        const DWORD chunk = remaining > (1u << 30) ? (1u << 30) : static_cast<DWORD>(remaining);
+        DWORD read = 0;
+        if (!::ReadFile(handle, content.data() + offset, chunk, &read, nullptr) || read == 0) {
+            ::CloseHandle(handle);
             return std::nullopt;
         }
+        offset += read;
     }
+    ::CloseHandle(handle);
     return content;
+#else
+    int fd = -1;
+    do {
+        fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) {
+        return std::nullopt;
+    }
+    struct stat st { };
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0) {
+        ::close(fd);
+        return std::nullopt;
+    }
+    const auto size = static_cast<std::uintmax_t>(st.st_size);
+    if (size > max_bytes || size > std::string().max_size()) {
+        ::close(fd);
+        return std::nullopt;
+    }
+    std::string content(static_cast<std::size_t>(size), '\0');
+    std::size_t offset = 0;
+    while (offset < content.size()) {
+        const auto n = ::read(fd, content.data() + offset, content.size() - offset);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            ::close(fd);
+            return std::nullopt;
+        }
+        offset += static_cast<std::size_t>(n);
+    }
+    ::close(fd);
+    return content;
+#endif
 }
 
 std::optional<nlohmann::json> read_json_file(const std::filesystem::path& path,
