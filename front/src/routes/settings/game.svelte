@@ -21,6 +21,9 @@
 	let saving = $state(false);
 
 	const dirty = $derived(clientType !== savedClientType);
+	const clientTypeItems = $derived(
+		CLIENT_TYPES.map((ct) => ({ value: ct.value, label: t(ct.labelKey) }))
+	);
 
 	function validClientType(value: unknown): value is string {
 		return typeof value === 'string' && CLIENT_TYPES.some((item) => item.value === value);
@@ -96,7 +99,7 @@
 			<Field.FieldGroup>
 				<Field.Field>
 					<Field.FieldLabel>{t('Settings.Game.ClientType')}</Field.FieldLabel>
-					<Select.Root type="single" bind:value={clientType}>
+					<Select.Root type="single" bind:value={clientType} items={clientTypeItems}>
 						<Select.Trigger class="w-full">
 							<Select.Value placeholder={t('Web.Connection.SelectClientType')} />
 						</Select.Trigger>

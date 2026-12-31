@@ -9,6 +9,9 @@
 	import { LOCALES, getLocale, setLocale, t, type Locale } from '$lib/i18n/index.svelte.js';
 
 	// 主题由 mode-watcher 持久化，语言偏好也只保存在本浏览器。
+	// bits-ui 的 Select.Value 只从 items 或已挂载的 Item 解析 label；下拉内容未打开时 Item 未挂载，
+	// 因此必须把完整选项表传给 items，否则初始值会直接显示为 value。
+	const localeItems = LOCALES.map((locale) => ({ value: locale.value, label: locale.label }));
 </script>
 
 <Card.Root>
@@ -44,6 +47,7 @@
 				<Select.Root
 					type="single"
 					value={getLocale()}
+					items={localeItems}
 					onValueChange={(value) => {
 						if (value) setLocale(value as Locale);
 					}}
