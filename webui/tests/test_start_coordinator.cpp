@@ -8,6 +8,7 @@
 #include "main/paths.h"
 #include "tasks/connect_request.h"
 #include "tasks/start_coordinator.h"
+#include "tasks/task_queue.h"
 #include "tasks/task_run_tracker.h"
 #include "test_util.h"
 #include "util/path_encoding.h"
@@ -38,7 +39,9 @@ using maaweb::test::TempDir;
 struct RecordingStub : public core::CoreStub {
     using CoreStub::CoreStub;
 
-    enum class Fault { None, Extras, Connect, Running, Disconnected, AppendAward, AppendCopilot, Start };
+    enum class Fault {
+        None, Extras, Connect, PauseConnect, Running, Disconnected, AppendAward, AppendCopilot, Start
+    };
     Fault fault = Fault::None;
     mutable std::mutex mutex;
     std::vector<std::string> appended;
@@ -53,6 +56,8 @@ struct RecordingStub : public core::CoreStub {
 
     core::AsyncCallId async_connect(const core::ConnectParams& params) override
     {
+        if (fault == Fault::PauseConnect)
+            return 1;
         return fault == Fault::Connect ? core::kInvalidAsyncCallId : CoreStub::async_connect(params);
     }
 
@@ -781,6 +786,74 @@ TEST_CASE("Fight：直接与自动连接启动遵守选区、周计划、一次�
     CHECK_FALSE(params[0].contains("gui"));
     CHECK(h.log.by_type("task_chain").front().at("index") == 1);
     CHECK(h.store.document().at("task_queue") == doc.at("task_queue"));
+}
+
+TEST_CASE("配置保存：自动连接期间按规范化队列判断改动")
+{
+    using Json = nlohmann::json;
+    Harness h;
+    http::HttpServerConfig api;
+    const std::function<void()> shutdown;
+    const maaweb::webui::app::DaemonContext ctx {
+        h.runtime_mutex, h.store, h.adapter, h.tracker, *h.coordinator, shutdown
+    };
+    http::bind_config_api(api, ctx, { });
+    h.stub->fault = RecordingStub::Fault::PauseConnect;
+    h.set_connection(connection_doc("127.0.0.1:5555"));
+    auto doc = h.store.document();
+    doc["task_queue"] = Json::parse(R"([{"type":"Award"},{"type":"StartUp"}])");
+    REQUIRE(h.store.apply(doc).ok);
+    const auto validated = tasks::validate_task_queue(doc["task_queue"]);
+    REQUIRE(validated.ok);
+    {
+        std::lock_guard lock(h.runtime_mutex);
+        core::AsyncCallId call_id = 0;
+        REQUIRE(h.coordinator->begin(validated.normalized, tasks::StartSelection { }, call_id)
+            == tasks::ConnectSubmitError::None);
+    }
+    REQUIRE(h.coordinator->pending());
+
+    // 等待连接时，请求只改顶层 GUI，原样回传缺省字段仍等价。
+    auto request = h.store.document();
+    request["gui"] = { { "layout", "compact" } };
+    auto reply = api.put_config(request.dump());
+    REQUIRE(reply.status == 200);
+
+    // 显式默认值与当前规范化结果等价。
+    request = h.store.document();
+    request["task_queue"] = Json::parse(R"([
+        {"type":"Award","enabled":true,"params":{}},
+        {"type":"StartUp","enabled":true,"params":{}}
+    ])");
+    reply = api.put_config(request.dump());
+    REQUIRE(reply.status == 200);
+
+    const auto saved = h.store.document();
+    const auto rejected = [&](const Json& incoming, int status, const char* error) {
+        const auto result = api.put_config(incoming.dump());
+        CHECK(result.status == status);
+        CHECK(Json::parse(result.body).at("error") == error);
+        CHECK(h.store.document() == saved);
+    };
+    request = saved;
+    request["task_queue"][0]["params"]["award"] = false;
+    rejected(request, 409, "task_running");
+
+    request = saved;
+    request["task_queue"][0]["name"] = "renamed";
+    rejected(request, 409, "task_running");
+
+    request = saved;
+    std::swap(request["task_queue"][0], request["task_queue"][1]);
+    rejected(request, 409, "task_running");
+
+    request = saved;
+    request["game"]["client_type"] = "YoStarEN";
+    rejected(request, 409, "client_type_locked");
+
+    request = saved;
+    request["task_queue"][0]["enabled"] = "yes";
+    rejected(request, 400, "invalid_task_entry");
 }
 
 TEST_CASE("识别工具：自动连接期间保留身份、互斥，固定公招参数，队列草稿不参与执行")
