@@ -127,6 +127,7 @@ export const zhCn = {
 	'TaskQueue.Task.Gacha': '牛牛抽卡',
 	'Gacha.Peep.Title': '牛牛监控',
 	'Toolbox.MiniGame.Title': '牛杂',
+	'Toolbox.TutorialChallenge.Title': '牛币',
 	'Gacha.Peep.Tip': '看看牛牛眼中的世界？',
 	'Gacha.Peep.TargetFps': '目标帧率',
 

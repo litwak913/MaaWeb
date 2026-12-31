@@ -1,7 +1,7 @@
 # 017 · 工具箱对齐计划（对标 MaaWpfGui）
 
 > 基准：`MaaWpfGui/Views/UI/ToolboxView.xaml`、`ViewModels/UI/ToolboxViewModel.cs`、`Views/UserControl/Toolbox/*`、`ViewModels/UserControl/Toolbox/*`、`Services/StageManager.cs`、`Configuration/Single/Settings/{Peep,Gacha,MiniGame,Reclamation,Toolbox,OperBox}.cs`、`Models/TutorialChallenge/*`、`Models/MiniGameEntry.cs`。
-> 现状：`front/src/routes/tools/` 有 6 个子路由（`recruit/operbox/depot/gacha/peep/minigame`），仅 `peep` 可用（`GET /api/screenshot` 拉帧 + 目标 FPS 存 `localStorage`）；仓库单次识别和快照接口可在 Debug 测试。
+> 现状：`front/src/routes/tools/` 已按 WPF 顺序提供 7 个子路由（`recruit/operbox/depot/gacha/peep/minigame/tutorial-challenge`），仅 `peep` 可用（`GET /api/screenshot` 拉帧 + 目标 FPS 存 `localStorage`）；仓库单次识别和快照接口可在 Debug 测试。
 > 关联：[backlog](003-backlog.md)、[任务队列 / 添加菜单范围](011-taskqueue-parity.md)、[全局客户端/第三方](013-task-settings-linkage.md)、[资源/关卡/活动数据](archive/014-resource-data-api.md)、[出站 HTTP](015-outbound-http-queue.md)、[Copilot / 干员数据](016-copilot-parity.md)、[全局设置 / 第三方 / 界面](018-global-settings-parity.md)。
 > 性质：工具箱从「6 Tab 骨架 + 牛牛监控」扩展为对齐 WPF 当前 7 Tab 的独立计划；`003-backlog.md` 中工具箱条目并入本文。既有决策不变。
 
@@ -15,7 +15,7 @@
 4. **牛牛抽卡**（`Gacha`）：免责声明同意、单抽/十连（纯前端展示/交互）、`GachaShowDisclaimerNoMore` 配置。
 5. **牛牛监控**（`Peep`）：已落地；WPF 目标 FPS 配置项 `PeepTargetFps`；停止/离开不联动任务。
 6. **牛杂**（`MiniGame`）：条目来自 `StageActivityV2.json` 的 `miniGame` 与 `StageManager` 内置常驻项（活动商店、绿/黄/红票商店、RA 商店、自动提升潜能、像素画、材料合成、SecretFront、StrongholdProtocol 卫戍协议、Reclamation 生息演算、活动小游戏等），按活动时间/分类/`MinimumRequired` 过滤；配置 `MiniGame`（卫戍协议赛季/模式/目标/局数、活动商店黑名单、黄票商店子选项）与 `Reclamation`（主题/模式/支援道具/制造轮数/商店购物）；多条小任务可经 `Custom` 的 `task_names` + `sequential` 按顺序执行。
-7. **教程关卡**（`TutorialChallenge`，最新 pull 新增）：前端交互式沙盒关卡（`TutorialChallengeLevels`：任务编排/定时/设置搜索等目标判定）、进度存档、通关获得牛牛币、牛牛币商城（交互式动态背景 Gaze / PallasGaze / PigGaze）；不依赖 core 执行。
+7. **牛币（教程关卡）**（`Toolbox.TutorialChallenge.Title`，英文 `Newbie`）：前端交互式沙盒关卡（`TutorialChallengeLevels`：任务编排/定时/设置搜索等目标判定）、进度存档、通关获得牛牛币、牛牛币商城（交互式动态背景 Gaze / PallasGaze / PigGaze）；不依赖 core 执行。
 
 ## 优先级总表
 
@@ -29,7 +29,7 @@
 
 ## P1 · 公共底座与 API
 
-- [ ] **路由与布局**：`tools/layout.svelte` 按 WPF 顺序补 `tutorial-challenge` 子路由（7 Tab），同步 `001-architecture.md` 的 front 路由说明；保持窄屏 Tab 横向滚动与选中项入视区；`/tools` 默认重定向待定（现为 `/tools/peep`，可保留或改首个可用页）。
+- [x] **路由与布局** 已按 WPF 顺序补齐 7 个 Tab，`/tools/tutorial-challenge` 复用占位页。`/tools` 默认进入当前可用的 `/tools/peep`。窄屏支持横向滚动，直达、切换和窗口变窄时选中项自动入视区。见[架构说明](001-architecture.md)。
 - [ ] **工具箱任务触发契约**（同步 [001](001-architecture.md)）：明确工具箱一次性任务如何提交 core（建议与任务队列共用 `MaaCoreAdapter::append_task/start` 或提供 `POST /api/tools/run`，但必须复用现有运行态互斥、连接自动建立、停止与日志/事件归一化；运行中是否允许工具箱任务需定策略并在 [001](001-architecture.md) 写清）。不得绕过单实例 `runtime_mutex` 与 core 回调线程规则。
 - [ ] **结果回流**：识别结果（公招/干员/仓库）通过 WS 事件或独立结果端点返回；结构化数据持久化到数据目录（`OperBoxData.json` 等），供刷新后展示与 [016](016-copilot-parity.md) 使用；任务/结果状态在页面切换后不丢。
 - [ ] **资源扩展**：结合[资源接口计划](archive/014-resource-data-api.md)，把 `StageActivityV2.json` 的 `miniGame` 解析/缓存纳入 `resources/` 模块（或由工具箱直接读取同一缓存文件，避免两条网络/缓存实现）；提供 `GET /api/resources/minigames`（分类、时间窗、`MinimumRequired`、图标/文案 key），同步资源接口计划与[架构说明](001-architecture.md)。

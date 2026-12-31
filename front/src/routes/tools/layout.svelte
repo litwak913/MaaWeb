@@ -1,6 +1,5 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { tick } from 'svelte';
 	import * as Tabs from '$lib/components/ui/tabs/index.js';
 	import { navigate, route } from 'sv-router/generated';
 	import { t, type MessageKey } from '$lib/i18n/index.svelte.js';
@@ -14,10 +13,11 @@
 		{ path: '/tools/depot', labelKey: 'Depot.Title' },
 		{ path: '/tools/gacha', labelKey: 'TaskQueue.Task.Gacha' },
 		{ path: '/tools/peep', labelKey: 'Gacha.Peep.Title' },
-		{ path: '/tools/minigame', labelKey: 'Toolbox.MiniGame.Title' }
+		{ path: '/tools/minigame', labelKey: 'Toolbox.MiniGame.Title' },
+		{ path: '/tools/tutorial-challenge', labelKey: 'Toolbox.TutorialChallenge.Title' }
 	] as const satisfies readonly { path: string; labelKey: MessageKey }[];
 
-	// 未命中子路由时（/tools 由 index 重定向）选中默认落点，保证下划线始终有落点
+	// /tools 由 index 重定向，跳转期间先选中默认工具
 	const activePath = $derived.by(() => {
 		const matched = TOOL_TABS.find((tab) => tab.path === route.pathname);
 		return matched?.path ?? '/tools/peep';
@@ -25,52 +25,51 @@
 
 	let tabBar: HTMLDivElement | null = $state(null);
 
-	// 窄屏 Tab 栏横向滚动：深链/切换后把选中项滚进可视区（只动 Tab 栏，不滚页面）
-	$effect(() => {
-		const current = activePath;
-		void current;
-		void tick().then(() => {
-			const bar = tabBar;
-			if (!bar) {
-				return;
-			}
-			const active = bar.querySelector<HTMLElement>('[data-state="active"]');
-			if (!active) {
-				return;
-			}
+	// 仅挂到选中项。首次显示和窗口变窄时只滚动工具栏，保留页面滚动位置。
+	function keepTabVisible(active: HTMLElement) {
+		const bar = tabBar;
+		if (!bar) return;
+
+		const observer = new ResizeObserver(() => {
 			const barRect = bar.getBoundingClientRect();
 			const activeRect = active.getBoundingClientRect();
-			if (activeRect.left < barRect.left) {
-				bar.scrollLeft -= barRect.left - activeRect.left;
-			} else if (activeRect.right > barRect.right) {
-				bar.scrollLeft += activeRect.right - barRect.right;
+			const inset = 4; // 与列表 px-1 对齐，给键盘焦点框留出空间
+			if (activeRect.left < barRect.left + inset) {
+				bar.scrollLeft -= barRect.left + inset - activeRect.left;
+			} else if (activeRect.right > barRect.right - inset) {
+				bar.scrollLeft += activeRect.right - (barRect.right - inset);
 			}
 		});
-	});
+		observer.observe(bar);
+		observer.observe(active);
+		return () => observer.disconnect();
+	}
 </script>
 
-<div class="flex min-h-[calc(100svh-3rem)] flex-col p-4">
-	<Tabs.Root
-		value={activePath}
-		onValueChange={(value) => {
-			if (value !== activePath) {
-				void navigate(value as (typeof TOOL_TABS)[number]['path']);
-			}
-		}}
-		class="shrink-0"
-	>
-		<div bind:this={tabBar} class="overflow-x-auto py-1">
-			<Tabs.List class="mx-auto flex h-9 w-max justify-center px-1">
-				{#each TOOL_TABS as tab (tab.path)}
-					<Tabs.Trigger value={tab.path} class="flex-none px-3">
-						{t(tab.labelKey)}
-					</Tabs.Trigger>
-				{/each}
-			</Tabs.List>
-		</div>
-	</Tabs.Root>
-
-	<div class="flex min-h-0 flex-1 flex-col pt-4">
-		{@render children()}
+<Tabs.Root
+	value={activePath}
+	onValueChange={(value) => {
+		if (value !== activePath) {
+			void navigate(value as (typeof TOOL_TABS)[number]['path']);
+		}
+	}}
+	class="min-h-[calc(100svh-3rem)] gap-4 p-4"
+>
+	<div bind:this={tabBar} class="shrink-0 overflow-x-auto py-1">
+		<Tabs.List aria-label={t('Toolbox.Title')} class="mx-auto flex h-9 w-max justify-center px-1">
+			{#each TOOL_TABS as tab (tab.path)}
+				<Tabs.Trigger
+					value={tab.path}
+					class="flex-none px-3"
+					{@attach tab.path === activePath ? keepTabVisible : undefined}
+				>
+					{t(tab.labelKey)}
+				</Tabs.Trigger>
+			{/each}
+		</Tabs.List>
 	</div>
-</div>
+
+	<Tabs.Content value={activePath} class="flex min-h-0 flex-col">
+		{@render children()}
+	</Tabs.Content>
+</Tabs.Root>

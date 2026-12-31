@@ -355,12 +355,12 @@ front/
 └── src/
     ├── main.ts / App.svelte  # SPA 入口，挂载 sv-router
     ├── app.css               # Tailwind 4 + shadcn 主题变量（oklch，亮/暗双主题）+ Noto Sans 变量字体
-    ├── routes/               # sv-router 文件路由（index、copilot、debug、tools/{layout,recruit,operbox,depot,gacha,peep,minigame}、settings/{game,connection,appearance,advanced}；路由表由 Vite 插件构建期生成；规划新增 tools/tutorial-challenge 与设置分区见 017-toolbox-parity.md 和 018-global-settings-parity.md）
+    ├── routes/               # sv-router 文件路由（index、copilot、debug、tools/{index,layout,recruit,operbox,depot,gacha,peep,minigame,tutorial-challenge}、settings/{game,connection,appearance,advanced}）。路由表由 Vite 插件构建期生成，设置分区规划见 018-global-settings-parity.md
     └── lib/
         ├── api/              # daemon 客户端单例：client.ts（含 apiFetchBlob 截图）、error-message.ts（code→i18n）、token.ts、ws.svelte.ts（WS 重连）、status.svelte.ts（快照）、connect.svelte.ts（连接会话；不含 client_type，由全局设置注入）、connect-call.ts（连接提交 + async_call 定音）、tasks.svelte.ts（队列会话：描述符/队列/dirty/保存/start/stop/运行态轮询，条目重命名/复制/删除/拖拽重排 `reorderTask`）、run-log.svelte.ts（日志 store：环形缓冲 1000，重连清空）、debug-events.svelte.ts、types.ts
         ├── tasks/            # 前端任务逻辑：task-entry.ts（条目展示名/重命名规范化/复制命名）、param-schema.ts（descriptor 字段校验 / 标签与枚举文案）、param-layout.ts（常规/高级分组、字段联动显隐/禁用、tooltip 键、主题相关动态候选项）、param-form-status.svelte.ts（草稿错误桥）、log-format.ts（时长格式）
         ├── tools/            # 小工具会话：peep.svelte.ts（牛牛监控：自动连接、目标 FPS 拉帧循环、失败重试与停止）
-        ├── components/       # layout/（应用壳导航）、auth-gate、connection-dot、tasks/（queue-list、queue-item、param-form、param-*-field（含 param-difficulty-field）、raw-params-editor、log-view、log-card、run-summary）、tools/（peep-panel、tool-placeholder）、ui/（shadcn-svelte 组件按需引入）
+        ├── components/       # layout/（应用壳导航）、auth-gate、connection-dot、tasks/（queue-list、queue-item、param-form、param-*-field（含 param-difficulty-field）、raw-params-editor、log-view、log-card、run-summary）、tools/（tool-placeholder）、ui/（shadcn-svelte 组件按需引入）
         ├── i18n/             # 手写 i18n：index.svelte.ts（t/tm/locale/时间格式）+ locales/{zh-cn,en-us}.ts + README（D21）
         ├── nav.ts            # 应用级导航单一数据源（桌面 Tabs 与移动 Drawer 共用）
         └── utils.ts          # cn() 等 shadcn 工具
@@ -377,7 +377,10 @@ front/
   - **队列交互**：行内提供复制、重命名、删除，右键菜单提供上移、下移。拖拽重排由 `tasksSession.reorderTask` 同步选中项与条目状态，运行中锁定结构。
   - **保存与同步**：`tasksSession` 显式保存队列，按 `live_indices` 标识热更新。运行中用 `task_chain`、`completed` 跟踪进度，每 3 秒拉取状态，WS 重连后刷新状态和队列。`runLog` 常驻订阅链事件与 `subtask`，单独渲染掉落和公招结果。
   - **自动连接与断开**：未连接时点击开始会自动连接，期间锁定结构与保存，可用「取消连接」取消后续启动。每 3 秒查询状态，结合 `task_chain`、`start_failed` 更新界面；缺配置时引导前往连接设置。已连接时日志面板显示「断开连接」，仅空闲时可用，断开后刷新状态。
-- **小工具页 `/tools`（M3 追加，文件路由）**：`tools/layout.svelte` 顶部工具 Tab（对齐 WPF `ToolboxView` 顺序：公招识别 / 干员识别 / 仓库识别 / 牛牛抽卡 / 牛牛监控 / 牛杂），子路由 `tools/{recruit,operbox,depot,gacha,peep,minigame}.svelte`，`/tools` 重定向 `/tools/peep`；窄屏 Tab 栏横向滚动并自动把选中项滚入可视区。首版仅 `peep` 可用：`PeepPanel` + `tools/peep.svelte.ts` 复用 `GET /api/screenshot`（Blob → `createImageBitmap` → canvas），未连接时按配置 `connection` 自动 `POST /api/connect` 并等 WS `async_call` 定音；目标 FPS 1–60 存 `localStorage["maaweb.peep.targetFps"]`；停止、切换工具或离开页面仅中止拉帧（`AbortController`），不停止任务、不断开连接；其余工具为 `tool-placeholder`。**最新 WPF 已增至 7 Tab（新增教程关卡 `TutorialChallenge`），完整对齐计划（含 `tutorial-challenge` 路由、识别三页、MiniGame/生息演算/卫戍协议、教程关与牛牛币商城）见 `017-toolbox-parity.md`；落地时同步本段与路由表。**
+- **小工具页 `/tools`** 由 `tools/index.svelte` 重定向至 `/tools/peep`，替换当前历史记录。
+  - `tools/layout.svelte` 按 WPF `ToolboxView` 顺序显示公招识别、干员识别、仓库识别、牛牛抽卡、牛牛监控、牛杂、牛币（教程关卡）。选中项由子路由决定。窄屏下 Tab 栏可横向滚动，直达、切换或窗口变窄时自动将选中项滚入可视区。
+  - 当前仅牛牛监控可用。`routes/tools/peep.svelte` 与 `lib/tools/peep.svelte.ts` 复用 `GET /api/screenshot`（Blob → `createImageBitmap` → canvas），未连接时按配置 `connection` 自动 `POST /api/connect` 并等 WS `async_call` 定音。目标 FPS 1–60 存 `localStorage["maaweb.peep.targetFps"]`。停止、切换工具或离开页面仅中止拉帧（`AbortController`），不停止任务、不断开连接。
+  - 其余六页复用 `tool-placeholder`。`/tools/tutorial-challenge` 的关卡与商城是否移植，留待[工具箱计划 P3](017-toolbox-parity.md) 决定。
 - **Debug 页 `/debug`**：默认事件流，切换到干员资源或材料与仓库时才加载对应目录。`lib/api/{operators,items}.svelte.ts` 管理共享快照与查询；`components/resources/{operator-avatar,item-icon}.svelte` 展示头像与物品图标；支持按多语言名称和 ID 搜索、筛选、分页、查看原始条目与刷新。
 - **开发流**：`pnpm dev` 由 Vite 将 `/api`、`/ws` 代理至 webui daemon，目标地址可用环境变量 `MAAWEB_DEV_SERVER` 覆盖（默认 `http://127.0.0.1:9527`）；`pnpm build` 产物 `front/dist` 交 webui 静态挂载。
 - **发布形态（D19）**：`MAAWEB_EMBED_FRONT=ON` 构建经 CMakeRC（vcpkg `cmakerc`，OBJECT 库 PRIVATE 链入）把 `front/dist` 编入 `libMaaWebUI`（preset `vcpkg-embed`）；`front/dist` 残缺即 configure 报错。运行时来源解析序：`MAAWEB_FRONT_DIR`（env 逃生口，指向不存在即拒启）> 嵌入资源 > 目录搜索链（仅未嵌入构建可达）。嵌入模式以 catch-all GET/HEAD 处理器直读内存 FS（httplib mount 只认文件系统；注册序在 `/api` `/ws` 具体路由之后），静态路径未命中时，无扩展名的路径回退到 `index.html`，带扩展名的路径返回 404；缺少 `index.html` 时仅关闭回退；缓存头 `assets/*` immutable（文件名含内容 hash）、`index.html` 及其余 no-cache。

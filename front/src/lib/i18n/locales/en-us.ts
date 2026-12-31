@@ -131,6 +131,7 @@ export const enUs = {
 	'TaskQueue.Task.Gacha': 'Gacha',
 	'Gacha.Peep.Title': 'Peep',
 	'Toolbox.MiniGame.Title': 'Useful Tasks',
+	'Toolbox.TutorialChallenge.Title': 'Newbie',
 	'Gacha.Peep.Tip': 'See the world through Pallas?',
 	'Gacha.Peep.TargetFps': 'Target Frame Rate',
 
