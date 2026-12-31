@@ -107,7 +107,7 @@
 
 ## P3 · 界面个性化 / 背景 / 主题 / 窗口 / 本地化扩展（G9）
 
-- [ ] **界面/窗口设置**（对齐 WPF `Gui`/`SettingsView`）：暗色模式「跟随系统」（当前 mode-watcher 可评估）、日志时间格式、卡片日志/文本日志切换与缩略图数量、标题栏显示项/滚动、过渡速度、隐藏悬停操作按钮、任务勾选反选/清空模式（`InverseClearMode`/`TaskQueueInverseMode` 等，注意 [011](011-taskqueue-parity.md) P1.3 已裁决不移植三态启用的部分）、窗口位置记忆/最小化到托盘/关闭隐藏（desktop 壳能力，与 M4/[003](003-backlog.md) 托盘联动）。
+- [ ] **界面/窗口设置**（对齐 WPF `Gui`/`SettingsView`）：暗色模式「跟随系统」（当前 mode-watcher 可评估）、日志时间格式、卡片日志/文本日志切换与缩略图数量、标题栏显示项/滚动、过渡速度、隐藏悬停操作按钮、任务勾选反选/清空模式（`InverseClearMode`/`TaskQueueInverseMode` 等，注意 [011](011-taskqueue-parity.md) P1.3 已裁决不移植三态启用的部分）、窗口位置记忆、最小化到托盘；为 [024](024-sdl3-tray.md) 已实现的 `gui.close_to_tray` 增加开关（默认关闭，下次启动桌面壳生效）。
 - [ ] **背景与主题**：背景图（路径/上传？Web 安全与远程访问下需限制）、透明度/模糊/拉伸；莫奈取色（自动从背景提取/自定义颜色/保持中性色）；交互式动态背景（与 [017](017-toolbox-parity.md) 牛牛币商城商品绑定）；WPF `Background`/Monet 字段映射到配置 `gui.appearance`（同步 [001](001-architecture.md)）。
 - [ ] **本地化扩展**：`OperNameLanguage`（干员名语言模式）与界面语言/干员名语言分离；WPF 5 语言（zh-cn/zh-tw/en-us/ja-jp/ko-kr）是否扩展超出 D21 首发范围——需在 [000](000-overview.md)/[003](003-backlog.md) 单开决策，不默认扩充。
 - [ ] **首次引导 Guide**：WPF 现为多步引导（步骤条、沙盒任务/定时沙盒、性能设置步骤、用户协议确认、设置能力解锁、引导版本迁移 `GuideTutorialVersion`）；Web 版可拆为轻量引导（首次打开提示/关键页面引导/可跳过/可重置），与 [017](017-toolbox-parity.md) 教程关区分（教程关是工具页互动关卡，不是首次引导）；若暂不做，写入 [003](003-backlog.md) 非目标/backlog。

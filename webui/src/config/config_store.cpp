@@ -297,6 +297,10 @@ ApplyResult validate_config(const nlohmann::json& body)
         return make_apply_error(400, "config_version_invalid",
             nlohmann::json { { "supported", kSchemaVersion } }, version_check.detail);
     }
+    if (const auto gui = body.find("gui"); gui != body.end() &&
+        (!gui->is_object() || (gui->contains("close_to_tray") && !gui->at("close_to_tray").is_boolean())))
+        return make_apply_error(400, "config_gui_invalid", nlohmann::json::object(),
+            "gui 必须为对象，gui.close_to_tray 必须为布尔值");
     const auto listen = body.find("listen");
     if (listen == body.end() || !listen->is_object()) {
         return make_apply_error(400, "config_listen_missing", nlohmann::json::object(),

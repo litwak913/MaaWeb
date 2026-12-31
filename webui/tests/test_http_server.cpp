@@ -74,6 +74,10 @@ TEST_CASE("HTTP 路由透传钩子的状态码、响应体和 Content-Type")
     const auto status = client.Get("/api/status");
     REQUIRE(status);
     CHECK(status->status == 503);
+    REQUIRE_FALSE(status->get_header_value("X-MaaWeb-Pid").empty());
+    auto rejected = client.Post("/api/shutdown", httplib::Headers { { "X-MaaWeb-Expected-Pid", "0" } }, "", "application/json");
+    REQUIRE(rejected);
+    CHECK(rejected->status == 409);
     CHECK(status->body == R"({"error":"core_not_ready"})");
     CHECK(status->get_header_value("Content-Type") == "application/json");
 
