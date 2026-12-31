@@ -219,6 +219,7 @@ namespace {
         case tasks::ConnectSubmitError::None:
             spdlog::info("POST /api/start：已用保存的 connection 配置提交自动连接 call_id={}", call_id);
             return accepted({ { "started", false }, { "connecting", true }, { "call_id", call_id } });
+        case tasks::ConnectSubmitError::InvalidAdbPath:
         case tasks::ConnectSubmitError::NotConfigured:
         case tasks::ConnectSubmitError::InvalidTouchMode:
         case tasks::ConnectSubmitError::InvalidExtras:
@@ -271,6 +272,13 @@ void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
         }
         const nlohmann::json body = {
             { "webui_version", kWebUiVersion },
+#ifdef _WIN32
+            { "platform", "windows" },
+#elif defined(__APPLE__)
+            { "platform", "macos" },
+#else
+            { "platform", "linux" },
+#endif
             { "core_mode", ctx.core_adapter->mode() },
             { "core_version", ctx.core_adapter->version() },
             { "core_loaded", true },
@@ -326,6 +334,8 @@ void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
         switch (tasks::submit_connect_request(*ctx.core_adapter, request, call_id)) {
         case tasks::ConnectSubmitError::None:
             break;
+        case tasks::ConnectSubmitError::InvalidAdbPath:
+            return error_reply(400, "invalid_adb_path");
         case tasks::ConnectSubmitError::NotConfigured:
             return error_reply(400, "missing_field");
         case tasks::ConnectSubmitError::InvalidTouchMode:

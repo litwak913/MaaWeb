@@ -51,10 +51,33 @@ TEST_CASE("首建：完整骨架 + token 无条件生成")
     CHECK(doc["listen"]["port"] == 9527);
     CHECK(doc["game"]["client_type"] == "Official");
     CHECK(doc.at("third_party") == nlohmann::json { { "report_to_penguin", true }, { "penguin_id", "" }, { "report_to_yituliu", true }, { "yituliu_id", "" } });
-    CHECK(doc["connection"]["touch_mode"] == "adb");
+    CHECK(doc["connection"]["touch_mode"] == "minitouch");
+    CHECK(doc["connection"]["config"] == "General");
+    CHECK(doc["connection"]["address_history"] == nlohmann::json::array());
+    CHECK(doc["connection"]["retry_on_disconnected"] == true);
+    CHECK(doc["connection"]["allow_adb_restart"] == true);
+    CHECK(doc["connection"]["allow_adb_hard_restart"] == true);
+    CHECK(doc["connection"]["kill_adb_on_exit"] == false);
+    CHECK(doc["connection"]["adb_lite"] == false);
     CHECK_FALSE(doc["connection"].contains("client_type"));
     CHECK(doc["task_queue"].is_array());
     CHECK(doc["gui"].is_object());
+}
+
+TEST_CASE("connection：新字段可选，校验类型与历史上限，允许未知字段")
+{
+    auto doc = make_doc("127.0.0.1", 9527, "token");
+    auto& conn = doc["connection"];
+    conn = { { "future", 1 }, { "config", "Custom" }, { "address_history", { "1", "2", "3", "4", "5" } } };
+    CHECK(cfg::validate_config(doc).ok);
+    conn["address_history"].push_back("6");
+    CHECK_FALSE(cfg::validate_config(doc).ok);
+    conn["address_history"] = { 1 };
+    CHECK_FALSE(cfg::validate_config(doc).ok);
+    conn = { { "adb_lite", "true" } };
+    CHECK_FALSE(cfg::validate_config(doc).ok);
+    conn = { { "config", false } };
+    CHECK_FALSE(cfg::validate_config(doc).ok);
 }
 
 TEST_CASE("third_party：旧配置不迁移，回写只改空 ID，整份 PUT 仍可覆盖")

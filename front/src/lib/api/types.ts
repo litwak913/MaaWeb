@@ -34,6 +34,7 @@ export interface ActiveTaskStatus {
 /** GET /api/status 响应 */
 export interface StatusSnapshot {
 	webui_version: string;
+	platform?: 'windows' | 'linux' | 'macos';
 	/** 前端据此显示演示模式标记 */
 	core_mode: 'stub' | 'native' | 'none';
 	core_version: string | null;
@@ -356,6 +357,7 @@ export interface CompletedPayload {
 
 /** POST /api/connect 请求体（client_type 由 daemon 从全局 game.client_type 注入） */
 export interface ConnectRequestBody {
+	config?: string;
 	adb_path: string;
 	address: string;
 	touch_mode?: string;
@@ -404,6 +406,13 @@ export interface ConfigDocument {
 		[key: string]: unknown;
 	};
 	connection?: {
+		config?: string;
+		address_history?: string[];
+		retry_on_disconnected?: boolean;
+		allow_adb_restart?: boolean;
+		allow_adb_hard_restart?: boolean;
+		kill_adb_on_exit?: boolean;
+		adb_lite?: boolean;
 		adb_path?: string;
 		address?: string;
 		/** 旧配置兼容字段：仅在 game.client_type 缺失时由 daemon 回退读取，前端不再写入 */

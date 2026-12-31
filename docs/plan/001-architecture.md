@@ -130,7 +130,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 
 | 方法/路径 | 请求与成功响应 | 约束与错误 |
 | --- | --- | --- |
-| `GET /api/status` | `{webui_version, core_mode, core_version, core_loaded, connected, running, starting, run_source, tool_type, current_chain, active_tasks}` | `core_mode` 为 `stub` 或 `native`；空闲时 `current_chain=null`、`active_tasks=[]` |
+| `GET /api/status` | `{webui_version, platform, core_mode, core_version, core_loaded, connected, running, starting, run_source, tool_type, current_chain, active_tasks}` | `core_mode` 为 `stub` 或 `native`；空闲时 `current_chain=null`、`active_tasks=[]`。连接页按 daemon 的 `platform`（windows/linux/macos）判断平台能力 |
 | `POST /api/connect` | `{adb_path, address, touch_mode?, config?, extras?}` → `202 {call_id}` | 空闲可重连，按 `async_call_id` 关联 WS 结果。400 见连接参数；`409 task_running`、`502 connect_submit_failed` |
 | `POST /api/disconnect` | `{disconnected:true}` | 仅已连接且空闲时可断开。`409 task_running`、`409 not_connected`、`502 disconnect_failed` |
 | `GET /api/tasks` | `{queue:[{type, enabled, params, name?, gui?}]}` | 读取规范化的 `task_queue`，缺席按 `[]` |
@@ -179,9 +179,9 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 
 `POST /api/connect` 的请求体与 `POST /api/start` 自动连接读取的 `connection` 块共用以下规则。手动连接字段非法返回 `400` 和下列错误码；自动连接遇到缺失或无效的配置返回 `409 connection_not_configured`。解析不改写已保存的配置。
 
-- `adb_path`、`address` 必须是去除首尾空白后非空的字符串，否则返回 `missing_field`。
-- `touch_mode`、`config` 去除首尾空白后透传 core；缺席或空串分别使用 `adb`、`General`。非字符串（含 `null`）分别返回 `invalid_touch_mode`、`invalid_config`。core 拒绝触控模式也返回 `invalid_touch_mode`。
-- `extras` 缺席、`null` 或 `{}` 时跳过。仅非空对象在设置实例选项之后、`async_connect` 之前传给 `AsstSetConnectionExtras`，名称取 `touch_mode`。其他类型或适配器拒绝时返回 `invalid_extras`。
+- `adb_path`、`address` 必须是去除首尾空白后非空的字符串，否则返回 `missing_field`。提交前检查 daemon 上的 adb 文件可执行（裸命令查 PATH），失败返回 `invalid_adb_path`。MaaFw + MaaLinuxControlUnit 不调用 adb，允许非空占位值。
+- `touch_mode`、`config` 去除首尾空白后透传 core；缺席或空串分别使用 `minitouch`、`General`。非字符串（含 `null`）分别返回 `invalid_touch_mode`、`invalid_config`。core 拒绝触控模式也返回 `invalid_touch_mode`。
+- `extras` 缺席、`null` 或 `{}` 时跳过。仅非空对象在设置实例选项之后、`async_connect` 之前传给 `AsstSetConnectionExtras`，MuMuEmulator12、LDPlayer、ModAVD、WSA、WSAOld、ARPS 使用配置名，其余及 MaaFw 控制器沿用 `touch_mode`。其他类型或适配器拒绝时返回 `invalid_extras`。下发时兼容 ModAVD 的 `root_path` → `root` 和 MuMu 的 `emulator_path` → `path`，选择 MumuExtras 时补 `touch: true`，显式 core 键优先。
 - 忽略请求体中的 `client_type`，两条路径均从配置读取全局客户端类型，旧配置回退规则见下方配置 schema。
 
 ### 队列与运行中改参
@@ -265,8 +265,8 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 错误体（M3 code 化，全套 REST 端点统一）：`{"error":"<stable_code>","params":{...}}`（无参数时省略 `params`；`params` 只承载下标/类型/版本等动态数据，不承载已渲染文案或 OS 错误详情；人读详情只写 daemon 日志）。错误码目录：
 - 通用 / HTTP：`invalid_json` / `invalid_start_request` / `unauthorized` / `not_found` / `payload_too_large` / `invalid_task_index` / `internal` / `core_not_ready`
 - Copilot 上传与执行见 [Copilot 单作业](#copilot-单作业)。
-- 连接：`missing_field` / `invalid_touch_mode` / `invalid_config` / `invalid_extras` / `connect_submit_failed` / `connection_not_configured`；`task_running` 共用 409
-- 配置：`config_not_object` / `config_version_invalid {supported}` / `config_version_unsupported {version,supported}` / `config_listen_missing` / `config_listen_invalid` / `config_token_invalid` / `config_game_invalid` / `config_client_type_invalid` / `config_third_party_invalid` / `config_write_failed` / `invalid_task_queue` / `invalid_task_entry {index,field,reason}`
+- 连接：`missing_field` / `invalid_adb_path` / `invalid_touch_mode` / `invalid_config` / `invalid_extras` / `connect_submit_failed` / `connection_not_configured`；`task_running` 共用 409
+- 配置：`config_not_object` / `config_version_invalid {supported}` / `config_version_unsupported {version,supported}` / `config_listen_missing` / `config_listen_invalid` / `config_token_invalid` / `config_game_invalid` / `config_connection_invalid` / `config_client_type_invalid` / `config_third_party_invalid` / `config_write_failed` / `invalid_task_queue` / `invalid_task_entry {index,field,reason}`
 - 任务队列 / 状态机：`not_connected` / `task_running` / `not_running` / `no_enabled_tasks` / `no_runnable_tasks` / `task_append_failed {index,type}` / `start_failed` / `stop_failed` / `disconnect_failed` / `invalid_task_params` / `task_not_found {index}` / `task_structure_locked` / `task_params_rejected {index,type}` / `client_type_locked` / `screenshot_failed`
 
 前端 `lib/api/error-message.ts` 统一将 `code` 映射为 `Message`：连接专属码用 `Web.Connection.Error.*`，其余用 `Web.Error.*`，`invalid_task_entry.reason` 用 `Web.Error.TaskReason.*`，未知码、非 JSON 响应和网络异常有兜底文案。
@@ -284,13 +284,17 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
     "report_to_penguin": true, "penguin_id": "",
     "report_to_yituliu": true, "yituliu_id": ""
   },
-  "connection": { "adb_path": "", "address": "", "touch_mode": "adb", "extras": {} },
+  "connection": {
+    "adb_path": "", "address": "", "touch_mode": "minitouch", "config": "General",
+    "address_history": [], "retry_on_disconnected": true, "allow_adb_restart": true,
+    "allow_adb_hard_restart": true, "adb_lite": false, "kill_adb_on_exit": false
+  },
   "task_queue": [ { "type": "Fight", "enabled": true, "params": {}, "name": "1-7 刷铁" } ],
   "gui": {}
 }
 ```
 
-- `connection`：自动连接时按上方连接参数规则解析。MaaFw 的 `control_unit` / wlr socket 等依赖 `extras`；前端清空 extras 时删除该键。
+- `connection`：连接页显式提交成功后合并保存，保留未知字段。上述新增字段均可缺席，版本仍为 1。PUT 校验配置名为字符串、历史为最多 5 项的字符串数组、五个高级选项为布尔值。历史按最近成功地址优先去重。高级选项仅存储，实例选项与重连行为分别见 [004](004-connection-settings.md) C2/C3。自动连接时按上方连接参数规则解析。MaaFw 的 `control_unit` / wlr socket 等依赖 `extras`；前端清空 extras 时删除该键。
 - `third_party`：可选对象，四个字段均可缺省，默认值见上；不升级 `version`，旧文件不强制补写。PUT 校验开关为布尔值、ID 为字符串，未知字段透传。企鹅投递成功时，仅在最新配置的 `penguin_id` 缺失或空白时原子写回；整份 PUT 仍按提交顺序替换，可能覆盖之前写回的值。全局字段暂不注入任务；`Fight` / `Recruit` 仍按逐任务开关和 ID 执行，见 [013 S3](013-task-settings-linkage.md)。
 - `task_queue[].gui` 为可选扩展，保持 `version: 1`，无需迁移旧配置。降级到尚未支持该字段的 daemon 前需移除条目级 `gui`，否则旧版队列校验会拒绝该键。
 - `game.client_type`：手动连接、自动连接和任务参数派生统一经 `config::doc_client_type` 读取。合法取值及服务器映射：`Official`、`Bilibili` → `CN`，`YoStarEN` → `US`，`YoStarJP` → `JP`，`YoStarKR` → `KR`，`txwy` → `ZH_TW`。
@@ -301,7 +305,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - 落盘：更新时滚动 `.bak`，同步写临时文件并原子替换（POSIX 0600），成功后才更新内存；未知字段原样透传。
 - 启动：已有主文件无法读成 JSON 对象时，尝试从 `.bak` 恢复并回写，备份不可用则拒启。主文件为合法对象但 `version` 不受支持时直接拒启，不采纳备份或自动迁移。
 - WPF 导入器（P1）：存在 `maaweb.json` 时不读旧文件；否则提示一次性导入 `gui.json` / `gui.new.json`（规划归 [018](018-global-settings-parity.md) 配置管理/导入导出）。
-- **规划中的 schema 扩展**（落地前先同步本文件与 `version`/迁移策略，不改变未知字段透传原则）：`connection` 扩展（[004](004-connection-settings.md)：`config`、`address_history`、重连/adb 选项等）；任务执行记录与 `ClearTaskData`（[011](011-taskqueue-parity.md) P2.5、[013](013-task-settings-linkage.md) S2）；`copilot`（[016](016-copilot-parity.md)）；工具箱 `tools.*`（[017](017-toolbox-parity.md)）；`startup`/`game.runtime`/`notifications`/`third_party` 扩展/`remote_control`/`gui.performance`/配置档案（[018](018-global-settings-parity.md)）；日报存储/配置（[019](019-daily-report.md)）；`update` 域与凭据加密（[020](020-update-parity.md)）。
+- **规划中的 schema 扩展**（落地前先同步本文件与 `version`/迁移策略，不改变未知字段透传原则）：任务执行记录与 `ClearTaskData`（[011](011-taskqueue-parity.md) P2.5、[013](013-task-settings-linkage.md) S2）；`copilot`（[016](016-copilot-parity.md)）；工具箱 `tools.*`（[017](017-toolbox-parity.md)）；`startup`/`game.runtime`/`notifications`/`third_party` 扩展/`remote_control`/`gui.performance`/配置档案（[018](018-global-settings-parity.md)）；日报存储/配置（[019](019-daily-report.md)）；`update` 域与凭据加密（[020](020-update-parity.md)）。
 
 ## Windows x64 增量发布（D25）
 

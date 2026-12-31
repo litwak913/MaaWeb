@@ -6,6 +6,7 @@
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <mutex>
@@ -48,10 +49,33 @@ namespace {
             { "connection",
                 { { "adb_path", "" },
                     { "address", "" },
-                    { "touch_mode", "adb" } } },
+                    { "touch_mode", "minitouch" },
+                    { "config", "General" },
+                    { "address_history", nlohmann::json::array() },
+                    { "retry_on_disconnected", true },
+                    { "allow_adb_restart", true },
+                    { "allow_adb_hard_restart", true },
+                    { "adb_lite", false },
+                    { "kill_adb_on_exit", false } } },
             { "task_queue", nlohmann::json::array() },
             { "gui", nlohmann::json::object() },
         };
+    }
+
+    bool valid_connection(const nlohmann::json& block)
+    {
+        if (!block.is_object() || (block.contains("config") && !block.at("config").is_string()))
+            return false;
+        for (const auto* key : { "retry_on_disconnected", "allow_adb_restart",
+                 "allow_adb_hard_restart", "adb_lite", "kill_adb_on_exit" }) {
+            if (block.contains(key) && !block.at(key).is_boolean())
+                return false;
+        }
+        const auto history = block.find("address_history");
+        return history == block.end()
+            || (history->is_array() && history->size() <= 5
+                && std::all_of(history->begin(), history->end(),
+                    [](const auto& item) { return item.is_string(); }));
     }
 
     bool valid_third_party(const nlohmann::json& block)
@@ -255,7 +279,7 @@ bool doc_third_party_bool(const nlohmann::json& doc, std::string_view key, bool 
 ApplyResult validate_config(const nlohmann::json& body)
 {
     // ---- 校验（严格校验已知字段，透传未知字段）----
-    // 校验顺序固定：object → version → listen → token → game → third_party → task_queue。
+    // 校验顺序固定：object → version → listen → token → game → connection → third_party → task_queue。
     if (!body.is_object()) {
         return make_apply_error(400, "config_not_object", nlohmann::json::object(),
             "配置必须为 JSON object");
@@ -301,6 +325,12 @@ ApplyResult validate_config(const nlohmann::json& body)
                     "game.client_type 取值无效（Official/Bilibili/YoStarEN/YoStarJP/YoStarKR/txwy）");
             }
         }
+    }
+
+    if (const auto block = body.find("connection");
+        block != body.end() && !valid_connection(*block)) {
+        return make_apply_error(400, "config_connection_invalid", nlohmann::json::object(),
+            "连接配置名、地址历史或高级选项格式无效");
     }
 
     if (const auto block = body.find("third_party");

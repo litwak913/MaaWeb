@@ -162,7 +162,7 @@ class PeepSession {
 			return false;
 		}
 		const touchMode =
-			typeof conn.touch_mode === 'string' && conn.touch_mode ? conn.touch_mode : 'adb';
+			typeof conn.touch_mode === 'string' && conn.touch_mode ? conn.touch_mode : 'minitouch';
 		const extras =
 			typeof conn.extras === 'object' &&
 			conn.extras !== null &&
@@ -172,6 +172,7 @@ class PeepSession {
 				: undefined;
 		const body: ConnectRequestBody = {
 			adb_path: adbPath,
+			config: conn.config,
 			address,
 			touch_mode: touchMode,
 			...(extras ? { extras } : {})

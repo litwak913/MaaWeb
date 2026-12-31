@@ -1,12 +1,67 @@
 #include "tasks/connect_request.h"
 
 #include "config/config_store.h"
+#include "util/path_encoding.h"
 
 #include <spdlog/spdlog.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <cstdlib>
+#include <unistd.h>
+#endif
 
 #include <utility>
 
 namespace maaweb::webui::tasks {
+
+namespace {
+    // 仅检查文件，不启动用户指定的程序。裸命令按 daemon 的搜索路径查找。
+    bool executable_adb(const std::string& value)
+    {
+        if (value.find('\0') != std::string::npos)
+            return false;
+        const auto path = util::utf8_to_path(value);
+#ifdef _WIN32
+        std::wstring resolved(32768, L'\0');
+        const DWORD count = SearchPathW(nullptr, path.c_str(), L".exe",
+            static_cast<DWORD>(resolved.size()), resolved.data(), nullptr);
+        DWORD type = 0;
+        return count > 0 && count < resolved.size() && GetBinaryTypeW(resolved.c_str(), &type);
+#else
+        const auto executable = [](const std::filesystem::path& file) {
+            std::error_code ec;
+            return std::filesystem::is_regular_file(file, ec) && ::access(file.c_str(), X_OK) == 0;
+        };
+        if (path.has_parent_path())
+            return executable(path);
+        const auto* env = std::getenv("PATH");
+        if (!env)
+            return false;
+        std::string_view dirs(env);
+        while (true) {
+            const auto end = dirs.find(':');
+            if (executable(std::filesystem::path(dirs.substr(0, end)) / path))
+                return true;
+            if (end == std::string_view::npos)
+                return false;
+            dirs.remove_prefix(end + 1);
+        }
+#endif
+    }
+
+    std::string_view extras_name(const ConnectRequest& request)
+    {
+        if (request.touch_mode == "MaaFw")
+            return request.touch_mode;
+        const auto& config = request.config;
+        if (config == "MuMuEmulator12" || config == "ModAVD" || config == "LDPlayer"
+            || config == "WSA" || config == "WSAOld" || config == "ARPS")
+            return config;
+        return request.touch_mode;
+    }
+} // namespace
 
 ConnectParseError parse_connect_request(const nlohmann::json& fields,
     const nlohmann::json& config_doc, ConnectRequest& out)
@@ -67,6 +122,12 @@ ConnectSubmitError submit_connect_request(core::MaaCoreAdapter& core_adapter,
     const ConnectRequest& request, core::AsyncCallId& call_id)
 {
     call_id = core::kInvalidAsyncCallId;
+    // MaaLinuxControlUnit 直接控制宿主窗口，adb_path 仅用于回调信息，旧配置常填占位符。
+    const bool linux_unit = request.touch_mode == "MaaFw" && request.extras
+        && request.extras->contains("control_unit")
+        && request.extras->at("control_unit") == "MaaLinuxControlUnit";
+    if (!linux_unit && !executable_adb(request.adb_path))
+        return ConnectSubmitError::InvalidAdbPath;
     if (!core_adapter.set_instance_option(
             core::InstanceOptionKey::TouchMode, request.touch_mode)) {
         spdlog::warn("无效触控模式: touch_mode={}", request.touch_mode);
@@ -76,9 +137,22 @@ ConnectSubmitError submit_connect_request(core::MaaCoreAdapter& core_adapter,
             core::InstanceOptionKey::ClientType, request.client_type)) {
         spdlog::warn("设置 client_type 选项被 core 拒绝: client_type={}", request.client_type);
     }
-    if (request.extras && !core_adapter.set_connection_extras(request.touch_mode, *request.extras)) {
-        spdlog::warn("连接 extras 被 core 拒绝（touch_mode={}）", request.touch_mode);
-        return ConnectSubmitError::InvalidExtras;
+    if (request.extras) {
+        const auto name = extras_name(request);
+        auto extras = *request.extras;
+        // 兼容设置页的字段名，原始 MaaCore JSON 优先，不改写磁盘配置。
+        if (name == "ModAVD" && !extras.contains("root") && extras.contains("root_path"))
+            extras["root"] = extras.at("root_path");
+        if (name == "MuMuEmulator12") {
+            if (!extras.contains("path") && extras.contains("emulator_path"))
+                extras["path"] = extras.at("emulator_path");
+            if (!extras.contains("touch") && request.touch_mode == "MumuExtras")
+                extras["touch"] = true;
+        }
+        if (!core_adapter.set_connection_extras(name, extras)) {
+            spdlog::warn("连接 extras 被 core 拒绝（name={}）", name);
+            return ConnectSubmitError::InvalidExtras;
+        }
     }
     const core::AsyncCallId id = core_adapter.async_connect(
         core::ConnectParams { request.adb_path, request.address, request.config });

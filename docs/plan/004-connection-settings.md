@@ -5,17 +5,11 @@
 > 原则：只移植与 MaaWeb「跨平台 + Web + 远程访问」架构契合的部分；不追求全功能对齐（D1）。改动涉及配置 schema / 决策的条目先同步 [001](001-architecture.md)。
 > 任务配置与设置页的边界（开始唤醒不内嵌连接表单、全局客户端类型、派生任务字段）见 `013-task-settings-linkage.md`。
 
-## 现状差异速览
+## 当前进度
 
-MaaWeb 目前是「显式连接的最小表单」：adb 路径 / 地址 / 触控模式 / extras JSON → 连接 → 结果与过程日志。客户端类型已按 [013](013-task-settings-linkage.md) S1 收敛为全局 `game.client_type`（运行设置页持有，连接与所有任务共用），连接表单不再保存该字段。相对 WPF 连接页主要缺：
+C1 已实现。客户端类型由运行设置页持有（`game.client_type`），连接与所有任务共用。五个高级选项仅随成功连接保存，实际下发与重连分别在 C2、C3 实现。平台判断使用 daemon 的 `/api/status.platform`。Linux 保留 MaaFw 控制器，MaaLinuxControlUnit 不使用 adb，兼容已有非空路径占位值。
 
-- 连接配置 `ConnectConfig` 选择（后端已接受 `config` 字段，前端写死 `General`）
-- 地址历史与地址规范化、自动探测
-- 高级选项（重连策略、adb 重启、adb lite、退出杀 adb、强制替换 adb）
-- 结构化模拟器 extras（现为裸 JSON 文本域）
-- 截图测试 / 耗时 / 预览、窗口恢复与最小化、PC 附加窗口模式
-- 触控模式动态列表、确认弹窗、tooltip 视频、表单运行中锁定
-- 文件选择按钮（浏览器无法直接选本机文件）
+原始 extras 支持 MaaCore 的 `root`（ModAVD）、`path` / `touch`（MuMu）以及下文所列设置字段别名。配置名与下发规则见 [001](001-architecture.md) 连接参数。
 
 ## 优先级总表
 
@@ -38,14 +32,14 @@ MaaWeb 目前是「显式连接的最小表单」：adb 路径 / 地址 / 触控
 
 ## C1 · 表单与配置对齐（纯前端 + 小改）
 
-- [ ] **配置 schema 扩展**（同步 `docs/plan/001-architecture.md` 配置节）：
+- [x] **配置 schema 扩展**（同步 `docs/plan/001-architecture.md` 配置节）：
   `connection` 增 `config`（默认 `"General"`）、`address_history`（字符串数组，上限对齐 WPF `MaxHistoryCount`）、`retry_on_disconnected`、`allow_adb_restart`、`allow_adb_hard_restart`、`adb_lite`、`kill_adb_on_exit`。字段均缺席可容忍，保持现有未知字段透传语义。
-- [ ] **`ConnectConfig` 下拉**：候选与顺序对齐 WPF `ConnectSettingsUserControlModel.ConnectConfigList`；提交时带 `config`，`loadForm` 预填，成功后随连接持久化。旧值/未知值回退到 `General` 并允许重新选择。
-- [ ] **地址规范化**：去空格、全角冒号/分号、半角分号统一为 `:`、trim（对齐 WPF `ConnectAddress` setter）。历史记录去重并移到最前、超限淘汰；UI 提供历史下拉/列表与逐条删除。
-- [ ] **高级选项区**：折叠面板内放 `RetryOnDisconnected`、`AllowAdbRestart`、`AllowAdbHardRestart`、`KillAdbOnExit`、`AdbLiteEnabled` 复选框（带说明）。`RetryOnDisconnected` 默认 true、`AllowAdbRestart` 默认 true、`AllowAdbHardRestart` 默认 true、后两项默认 false。
-- [ ] **触控模式**：完整取值对齐 WPF `TouchMode`：`MiniTouch`（默认）/ `MaaTouch` / `Adb` / `MumuExtras` / `ModAvdExtras` / `WsaExtras`（对应 core 数值 0/1/2/4/5/6）。`MumuExtras` 仅在 MuMu extras 启用时可选（从 `extras` JSON 解析开关/路径判定），`ModAvdExtras`/`WsaExtras` 按对应 extras/平台能力显隐；切到 `Adb` 弹确认；LDPlayer + `MaaTouch` 弹确认；补齐各模式说明与降级提示。
-- [ ] **运行中锁定**：`status.running` 时禁用表单与提交按钮（后端 409 仍保留为兜底）。
-- [ ] **adb 路径校验**：提交前由后端校验路径存在且可执行（新增错误码如 `invalid_adb_path`，或独立 `POST /api/connect/validate`）；前端显示字段级错误。
+- [x] **`ConnectConfig` 下拉**：候选与顺序对齐 WPF `ConnectSettingsUserControlModel.ConnectConfigList`；提交时带 `config`，`loadForm` 预填，成功后随连接持久化。旧值/未知值回退到 `General` 并允许重新选择。
+- [x] **地址规范化**：去空格、全角冒号/分号、半角分号统一为 `:`、trim（对齐 WPF `ConnectAddress` setter）。历史记录去重并移到最前、超限淘汰；UI 提供历史下拉/列表与逐条删除。
+- [x] **高级选项区**：折叠面板内放 `RetryOnDisconnected`、`AllowAdbRestart`、`AllowAdbHardRestart`、`KillAdbOnExit`、`AdbLiteEnabled` 复选框（带说明）。`RetryOnDisconnected` 默认 true、`AllowAdbRestart` 默认 true、`AllowAdbHardRestart` 默认 true、后两项默认 false。
+- [x] **触控模式**：完整取值对齐 WPF `TouchMode`：`MiniTouch`（默认）/ `MaaTouch` / `Adb` / `MumuExtras` / `ModAvdExtras` / `WsaExtras`（对应 core 数值 0/1/2/4/5/6）。`MumuExtras` 仅在 MuMu extras 启用时可选（从 `extras` JSON 解析开关/路径判定），`ModAvdExtras`/`WsaExtras` 按对应 extras/平台能力显隐；切到 `Adb` 弹确认；LDPlayer + `MaaTouch` 弹确认；补齐各模式说明与降级提示。
+- [x] **运行中锁定**：`status.running` 时禁用表单与提交按钮（后端 409 仍保留为兜底）。
+- [x] **adb 路径校验**：提交前由后端校验路径存在且可执行（新增错误码如 `invalid_adb_path`，或独立 `POST /api/connect/validate`）；前端显示字段级错误。
 
 **验收**：配置里保存/重载后所有新字段与下拉回填正确；地址输入 `127.0.0.1：5555；` 归一化为 `127.0.0.1:5555` 并进入历史；切触控模式触发确认；运行中控件不可编辑；非法 adb 路径给出明确错误。
 

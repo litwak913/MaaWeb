@@ -1,7 +1,16 @@
 import { apiFetch } from './client.js';
 import { apiErrorText, apiErrorToMessage } from './error-message.js';
 import { ws } from './ws.svelte.js';
-import { refreshStatus } from './status.svelte.js';
+import {
+	ADVANCED,
+	CONFIGS,
+	addressHistory,
+	normalizeAddress,
+	touchModes,
+	type ConnectConfig,
+	type ConnectionOptions
+} from './connection-settings.js';
+import { getStatus, refreshStatus } from './status.svelte.js';
 import { t, tm, type Message } from '$lib/i18n/index.svelte.js';
 import type {
 	AsyncCallPayload,
@@ -23,7 +32,9 @@ export interface ConnectLogLine {
 }
 
 /** 表单值（extras 为文本域原文，提交前再解析校验） */
-export interface ConnectFormValues {
+export interface ConnectFormValues extends ConnectionOptions {
+	config: ConnectConfig;
+	address_history: string[];
 	adb_path: string;
 	address: string;
 	touch_mode: string;
@@ -45,7 +56,14 @@ class ConnectSession {
 	form = $state<ConnectFormValues>({
 		adb_path: '',
 		address: '',
-		touch_mode: 'adb',
+		touch_mode: 'minitouch',
+		config: 'General',
+		address_history: [],
+		retry_on_disconnected: true,
+		allow_adb_restart: true,
+		allow_adb_hard_restart: true,
+		kill_adb_on_exit: false,
+		adb_lite: false,
 		extras: ''
 	});
 	/** GET /api/config 预填完成（只拉一次，不回填用户后续编辑） */
@@ -113,11 +131,18 @@ class ConnectSession {
 		try {
 			const doc = await apiFetch<ConfigDocument>('/api/config');
 			const conn = doc.connection;
+			this.form.config = CONFIGS.find((v) => v === conn?.config) ?? 'General';
+			if (Array.isArray(conn?.address_history))
+				this.form.address_history = addressHistory(conn.address_history);
+			for (const [key] of ADVANCED) {
+				const value = conn?.[key];
+				if (typeof value === 'boolean') this.form[key] = value;
+			}
 			if (typeof conn?.adb_path === 'string') {
 				this.form.adb_path = conn.adb_path;
 			}
 			if (typeof conn?.address === 'string') {
-				this.form.address = conn.address;
+				this.form.address = normalizeAddress(conn.address);
 			}
 			if (typeof conn?.touch_mode === 'string' && conn.touch_mode) {
 				this.form.touch_mode = conn.touch_mode;
@@ -162,11 +187,26 @@ class ConnectSession {
 		}
 	}
 
+	get locked() {
+		const status = getStatus();
+		return !this.formLoaded || this.phase === 'pending' || !!status?.running || !!status?.starting;
+	}
+
+	get modes() {
+		const extras = this.parseExtras();
+		return touchModes(this.form.config, extras.ok ? extras.value : {}, getStatus()?.platform);
+	}
+
+	get selectedMode() {
+		return this.modes.find(([mode]) => mode === this.form.touch_mode) ?? this.modes[0];
+	}
+
 	/** 提交连接：字段校验 → POST /api/connect → 202+call_id 转 pending */
 	async submit(): Promise<void> {
-		if (this.phase === 'pending') {
+		if (this.locked) {
 			return;
 		}
+		this.form.address = normalizeAddress(this.form.address);
 		if (!this.form.adb_path.trim() || !this.form.address.trim()) {
 			this.#failNow({ key: 'Web.Connection.Error.MissingField' });
 			return;
@@ -176,7 +216,9 @@ class ConnectSession {
 			this.#failNow(extras.error);
 			return;
 		}
+		this.form.touch_mode = this.selectedMode[0];
 		const body: ConnectRequestBody = {
+			config: this.form.config,
 			adb_path: this.form.adb_path.trim(),
 			address: this.form.address.trim(),
 			touch_mode: this.form.touch_mode,
@@ -217,6 +259,7 @@ class ConnectSession {
 		if (ok) {
 			this.phase = 'success';
 			this.result = { key: 'Web.Connection.Success' };
+			this.form.address_history = addressHistory([this.form.address, ...this.form.address_history]);
 			void this.#persist();
 		} else {
 			this.phase = 'failed';
@@ -229,26 +272,21 @@ class ConnectSession {
 
 	/** 连接成功后 merge-PUT 持久化（best-effort，失败不回滚连接） */
 	async #persist(): Promise<void> {
+		// 在首次 await 前固定本次成功的参数，避免后续编辑被一同保存。
+		const settings = $state.snapshot(this.form);
+		const extras = this.parseExtras();
 		try {
 			const doc = await apiFetch<ConfigDocument>('/api/config');
-			const conn: Record<string, unknown> = {
-				...(doc.connection ?? {}),
-				adb_path: this.form.adb_path.trim(),
-				address: this.form.address.trim(),
-				touch_mode: this.form.touch_mode
+			const conn: NonNullable<ConfigDocument['connection']> = {
+				...doc.connection,
+				...settings,
+				extras: extras.ok && Object.keys(extras.value).length ? extras.value : undefined,
+				adb_path: settings.adb_path.trim()
 			};
 			// 全局客户端类型已落在 game.client_type 时清理旧 connection.client_type；
 			// 旧配置尚无 game 块时保留回退值，避免未迁移用户丢失选择。
 			if (typeof doc.game?.client_type === 'string' && doc.game.client_type) {
 				delete conn.client_type;
-			}
-			// extras 序列化为对象入配置（MaaFw 常客路径免重复粘贴）；
-			// 清空即删除键——不留孤儿配置（后端 connection 块整体透传，零改动）
-			const extras = this.parseExtras();
-			if (extras.ok && Object.keys(extras.value).length > 0) {
-				conn.extras = extras.value;
-			} else {
-				delete conn.extras;
 			}
 			doc.connection = conn;
 			await apiFetch('/api/config', {

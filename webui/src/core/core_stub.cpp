@@ -23,7 +23,7 @@ namespace {
     bool is_valid_touch_mode(std::string_view value)
     {
         return value == "minitouch" || value == "maatouch" || value == "adb" || value == "MumuExtras"
-            || value == "ModAvdExtras" || value == "MaaFw" || value == "MacPlayTools"
+            || value == "WsaExtras" || value == "ModAvdExtras" || value == "MaaFw" || value == "MacPlayTools"
             || value == "MaaFwAdb";
     }
 

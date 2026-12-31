@@ -8,6 +8,8 @@ import { t, tm, type Message, type MessageKey } from '$lib/i18n/index.svelte.js'
 const ERROR_KEYS: Record<string, MessageKey> = {
 	// 连接专属
 	missing_field: 'Web.Connection.Error.MissingField',
+	invalid_adb_path: 'Web.Connection.Error.InvalidAdbPath',
+	config_connection_invalid: 'Web.Connection.Error.InvalidSettings',
 	invalid_touch_mode: 'Web.Connection.Error.InvalidTouchMode',
 	invalid_config: 'Web.Connection.Error.InvalidConfig',
 	invalid_extras: 'Web.Connection.Error.InvalidExtras',

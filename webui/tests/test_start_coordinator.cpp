@@ -5,6 +5,7 @@
 #include "config/config_store.h"
 #include "core/core_stub.h"
 #include "http/http_api.h"
+#include "main/paths.h"
 #include "tasks/connect_request.h"
 #include "tasks/start_coordinator.h"
 #include "tasks/task_run_tracker.h"
@@ -120,7 +121,7 @@ struct EventLog {
 nlohmann::json connection_doc(const std::string& address)
 {
     return nlohmann::json {
-        { "adb_path", "adb" },
+        { "adb_path", maaweb::webui::util::path_to_utf8(maaweb::webui::executable_path()) },
         { "address", address },
         { "client_type", "Official" },
         { "touch_mode", "adb" },
@@ -234,7 +235,7 @@ TEST_CASE("saved_connect_request：缺失/不完整返回 nullopt，全局客户
     CHECK(request->adb_path == "adb");
     CHECK(request->address == "127.0.0.1:5555");
     CHECK(request->client_type == "YoStarEN");
-    CHECK(request->touch_mode == "adb");
+    CHECK(request->touch_mode == "minitouch");
     CHECK(request->config == "General");
     REQUIRE(request->extras.has_value());
     CHECK(request->extras->at("k") == 1);
@@ -282,6 +283,15 @@ TEST_CASE("手动与自动连接共用字段校验和默认值")
     }
 
     auto fields = connection_doc("127.0.0.1:5555");
+    auto invalid = fields;
+    invalid["adb_path"] = maaweb::webui::util::path_to_utf8(h.dir.path);
+    CHECK(nlohmann::json::parse(api.connect(invalid.dump()).body)["error"] == "invalid_adb_path");
+    const auto file = h.dir.path / "invalid.exe";
+    invalid["adb_path"] = maaweb::webui::util::path_to_utf8(file);
+    CHECK(api.connect(invalid.dump()).status == 400);
+    maaweb::test::write_text(file, "not executable");
+    CHECK(api.connect(invalid.dump()).status == 400);
+
     fields["touch_mode"] = " MaaFw\t";
     fields["config"] = " Custom ";
     fields["extras"] = nullptr;
@@ -297,7 +307,7 @@ TEST_CASE("手动与自动连接共用字段校验和默认值")
     fields["extras"] = nlohmann::json::object();
     request = tasks::saved_connect_request({ { "connection", fields } });
     REQUIRE(request.has_value());
-    CHECK(request->touch_mode == "adb");
+    CHECK(request->touch_mode == "minitouch");
     CHECK(request->config == "General");
     CHECK_FALSE(request->extras.has_value());
     CHECK(api.connect(fields.dump()).status == 202);
@@ -307,6 +317,30 @@ TEST_CASE("手动与自动连接共用字段校验和默认值")
     fields["extras"] = { { "control_unit", "MaaLinuxControlUnit" } };
     CHECK(api.connect(fields.dump()).status == 202);
     CHECK(h.stub->connection_extras.at("MaaFw") == fields["extras"]);
+
+    fields["config"] = "WSA";
+    fields["touch_mode"] = "WsaExtras";
+    fields["extras"] = { { "enable", true }, { "enable_input", true } };
+    CHECK(api.connect(fields.dump()).status == 202);
+    CHECK(h.stub->connection_extras.at("WSA") == fields["extras"]);
+
+    fields["config"] = "ModAVD";
+    fields["touch_mode"] = "ModAvdExtras";
+    fields["extras"] = { { "root_path", "/emulator" } };
+    CHECK(api.connect(fields.dump()).status == 202);
+    CHECK(h.stub->connection_extras.at("ModAVD").at("root") == "/emulator");
+
+    fields["config"] = "MuMuEmulator12";
+    fields["touch_mode"] = "MumuExtras";
+    fields["extras"] = { { "enable", true }, { "emulator_path", "MuMu" } };
+    CHECK(api.connect(fields.dump()).status == 202);
+    CHECK(h.stub->connection_extras.at("MuMuEmulator12").at("path") == "MuMu");
+    CHECK(h.stub->connection_extras.at("MuMuEmulator12").at("touch") == true);
+
+    fields["adb_path"] = "unused-placeholder";
+    fields["touch_mode"] = "MaaFw";
+    fields["extras"] = { { "control_unit", "MaaLinuxControlUnit" } };
+    CHECK(api.connect(fields.dump()).status == 202);
 }
 
 TEST_CASE("POST /api/start：自动连接预检与直接启动的错误响应一致，失败定位保留原下标")

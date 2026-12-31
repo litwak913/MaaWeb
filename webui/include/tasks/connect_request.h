@@ -14,7 +14,7 @@ struct ConnectRequest {
     std::string adb_path;
     std::string address;
     std::string client_type;
-    std::string touch_mode = "adb";
+    std::string touch_mode = "minitouch";
     std::string config = "General";
     // 仅非空对象需要下发。
     std::optional<nlohmann::json> extras;
@@ -37,6 +37,7 @@ std::optional<ConnectRequest> saved_connect_request(const nlohmann::json& config
 
 enum class ConnectSubmitError {
     None,
+    InvalidAdbPath,
     NotConfigured, // 自动连接缺少有效的已保存配置
     InvalidTouchMode,
     InvalidExtras,

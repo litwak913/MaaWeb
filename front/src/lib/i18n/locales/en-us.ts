@@ -55,6 +55,29 @@ export const enUs = {
 	'Game.Role.Warrior': 'Guard',
 	'Connection.AdbPath': 'ADB path',
 	'Connection.Address': 'Connection address',
+	'Connection.AdbLiteEnabled': 'Use ADB Lite (Experimental)',
+	'Connection.AllowAdbHardRestart':
+		'Attempt to kill and restart ADB process after connection failure',
+	'Connection.AllowAdbRestart': 'Attempt to restart ADB Server after connection failure',
+	'Connection.Config': 'Connection Preset',
+	'Connection.Config.ARPS': 'ARPS (Experimental)',
+	'Connection.Config.AVD': 'Android Virtual Device (AVD)',
+	'Connection.Config.Androws': 'Androws',
+	'Connection.Config.BlueStacks': 'BlueStacks',
+	'Connection.Config.Compatible': 'Compatible Mode',
+	'Connection.Config.General': 'General Mode',
+	'Connection.Config.GeneralWithoutScreencapErr': 'General Mode (Blocked exception output)',
+	'Connection.Config.ModAVD': 'ModAVD',
+	'Connection.Config.MuMuArm': 'MuMu Player (Windows ARM)',
+	'Connection.Config.Nox': 'Nox',
+	'Connection.Config.PC': 'Arknights PC Client (Community-maintained)',
+	'Connection.Config.SecondResolution': '2nd Resolution',
+	'Connection.Config.WSA': 'WSA',
+	'Connection.Config.WSAOld': 'WSA (Legacy)',
+	'Connection.Config.XYAZ': 'MEmu',
+	'Connection.KillAdbOnExit': 'Kill ADB On Exit',
+	'Connection.RetryOnDisconnected': 'Retry launching the emulator when ADB connection fails',
+	'Connection.TouchMode.WsaExtras': 'WSA Touch (Experimental)',
 	'Connection.Config.LDPlayer': 'LD Player',
 	'Connection.Config.MuMu': 'MuMu Emulator',
 	'Connection.ConnectFailed': 'Connection Failed',
@@ -487,23 +510,51 @@ export const enUs = {
 
 	// ---- Connection page ----
 	'Web.Connection.Description':
-		'Configure adb and emulator connection parameters. Reconnecting uses reconnect semantics (rejected while tasks are running).',
+		'Settings and the last five addresses are saved after a successful connection.',
+	'Web.Connection.History': 'Recent connections',
+	'Web.Connection.DeleteAddress': 'Remove {address}',
+	'Web.Connection.RetryOnDisconnectedHelp': 'Try starting the emulator if reconnection fails.',
+	'Web.Connection.AllowAdbRestartHelp':
+		'Restarting the ADB server briefly disconnects other devices.',
+	'Web.Connection.AllowAdbHardRestartHelp':
+		'Force ADB to stop if a normal restart fails. This can affect other tools.',
+	'Web.Connection.KillAdbOnExitHelp':
+		'Stop ADB when MaaWeb exits. Other ADB clients will disconnect too.',
+	'Web.Connection.AdbLiteEnabledHelp':
+		'Use the built-in ADB implementation to launch fewer external processes.',
+	'Web.Connection.Advanced': 'Advanced options',
+	'Web.Connection.SaveOnly':
+		'These five options are saved on success. This version does not apply them yet.',
+	'Web.Connection.MiniTouchHelp': 'Precise taps and swipes for most emulators.',
+	'Web.Connection.MaaTouchHelp': 'Try this mode if MiniTouch fails.',
+	'Web.Connection.AdbHelp': 'Use only for older Android devices. Swipes can be slow and imprecise.',
+	'Web.Connection.MuMuHelp': 'Use the MuMu enhanced touch interface.',
+	'Web.Connection.ModAvdHelp': 'Load touch support from the ModAVD root directory.',
+	'Web.Connection.WsaHelp': 'Send input to the WSA window.',
+	'Web.Connection.MaaFwHelp': 'Use a MaaFramework controller. Set control_unit in extras.',
+	'Web.Connection.Fallback':
+		'{mode} is unavailable with this platform or configuration. This connection will use MiniTouch.',
+	'Web.Connection.ConfirmMode': 'Change connection settings?',
+	'Web.Connection.LDWarning':
+		'MaaTouch swipes on LD Player may be so slow that the next action starts too early.',
+	'Web.Connection.Locked': 'Connection settings are locked while tasks start or run.',
+	'Web.Connection.ExtrasDescription':
+		'ModAVD requires root_path. On Windows, set enable and emulator_path for MuMu 12, or enable and enable_input for WSA. Use true for switches.',
+	'Web.Connection.Error.InvalidAdbPath':
+		'No executable ADB found on the MaaWeb host. Check the path and execute permissions.',
+	'Web.Connection.Error.InvalidSettings':
+		'Invalid connection profile, address history or advanced options.',
 	'Web.Connection.AdbPathPlaceholder': 'Path to the adb executable, e.g. /usr/bin/adb',
 	'Web.Connection.AddressPlaceholder': 'e.g. 127.0.0.1:5555',
 	'Web.Connection.Preset.GenericAdb': 'Waydroid / Generic ADB',
 	'Web.Connection.SelectClientType': 'Select client type',
 	'Web.Connection.SelectTouchMode': 'Select touch mode',
-	'Web.Connection.TouchMode.Description':
-		'How taps and swipes are injected. For Linux MaaFramework controllers choose MaaFw and configure extras under advanced options below.',
 	'Web.Connection.TouchMode.MaaFw': 'MaaFw (MaaFramework)',
 	'Web.Connection.Connected': 'Connected',
 	'Web.Connection.NotConnected': 'Not connected',
 	'Web.Connection.Connect': 'Connect',
 	'Web.Connection.Reconnect': 'Reconnect',
-	'Web.Connection.AdvancedExtras': 'Advanced: extras (extra connection settings)',
 	'Web.Connection.ExtrasLabel': 'extras JSON object',
-	'Web.Connection.ExtrasDescription':
-		'Passed through AsstSetConnectionExtras before connecting (name = touch mode value). MaaFw requires control_unit (MaaLinuxControlUnit / MaaAndroidNativeControlUnit); target_is_pc, screen_resolution etc. are optional.',
 	'Web.Connection.WaitingEvents': 'Waiting for connection events…',
 	'Web.Connection.StubBanner.Title': 'Demo mode (Stub)',
 	'Web.Connection.StubBanner.Description':
