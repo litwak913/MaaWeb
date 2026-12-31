@@ -109,7 +109,7 @@ WS 消息（M1/M2 已落地，前端消费契约；M3 扩展 task_chain/subtask/
 
 **WS 背压**：每个连接独立排队。`subtask`、`heartbeat` 可丢；`connection`、`async_call`、`task_chain`、`completed`、`start_failed`、`recruit`、`operbox`、`depot`、`report_failed` 为可靠帧。满队列收到新帧时，先淘汰最旧的可丢帧；若队内全是可靠帧，关闭慢连接。客户端重连后主动拉取 REST 快照恢复当前状态，服务端不重放历史事件。
 
-core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁入队。drain 线程用 `bus::EventNormalizer` 将原始消息转换为 `bus::Event`。`app` 将 `TaskRunTracker::observe(type, payload)` 作为观察回调注入归一化器，只有 `task_chain`（除 `extra`）与 `completed` 在扇出前调用它。回调更新运行状态并就地补全负载；返回 `false` 的陈旧事件不广播、不落盘、不通知监听者。drain 线程在连续取件之间检查停机位，观察到后仅在 200ms 预算内按序排空残余前缀，预算耗尽即丢弃余下事件；空闲等待最长 100ms 感知停机，正在执行的单次回调不中断。
+core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁入队。drain 线程用 `bus::EventNormalizer` 将原始消息转换为 `bus::Event`。`app` 将 `TaskRunTracker::observe(type, payload)` 作为观察回调注入归一化器，只有 `task_chain`（除 `extra`）与 `completed` 在扇出前调用它。回调更新运行状态并就地补全负载；返回 `false` 的陈旧事件不广播、不落盘、不通知监听者。drain 线程在连续取件之间检查停机位，观察到后仅在 200ms 预算内按序排空残余前缀，预算耗尽即丢弃余下事件；空闲等待最长 100ms 感知停机，正在执行的单次回调不中断。扇出依次为广播、落盘、监听者，三路异常分别隔离，归一化成功的事件仍通知监听者一次。
 
 - 所有归一化事件 payload 补 `ts`（daemon 归一化时刻 epoch 毫秒）；`connection`/`async_call` 语义不变。
 - `task_chain`：稳定 `action`（`start|completed|error|stopped|extra`）+ `task_chain/task_id/ts`；完成/错误/停止带 tracker 计算的 `duration_ms`，错误带 `error_kind`（core `details.error`），extra 展平 `what/why/params`。空 payload 的 `TaskChainStopped`（core 异常兜底 `{}`）由 tracker 补齐当前链。

@@ -365,7 +365,7 @@ TEST_CASE("normalizer 抛异常不终止 drain 线程，后续事件继续消费
     CHECK(listened.snapshot() == expected);
 }
 
-TEST_CASE("广播与落盘抛异常不终止 drain 线程，后续事件继续消费")
+TEST_CASE("广播与落盘抛异常互不阻断，监听者仍收到每条已归一化事件")
 {
     std::ostringstream stream;
     Collector broadcast;
@@ -388,13 +388,26 @@ TEST_CASE("广播与落盘抛异常不终止 drain 线程，后续事件继续�
     bus.publish("after_errors", nlohmann::json { { "ok", true } });
 
     REQUIRE(broadcast.wait_for(2));
-    REQUIRE(listened.wait_for(1));
+    REQUIRE(listened.wait_for(3));
     bus.request_stop_and_drain();
     CHECK(broadcast.snapshot()
         == std::vector<RecordedEvent> {
             { "bad_log", std::string("\xff", 1) },
             { "after_errors", { { "ok", true } } },
         });
+    // 广播失败与落盘失败都各自隔离，事件仍按序通知监听者一次
     CHECK(listened.snapshot()
-        == std::vector<RecordedEvent> { { "after_errors", { { "ok", true } } } });
+        == std::vector<RecordedEvent> {
+            { "bad_broadcast", nlohmann::json::object() },
+            { "bad_log", std::string("\xff", 1) },
+            { "after_errors", { { "ok", true } } },
+        });
+    // 落盘失败不阻断后续事件落盘
+    std::istringstream lines(stream.str());
+    std::string line;
+    REQUIRE(static_cast<bool>(std::getline(lines, line)));
+    CHECK(nlohmann::json::parse(line) == nlohmann::json { { "type", "bad_broadcast" }, { "data", nlohmann::json::object() } });
+    REQUIRE(static_cast<bool>(std::getline(lines, line)));
+    CHECK(nlohmann::json::parse(line) == nlohmann::json { { "type", "after_errors" }, { "data", { { "ok", true } } } });
+    CHECK_FALSE(std::getline(lines, line));
 }

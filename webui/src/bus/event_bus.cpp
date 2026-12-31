@@ -48,15 +48,27 @@ struct EventBus::Impl {
     // 总线本身不依赖 http 模块。
     void dispatch(const Event& event, const nlohmann::json* internal_log = nullptr)
     {
-        // 落点 1：WS 广播（帧序列化收敛于 http 层）
+        // 落点 1：WS 广播（帧序列化收敛于 http 层）；广播异常不影响落盘与监听者
         if (!internal_log && broadcast) {
-            broadcast(event.type, event.payload);
+            try {
+                broadcast(event.type, event.payload);
+            } catch (const std::exception& e) {
+                spdlog::error("事件广播异常（type={}）: {}", event.type, e.what());
+            } catch (...) {
+                spdlog::error("事件广播未知异常（type={}）", event.type);
+            }
         }
 
-        // 内部事件的原始负载不得序列化到日志。
+        // 落点 2：结构化落盘；内部事件的原始负载不得序列化到日志，落盘异常不影响监听者
         if (events_log) {
-            const auto& data = internal_log ? *internal_log : event.payload;
-            events_log->info("{}", nlohmann::json { { "type", event.type }, { "data", data } }.dump());
+            try {
+                const auto& data = internal_log ? *internal_log : event.payload;
+                events_log->info("{}", nlohmann::json { { "type", event.type }, { "data", data } }.dump());
+            } catch (const std::exception& e) {
+                spdlog::error("事件落盘异常（type={}）: {}", event.type, e.what());
+            } catch (...) {
+                spdlog::error("事件落盘未知异常（type={}）", event.type);
+            }
         }
 
         // 落点 3：运行时监听者（状态机等；非阻塞约定）
