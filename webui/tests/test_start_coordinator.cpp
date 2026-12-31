@@ -422,32 +422,39 @@ TEST_CASE("StartCoordinator：未配置或 core 拒绝提交时 begin 同步报�
 
 TEST_CASE("StartCoordinator：自动连接成功后按队列启动任务")
 {
-    Harness harness;
-    harness.coordinator->start();
-    harness.set_connection(connection_doc("127.0.0.1:5555"));
-    auto doc = harness.store.document();
-    doc["game"] = { { "client_type", "YoStarEN" } };
-    REQUIRE(harness.store.apply(doc).ok);
+    for (int iteration = 0; iteration < 20; ++iteration) {
+        CAPTURE(iteration);
+        Harness harness(std::chrono::milliseconds(0));
+        harness.coordinator->start();
+        harness.set_connection(connection_doc("127.0.0.1:5555"));
+        auto doc = harness.store.document();
+        doc["game"] = { { "client_type", "YoStarEN" } };
+        REQUIRE(harness.store.apply(doc).ok);
 
-    core::AsyncCallId call_id = 0;
-    REQUIRE(harness.coordinator->begin(enabled_queue(), tasks::StartSelection { }, call_id)
-        == tasks::ConnectSubmitError::None);
-    CHECK(call_id > 0);
-    CHECK(harness.coordinator->pending());
+        core::AsyncCallId call_id = 0;
+        {
+            // 与 HTTP 处理器一致持有 runtime_mutex，worker 不会在检查瞬时状态前启动任务。
+            std::lock_guard lock(harness.runtime_mutex);
+            REQUIRE(harness.coordinator->begin(enabled_queue(), tasks::StartSelection { }, call_id)
+                == tasks::ConnectSubmitError::None);
+            CHECK(call_id > 0);
+            CHECK(harness.coordinator->pending());
+        }
 
-    CHECK(eventually_true([&] { return !harness.coordinator->pending(); }));
-    CHECK(harness.stub->connected());
-    const auto appended = harness.stub->appended_types();
-    REQUIRE(appended.size() == 2);
-    CHECK(appended[0] == "StartUp");
-    CHECK(appended[1] == "Award");
-    const auto params = harness.stub->params_snapshot();
-    REQUIRE(params.size() == 2);
-    CHECK(params[0].at("client_type") == "YoStarEN");
-    CHECK_FALSE(params[1].contains("client_type"));
-    CHECK(harness.log.by_type("start_failed").empty());
+        CHECK(eventually_true([&] { return !harness.coordinator->pending(); }));
+        CHECK(harness.stub->connected());
+        const auto appended = harness.stub->appended_types();
+        REQUIRE(appended.size() == 2);
+        CHECK(appended[0] == "StartUp");
+        CHECK(appended[1] == "Award");
+        const auto params = harness.stub->params_snapshot();
+        REQUIRE(params.size() == 2);
+        CHECK(params[0].at("client_type") == "YoStarEN");
+        CHECK_FALSE(params[1].contains("client_type"));
+        CHECK(harness.log.by_type("start_failed").empty());
 
-    CHECK(eventually_true([&] { return !harness.stub->running(); }));
+        CHECK(eventually_true([&] { return !harness.stub->running(); }));
+    }
 }
 
 TEST_CASE("StartCoordinator：连接失败上报 start_failed(connect) 且不启动任务")
