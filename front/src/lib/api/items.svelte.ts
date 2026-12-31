@@ -2,7 +2,23 @@ import { scans } from './recognition.svelte.js';
 import { apiFetch } from './client.js';
 import { apiErrorToMessage } from './error-message.js';
 import type { ItemCatalog, ResourceItem } from './types.js';
-import { getLocale, type Message } from '$lib/i18n/index.svelte.js';
+import { getLocale, t, type Message, type MessageKey } from '$lib/i18n/index.svelte.js';
+
+const categories: Record<string, MessageKey> = {
+	MATERIAL: 'Web.Items.Material',
+	NORMAL: 'Web.Items.Normal',
+	CONSUME: 'Web.Items.Consume',
+	MEMENTO: 'Web.Items.Memento',
+	NONE: 'Web.Items.Other'
+};
+
+export function itemCategory(value: string) {
+	return categories[value] ? t(categories[value]) : value;
+}
+
+export function itemQuantity(count: number | null) {
+	return count === null ? '—' : count.toLocaleString(getLocale());
+}
 
 export function itemName(item: ResourceItem): string {
 	return item.labels[getLocale()] || item.name;

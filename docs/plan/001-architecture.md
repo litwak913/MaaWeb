@@ -232,7 +232,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 
 - `ItemCatalog` 合并基础与四份 `global/<client>/resource/item_index.json`，`source` 优先 `base`，仅外服可用时为 `global`。按 `sort_id,id` 排序，保留所有分类。每项 `{id,name,labels,client_name,available_in_client,classify_type,rarity,sort_id,formula,has_icon,drop_candidate}`。名称缺译回退中文或首个有效译名，客户端可用性按实际索引判断；`rarity` 为原值或 null，`formula` 为合成原料 ID 到数量映射。`drop_candidate` 对齐 WPF Fight 的十进制 ID 和排除清单。索引与图标缓存失效、PNG 限制同干员；按 ID 读取 `template/items/{id}.png`，浏览器将纯黑转透明。
 - 以 Depot 链启动时的客户端与 core 模式隔离库存。同一客户端的账号共用快照。`DepotInfo.details.data` 支持 JSON 字符串和对象，按 task_id 关联，只有 `done:true` 且链成功才由后台线程原子替换 `data/depot/<client>.json`（Stub 在 `data/depot/stub/`）。模板错误、停止、空结果、写盘失败均保留旧快照。`synced_at` 为 UTC ISO 8601，`source` 为 `stub` 或 `native`。有效快照缺项按 0，无快照为未知。暂不累加作战掉落。
-- WS `depot` 帧携带 `task_id,client_type,state,count`，状态为 `progress`、`saved`、`failed` 或 `stopped`，失败另带 `code`（`depot_template_error`、`depot_empty`、`depot_failed`、`depot_write_failed`）。前端收到 `saved` 或重连后重新读取库存。Debug → 材料与仓库按需加载，提供查询、详情、缺口试算与单次识别。
+- WS `depot` 帧携带 `task_id,client_type,state,count`，状态为 `progress`、`saved`、`failed` 或 `stopped`，失败另带 `code`（`depot_template_error`、`depot_empty`、`depot_failed`、`depot_write_failed`）。前端收到 `saved` 或重连后重新读取库存。工具箱与 Debug 按需加载同一库存，目录与快照仅在客户端一致时关联。
 
 ### 关卡目录与活动数据
 
@@ -391,9 +391,11 @@ front/
   - **自动连接与断开**：未连接时点击开始会自动连接，期间锁定结构与保存，可用「取消连接」取消后续启动。每 3 秒查询状态，结合 `task_chain`、`start_failed` 更新界面；缺配置时引导前往连接设置。已连接时日志面板显示「断开连接」，仅空闲时可用，断开后刷新状态。
 - **小工具页 `/tools`** 由 `tools/index.svelte` 重定向至 `/tools/peep`，替换当前历史记录。
   - `tools/layout.svelte` 按 WPF `ToolboxView` 顺序显示公招识别、干员识别、仓库识别、牛牛抽卡、牛牛监控、牛杂、牛币（教程关卡）。选中项由子路由决定。窄屏下 Tab 栏可横向滚动，直达、切换或窗口变窄时自动将选中项滚入可视区。
-  - 当前仅牛牛监控可用。`routes/tools/peep.svelte` 与 `lib/tools/peep.svelte.ts` 复用 `GET /api/screenshot`（Blob → `createImageBitmap` → canvas），未连接时按配置 `connection` 自动 `POST /api/connect` 并等 WS `async_call` 定音。目标 FPS 1–60 存 `localStorage["maaweb.peep.targetFps"]`。停止、切换工具或离开页面仅中止拉帧（`AbortController`），不停止任务、不断开连接。
-  - 其余六页复用 `tool-placeholder`。`/tools/tutorial-challenge` 的关卡与商城是否移植，留待[工具箱计划 P3](017-toolbox-parity.md) 决定。
-- **Debug 页 `/debug`**：默认事件流，公招识别、干员资源、材料与仓库三个面板提供识别与结果查看。`lib/api/recognition.svelte.ts` 全局订阅，面板按需加载，重连或切换客户端后重读已访问的快照。只有当前工具提供停止或取消按钮。`lib/api/{operators,items}.svelte.ts` 管理共享快照与查询；`components/resources/{operator-avatar,item-icon}.svelte` 展示头像与物品图标；支持按多语言名称和 ID 搜索、筛选、分页、查看原始条目与刷新。
+  - 牛牛监控：`routes/tools/peep.svelte` 与 `lib/tools/peep.svelte.ts` 复用 `GET /api/screenshot`（Blob → `createImageBitmap` → canvas），未连接时按配置 `connection` 自动 `POST /api/connect` 并等 WS `async_call` 定音。目标 FPS 1–60 存 `localStorage["maaweb.peep.targetFps"]`。停止、切换工具或离开页面仅中止拉帧（`AbortController`），不停止任务、不断开连接。
+  - **仓库识别 `/tools/depot`**：复用全局识别订阅、任务会话与物品目录。顶部展示客户端、上次同步及识别状态，中间按 `sort_id,id` 展示最近成功快照中的物品（含明确的 0），可按多语言名称或 ID 搜索、查看详情和试算库存缺口。缺少目录项时用 ID 和占位图标。底部可启动识别、取消连接、停止本工具或导出。队列识别也刷新库存，离页不停止任务。
+  - 仓库导出使用完整成功快照，搜索只影响显示。企鹅物流刷图规划 `{"@type":"@penguin-statistics/depot","items":[{"id":"30012","have":128,"name":"固源岩"}]}` 和明日方舟工具箱 `{id:数量}` 复制为 JSON，剪贴板不可用时提供手动复制。Markdown 和 CSV 以 UTF-8 下载，列为 `ID,Name,Count`。名称跟随界面语言，数量用原始整数。导出在浏览器本地完成。
+  - 其余五页复用 `tool-placeholder`。`/tools/tutorial-challenge` 的关卡与商城是否移植，留待[工具箱计划 P3](017-toolbox-parity.md) 决定。
+- **Debug 页 `/debug`**：默认事件流，公招识别、干员资源面板提供识别与结果查看。「材料与仓库」保留只读全量目录和库存诊断、缺口试算及正式页入口。`lib/api/recognition.svelte.ts` 全局订阅，面板按需加载，重连或切换客户端后重读已访问的快照。只有当前工具提供停止或取消按钮。`lib/api/{operators,items}.svelte.ts` 管理共享快照与查询；`components/resources/{operator-avatar,item-icon}.svelte` 展示头像与物品图标；支持按多语言名称和 ID 搜索、筛选、分页、查看原始条目与刷新。
 - **开发流**：`pnpm dev` 由 Vite 将 `/api`、`/ws` 代理至 webui daemon，目标地址可用环境变量 `MAAWEB_DEV_SERVER` 覆盖（默认 `http://127.0.0.1:9527`）；`pnpm build` 产物 `front/dist` 交 webui 静态挂载。
 - **发布形态（D19）**：`MAAWEB_EMBED_FRONT=ON` 构建经 CMakeRC（vcpkg `cmakerc`，OBJECT 库 PRIVATE 链入）把 `front/dist` 编入 `libMaaWebUI`（preset `vcpkg-embed`）；`front/dist` 残缺即 configure 报错。运行时来源解析序：`MAAWEB_FRONT_DIR`（env 逃生口，指向不存在即拒启）> 嵌入资源 > 目录搜索链（仅未嵌入构建可达）。嵌入模式以 catch-all GET/HEAD 处理器直读内存 FS（httplib mount 只认文件系统；注册序在 `/api` `/ws` 具体路由之后），静态路径未命中时，无扩展名的路径回退到 `index.html`，带扩展名的路径返回 404；缺少 `index.html` 时仅关闭回退；缓存头 `assets/*` immutable（文件名含内容 hash）、`index.html` 及其余 no-cache。
 - 日志流长列表使用 `@tanstack/svelte-virtual` 虚拟滚动（M3 已落地）。

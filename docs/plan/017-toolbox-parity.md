@@ -1,7 +1,7 @@
 # 017 · 工具箱对齐计划（对标 MaaWpfGui）
 
 > 基准：`MaaWpfGui/Views/UI/ToolboxView.xaml`、`ViewModels/UI/ToolboxViewModel.cs`、`Views/UserControl/Toolbox/*`、`ViewModels/UserControl/Toolbox/*`、`Services/StageManager.cs`、`Configuration/Single/Settings/{Peep,Gacha,MiniGame,Reclamation,Toolbox,OperBox}.cs`、`Models/TutorialChallenge/*`、`Models/MiniGameEntry.cs`。
-> 现状：`front/src/routes/tools/` 已按 WPF 顺序提供 7 个子路由（`recruit/operbox/depot/gacha/peep/minigame/tutorial-challenge`），仅 `peep` 可用（`GET /api/screenshot` 拉帧 + 目标 FPS 存 `localStorage`）；Debug 已提供公招、干员、仓库三类单次识别和快照验证。
+> 现状：`front/src/routes/tools/` 已按 WPF 顺序提供 7 个子路由（`recruit/operbox/depot/gacha/peep/minigame/tutorial-challenge`），`depot` 和 `peep` 可用。Debug 提供公招、干员单次识别与只读材料、库存诊断。
 > 关联：[backlog](003-backlog.md)、[任务队列 / 添加菜单范围](011-taskqueue-parity.md)、[全局客户端/第三方](013-task-settings-linkage.md)、[资源/关卡/活动数据](archive/014-resource-data-api.md)、[出站 HTTP](015-outbound-http-queue.md)、[Copilot / 干员数据](016-copilot-parity.md)、[全局设置 / 第三方 / 界面](018-global-settings-parity.md)。
 > 性质：工具箱从「6 Tab 骨架 + 牛牛监控」扩展为对齐 WPF 当前 7 Tab 的独立计划；`003-backlog.md` 中工具箱条目并入本文。既有决策不变。
 
@@ -31,7 +31,7 @@
 
 - [x] **路由与布局** 已按 WPF 顺序补齐 7 个 Tab，`/tools/tutorial-challenge` 复用占位页。`/tools` 默认进入当前可用的 `/tools/peep`。窄屏支持横向滚动，直达、切换和窗口变窄时选中项自动入视区。见[架构说明](001-architecture.md)。
 - [x] **工具箱任务触发契约**：`POST /api/tools/{recruit,operbox,depot}/start` 共用队列与 Copilot 的运行互斥、自动连接、停止和回滚。`GET /api/status` 的 `tool_type` 在连接阶段即可识别工具。公招采用 MaaCore 与 WPF 的 `confirm=[-1]` 计算模式，当前固定不选标签、不调时间。见 [001](001-architecture.md#工具箱一次性任务与识别结果)。
-- [x] **结果回流**：WS `recruit`、`operbox`、`depot` 通知进度和保存状态，`GET /api/{recruit,operbox,depot}` 返回最近成功快照。按客户端及 core 模式隔离，队列干员和仓库识别同步更新，队列公招保留手动计算快照。干员数据按 WPF 本地格式写入 `OperBoxData.json`。Debug 页面提供验证入口。
+- [x] **结果回流**：WS `recruit`、`operbox`、`depot` 通知进度和保存状态，`GET /api/{recruit,operbox,depot}` 返回最近成功快照。按客户端及 core 模式隔离，队列干员和仓库识别同步更新，队列公招保留手动计算快照。干员数据按 WPF 本地格式写入 `OperBoxData.json`。公招、干员通过 Debug 验证，仓库使用正式页。
 - [ ] **资源扩展**：结合[资源接口计划](archive/014-resource-data-api.md)，把 `StageActivityV2.json` 的 `miniGame` 解析/缓存纳入 `resources/` 模块（或由工具箱直接读取同一缓存文件，避免两条网络/缓存实现）；提供 `GET /api/resources/minigames`（分类、时间窗、`MinimumRequired`、图标/文案 key），同步资源接口计划与[架构说明](001-architecture.md)。
 - [ ] **配置持久化**：按页拆配置域（`tools.peep.target_fps` 替代/兼容现有 localStorage；`tools.gacha`、`tools.minigame`、`tools.reclamation` 等），写入 `maaweb.json` 前更新 [001](001-architecture.md) schema 与校验。
 
@@ -46,11 +46,13 @@
 - [ ] **公招识别（RecruitStartCalc）**：触发只计算不招募的 `Recruit` 任务（`times=0`、`confirm=[-1]`，见公共底座）；前端解析/渲染 tag 组合、星级、干员、潜能（对齐 WPF `UpdateRecruitResult`）；设置区含自动选择 3/4/5/6 星 Tag、`AutoSettingTime` 联动任务队列的 Recruit 条目；导出结果（文本/剪贴板，浏览器能力限制内）。
 - [ ] **干员识别（OperBox）**：触发 `OperBox` 任务并解析结果；有/未拥有分组、等级/精英化/技能专精/模组展示、头像模式与名称语言（依赖 [013](013-task-settings-linkage.md)/[018](018-global-settings-parity.md) 本地化偏好）；导出；识别数据落盘 `OperBoxData.json`（schema 对齐 WPF：`source`/`syncTime`/`own_opers`/技能/模组等），供 `EnableOperBoxAssist` 判定。
 - [ ] **干员数据外部来源**：接入 [018](018-global-settings-parity.md) 的第三方设置 `YituliuOpenApiToken` / `OperBoxUseYituliuApi`；通过 [015](015-outbound-http-queue.md) `HttpClient` 拉取一图流 OpenAPI 干员练度并落盘；提供「同步干员数据」动作与上次同步时间展示；本地识别/一图流来源切换与可用性提示。
-- [x] **仓库识别（Depot）后端与 Debug 验证入口**：`POST /api/tools/depot/start` 共用自动连接、运行互斥和停止；`GET /api/depot` 与 WS `depot` 提供库存快照和识别进度，详见 [001](001-architecture.md#物品目录与仓库库存)。
-- [ ] **仓库识别正式页**：在 `/tools/depot` 复用物品清单、图标、库存与上次同步，补导出。真机比对归 [002](002-mvp.md)。
+- [x] **仓库识别（Depot）后端**：`POST /api/tools/depot/start` 共用自动连接、运行互斥和停止；`GET /api/depot` 与 WS `depot` 提供库存快照和识别进度，详见 [001](001-architecture.md#物品目录与仓库库存)。
+- [x] **仓库识别正式页**：`/tools/depot` 提供识别与停止、上次同步、库存卡片、多语言搜索、详情和缺口试算。按 WPF 语义复制企鹅物流刷图规划或明日方舟工具箱 JSON、下载 Markdown 或 CSV。Debug 保留全量目录与只读库存诊断。真机比对归 [002](002-mvp.md)。
 - [ ] **与队列任务的关系**：识别结果可一键回填/联动到 `Recruit` 设置、`Fight` 掉落目标库存、`OperProgress` 等，遵循「不自动修改队列，除非用户显式动作」；变更进入 dirty/保存流程。
 
 **验收**：Stub 与 native 冒烟均可触发三类识别并显示结构化结果；干员数据来源切换后 `OperBoxData.json` 与同步时间正确；500 次以上重复打开/切换页面无事件串台与内存泄漏；导出的文本/JSON 与 WPF 语义一致（字段有差异时记入文档）。
+
+**仓库正式页验证（2026-12-31）**：隔离 Stub + 无头 Chromium 验证启动、取消连接、停止保留旧库存、运行中刷新、离页继续、队列互斥与同步、客户端切换，以及 Debug 公招、干员和 Fight 目标库存回归。使用官服 90 项快照副本核对排序、数量、搜索后的全量导出、四种格式与手动复制，覆盖中英文、明暗主题和 320px 窄屏。连续 980 次重进仓库页后 DOM 节点与事件监听器计数稳定，识别成功只回读一次快照。Native v6.24.0-beta.2 只读验证 90 张图标和企鹅物流导出数量，模拟模板错误并验证 WS 重连恢复，未操作设备。
 
 ## P2 · 牛杂 MiniGame / 生息演算 / 卫戍协议
 

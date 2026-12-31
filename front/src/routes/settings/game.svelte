@@ -10,17 +10,9 @@
 	import { apiFetch } from '$lib/api/client.js';
 	import { apiErrorToMessage } from '$lib/api/error-message.js';
 	import { refreshStatus } from '$lib/api/status.svelte.js';
-	import { t, tm, type MessageKey } from '$lib/i18n/index.svelte.js';
+	import { CLIENT_TYPES } from '$lib/game-clients.js';
+	import { t, tm } from '$lib/i18n/index.svelte.js';
 	import type { ConfigDocument } from '$lib/api/types.js';
-
-	const CLIENT_TYPES = [
-		{ value: 'Official', labelKey: 'Settings.Game.ClientType.Official' },
-		{ value: 'Bilibili', labelKey: 'Settings.Game.ClientType.Bilibili' },
-		{ value: 'YoStarEN', labelKey: 'Settings.Game.ClientType.YoStarEN' },
-		{ value: 'YoStarJP', labelKey: 'Settings.Game.ClientType.YoStarJP' },
-		{ value: 'YoStarKR', labelKey: 'Settings.Game.ClientType.YoStarKR' },
-		{ value: 'txwy', labelKey: 'Settings.Game.ClientType.Txwy' }
-	] as const satisfies readonly { value: string; labelKey: MessageKey }[];
 
 	let doc = $state<ConfigDocument | null>(null);
 	let clientType = $state('Official');

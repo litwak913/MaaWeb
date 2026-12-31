@@ -3,9 +3,27 @@
 	import { apiFetchBlob } from '$lib/api/client.js';
 	import type { ResourceItem } from '$lib/api/types.js';
 
-	let { item, class: className }: { item: ResourceItem; class?: string } = $props();
+	let {
+		item,
+		class: className,
+		lazy = false
+	}: { item?: ResourceItem; class?: string; lazy?: boolean } = $props();
+	let container: HTMLSpanElement;
 	let canvas: HTMLCanvasElement;
 	let loaded = $state(false);
+	let visible = $state(false);
+
+	$effect(() => {
+		if (!lazy || visible || !item?.has_icon) return;
+		const observer = new IntersectionObserver(
+			([entry]) => {
+				if (entry.isIntersecting) visible = true;
+			},
+			{ rootMargin: '120px' }
+		);
+		observer.observe(container);
+		return () => observer.disconnect();
+	});
 
 	async function draw(id: string, signal: AbortSignal) {
 		const blob = await apiFetchBlob(`/api/resources/items/${encodeURIComponent(id)}/icon`, {
@@ -34,7 +52,7 @@
 
 	$effect(() => {
 		loaded = false;
-		if (!item.has_icon) return;
+		if (!item?.has_icon || (lazy && !visible)) return;
 		const controller = new AbortController();
 		void draw(item.id, controller.signal).catch(() => {
 			/* 请求被取消或解码失败时保留占位 */
@@ -43,7 +61,7 @@
 	});
 </script>
 
-<span class={className} aria-hidden="true">
+<span bind:this={container} class={className} aria-hidden="true">
 	<canvas bind:this={canvas} hidden={!loaded} class="size-full object-contain"></canvas>
 	{#if !loaded}
 		<span class="flex size-full items-center justify-center text-muted-foreground">

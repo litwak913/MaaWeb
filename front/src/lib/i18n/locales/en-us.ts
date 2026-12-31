@@ -127,6 +127,14 @@ export const enUs = {
 	'Toolbox.Title': 'Toolbox',
 	'Recruit.Recognition.Title': 'Recruitment',
 	'OperBox.Title': '{key=Game.Operator}',
+	'Depot.Export.Arkplanner': 'Arkplanner',
+	'Depot.Export.Csv': 'CSV',
+	'Depot.Export.Lolicon': 'Arkntools',
+	'Depot.Export.Markdown': 'Markdown',
+	'Depot.Start': 'Start to Identify',
+	'Recognition.CopiedToClipboard': 'Copied to Clipboard',
+	'Recognition.Export': 'Export',
+	'Recognition.ExportTo': 'Export to:',
 	'Depot.Title': 'Depot',
 	'TaskQueue.Task.Gacha': 'Gacha',
 	'Gacha.Peep.Title': 'Peep',
@@ -243,7 +251,8 @@ export const enUs = {
 	'Web.Fight.ReplaceTip':
 		'Only the first item will be kept. All other drop targets will be removed.',
 	'Web.Fight.Multiple': '{count} target items. Edit the raw JSON in Advanced.',
-	'Web.Fight.NoDepot': 'No depot snapshot. This task will be skipped. Sync the depot in Debug.',
+	'Web.Fight.NoDepot':
+		'No depot snapshot. This task will be skipped. Sync your depot in {key=Toolbox.Title} → {key=Depot.Title}.',
 	'Web.Fight.Enough': 'Target met. Will skip.',
 	'Web.Fight.Remainder':
 		'The battle limit is not divisible by the multiplier. Some runs may be skipped.',
@@ -258,7 +267,7 @@ export const enUs = {
 	'TaskQueue.Fight.Series.Tip':
 		'• AUTO:\nAutomatically identify the maximum proxy multiplier of the level, maintain the maximum proxy multiplier and do not overflow sanity after using sanity potion\n\n• Value (1~10):\nExecute proxy according to the set multiplier\nIf the current sanity is not enough to complete the set multiplier (such as only enough for 5 times but set to 6 times), you cannot enter the battle\nOr\nIf the number of battles is not enough to complete the set multiplier (such as only enough for 5 times but set to 6 times), you will not be able to enter the battle\n\n• {key=TaskQueue.NotSwitch}:\nDo not adjust the proxy multiplier setting in the game',
 	'TaskQueue.Fight.SpecifiedDrops.Tip':
-		'The stage plan determines where to fight. Farm counts drops from this task. Goal uses the depot snapshot at queue start. Drops during this run do not update stock. Sync the depot in Debug.',
+		'The stage plan determines where to fight. Farm counts drops from this task. Goal uses the depot snapshot at queue start. Drops during this run do not update stock. Sync your depot in {key=Toolbox.Title} → {key=Depot.Title}.',
 	'Recruit.PreserveTags': 'Preserve selected tags',
 	'Recruit.SelectStrategy.DefaultNoExtraTags': 'Additional Tags are not selected by default',
 	'Recruit.SelectStrategy.ExtraTags': 'If higher ★ tags appear, always select 3 tags',
@@ -827,7 +836,8 @@ export const enUs = {
 	'Web.Items.Stub': 'Simulated stock',
 	'Web.Items.Synced': 'Last synced: {time} · {count} items recognized',
 	'Web.Items.NoStock': 'Scan your depot to see stock levels and calculate how many items you need.',
-	'Web.Items.Scan': 'Scan depot',
+	'Web.Items.Unknown': 'This ID was not found in the item catalog.',
+	'Web.Depot.ManualCopy': 'Clipboard unavailable. Select the text below and copy it manually.',
 	'Web.Items.ScanHint':
 		'Open the game home screen first. Scanning controls the connected device and replaces the saved inventory for this game client.',
 	'Web.Items.Progress': '{count} items recognized. Waiting for the scan to finish…',
