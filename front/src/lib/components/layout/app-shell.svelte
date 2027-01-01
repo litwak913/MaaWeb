@@ -27,13 +27,29 @@
 		const matched = navItems.find((item) => item.path === activePath);
 		return matched ? t(matched.labelKey) : 'MaaWeb';
 	});
+
+	// Tabs.Root 的 value 会先于导航结果更新；用本地状态受控，导航被拦下时还原选中态
+	let tabValue = $state('');
+	$effect(() => {
+		tabValue = activePath;
+	});
+
+	async function onTabValueChange(value: string): Promise<void> {
+		if (value === activePath) return;
+		const target = value as (typeof navItems)[number]['path'];
+		try {
+			await navigate(target);
+		} finally {
+			if (activePath !== target) tabValue = activePath;
+		}
+	}
 </script>
 
 <div class="flex min-h-svh flex-col">
 	<!-- 桌面（≥md）：全宽 Tabs 即页面最高层，选中值与 URL 双向同步 -->
 	<Tabs.Root
-		value={activePath}
-		onValueChange={(value) => navigate(value as (typeof navItems)[number]['path'])}
+		bind:value={tabValue}
+		onValueChange={onTabValueChange}
 		class="hidden w-full border-b bg-background md:flex"
 	>
 		<!-- Root 基类在横向模式是 flex-col（垂直页签用），故 List 与状态点
