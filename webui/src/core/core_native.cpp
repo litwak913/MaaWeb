@@ -48,8 +48,18 @@ namespace {
         return { };
 #else
         // RTLD_NOW：装载期即解析全部重定位，问题早暴露；RTLD_LOCAL：core 符号
-        // 不污染进程全局名字空间（对 daemon 内其他 dlopen 无影响）
-        handle = ::dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+        // 不污染进程全局名字空间（对 daemon 内其他 dlopen 无影响）。
+        // RTLD_DEEPBIND：entry 启动时已加载 desktop → GTK/WebKit → 系统 libjpeg，
+        // 而 MaaCore 自带的 OpenCV 内嵌了另一份 libjpeg（JPEG_LIB_VERSION 不同）；
+        // 不加 DEEPBIND 时 OpenCV 的 jpeg_* 符号会被系统库插入，进入战斗保存
+        // debug/map 调试图时 jpeg_CreateCompress 版本校验失败并崩溃。
+        handle = ::dlopen(
+            path.c_str(),
+            RTLD_NOW | RTLD_LOCAL
+#if defined(RTLD_DEEPBIND)
+                | RTLD_DEEPBIND
+#endif
+        );
         if (handle == nullptr) {
             const char* error = ::dlerror();
             return std::string("dlopen 失败: ").append(error != nullptr ? error : "未知原因")

@@ -26,7 +26,8 @@
 已覆盖：
 
 - [x] `probe_core_dir`：检查目录、平台动态库与 `resource/`，`CoreDirProbe::detail` 汇总缺件和修复指引
-- [x] [CoreNative::load](../../webui/src/core/core_native.cpp)：`LoadLibraryW` / `dlopen(RTLD_NOW | RTLD_LOCAL)`，解析 17 个必需导出符号，缺失时列出符号名
+- [x] [CoreNative::load](../../webui/src/core/core_native.cpp)：`LoadLibraryW` / `dlopen(RTLD_NOW | RTLD_LOCAL | RTLD_DEEPBIND)`（Linux），解析 17 个必需导出符号，缺失时列出符号名
+  - Linux 需要 `RTLD_DEEPBIND`：entry 启动时已通过 `MaaWebDesktop` 加载 GTK/WebKit 及系统 `libjpeg.so.8`，而 MaaCore 自带的 OpenCV 内嵌了另一份 libjpeg（实测 `JPEG_LIB_VERSION` 62 vs 系统 80）。不加时 OpenCV 的 `jpeg_*` 符号被系统库插入，Copilot 进入战斗保存 `debug/map` 调试图会在 `jpeg_CreateCompress` 版本校验处崩溃（2027-01-01 真机复现，`save_map` 线程 `siglongjmp` SIGSEGV）。其他与系统库同名符号（libpng/zlib/webp 等）仍属于同类风险，真机复测时继续观察。
 - [x] `AsstSetUserDir` / `AsstLoadResource` / `AsstCreateEx` 每步失败返回结构化错误码（`lib_missing` / `dlopen_failed` / `symbol_missing` / `set_user_dir_failed` / `resource_load_failed` / `create_failed`），禁止半初始化
 - [x] 降级链：显式 `--core-dir` 失败拒启；自动探测命中后装载失败警告降级 Stub；`--skip-core` 显式 Stub；`GET /api/status` 上报 `core_mode`
 - [x] 永不 `dlclose`（D20），析构只 `AsstStop` + `AsstDestroy`
@@ -71,6 +72,8 @@
 - [ ] 日志保留完整内容；status 只返回可读摘要（含本地路径，非回环已有 token 保护）
 
 ### P0 · entry 薄启动器（`entry/src/main.cpp`、`entry/CMakeLists.txt`、`webui` / `desktop` 导出）
+
+崩溃日志格式化与处理器已抽到顶层 `common/crash`（静态库 `MaaWebCrash`），entry 与 webui 可直接使用；entry 解除共享库链接依赖后，可在进入 `main` 后、加载业务库前安装它。系统加载器阶段的失败仍发生在这之前，不能由此覆盖。
 
 - [ ] entry 解除对 `MaaWebUI` / `MaaWebDesktop` 的链接期依赖，改为运行时显式加载：
   - Windows：`LoadLibraryExW(full_path, nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)`

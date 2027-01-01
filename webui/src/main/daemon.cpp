@@ -1,6 +1,7 @@
 #include "main/daemon.h"
 
 #include "app/daemon_app.h"
+#include "crash/crash_handler.h"
 #include "main/logging.h"
 #include "main/paths.h"
 #include "main/signals.h"
@@ -28,6 +29,11 @@ int run_daemon(const DaemonOptions& options)
         return 1; // init_logging 已向 stderr 输出结构化原因（启动失败）
     }
 
+    const std::filesystem::path crash_log = data_dir / "logs" / "maaweb.log";
+    if (!maaweb::crash::install_handler(crash_log.native().c_str())) {
+        spdlog::warn("崩溃信号处理器注册失败；崩溃时可能无法写入主日志");
+    }
+
     ShutdownSignal shutdown;
     if (!install_shutdown_handler(shutdown)) {
         spdlog::error("停机信号处理器注册失败");
@@ -42,6 +48,12 @@ int run_daemon(const DaemonOptions& options)
         spdlog::default_logger()->flush();
         spdlog::shutdown();
         return 1;
+    }
+
+    // MaaCore 装载时会注册自己的 SIGSEGV/SIGABRT/SIGFPE/SIGILL 处理器；
+    // core 就绪后再次安装，确保崩溃信息写入 MaaWeb 主日志。
+    if (!maaweb::crash::install_handler(crash_log.native().c_str())) {
+        spdlog::warn("崩溃信号处理器覆盖 core 处理器失败");
     }
 
     spdlog::info("daemon 就绪，等待停机请求");

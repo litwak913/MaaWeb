@@ -44,6 +44,8 @@ webui/
     └── app/         # 组合根 / 运行时所有者：装载配置与 core、持有全部组件、安装端点、固定启动/停机顺序
 ```
 
+顶层 `common/` 同样是不依赖业务模块的叶子模块：`MaaWebCrash` 提供固定缓冲崩溃日志格式化与平台崩溃处理器，只使用系统接口，由 `entry` 与 `MaaWebUIInternal` 静态链接。它不依赖 spdlog、`std::filesystem` 或 webui；处理器内不分配内存、不加锁，安装入口接收平台原生路径。同一链接副本首次成功的非空路径固定落盘目标，后续安装只重新挂接系统处理器；entry 与 webui 各自持有副本，系统层面后安装者生效。
+
 依赖方向：`util` 是不依赖业务模块的底层叶子工具，供各模块共用（配置 `.bak` 恢复与 token 语义仍留在 `config`）。`app` 是唯一装配点与运行时所有者，依赖并持有 `{ http, bus, tasks, core, config, resources, recognition }`；启动装配拆在 `app/daemon_boot`（配置/监听解析、core 探测、静态资源来源）。`DaemonApp` 通过 `app/daemon_context` 的非拥有视图调用各 `http::bind_*_api`，只读目录通过 `bind_resources_api` 单独注入，不持有任务运行锁。
 
 `http/http_server` 不依赖业务模块，统一按 `ApiReply` 写入状态码、响应体和 Content-Type。停机请求由服务器返回 202，再由延时线程触发停机回调。`http/http_api_*` 负责请求解析、操作编排与稳定错误码映射，通过注入的 `runtime_mutex` 串行化运行态操作。队列校验/热更新的共享策略在 `tasks/queue_control`，返回结构化 `QueueControlError`，不依赖 HTTP；HTTP 层负责将其映射为错误体。

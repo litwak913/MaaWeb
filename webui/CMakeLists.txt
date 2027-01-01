@@ -55,7 +55,7 @@ set_target_properties(MaaWebUIInternal PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(MaaWebUIInternal PUBLIC include)
 target_compile_definitions(MaaWebUIInternal PRIVATE MAAWEB_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_link_libraries(MaaWebUIInternal
-    PUBLIC spdlog::spdlog httplib::httplib nlohmann_json::nlohmann_json
+    PUBLIC MaaWebCrash spdlog::spdlog httplib::httplib nlohmann_json::nlohmann_json
     PRIVATE concurrentqueue::concurrentqueue CURL::libcurl ${CMAKE_DL_LIBS}
 )
 

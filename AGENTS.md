@@ -26,6 +26,7 @@ MaaWeb 是 MAA（明日方舟小助手）的 C++ + Web 跨平台前端，当前�
 | 模块 | 职责 | 禁止 |
 | --- | --- | --- |
 | `webui/` | daemon 本体（SHARED 库）：静态文件 + REST/WS API、经 `MaaCoreAdapter` 调度 MaaCore、配置管理、事件总线；所有头文件放 `include/` 并与 `src/` 分层镜像；`app/` 只留组合根/生命周期，REST 适配在 `http/http_api_*`，队列共享操作在 `tasks/queue_control`；doctest 在 `webui/tests/` | 渲染 HTML；直接散落调用 MaaCore 导出函数；在 `src/` 下新建头文件 |
+| `common/` | 进程早期可用的叶子模块 `MaaWebCrash`：固定缓冲崩溃日志格式化与平台崩溃处理器，entry 和 webui 共用 | 依赖 webui/desktop/entry、spdlog 或业务模块；在崩溃处理器内加锁或分配内存 |
 | `desktop/` | 壳：`run_shell` 创建 zserge-webview 窗口，管理 SDL3 托盘与窗口显隐，支持 `MAAWEB_DEVTOOLS=1` | 直接接触 MaaCore；实现业务逻辑（一律走 webui 的 HTTP/WS） |
 | `entry/` | `MaaWeb` 入口：解析 CLI，默认复用或启动后台 daemon 后开窗；`--no-gui` 在本进程运行 daemon | 任何业务逻辑 |
 | `front/` | Svelte 5 + Vite + TypeScript，全部页面渲染；`src/lib/api/` 为 daemon 客户端单例，`src/lib/i18n/` 为手写 i18n（`zh-cn` 基准 + `en-us`，复用 WPF 键名/译文，D21），`src/routes/` 为文件路由 | 依赖任何 C++ 侧模板产物；界面硬编码文案（新增文案一律进 `lib/i18n/locales/`） |

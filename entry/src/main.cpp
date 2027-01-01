@@ -2,6 +2,7 @@
 
 #include "daemon_process.h"
 #include "tray_worker.h"
+#include "crash/crash_handler.h"
 #include "desktop/shell.h"
 #include "main/daemon.h"
 #include "main/options.h"
@@ -126,6 +127,12 @@ int run_gui_mode(const maaweb::webui::DaemonOptions& options,
         return 1;
     }
     const std::string daemon_log = maaweb::webui::util::path_to_utf8(exe.parent_path() / "logs" / "maaweb.log");
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(exe.parent_path() / "logs", ec);
+        const auto crash_log = exe.parent_path() / "logs" / "maaweb.log";
+        (void)maaweb::crash::install_handler(crash_log.native().c_str());
+    }
 
     const webui::ShellTarget target = webui::resolve_shell_target(options);
     if (!target.ok) {

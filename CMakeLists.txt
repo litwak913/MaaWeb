@@ -42,6 +42,7 @@ if(MAAWEB_BUILD_DOCS)
     set(DOXYGEN_GENERATE_LATEX NO)
 endif()
 
+add_subdirectory(common)
 add_subdirectory(webui)
 add_subdirectory(desktop)
 add_subdirectory(entry)
