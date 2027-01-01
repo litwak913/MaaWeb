@@ -64,11 +64,11 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm --dir front install --frozen-lockfile
 
-      - name: Check frontend
-        run: pnpm --dir front check
-
       - name: Build frontend
         run: pnpm --dir front build
+
+      - name: Check frontend
+        run: pnpm --dir front check
 
       - name: Cache vcpkg dependencies
         uses: actions/cache@v4
