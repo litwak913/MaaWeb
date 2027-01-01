@@ -17,6 +17,41 @@
 namespace maaweb::webui::tasks {
 
 namespace {
+#ifdef _WIN32
+    // GetBinaryTypeW 对任意扩展名为 .exe 的文本文件也会返回成功，改为校验 PE 头。
+    bool is_pe_executable(const std::filesystem::path& file)
+    {
+        const HANDLE handle = ::CreateFileW(file.c_str(), GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle == INVALID_HANDLE_VALUE)
+            return false;
+        LARGE_INTEGER size { };
+        bool valid = false;
+        if (::GetFileSizeEx(handle, &size) && size.QuadPart >= static_cast<LONGLONG>(sizeof(IMAGE_DOS_HEADER))) {
+            IMAGE_DOS_HEADER dos { };
+            DWORD read = 0;
+            if (::ReadFile(handle, &dos, sizeof(dos), &read, nullptr)
+                && read == static_cast<DWORD>(sizeof(dos)) && dos.e_magic == IMAGE_DOS_SIGNATURE
+                && dos.e_lfanew >= 0) {
+                LARGE_INTEGER offset { };
+                offset.QuadPart = dos.e_lfanew;
+                if (offset.QuadPart + static_cast<LONGLONG>(sizeof(DWORD)) <= size.QuadPart
+                    && ::SetFilePointerEx(handle, offset, nullptr, FILE_BEGIN)) {
+                    DWORD signature = 0;
+                    if (::ReadFile(handle, &signature, sizeof(signature), &read, nullptr)
+                        && read == static_cast<DWORD>(sizeof(signature))
+                        && signature == IMAGE_NT_SIGNATURE) {
+                        valid = true;
+                    }
+                }
+            }
+        }
+        ::CloseHandle(handle);
+        return valid;
+    }
+#endif
+
     // 仅检查文件，不启动用户指定的程序。裸命令按 daemon 的搜索路径查找。
     bool executable_adb(const std::string& value)
     {
@@ -27,8 +62,8 @@ namespace {
         std::wstring resolved(32768, L'\0');
         const DWORD count = SearchPathW(nullptr, path.c_str(), L".exe",
             static_cast<DWORD>(resolved.size()), resolved.data(), nullptr);
-        DWORD type = 0;
-        return count > 0 && count < resolved.size() && GetBinaryTypeW(resolved.c_str(), &type);
+        return count > 0 && count < resolved.size()
+            && is_pe_executable(std::filesystem::path(resolved.c_str()));
 #else
         const auto executable = [](const std::filesystem::path& file) {
             std::error_code ec;

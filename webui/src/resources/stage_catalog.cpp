@@ -376,7 +376,7 @@ struct StageCatalog::Impl {
     std::mutex mutex;
     StageFileData data;
     util::FileFingerprint stages_fp { };
-    util::FileFingerprint version_fp { };
+    std::optional<std::string> version_marker;
     bool checked = false;
 
     Impl(fs::path dir, std::function<std::string()> ct, std::function<std::int64_t()> clock,
@@ -399,14 +399,14 @@ struct StageCatalog::Impl {
         const fs::path stages_path = root / "stages.json";
         const fs::path version_path = root / "version.json";
         const util::FileFingerprint next_stages = util::fingerprint_of(stages_path);
-        const util::FileFingerprint next_version = util::fingerprint_of(version_path);
-        // 对齐 StageApCostHelper：zip 解压可能保留 stages.json 原 mtime，故同时监控
-        // version.json（资源更新提交标记）与 stages.json 指纹，兼顾手工替换文件。
-        if (checked && next_stages == stages_fp && next_version == version_fp) {
+        // version.json 是资源更新提交标记，内容很小且同尺寸快速重写时 mtime 可能不变，
+        // 因此按内容而非指纹比较；stages.json 仍用指纹兜底手工替换。
+        auto next_version = util::read_file_bytes(version_path, util::kDefaultMaxJsonBytes);
+        if (checked && next_stages == stages_fp && next_version == version_marker) {
             return;
         }
         stages_fp = next_stages;
-        version_fp = next_version;
+        version_marker = std::move(next_version);
         checked = true;
 
         if (!next_stages.exists) {

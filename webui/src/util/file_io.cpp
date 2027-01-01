@@ -8,8 +8,10 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstring>
 #include <fstream>
 #include <system_error>
+#include <vector>
 
 #ifdef _WIN32
 #include <process.h>
@@ -25,12 +27,59 @@
 
 namespace maaweb::webui::util {
 
+#ifdef _WIN32
+namespace {
+    bool replace_file_windows(const std::filesystem::path& tmp, const std::filesystem::path& target,
+        std::error_code& ec)
+    {
+        const HANDLE handle = ::CreateFileW(tmp.c_str(), DELETE | SYNCHRONIZE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle == INVALID_HANDLE_VALUE) {
+            ec = std::error_code(::GetLastError(), std::system_category());
+            return false;
+        }
+        std::error_code abs_ec;
+        const auto absolute_target = std::filesystem::absolute(target, abs_ec);
+        const std::wstring target_name = abs_ec ? target.native() : absolute_target.native();
+        const std::size_t name_bytes = target_name.size() * sizeof(wchar_t);
+        if (name_bytes > MAXDWORD - sizeof(FILE_RENAME_INFO)) {
+            ::CloseHandle(handle);
+            ec = std::error_code(ERROR_FILENAME_EXCED_RANGE, std::system_category());
+            return false;
+        }
+        // 缓冲区按 Win32 惯例多留一个宽字符终止位（并包含结构体尾部对齐空间）。
+        std::vector<char> buffer(sizeof(FILE_RENAME_INFO) + name_bytes, 0);
+        auto* info = reinterpret_cast<FILE_RENAME_INFO*>(buffer.data());
+        info->Flags = FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS;
+        info->RootDirectory = nullptr;
+        info->FileNameLength = static_cast<DWORD>(name_bytes);
+        std::memcpy(info->FileName, target_name.c_str(), name_bytes + sizeof(wchar_t));
+        const bool ok = ::SetFileInformationByHandle(
+                            handle, FileRenameInfoEx, info, static_cast<DWORD>(buffer.size()))
+            != FALSE;
+        const DWORD rename_error = ok ? ERROR_SUCCESS : ::GetLastError();
+        ::CloseHandle(handle);
+        if (ok) {
+            return true;
+        }
+        // 旧系统/文件系统不支持 POSIX 语义重命名时退回 MoveFileEx。
+        if (rename_error == ERROR_INVALID_PARAMETER || rename_error == ERROR_INVALID_FUNCTION
+            || rename_error == ERROR_NOT_SUPPORTED) {
+            if (::MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+                return true;
+            }
+            ec = std::error_code(::GetLastError(), std::system_category());
+            return false;
+        }
+        ec = std::error_code(rename_error, std::system_category());
+        return false;
+    }
+} // namespace
+#endif
+
 std::optional<std::string> read_file_bytes(const std::filesystem::path& path, std::uintmax_t max_bytes)
 {
-    std::error_code ec;
-    if (!std::filesystem::is_regular_file(path, ec)) {
-        return std::nullopt;
-    }
     // 长度与内容取自同一个已打开的文件对象，避免按路径取长度后文件被原子替换导致错配。
 #ifdef _WIN32
     // 允许读期间被原子替换（重命名覆盖），否则 Windows 上替换会因共享模式失败。
@@ -38,6 +87,12 @@ std::optional<std::string> read_file_bytes(const std::filesystem::path& path, st
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
         nullptr);
     if (handle == INVALID_HANDLE_VALUE) {
+        return std::nullopt;
+    }
+    BY_HANDLE_FILE_INFORMATION file_info { };
+    if (!::GetFileInformationByHandle(handle, &file_info)
+        || (file_info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        ::CloseHandle(handle);
         return std::nullopt;
     }
     LARGE_INTEGER file_size { };
@@ -179,12 +234,21 @@ bool write_atomic_bytes(const std::filesystem::path& path, std::string_view byte
     }
 #endif
 
+#ifdef _WIN32
+    if (!replace_file_windows(tmp, path, ec)) {
+        error = "原子替换失败: " + ec.message();
+        std::error_code cleanup_ec;
+        std::filesystem::remove(tmp, cleanup_ec);
+        return false;
+    }
+#else
     std::filesystem::rename(tmp, path, ec);
     if (ec) {
         error = "原子替换失败: " + ec.message();
         std::filesystem::remove(tmp, ec);
         return false;
     }
+#endif
     return true;
 }
 
