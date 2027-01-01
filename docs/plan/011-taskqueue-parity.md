@@ -193,7 +193,7 @@
   - **凭证交易所月度兑换**：绿票商店（`green_ticket_store` + 第一层全部购买 `green_ticket_floor1` + 第二层寻访凭证 `green_ticket_floor2_headhunting_permit` + 招聘许可 `green_ticket_floor2_recruitment_permit`）、黄票商店（`yellow_ticket_store` + 寻访凭证 `yellow_ticket_headhunting_permit` + 模组数据块 `yellow_ticket_module_data_block`）、红票商店（`red_ticket_store` + 模组数据块 `red_ticket_module_data_block`）；**core 只读取 6 个键**（`green_ticket_floor1`、`green_ticket_floor2_headhunting_permit`、`green_ticket_floor2_recruitment_permit`、`yellow_ticket_headhunting_permit`、`yellow_ticket_module_data_block`、`red_ticket_module_data_block`），三个 `*_ticket_store` 总开关与 `*LastDate` 属 GUI 状态、**不发送 core**（[026](026-task-form-gap-audit.md) P2.5 已记录该修正）；月度字段运行中不可改，descriptor 须标 `runtime_editable=false`；月度记录与参数门控由 [027](027-schedule-kernel.md) P2 覆盖；
   - **任务级月度完成记录**：`Green/Yellow/RedTicketStoreLastDate` 存于任务 GUI 状态（见 P2.5），当月完成后续跳过；修改绿票子选项/复制任务清空记录；远程控制按任务 ID 回写（见 [018](018-global-settings-parity.md) G5）；
   - descriptor/表单更新与 [001](001-architecture.md) 同步，并补 i18n。
-- [ ] **StartUp**：账号切换开启时有值校验/手动执行入口（若后端提供触发能力）；账号切换/账号名/是否启动客户端保留为任务参数。[013](013-task-settings-linkage.md) S1 已落地全局客户端类型与 `client_type`/`server` 派生注入；剩余表单显隐/账号切换语义按 `013-task-settings-linkage.md` S2 推进（不重复做连接页能力，缺口归 [004](004-connection-settings.md)）。
+- [ ] **StartUp**：账号切换/账号名/是否启动客户端保留为任务参数；[013](013-task-settings-linkage.md) S1 已落地全局客户端类型与 `client_type`/`server` 派生注入，S2 已落地账号切换开关（`gui.startup.account_switch_enabled`）、按客户端/PC 门控、`account_name` 规范化与迁移（2027-01-02，[026 P1.4](026-task-form-gap-audit.md) 关闭）。剩余手动「立即切换」入口（若后端提供触发能力）与运行中锁定差异见 [026 P2.7](026-task-form-gap-audit.md)（不重复做连接页能力，缺口归 [004](004-connection-settings.md)）。
 
 ### P2.5 任务级 GUI 状态与执行记录（ClearTaskData）
 

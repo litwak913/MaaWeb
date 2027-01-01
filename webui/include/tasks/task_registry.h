@@ -37,6 +37,12 @@ struct FieldSpec {
     bool fill_default = false;
 };
 
+// 派发与规范化时的全局上下文：客户端类型与连接模式（PC）决定 StartUp 等字段是否发送。
+struct TaskContext {
+    std::string client_type = "Official";
+    bool pc_connection = false;
+};
+
 // 任务类型描述：type 类型名与 AsstAppendTask 的 type 字符串一致；
 // label_key 对齐 MaaWpfGui 的 WPF 本地化键名。
 struct TaskTypeSpec {
@@ -54,6 +60,10 @@ const std::vector<TaskTypeSpec>& task_types();
 const TaskTypeSpec* find_task_type(std::string_view type);
 
 // 派发前注入/覆盖派生字段（不修改其余任务参数；params 须为对象）。
+// gui 可选：StartUp 的账号切换开关存于 gui.startup.account_switch_enabled。
+void apply_derived_task_params(std::string_view type, nlohmann::json& params,
+    const TaskContext& context, const nlohmann::json* gui = nullptr);
+// 兼容旧调用：非 PC 连接、无 gui。
 void apply_derived_task_params(std::string_view type, nlohmann::json& params,
     std::string_view client_type);
 
@@ -65,7 +75,9 @@ struct ParamFailure {
 };
 
 // 补齐 core 要求的键，校验并移除全局派生字段。
-ParamFailure normalize_task_params(const TaskTypeSpec& spec, nlohmann::json& params);
+// context 用于按连接模式/客户端门控 StartUp 的账号与启动客户端字段。
+ParamFailure normalize_task_params(const TaskTypeSpec& spec, nlohmann::json& params,
+    const TaskContext& context = TaskContext { });
 
 // GET /api/tasks/types 响应体 {"types":[...]}：含 type / label_key /
 // runtime_params_supported / fields[]；每个字段含 runtime_editable。

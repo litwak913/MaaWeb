@@ -74,6 +74,11 @@ StartQueueResult validate_start_selection(const nlohmann::json& normalized_queue
 // 在 start() 前登记 active 映射（事件可能早于 start 返回），启动失败时清理。
 StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
     const nlohmann::json& normalized_queue, TaskRunTracker& tracker,
+    const StartSelection& selection, const TaskContext& context,
+    const InfrastPlanResolver& infrast = { });
+// 兼容旧调用：非 PC 连接。
+StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
+    const nlohmann::json& normalized_queue, TaskRunTracker& tracker,
     const StartSelection& selection, std::string_view client_type,
     const InfrastPlanResolver& infrast = { });
 

@@ -5,10 +5,12 @@
 	import ParamForm from '$lib/components/tasks/param-form.svelte';
 	import LogView from '$lib/components/tasks/log-view.svelte';
 	import { tasksSession } from '$lib/api/tasks.svelte.js';
+	import { appConfig } from '$lib/api/app-config.svelte.js';
 	import { t } from '$lib/i18n/index.svelte.js';
 
 	$effect(() => {
 		void tasksSession.ensureLoaded();
+		void appConfig.ensureLoaded();
 	});
 
 	let leaveOpen = $state(false);

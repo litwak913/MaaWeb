@@ -49,6 +49,15 @@ public:
     // 自定义基建方案在下发前展开为绝对路径；解析失败时不下发、不落盘。
     std::optional<QueueControlError> apply_one(core::MaaCoreAdapter& adapter,
         const TaskRunTracker& tracker, std::size_t index, const nlohmann::json& entry,
+        nlohmann::json old_params, const TaskContext& context,
+        const InfrastPlanResolver& infrast = { }, const nlohmann::json* old_gui = nullptr);
+    std::optional<QueueControlError> apply_changes(core::MaaCoreAdapter& adapter,
+        const TaskRunTracker& tracker, const nlohmann::json& current_doc,
+        const nlohmann::json& incoming_queue, const TaskContext& context,
+        const InfrastPlanResolver& infrast = { });
+    // 兼容旧调用：非 PC 连接。
+    std::optional<QueueControlError> apply_one(core::MaaCoreAdapter& adapter,
+        const TaskRunTracker& tracker, std::size_t index, const nlohmann::json& entry,
         nlohmann::json old_params, std::string_view client_type,
         const InfrastPlanResolver& infrast = { });
     std::optional<QueueControlError> apply_changes(core::MaaCoreAdapter& adapter,
@@ -74,8 +83,8 @@ private:
     static std::optional<QueueControlError> resolve_target(const TaskRunTracker& tracker,
         std::size_t index, const nlohmann::json& entry, Target& target);
     std::optional<QueueControlError> dispatch(core::MaaCoreAdapter& adapter, std::size_t index,
-        const nlohmann::json& entry, nlohmann::json old_params, std::string_view client_type,
-        Target target, const InfrastPlanResolver& infrast);
+        const nlohmann::json& entry, nlohmann::json old_params, const TaskContext& context,
+        Target target, const InfrastPlanResolver& infrast, const nlohmann::json* old_gui);
     std::vector<Snapshot> snapshots_;
 };
 

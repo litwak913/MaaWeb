@@ -197,7 +197,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 
 - **任务描述符**：20 个发布类型（含 `VideoRecognition`，不含 `Debug`）的字段、类型、默认值和枚举以 [task_registry.cpp](../../webui/src/tasks/task_registry.cpp) 的 `describe_task_types` 为准。`runtime_params_supported` 和 `runtime_editable` 仅供参考，热更新最终由 core 决定。[param-layout.ts](../../front/src/lib/tasks/param-layout.ts) 定义分组、联动、提示和主题相关选项。
 - **规范化**：条目只允许 `type`、`enabled`（默认 `true`）、`params`（默认 `{}`）、`name`（字符串，移除换行并去首尾空白，空名省略）、`gui`（可选对象，见下）。允许空队列与重复类型，顺序不变；仅前端限制 `StartUp` 至多一个。`SwitchTheme.themes` 缺省补 `[]`，空列表由 core 跳过并发 `SwitchThemeSkipped`。
-- **参数**：未知参数透传。校验时清除 `StartUp`、`CloseDown`、`Fight` 的 `client_type` 和 `Fight`、`Recruit` 的 `server`，追加或热更新前按全局客户端类型注入。
+- **参数**：未知参数透传。校验时清除 `StartUp`、`CloseDown`、`Fight` 的 `client_type` 和 `Fight`、`Recruit` 的 `server`，追加或热更新前按全局客户端类型注入。队列校验与下发携带 `TaskContext{client_type, pc_connection}`（来自全局 `game.client_type` 与 `connection.config == "PC"`）：StartUp 的 `account_name` 去除首尾空白，PC 连接或客户端不属于 `Official/Bilibili/txwy/YoStarKR` 时清空，PC 连接强制 `start_game_enabled=false`；`params` 内的 `AccountSwitchEnabled`、`account_switch_enabled`、`gui` 在规范化时移除。
 - **校验错误**：队列或条目非法分别返回 `invalid_task_queue`、`invalid_task_entry`。请求数据有误为 400，读取已保存队列发现错误为 500。
 - **热更新**：运行中整份替换队列或配置时，长度和各项 `type`、`enabled`、`name` 必须保持不变（缺席 `task_queue` 按空队列）。只下发参数有变化的条目；单项请求直接替换指定参数。仅启用且有 `pending` 或 `running` 映射的条目调用 `AsstSetTaskParams`，以 `live_indices` 或 `live:true` 标识，其余仅保存。
 - **失败处理**：写入队列、单项参数或整份配置时均先下发再保存。core 拒绝时停止下发且不写盘（`409 task_params_rejected`）；保存失败保留原配置（`500 config_write_failed`）。两种情况都按逆序用原任务 ID 和含派生字段的旧参数恢复已受理项。单项恢复失败只记日志，继续恢复其余项，保留原 HTTP 错误。
@@ -206,6 +206,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 ### 任务级 GUI 状态与自动公招
 
 - `task_queue[].gui` 与顶层 `gui` 独立。整队/整份配置保存和回读包含它，单项 `PUT /api/tasks/{index}/params` 只替换参数。`gui` 的未知字段保留；空对象省略。除下节列出的 Fight 启动时锁定项外，允许运行中修改。单独改变 `gui` 不触发整队热更新。追加、热更新及回滚只使用 `params` 加派生字段。复制任务时深拷贝公招和理智作战偏好，临时碎石与加急许可的一次性开关不复制，删除、排序随条目处理。
+- StartUp 的 `gui.startup.account_switch_enabled` 控制是否下发账号名（对齐 WPF `AccountSwitchEnabled`，不发送 core）；缺失时按 `account_name` 非空迁移为开启。开关关闭或 PC/不支持客户端时下发前移除 `account_name`，但配置仍保留用户输入以免切换客户端丢失。
 - Recruit 的 `gui.recruit` 只在开关关闭时缓存原值：`disabled_first_tags`、`disabled_preserve_tags` 为字符串数组（含空数组），`disabled_level3_recruitment_permit_reserve` 为 1–999 整数。对应 `params` 写 `[]`、`[]`、`0`。开启后恢复值并删除对应缓存。手动写入非空数组或正数优先，规范化时清除冲突缓存。`preserve_tags` 缺席时才解释旧 `skip_robot:true` 为保留「支援机械」。
 - Infrast 的 `gui.infrast`（[011 P2.2](011-taskqueue-parity.md#p22-infrast-基建换班)）：`rooms` 是 11 个房间的完整顺序表，`params.facility` 由其启用项按序投影（daemon 仍只校验 `facility` 为字符串数组，core 常规模式只看启用集合、自定义与轮换模式顺序生效）；原始 JSON 改写 `facility` 后由前端重建 `rooms`，避免两者不一致。`use_weekly_schedule` / `weekly_schedule`（ISO 1–7）与 `plan_auto` 的语义按 [027](027-schedule-kernel.md) 收敛：周排班在启动预检按游戏历星期整条跳过并发 `infrast_skipped_weekly_schedule`；`plan_auto` 为真时由 daemon 按**本机墙钟**解析 `period` 求 `plan_index`（命中闭区间，否则回落首项并告警，跨午夜区间校验报错），`plan_auto` 缺省时 `params.plan_index` 仍按 `0..n-1` 严格校验；daemon 补 `normalize_infrast_gui`。**当前实现仍是前端按浏览器时钟解析、周排班仅存储**，027 落地后本段改为已生效。
 - Mall 的 `gui.mall` 与 Award 的 `gui.award`（[027](027-schedule-kernel.md) P2）：`credit_fight_once_a_day`（默认 `true`）、`visit_friends_once_a_day`（默认 `false`）与 `{green,yellow,red}_ticket_store` 及子项只是门控输入，不直接下发 core；`records` 存游戏历键（`yj_day` / `yj_month` / `iso_week`）+ `client_type` + `at_ms`，由 daemon 独占写。

@@ -230,10 +230,11 @@ void StartCoordinator::worker_loop()
             clear_pending(job.generation);
             continue;
         }
-        const std::string client_type
-            = config::doc_client_type(config_store_.document());
+        const auto doc = config_store_.document();
+        const tasks::TaskContext context { config::doc_client_type(doc),
+            config::doc_is_pc_connection(doc) };
         const auto result = start_task_queue(
-            *core_adapter_, job.queue, tracker_, job.selection, client_type, infrast_);
+            *core_adapter_, job.queue, tracker_, job.selection, context, infrast_);
         if (!result.ok()) {
             const auto code = start_queue_error_code(result.error);
             spdlog::warn("自动连接成功但任务队列启动失败: code={} index={} type={}", code,

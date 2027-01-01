@@ -1,4 +1,5 @@
 import { apiFetch } from './client.js';
+import { appConfig } from './app-config.svelte.js';
 import { apiErrorText, apiErrorToMessage } from './error-message.js';
 import { ws } from './ws.svelte.js';
 import {
@@ -130,6 +131,7 @@ class ConnectSession {
 		}
 		try {
 			const doc = await apiFetch<ConfigDocument>('/api/config');
+			appConfig.applyDocument(doc);
 			const conn = doc.connection;
 			this.form.config = CONFIGS.find((v) => v === conn?.config) ?? 'General';
 			if (Array.isArray(conn?.address_history))
@@ -289,11 +291,13 @@ class ConnectSession {
 				delete conn.client_type;
 			}
 			doc.connection = conn;
-			await apiFetch('/api/config', {
+			const response = await apiFetch<{ config?: ConfigDocument }>('/api/config', {
 				method: 'PUT',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify(doc)
 			});
+			if (response?.config) appConfig.applyDocument(response.config);
+			else appConfig.setConnectionConfig(settings.config);
 		} catch (e) {
 			this.persistWarning = {
 				key: 'Web.Connection.PersistWarning',

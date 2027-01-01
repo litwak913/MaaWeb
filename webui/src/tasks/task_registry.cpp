@@ -240,6 +240,41 @@ namespace {
         return type == "Fight" || type == "Recruit";
     }
 
+    std::string trim_copy(std::string_view input)
+    {
+        constexpr std::string_view spaces = " \t\r\n\f\v";
+        const auto first = input.find_first_not_of(spaces);
+        if (first == std::string_view::npos) {
+            return { };
+        }
+        const auto last = input.find_last_not_of(spaces);
+        return std::string(input.substr(first, last - first + 1));
+    }
+
+    bool supports_account_switch(std::string_view client_type)
+    {
+        return client_type == "Official" || client_type == "Bilibili" || client_type == "txwy"
+            || client_type == "YoStarKR";
+    }
+
+    bool startup_account_switch_enabled(const nlohmann::json& params, const nlohmann::json* gui)
+    {
+        if (gui != nullptr && gui->is_object()) {
+            if (const auto startup = gui->find("startup");
+                startup != gui->end() && startup->is_object()) {
+                if (const auto enabled = startup->find("account_switch_enabled");
+                    enabled != startup->end() && enabled->is_boolean()) {
+                    return enabled->get<bool>();
+                }
+            }
+        }
+        if (const auto name = params.find("account_name");
+            name != params.end() && name->is_string()) {
+            return !trim_copy(name->get_ref<const std::string&>()).empty();
+        }
+        return false;
+    }
+
     const char* server_for_client_type(std::string_view client_type)
     {
         if (client_type == "YoStarEN")
@@ -292,7 +327,8 @@ const TaskTypeSpec* find_task_type(std::string_view type)
     return nullptr;
 }
 
-ParamFailure normalize_task_params(const TaskTypeSpec& spec, nlohmann::json& params)
+ParamFailure normalize_task_params(
+    const TaskTypeSpec& spec, nlohmann::json& params, const TaskContext& context)
 {
     if (!params.is_object()) {
         return fail("params", "invalid_params_type");
@@ -384,6 +420,32 @@ ParamFailure normalize_task_params(const TaskTypeSpec& spec, nlohmann::json& par
             params.erase(expedite);
         }
     }
+    if (spec.type == "StartUp") {
+        // 账号切换开关只属于任务 GUI 状态；旧 WPF 字段即使粘进 params 也不下发 core。
+        for (const auto* key : { "gui", "AccountSwitchEnabled", "account_switch_enabled" }) {
+            params.erase(key);
+        }
+        if (const auto name = params.find("account_name"); name != params.end()) {
+            if (name->is_string()) {
+                const std::string trimmed
+                    = trim_copy(name->get_ref<const std::string&>());
+                if (trimmed.empty()) {
+                    params.erase(name);
+                } else {
+                    *name = trimmed;
+                }
+            }
+        }
+        const bool can_switch = !context.pc_connection
+            && supports_account_switch(context.client_type);
+        if (!can_switch) {
+            params.erase("account_name");
+        }
+        if (context.pc_connection) {
+            // 对齐 WPF GameSettings.StartGame 的 PC 连接 getter：强制不启动客户端。
+            params["start_game_enabled"] = false;
+        }
+    }
     if (has_derived_client_type(spec.type)) {
         params.erase("client_type");
     }
@@ -394,14 +456,41 @@ ParamFailure normalize_task_params(const TaskTypeSpec& spec, nlohmann::json& par
 }
 
 void apply_derived_task_params(std::string_view type, nlohmann::json& params,
-    std::string_view client_type)
+    const TaskContext& context, const nlohmann::json* gui)
 {
     if (has_derived_client_type(type)) {
-        params["client_type"] = std::string(client_type);
+        params["client_type"] = context.client_type;
     }
     if (has_derived_server(type)) {
-        params["server"] = server_for_client_type(client_type);
+        params["server"] = server_for_client_type(context.client_type);
     }
+    if (type == "StartUp") {
+        const bool can_switch = !context.pc_connection
+            && supports_account_switch(context.client_type);
+        const bool switch_enabled = startup_account_switch_enabled(params, gui);
+        std::string account;
+        if (can_switch && switch_enabled) {
+            if (const auto name = params.find("account_name");
+                name != params.end() && name->is_string()) {
+                account = trim_copy(name->get_ref<const std::string&>());
+            }
+        }
+        if (account.empty()) {
+            params.erase("account_name");
+        } else {
+            params["account_name"] = account;
+        }
+        if (context.pc_connection) {
+            params["start_game_enabled"] = false;
+        }
+    }
+}
+
+void apply_derived_task_params(std::string_view type, nlohmann::json& params,
+    std::string_view client_type)
+{
+    apply_derived_task_params(
+        type, params, TaskContext { std::string(client_type), false }, nullptr);
 }
 
 nlohmann::json describe_task_types()

@@ -168,7 +168,12 @@ export const enUs = {
 
 	// ---- Task parameter field labels (WPF shared keys) ----
 	'Connection.AccountSwitch': 'Account Switch',
+	'Connection.AccountSwitch.Tip':
+		'Fill in the account that needs to be switched to, leave blank to close the account switching.\nEnter the content displayed on the login interface, such as ｢123****4567｣, you can enter ｢123****4567｣, ｢4567｣ or ｢23****45｣\nThe Traditional Chinese and YostarKR servers use Email accounts, e.g. ｢ab****01@gmail.com｣. Entering the plain-text portion without asterisks is recommended, e.g. ｢01@gmail｣.\nOnly supports Official(CN), Bilibili, Traditional Chinese and YostarKR servers. Third-party login methods are not supported.',
 	'Connection.LaunchClient': 'Launch Client on Start',
+	'Web.Task.Field.AccountName': 'Account name',
+	'Web.Startup.PcModeHint':
+		'PC connection mode does not launch the client or support account switching.',
 	'Settings.ThirdParty.PenguinId': 'Report ID (Number part)',
 	'Game.Operator': 'Operator',
 	'Roguelike.StartingCoreChar': 'Starting {key=Game.Operator}',

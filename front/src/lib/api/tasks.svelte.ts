@@ -567,6 +567,26 @@ class TasksSession {
 		return true;
 	}
 
+	/** 开始唤醒账号切换开关：仅存于条目 gui.startup，不写入发送 core 的 params。 */
+	setStartupAccountSwitch(index: number, enabled: boolean): boolean {
+		const entry = this.queue[index];
+		if (entry?.type !== 'StartUp') {
+			return false;
+		}
+		const current = entry.gui?.startup?.account_switch_enabled;
+		if (current === enabled) {
+			return false;
+		}
+		const gui = { ...entry.gui };
+		const startup = {
+			...(gui.startup && typeof gui.startup === 'object' ? gui.startup : {})
+		};
+		startup.account_switch_enabled = enabled;
+		gui.startup = startup;
+		entry.gui = gui;
+		return true;
+	}
+
 	/** 单字段更新（保留未知 params 键；undefined 删除字段以使用 core 默认值） */
 	setParam(index: number, field: string, value: unknown): boolean {
 		const entry = this.queue[index];

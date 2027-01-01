@@ -218,6 +218,68 @@ TEST_CASE("SwitchTheme.themes：缺省规范化为 []（core set_params 要求�
     CHECK(r.normalized.at("params").at("themes") == nlohmann::json::array());
 }
 
+TEST_CASE("StartUp：账号名规范化、GUI 键剥离与按连接/客户端门控")
+{
+    using nlohmann::json;
+    const json raw = {
+        { "type", "StartUp" },
+        { "params",
+            { { "account_name", "  123****4567  " }, { "start_game_enabled", true },
+                { "AccountSwitchEnabled", true }, { "account_switch_enabled", true },
+                { "gui", true }, { "client_type", "YoStarEN" } } },
+    };
+    const auto official = tasks::validate_task_entry(raw);
+    REQUIRE(official.ok);
+    CHECK(official.normalized.at("params").at("account_name") == "123****4567");
+    CHECK(official.normalized.at("params").at("start_game_enabled") == true);
+    for (const auto* stripped : { "AccountSwitchEnabled", "account_switch_enabled", "gui",
+             "client_type" }) {
+        CHECK_FALSE(official.normalized.at("params").contains(stripped));
+    }
+    // 旧配置缺少 gui.startup 时按账号名非空迁移为开启。
+    CHECK(official.normalized.at("gui").at("startup").at("account_switch_enabled") == true);
+
+    // 显式关闭开关保留账号名，规范化不丢用户输入。
+    auto switched_off = raw;
+    switched_off["gui"] = { { "startup", { { "account_switch_enabled", false } } },
+        { "future", 1 } };
+    const auto off = tasks::validate_task_entry(switched_off);
+    REQUIRE(off.ok);
+    CHECK(off.normalized.at("gui").at("startup").at("account_switch_enabled") == false);
+    CHECK(off.normalized.at("gui").at("future") == 1);
+    CHECK(off.normalized.at("params").at("account_name") == "123****4567");
+
+    // 仅 Official/Bilibili/txwy/YoStarKR 支持账号切换。
+    for (const char* client : { "Official", "Bilibili", "txwy", "YoStarKR" }) {
+        const auto kept = tasks::validate_task_entry(
+            raw, tasks::TaskContext { client, false });
+        REQUIRE(kept.ok);
+        CHECK(kept.normalized.at("params").at("account_name") == "123****4567");
+    }
+    for (const char* client : { "YoStarEN", "YoStarJP" }) {
+        const auto cleared = tasks::validate_task_entry(
+            raw, tasks::TaskContext { client, false });
+        REQUIRE(cleared.ok);
+        CHECK_FALSE(cleared.normalized.at("params").contains("account_name"));
+        CHECK(cleared.normalized.at("params").at("start_game_enabled") == true);
+    }
+    for (const char* client : { "Official", "YoStarKR" }) {
+        const auto pc = tasks::validate_task_entry(
+            raw, tasks::TaskContext { client, true });
+        REQUIRE(pc.ok);
+        CHECK_FALSE(pc.normalized.at("params").contains("account_name"));
+        CHECK(pc.normalized.at("params").at("start_game_enabled") == false);
+    }
+
+    // gui.startup 结构或键类型错误拒绝。
+    for (const auto& bad_gui : { json { { "startup", false } },
+             json { { "startup", { { "account_switch_enabled", "yes" } } } } }) {
+        auto bad = raw;
+        bad["gui"] = bad_gui;
+        CHECK_FALSE(tasks::validate_task_entry(bad).ok);
+    }
+}
+
 TEST_CASE("字段级校验：类型 / 枚举 / 范围 / 必填")
 {
     using nlohmann::json;
@@ -317,9 +379,26 @@ TEST_CASE("派生字段规范化清理与注入：旧值忽略、按全局客户
 
     // 派发注入覆盖旧值，其它参数保持不变
     nlohmann::json injected_startup = { { "client_type", "Official" }, { "account_name", "x" } };
+    tasks::apply_derived_task_params("StartUp", injected_startup, "Official");
+    CHECK(injected_startup.at("client_type") == "Official");
+    CHECK(injected_startup.at("account_name") == "x");
+    // 不支持账号切换的客户端清除账号名；PC 连接额外强制不启动客户端。
     tasks::apply_derived_task_params("StartUp", injected_startup, "YoStarEN");
     CHECK(injected_startup.at("client_type") == "YoStarEN");
-    CHECK(injected_startup.at("account_name") == "x");
+    CHECK_FALSE(injected_startup.contains("account_name"));
+    nlohmann::json pc_startup = {
+        { "account_name", " x " }, { "start_game_enabled", true }
+    };
+    tasks::apply_derived_task_params(
+        "StartUp", pc_startup, tasks::TaskContext { "Official", true });
+    CHECK_FALSE(pc_startup.contains("account_name"));
+    CHECK(pc_startup.at("start_game_enabled") == false);
+    // 开关关闭时不发送已保存账号名。
+    nlohmann::json disabled_switch = { { "account_name", "x" } };
+    const nlohmann::json gui_off = { { "startup", { { "account_switch_enabled", false } } } };
+    tasks::apply_derived_task_params(
+        "StartUp", disabled_switch, tasks::TaskContext { "Official", false }, &gui_off);
+    CHECK_FALSE(disabled_switch.contains("account_name"));
     auto injected_fight = fight.normalized.at("params");
     const std::pair<const char*, const char*> servers[] = {
         { "Official", "CN" }, { "Bilibili", "CN" }, { "YoStarEN", "US" },
@@ -963,6 +1042,84 @@ TEST_CASE("Fight：整队和整份配置保存规范化结果并稳定回读")
     CHECK(store.document().at("task_queue") == validated.normalized);
     CHECK(json::parse(api.get_tasks().body).at("queue") == validated.normalized);
     CHECK(json::parse(read_text(file)).at("task_queue") == validated.normalized);
+}
+
+TEST_CASE("StartUp：任务队列 API 按全局连接模式与客户端清理账号字段")
+{
+    using nlohmann::json;
+    TempDir tmp;
+    const auto file = tmp.path / "maaweb.json";
+    cfg::ConfigStore store { file };
+    REQUIRE(store.load_and_init().ok);
+    std::unique_ptr<core::MaaCoreAdapter> adapter = std::make_unique<core::CoreStub>(core::CoreCallbacks { });
+    std::mutex mutex;
+    tasks::TaskRunTracker tracker;
+    tasks::StartCoordinator coordinator(store, adapter, tracker, mutex);
+    const std::function<void()> shutdown;
+    const maaweb::webui::app::DaemonContext ctx { mutex, store, adapter, tracker, coordinator, shutdown };
+    http::HttpServerConfig api;
+    http::bind_tasks_api(api, ctx);
+    http::bind_config_api(api, ctx, { });
+
+    const json startup = json::parse(R"({
+        "type":"StartUp","enabled":true,
+        "params":{"account_name":"  acc  ","start_game_enabled":true,
+          "AccountSwitchEnabled":true,"future_key":7},
+        "gui":{"startup":{"account_switch_enabled":true},"future":1}})");
+    const auto queue = json::array({ startup });
+
+    // PC 连接：清空账号名、强制不启动客户端；params 内 GUI 键剥离。
+    auto doc = store.document();
+    doc["connection"]["config"] = "PC";
+    REQUIRE(api.put_config(doc.dump()).status == 200);
+    auto saved = api.put_tasks(json { { "queue", queue } }.dump());
+    REQUIRE(saved.status == 200);
+    const auto pc_params = json::parse(saved.body).at("queue").at(0).at("params");
+    CHECK_FALSE(pc_params.contains("account_name"));
+    CHECK(pc_params.at("start_game_enabled") == false);
+    CHECK(pc_params.at("future_key") == 7);
+    CHECK_FALSE(pc_params.contains("AccountSwitchEnabled"));
+    CHECK(json::parse(api.get_tasks().body).at("queue").at(0).at("gui").at("startup").at("account_switch_enabled") == true);
+
+    // 切回普通连接 + 不支持账号切换的客户端：保留 start_game_enabled，仍清账号名。
+    doc = store.document();
+    doc["connection"]["config"] = "General";
+    doc["game"]["client_type"] = "YoStarJP";
+    REQUIRE(api.put_config(doc.dump()).status == 200);
+    saved = api.put_tasks(json { { "queue", queue } }.dump());
+    REQUIRE(saved.status == 200);
+    const auto jp_params = json::parse(saved.body).at("queue").at(0).at("params");
+    CHECK_FALSE(jp_params.contains("account_name"));
+    CHECK(jp_params.at("start_game_enabled") == true);
+    CHECK(jp_params.at("future_key") == 7);
+
+    // 支持账号切换的客户端：trim 后保存，显式关闭开关时保留输入但不影响保存。
+    doc = store.document();
+    doc["game"]["client_type"] = "Official";
+    REQUIRE(api.put_config(doc.dump()).status == 200);
+    saved = api.put_tasks(json { { "queue", queue } }.dump());
+    REQUIRE(saved.status == 200);
+    const auto official_entry = json::parse(saved.body).at("queue").at(0);
+    CHECK(official_entry.at("params").at("account_name") == "acc");
+    CHECK(official_entry.at("params").at("start_game_enabled") == true);
+
+    // GET 读取旧配置时也按当前全局设置清理（不依赖前端）。
+    auto stale = store.document();
+    stale["connection"]["config"] = "PC";
+    stale["task_queue"] = queue;
+    REQUIRE(store.apply(stale).ok);
+    const auto read = json::parse(api.get_tasks().body).at("queue").at(0).at("params");
+    CHECK_FALSE(read.contains("account_name"));
+    CHECK(read.at("start_game_enabled") == false);
+
+    // 单项改参同样按上下文规范化。
+    auto general = store.document();
+    general["connection"]["config"] = "General";
+    general["game"]["client_type"] = "Official";
+    REQUIRE(store.apply(general).ok);
+    const auto single = api.put_task_params(0, json { { "params", { { "account_name", "  y  " }, { "start_game_enabled", true } } } }.dump());
+    REQUIRE(single.status == 200);
+    CHECK(json::parse(single.body).at("entry").at("params").at("account_name") == "y");
 }
 
 TEST_CASE("Fight：候选、排班、库存快照、临期药和运行中派生参数")

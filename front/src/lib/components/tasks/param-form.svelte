@@ -28,6 +28,7 @@
 	import ParamField from './param-field.svelte';
 	import ParamRecruitExpedite from './param-recruit-expedite.svelte';
 	import ParamStarsField from './param-stars-field.svelte';
+	import StartupForm from './startup-form.svelte';
 	import RawParamsEditor from './raw-params-editor.svelte';
 
 	const entry = $derived(tasksSession.selectedEntry);
@@ -372,6 +373,14 @@
 										<FightForm {entry} running={tasksSession.running} onError={reportDraftError} />
 									{:else if entry.type === 'Infrast'}
 										<InfrastForm {entry} running={tasksSession.running} issues={issueByField} />
+									{:else if entry.type === 'StartUp'}
+										<StartupForm
+											entryIndex={entryIndex ?? 0}
+											{entry}
+											running={tasksSession.running}
+											{runtimeLocked}
+											issues={issueByField}
+										/>
 									{:else if entry.type === 'Recruit'}
 										<!-- 加急许可不落盘：按上游顺序插在「最大招募次数」与星级之间。 -->
 										{@render fieldRows(

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { resetScans } from '$lib/api/recognition.svelte.js';
+	import { appConfig } from '$lib/api/app-config.svelte.js';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import * as Card from '$lib/components/ui/card/index.js';
@@ -70,6 +71,7 @@
 				body: JSON.stringify(next)
 			});
 			doc = response.config ?? next;
+			appConfig.applyDocument(doc);
 			savedClientType = clientType;
 			resetScans();
 			toast.success(t('Web.Settings.Game.Saved'));

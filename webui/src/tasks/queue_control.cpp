@@ -4,6 +4,8 @@
 #include "tasks/task_registry.h"
 #include "tasks/task_run_tracker.h"
 
+#include "config/config_store.h"
+
 #include <spdlog/spdlog.h>
 
 #include <utility>
@@ -22,7 +24,8 @@ std::optional<QueueControlError> normalized_current_queue(
         spdlog::warn("当前配置 task_queue 不是数组");
         return QueueControlError { QueueControlError::Kind::InvalidQueue };
     }
-    QueueValidation validation = validate_task_queue(*queue);
+    const TaskContext context { config::doc_client_type(doc), config::doc_is_pc_connection(doc) };
+    QueueValidation validation = validate_task_queue(*queue, context);
     if (!validation.ok) {
         spdlog::warn("当前配置任务队列无效: index={} field={} reason={}",
             validation.index, validation.field, validation.reason);
@@ -85,7 +88,8 @@ std::optional<QueueControlError> LiveParamUpdates::resolve_target(const TaskRunT
 
 std::optional<QueueControlError> LiveParamUpdates::dispatch(core::MaaCoreAdapter& adapter,
     std::size_t index, const nlohmann::json& entry, nlohmann::json old_params,
-    std::string_view client_type, Target target, const InfrastPlanResolver& infrast)
+    const TaskContext& context, Target target, const InfrastPlanResolver& infrast,
+    const nlohmann::json* old_gui)
 {
     if (!target.live)
         return std::nullopt;
@@ -114,8 +118,9 @@ std::optional<QueueControlError> LiveParamUpdates::dispatch(core::MaaCoreAdapter
                 index, failure->field, failure->reason);
         }
     }
-    apply_derived_task_params(type, params, client_type);
-    apply_derived_task_params(type, old_params, client_type);
+    const nlohmann::json* gui = entry.contains("gui") ? &entry.at("gui") : nullptr;
+    apply_derived_task_params(type, params, context, gui);
+    apply_derived_task_params(type, old_params, context, old_gui);
     snapshots_.push_back({ adapter, index, target.task_id, std::move(old_params) });
     if (!adapter.set_task_params(target.task_id, params)) {
         snapshots_.pop_back();
@@ -132,18 +137,27 @@ std::optional<QueueControlError> LiveParamUpdates::dispatch(core::MaaCoreAdapter
 
 std::optional<QueueControlError> LiveParamUpdates::apply_one(core::MaaCoreAdapter& adapter,
     const TaskRunTracker& tracker, std::size_t index, const nlohmann::json& entry,
-    nlohmann::json old_params, std::string_view client_type, const InfrastPlanResolver& infrast)
+    nlohmann::json old_params, const TaskContext& context, const InfrastPlanResolver& infrast,
+    const nlohmann::json* old_gui)
 {
     Target target;
     if (auto error = resolve_target(tracker, index, entry, target))
         return error;
-    return dispatch(adapter, index, entry, std::move(old_params), client_type, std::move(target),
-        infrast);
+    return dispatch(adapter, index, entry, std::move(old_params), context, std::move(target),
+        infrast, old_gui);
+}
+
+std::optional<QueueControlError> LiveParamUpdates::apply_one(core::MaaCoreAdapter& adapter,
+    const TaskRunTracker& tracker, std::size_t index, const nlohmann::json& entry,
+    nlohmann::json old_params, std::string_view client_type, const InfrastPlanResolver& infrast)
+{
+    return apply_one(adapter, tracker, index, entry, std::move(old_params),
+        TaskContext { std::string(client_type), false }, infrast, nullptr);
 }
 
 std::optional<QueueControlError> LiveParamUpdates::apply_changes(core::MaaCoreAdapter& adapter,
     const TaskRunTracker& tracker, const nlohmann::json& current_doc,
-    const nlohmann::json& incoming_queue, std::string_view client_type,
+    const nlohmann::json& incoming_queue, const TaskContext& context,
     const InfrastPlanResolver& infrast)
 {
     nlohmann::json current_queue;
@@ -168,12 +182,22 @@ std::optional<QueueControlError> LiveParamUpdates::apply_changes(core::MaaCoreAd
         if (incoming.at("params") == old_params) {
             continue;
         }
-        if (auto error = dispatch(adapter, index, incoming, std::move(old_params), client_type,
-                std::move(target), infrast)) {
+        const nlohmann::json* old_gui = current.contains("gui") ? &current.at("gui") : nullptr;
+        if (auto error = dispatch(adapter, index, incoming, std::move(old_params), context,
+                std::move(target), infrast, old_gui)) {
             return error;
         }
     }
     return std::nullopt;
+}
+
+std::optional<QueueControlError> LiveParamUpdates::apply_changes(core::MaaCoreAdapter& adapter,
+    const TaskRunTracker& tracker, const nlohmann::json& current_doc,
+    const nlohmann::json& incoming_queue, std::string_view client_type,
+    const InfrastPlanResolver& infrast)
+{
+    return apply_changes(adapter, tracker, current_doc, incoming_queue,
+        TaskContext { std::string(client_type), false }, infrast);
 }
 
 } // namespace maaweb::webui::tasks

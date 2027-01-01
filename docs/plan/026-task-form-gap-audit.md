@@ -4,7 +4,7 @@
 > 现状：MaaWeb `front/src/lib/components/tasks/*`、`front/src/lib/tasks/*`、`front/src/lib/api/tasks.svelte.ts`、`webui/src/tasks/task_registry.cpp`、`webui/src/tasks/task_queue.cpp`、`webui/src/tasks/task_executor.cpp`。
 > 关联：[一键长草页对齐计划](011-taskqueue-parity.md)、[任务配置与设置联动](013-task-settings-linkage.md)、[全局设置](018-global-settings-parity.md)、[资源接口（二）](023-resource-data-api-parity.md)、[日志展示](012-subtask-log-parity.md)、[工具箱](017-toolbox-parity.md)、[架构说明](001-architecture.md)、[统一日程内核](027-schedule-kernel.md)。
 > 本文是 2026 年底至 2027-01-02 实现的逐表单对照审计快照，不改变 [011](011-taskqueue-parity.md) 的优先级裁决；[011](011-taskqueue-parity.md) 已记录为有意取舍的项在此标注「取舍」，其余均为当前代码真实缺口。本文只记录现状与建议排序，落地前仍按 [002](002-mvp.md) 流程移入里程碑并补验收标准。
-> **覆盖说明（2027-01-02）**：P1.1 / P1.2 / P1.6 由 [027](027-schedule-kernel.md) 统一覆盖（基建周排班生效、方案时段改由 daemon 按本机墙钟解析、Mall 每日与 Award 月度执行记录），落地后这三条改为已关闭；P1.2 的「取舍说明」已随 [023](023-resource-data-api-parity.md) 契约重开而失效（见 [000](000-overview.md) D27）。P1.3（Recruit 加急许可语义）已于 2027-01-02 修复并关闭。
+> **覆盖说明（2027-01-02）**：P1.1 / P1.2 / P1.6 由 [027](027-schedule-kernel.md) 统一覆盖（基建周排班生效、方案时段改由 daemon 按本机墙钟解析、Mall 每日与 Award 月度执行记录），落地后这三条改为已关闭；P1.2 的「取舍说明」已随 [023](023-resource-data-api-parity.md) 契约重开而失效（见 [000](000-overview.md) D27）。P1.3（Recruit 加急许可语义）与 P1.4（StartUp 客户端/PC 门控）已于 2027-01-02 修复并关闭。
 
 ## 总览
 
@@ -16,7 +16,7 @@
 | Mall 信用交易所 | 基础字段 | 「仅一次/天」开关与记录、优先/黑名单默认值、编队 0–4 下拉、客户端默认黑名单、跨 Fight 联动 | P1/P2 |
 | Award 领取奖励 | 基础 7 项 | 凭证交易所月度兑换整套缺失、`recruit` 标签错误、危险选项确认、月度记录回写 | P2 |
 | Roguelike 肉鸽 | 仅 descriptor 级 | 开局干员 1/2/3 号位、分队/职业组/收藏品/密文板/黑流结构化表单、条件序列化与默认值 | P1/P2 |
-| StartUp 开始唤醒 | 极简 | 账号切换开关与显隐、按客户端/PC 模式门控、`account_name` 规范化、帮助文案 | **P1** |
+| StartUp 开始唤醒 | 表单/门控完整 | 手动「立即切换」入口、运行中编辑性与上游差异 | P2 |
 | CloseDown 关闭游戏 | 已注册、仅原始 JSON | 无字段却展示原始 JSON；应由后处理/定时触发 | P3 |
 | SwitchTheme 更换主题 | 对齐 | 无实质字段缺口 | — |
 | Custom 自定任务 | 已注册、仅原始 JSON | 无 debug 入口与专用表单、`task_names`/`sequential`/`params` 无校验 | P3（工具箱前置 P2） |
@@ -59,6 +59,7 @@
 - 上游：仅非 PC 且客户端为 `Official/Bilibili/Txwy/KR` 时显示/序列化账号名；PC 下隐藏「启动客户端」并强制 `StartGame=false`（`StartUpTaskUserControl.xaml:23-32,68`、`StartUpTaskUserControlModel.cs:45-53,110-121`、`GameSettingsUserControlModel.cs:47-58`）。
 - MaaWeb 依据：`webui/src/tasks/task_registry.cpp:77-82,294-398`、`front/src/lib/tasks/param-layout.ts:164-347`。
 - 关联：[013 S2](013-task-settings-linkage.md) 仍未完成；`account_name` 在 PC/不支持客户端下需清空，`AccountSwitchEnabled` 等 GUI 键需从 params 剥离。
+- **处置（2027-01-02，已关闭）**：StartUp 表单改为专用 `startup-form.svelte`——账号切换开关存于条目级 `gui.startup.account_switch_enabled`（缺省按 `account_name` 非空迁移，对齐 WPF），输入框随开关显隐并补齐 `Connection.AccountSwitch.Tip`；非 PC 且客户端为 `Official/Bilibili/txwy/YoStarKR` 才显示账号切换，PC 隐藏启动客户端并提示，前端从全局 `game.client_type` / `connection.config` 快照取数并在设置保存、连接持久化、任务页聚焦时刷新。daemon 规范化与派发均按 `TaskContext{client_type,pc_connection}` 执行：`account_name` trim，PC/不支持客户端清空，开关关闭不发；PC 强制 `start_game_enabled=false`；`params` 中的 `AccountSwitchEnabled` / `account_switch_enabled` / `gui` 剥离；队列/配置读写、单项热更新与自动连接共用同一上下文。手动「立即切换」入口与运行中锁定差异保留在 P2.7。
 
 ### P1.5 Roguelike 开局干员结构化表单缺失
 
@@ -197,8 +198,7 @@
 ### P2.7 StartUp / CloseDown / SwitchTheme / 其他任务
 
 **StartUp**
-- 缺 `AccountSwitchEnabled` 开关；账号名输入框应随开关显隐；缺「立即切换」手动执行入口（若后端提供触发能力）与 `Connection.AccountSwitch.Tip`；`account_name` 未 trim/未校验非空，旧配置迁移 `AccountSwitchEnabled ??= !string.IsNullOrEmpty(AccountName)` 未实现。（`StartUpTaskUserControl.xaml:23-62`、`StartUpTaskUserControlModel.cs:55-81`、`StartUpTask.cs:30-34` vs `task_registry.cpp:77-82,300-356`、`param-schema.ts:6-9`）[013 S2]
-- 运行中可编辑性与上游不同：上游整块 `IsEnabled=Run.Idle`，MaaWeb 标为可热更新。（`TaskQueueView.xaml:655-657` vs `task_registry.cpp:78-81`）
+- 剩余：缺「立即切换」手动执行入口（`Connection.AccountSwitch.ManualRun`，若后端提供触发能力）；运行中可编辑性与上游不同：上游整块 `IsEnabled=Run.Idle`，MaaWeb 标为可热更新。（`StartUpTaskUserControl.xaml:23-62`、`StartUpTaskUserControlModel.cs:55-81`、`TaskQueueView.xaml:655-657` vs `task_registry.cpp:78-81`）[013 S2；开关/显隐/门控/trim/迁移已随 P1.4 完成]
 
 **CloseDown**
 - 无字段描述符却走原始 JSON 编辑器且可透传任意参数；上游该类型无表单、仅由 PostAction/定时触发。建议补只读/提示或归入后处理内部类型。（`AsstCloseDownTask.cs:26-41`、`TaskQueueViewModel.cs:1793-1807` vs `task_registry.cpp:83-85`、`param-form.svelte:43,336-345`）
@@ -221,8 +221,8 @@
 
 ## P2.8 跨任务共性问题
 
-1. **全局设置未注入任务**：`third_party` 配置已有但未注入 Fight/Recruit；Mall 客户端默认黑名单、StartUp 连接/客户端门控同样缺失（[013](013-task-settings-linkage.md) S1 只完成 `client_type/server` 派生）。
-2. **任务级 `gui` 与 `ClearTaskData`**：仅 fight/recruit/infrast；复制任务深拷贝 `gui`，无清空执行记录机制；缺 mall/award/roguelike 状态（[011 P2.5](011-taskqueue-parity.md#p25-任务级-gui-状态与执行记录cleartaskdata)）。
+1. **全局设置未注入任务**：`third_party` 配置已有但未注入 Fight/Recruit；Mall 客户端默认黑名单同样缺失（[013](013-task-settings-linkage.md) S1 完成 `client_type/server` 派生，S2 完成 StartUp 门控）。
+2. **任务级 `gui` 与 `ClearTaskData`**：仅 fight/recruit/infrast/startup；复制任务深拷贝 `gui`，无清空执行记录机制；缺 mall/award/roguelike 状态（[011 P2.5](011-taskqueue-parity.md#p25-任务级-gui-状态与执行记录cleartaskdata)）。
 3. **条件序列化/规范化层缺失**：WPF 构造 `Asst*Task` 时按模式/主题/开关裁剪隐藏字段并做派生；MaaWeb 多数原样下发 `params`，隐藏字段旧值会残留。
 4. **默认值未写回 params**：新任务只创建 `{}`，descriptor 默认值仅用于展示，导致缺省行为与 WPF 不一致（Mall 黑名单、Roguelike 多项、Fight `series` 等）。
 5. **校验不完整**：前端依赖 descriptor min/max/enum，后端仅通用类型 + Recruit 特例；原始 JSON/外部 API 可写入大量非法/越界值。
@@ -246,7 +246,7 @@
 
 ## 建议实施顺序
 
-1. **P1 行为修正**：Infrast 周排班与方案时间轮换可靠性（027）；Recruit 加急许可语义（已完成）；StartUp 客户端/PC 门控与 `account_name` 清理；未知任务类型加载降级。
+1. **P1 行为修正**：Infrast 周排班与方案时间轮换可靠性（027）；Recruit 加急许可语义（已完成）；StartUp 客户端/PC 门控与 `account_name` 清理（已完成）；未知任务类型加载降级。
 2. **P2 数据正确性**：Mall 默认优先/黑名单与编队下拉、仅一次/天；Award 标签修正 + 月度兑换全套（含记录）；Infrast 菲亚梅塔槽位与阈值校验；Roguelike 默认值/条件序列化与开局干员表单；Fight/Recruit 第三方上报全局化（[013 S3](013-task-settings-linkage.md)）。
 3. **P2/P3 大块能力**：Roguelike 完整表单、OperProgress/UserDataUpdate/DepotMaintain、PostAction、ClearTaskData/执行记录回写、Roguelike Wait & Stop。
 4. **改由 [027](027-schedule-kernel.md) 统一覆盖**：Infrast 周排班与方案时段（P1.1 / P1.2）、Mall 每日与 Award 月度记录（P1.6）不再按单表单逐个实现，统一走日程内核的 M5.0–M5.2（见 [002](002-mvp.md)）；其余条目顺序不变。

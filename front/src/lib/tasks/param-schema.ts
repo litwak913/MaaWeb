@@ -4,7 +4,7 @@ import type { MessageKey } from '$lib/i18n/index.svelte.js';
 /** 字段标签：优先 WPF 同概念键，无对应概念归 Web.Task.Field.*；未知字段回退字段名 */
 const FIELD_LABEL_KEYS: Record<string, Record<string, MessageKey>> = {
 	StartUp: {
-		account_name: 'Connection.AccountSwitch',
+		account_name: 'Web.Task.Field.AccountName',
 		start_game_enabled: 'Connection.LaunchClient'
 	},
 	CloseDown: {},

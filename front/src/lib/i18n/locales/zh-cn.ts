@@ -163,7 +163,11 @@ export const zhCn = {
 
 	// ---- 任务参数表单字段标签（WPF 复用键）----
 	'Connection.AccountSwitch': '账号切换',
+	'Connection.AccountSwitch.Tip':
+		'需要切换至的账号，留空以禁用。\n输入登录界面显示的内容，如 ｢123****4567｣，可输入 ｢123****4567｣、｢4567｣ 或 ｢23****45｣\n繁中服和韩服账号为 Email，如 ｢ab****01@gmail.com｣，建议填不含星号的明文片段，如 ｢01@gmail｣。\n仅支持官服、B服、繁中服及韩服，不支持第三方登录方式。',
 	'Connection.LaunchClient': '是否启动客户端',
+	'Web.Task.Field.AccountName': '账号名',
+	'Web.Startup.PcModeHint': 'PC 连接模式下不启动客户端，也不支持账号切换。',
 	'Settings.ThirdParty.PenguinId': '汇报 ID（仅数字部分）',
 	'Game.Operator': '干员',
 	'Roguelike.StartingCoreChar': '开局{key=Game.Operator}',

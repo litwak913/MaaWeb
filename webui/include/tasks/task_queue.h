@@ -20,7 +20,8 @@ struct EntryValidation {
     nlohmann::json normalized;
 };
 
-EntryValidation validate_task_entry(const nlohmann::json& entry);
+EntryValidation validate_task_entry(const nlohmann::json& entry,
+    const TaskContext& context = TaskContext { });
 
 // 整队列校验：输入须为数组；允许空、允许重复 type、保留顺序。
 struct QueueValidation {
@@ -31,7 +32,8 @@ struct QueueValidation {
     nlohmann::json normalized = nlohmann::json::array();
 };
 
-QueueValidation validate_task_queue(const nlohmann::json& queue);
+QueueValidation validate_task_queue(const nlohmann::json& queue,
+    const TaskContext& context = TaskContext { });
 
 // 两份已规范化队列的结构是否一致（长度 + 每条 type/enabled/name；不比较 params、gui）。
 bool same_queue_structure(const nlohmann::json& lhs, const nlohmann::json& rhs);

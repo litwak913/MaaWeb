@@ -37,9 +37,11 @@ void bind_config_api(HttpServerConfig& config, app::DaemonContext ctx,
             return error_reply(validation.status, validation.code, validation.params);
         }
         // validate_config 已保证 task_queue 合法；此处取规范化结果供运行中比对与落盘
+        const tasks::TaskContext task_context { config::doc_client_type(parsed),
+            config::doc_is_pc_connection(parsed) };
         const auto task_queue = parsed.find("task_queue");
         if (task_queue != parsed.end()) {
-            *task_queue = tasks::validate_task_queue(*task_queue).normalized;
+            *task_queue = tasks::validate_task_queue(*task_queue, task_context).normalized;
             // 自定义基建方案：旧绝对路径改写为逻辑 ID，越界或越权路径拒绝落盘。
             if (const auto failure
                 = tasks::normalize_infrast_queue(*task_queue, ctx.infrast_resolver)) {
@@ -85,8 +87,10 @@ void bind_config_api(HttpServerConfig& config, app::DaemonContext ctx,
         if (ctx.core_adapter && ctx.core_adapter->running()) {
             const auto empty_queue = nlohmann::json::array();
             const auto& incoming = task_queue == parsed.end() ? empty_queue : *task_queue;
+            const tasks::TaskContext live_context { after_client_type,
+                config::doc_is_pc_connection(parsed) };
             if (const auto error = updates.apply_changes(*ctx.core_adapter, ctx.task_tracker,
-                    before, incoming, after_client_type, ctx.infrast_resolver)) {
+                    before, incoming, live_context, ctx.infrast_resolver)) {
                 return queue_error_reply(*error);
             }
         }

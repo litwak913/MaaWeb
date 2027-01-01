@@ -137,6 +137,11 @@ export interface RecruitGui {
 	disabled_level3_recruitment_permit_reserve?: number;
 }
 
+/** 开始唤醒界面偏好（不发送给 core）：账号切换开关仅控制是否下发 account_name。 */
+export interface StartupGui {
+	account_switch_enabled?: boolean;
+}
+
 /** 基建房间表条目：完整 11 间（含未启用），顺序即自定义/轮换模式的执行顺序。 */
 export interface InfrastRoom {
 	room: string;
@@ -293,7 +298,13 @@ export interface TaskEntry {
 	enabled: boolean;
 	params: Record<string, unknown>;
 	name?: string;
-	gui?: { fight?: FightGui; recruit?: RecruitGui; infrast?: InfrastGui; [key: string]: unknown };
+	gui?: {
+		fight?: FightGui;
+		recruit?: RecruitGui;
+		infrast?: InfrastGui;
+		startup?: StartupGui;
+		[key: string]: unknown;
+	};
 }
 
 /** GET /api/tasks 响应 */

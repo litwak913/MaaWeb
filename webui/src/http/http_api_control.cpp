@@ -245,11 +245,12 @@ namespace {
             }
         }
         const auto client = config::doc_client_type(doc);
+        const tasks::TaskContext task_context { client, config::doc_is_pc_connection(doc) };
         if (auto error = prepare_fights(ctx, lock, doc, queue, selection, stone_once, skipped))
             return *error;
         if (ctx.core_adapter->connected()) {
             return start_reply(tasks::start_task_queue(*ctx.core_adapter, queue, ctx.task_tracker,
-                selection, client, ctx.infrast_resolver));
+                selection, task_context, ctx.infrast_resolver));
         }
         core::AsyncCallId call_id = core::kInvalidAsyncCallId;
         switch (ctx.start_coordinator.begin(queue, selection, call_id)) {

@@ -30,6 +30,9 @@ bool is_valid_client_type(std::string_view value);
 // 均不可用时回落 kDefaultClientType（不做自动写盘迁移）。
 std::string doc_client_type(const nlohmann::json& doc);
 
+// connection.config 是否为 PC 连接模式（去首尾空白后精确等于 "PC"）。
+bool doc_is_pc_connection(const nlohmann::json& doc);
+
 // third_party 可缺省，旧文档读取时不补写。
 std::string doc_third_party_penguin_id(const nlohmann::json& doc);
 bool doc_third_party_bool(const nlohmann::json& doc, std::string_view key, bool fallback);

@@ -85,7 +85,7 @@ StartQueueResult validate_start_selection(const nlohmann::json& normalized_queue
 
 StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
     const nlohmann::json& normalized_queue, TaskRunTracker& tracker,
-    const StartSelection& selection, std::string_view client_type,
+    const StartSelection& selection, const TaskContext& context,
     const InfrastPlanResolver& infrast)
 {
     if (core_adapter.running()) {
@@ -140,7 +140,8 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
             = type == "Recruit" && selection.recruit_expedite_once.contains(index);
         if (expedite_once)
             params["expedite"] = true;
-        apply_derived_task_params(type, params, client_type);
+        const nlohmann::json* gui = entry.contains("gui") ? &entry.at("gui") : nullptr;
+        apply_derived_task_params(type, params, context, gui);
         const core::TaskId task_id = core_adapter.append_task(type, params);
         if (task_id <= core::kInvalidTaskId) {
             spdlog::warn("追加任务失败，回滚待跑队列: index={} type={}", index, type);
@@ -161,7 +162,8 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
     }
 
     const auto count = active.size();
-    tracker.register_active_tasks(std::move(active), selection.tool, client_type, core_adapter.mode());
+    tracker.register_active_tasks(
+        std::move(active), selection.tool, context.client_type, core_adapter.mode());
     if (!core_adapter.start()) {
         spdlog::warn("core 启动失败，清空本轮任务并重置跟踪状态");
         tracker.clear_active_tasks();
@@ -171,6 +173,15 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
 
     spdlog::info("任务队列已启动: {} 条 [{}]", count, ids);
     return { };
+}
+
+StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
+    const nlohmann::json& normalized_queue, TaskRunTracker& tracker,
+    const StartSelection& selection, std::string_view client_type,
+    const InfrastPlanResolver& infrast)
+{
+    return start_task_queue(core_adapter, normalized_queue, tracker, selection,
+        TaskContext { std::string(client_type), false }, infrast);
 }
 
 } // namespace maaweb::webui::tasks

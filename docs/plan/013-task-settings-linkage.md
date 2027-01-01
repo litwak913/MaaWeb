@@ -3,7 +3,7 @@
 > 基准：`MaaWpfGui/Views/UserControl/TaskQueue/*.xaml`、`ViewModels/UserControl/TaskQueue/*.cs`、`Models/AsstTasks/*.cs`、`ViewModels/UserControl/Settings/GameSettingsUserControlModel.cs`、`ViewModels/UI/SettingsViewModel.cs`。
 > 现状：`webui/src/tasks/task_registry.cpp`、`webui/src/tasks/connect_request.cpp`、`webui/src/http/http_api_config.cpp`、`front/src/lib/tasks/param-schema.ts`、`front/src/lib/api/connect.svelte.ts`。
 > 关联：`004-connection-settings.md`（连接设置页）、`011-taskqueue-parity.md`（P2.4 StartUp / 表单完整度）、`018-global-settings-parity.md`（全局设置/第三方扩展/运行时）、`001-architecture.md`（配置 schema / API 契约）、`003-backlog.md`。
-> 进度：S1 已落地。S2–S4 涉及 API 或配置变更时先同步 [001](001-architecture.md)。
+> 进度：S1、S2 已落地。S3–S4 涉及 API 或配置变更时先同步 [001](001-architecture.md)。
 
 ## 结论与边界
 
@@ -111,12 +111,12 @@ WPF 一键长草与设置页的联动分三类，MaaWeb 不能按「任务页上
 
 **验收**：界面上不存在逐任务的客户端类型/服务器字段；同一时刻连接与所有任务使用同一客户端类型；修改全局客户端后重启/重连得到的参数一致；旧配置和原始 API 传入冲突值不会产生分裂状态。
 
-### S2 · 开始唤醒表单收敛
+### S2 · 开始唤醒表单收敛 — 已落地（2027-01-02，[026 P1.4](026-task-form-gap-audit.md)）
 
-- [ ] 保持长草页不内嵌连接表单；连接未配置或失效时引导去 `/settings/connection`，Start 仍走自动连接。
-- [ ] 补齐 `AccountSwitchEnabled`（或等价状态）与 `account_name` 的联动校验；按全局连接模式/客户端类型显隐禁用。注意它只是 WPF 侧是否发送账号名的开关，**不得透传给 core**：MaaWeb 可采用「账号名非空即启用」的简化语义，或复用 [011](011-taskqueue-parity.md) P2.5 的条目级 GUI 状态字段并在 append/hot-update 前剥离；选定后同步 [001](001-architecture.md) 的任务 params/状态契约。
-- [ ] `start_game_enabled` 默认 false，PC 模式禁用/置 false；运行中热更规则以 core 受理为准。
-- [ ] 账号切换手动执行只作为可选动作，不引入新的配置存储。
+- [x] 保持长草页不内嵌连接表单；连接未配置或失效时引导去 `/settings/connection`，Start 仍走自动连接。
+- [x] 补齐 `AccountSwitchEnabled` 与 `account_name` 的联动：任务级 `gui.startup.account_switch_enabled`（缺失时按账号名非空迁移）只控制是否下发账号名，规范化时从 `params` 剥离 `AccountSwitchEnabled` / `account_switch_enabled` / `gui`；按全局连接模式/客户端类型显隐与清理。契约已同步 [001](001-architecture.md)。
+- [x] `start_game_enabled` 默认 false，PC 模式隐藏并强制置 false；前端 `app-config` 快照在设置保存/连接持久化/页面聚焦时刷新。
+- [x] 账号切换手动执行只作为可选动作，不引入新的配置存储（本期不加入口，见 [026 P2.7](026-task-form-gap-audit.md)）。
 
 **验收**：开始唤醒面板只显示账号切换、账号名、是否启动客户端及必要说明；不再出现连接/客户端类型字段；账号切换在日服/国际服或 PC 模式下不可用。
 

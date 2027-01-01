@@ -204,6 +204,52 @@ TEST_CASE("start_task_queue 按全局客户端注入派生字段：旧残留值�
     CHECK(eventually_true([&] { return !stub.running(); }));
 }
 
+TEST_CASE("start_task_queue StartUp：按连接模式与客户端门控账号和启动客户端")
+{
+    Collector collector;
+    RecordingStub stub(collector.callbacks(), fast_stub());
+    load_and_connect(stub, collector);
+
+    nlohmann::json entry = enabled_entry("StartUp",
+        { { "account_name", " acc " }, { "start_game_enabled", true } });
+    entry["gui"]["startup"]["account_switch_enabled"] = true;
+    const nlohmann::json queue = nlohmann::json::array({ entry });
+    tasks::TaskRunTracker tracker;
+
+    REQUIRE(tasks::start_task_queue(
+        stub, queue, tracker, { }, tasks::TaskContext { "Official", true })
+            .ok());
+    REQUIRE(stub.appended.size() == 1);
+    CHECK(stub.appended[0].params.at("client_type") == "Official");
+    CHECK(stub.appended[0].params.at("start_game_enabled") == false);
+    CHECK_FALSE(stub.appended[0].params.contains("account_name"));
+    REQUIRE(collector.wait_for_msg(AsstMsg::AllTasksCompleted));
+    CHECK(eventually_true([&] { return !stub.running(); }));
+
+    stub.appended.clear();
+    REQUIRE(tasks::start_task_queue(
+        stub, queue, tracker, { }, tasks::TaskContext { "YoStarEN", false })
+            .ok());
+    REQUIRE(stub.appended.size() == 1);
+    CHECK(stub.appended[0].params.at("client_type") == "YoStarEN");
+    CHECK(stub.appended[0].params.at("start_game_enabled") == true);
+    CHECK_FALSE(stub.appended[0].params.contains("account_name"));
+    REQUIRE(collector.wait_for_msg(AsstMsg::AllTasksCompleted));
+    CHECK(eventually_true([&] { return !stub.running(); }));
+
+    stub.appended.clear();
+    entry["gui"]["startup"]["account_switch_enabled"] = false;
+    const nlohmann::json switch_off = nlohmann::json::array({ entry });
+    REQUIRE(tasks::start_task_queue(
+        stub, switch_off, tracker, { }, tasks::TaskContext { "Official", false })
+            .ok());
+    REQUIRE(stub.appended.size() == 1);
+    CHECK_FALSE(stub.appended[0].params.contains("account_name"));
+    CHECK(stub.appended[0].params.at("start_game_enabled") == true);
+    REQUIRE(collector.wait_for_msg(AsstMsg::AllTasksCompleted));
+    CHECK(eventually_true([&] { return !stub.running(); }));
+}
+
 TEST_CASE("start_task_queue Recruit：一次性加急按选区注入并登记，不污染队列与下一轮")
 {
     Collector collector;

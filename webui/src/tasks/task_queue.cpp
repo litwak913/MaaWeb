@@ -74,9 +74,33 @@ namespace {
         return { };
     }
 
+    // StartUp 的账号切换开关只存于 gui.startup，不发送 core。
+    // 旧配置缺失该键时按账号名非空迁移为开启（对齐 WPF StartUpTask.OnDeserialized）。
+    ParamFailure normalize_startup_gui(nlohmann::json& gui, const nlohmann::json& params)
+    {
+        auto it = gui.find("startup");
+        if (it == gui.end()) {
+            const auto name = params.find("account_name");
+            if (name == params.end() || !name->is_string()
+                || name->get_ref<const std::string&>().empty()) {
+                return { };
+            }
+            gui["startup"] = nlohmann::json { { "account_switch_enabled", true } };
+            return { };
+        }
+        if (!it->is_object()) {
+            return { false, "gui.startup", "invalid_type" };
+        }
+        if (const auto enabled = it->find("account_switch_enabled");
+            enabled != it->end() && !enabled->is_boolean()) {
+            return { false, "gui.startup.account_switch_enabled", "invalid_type" };
+        }
+        return { };
+    }
+
 } // namespace
 
-EntryValidation validate_task_entry(const nlohmann::json& entry)
+EntryValidation validate_task_entry(const nlohmann::json& entry, const TaskContext& context)
 {
     if (!entry.is_object()) {
         return { false, "", "invalid_type", nlohmann::json() };
@@ -118,7 +142,7 @@ EntryValidation validate_task_entry(const nlohmann::json& entry)
         params = *params_it;
     }
 
-    const ParamFailure failure = normalize_task_params(*spec, params);
+    const ParamFailure failure = normalize_task_params(*spec, params, context);
     if (!failure.ok) {
         return { false, failure.field, failure.reason, nlohmann::json() };
     }
@@ -139,7 +163,7 @@ EntryValidation validate_task_entry(const nlohmann::json& entry)
     if (!name.empty()) {
         normalized["name"] = std::move(name);
     }
-    if (entry.contains("gui") || type == "Fight") {
+    if (entry.contains("gui") || type == "Fight" || type == "StartUp") {
         auto gui = entry.value("gui", nlohmann::json::object());
         if (!gui.is_object()) {
             return { false, "gui", "invalid_type", nlohmann::json() };
@@ -155,6 +179,12 @@ EntryValidation validate_task_entry(const nlohmann::json& entry)
                 return { false, result.field, result.reason, nlohmann::json() };
             }
         }
+        if (type == "StartUp") {
+            const auto result = normalize_startup_gui(gui, normalized.at("params"));
+            if (!result.ok) {
+                return { false, result.field, result.reason, nlohmann::json() };
+            }
+        }
         if (!gui.empty()) {
             normalized["gui"] = std::move(gui);
         }
@@ -162,7 +192,7 @@ EntryValidation validate_task_entry(const nlohmann::json& entry)
     return { true, "", "", std::move(normalized) };
 }
 
-QueueValidation validate_task_queue(const nlohmann::json& queue)
+QueueValidation validate_task_queue(const nlohmann::json& queue, const TaskContext& context)
 {
     if (!queue.is_array()) {
         return { false, 0, "queue", "invalid_type", nlohmann::json::array() };
@@ -170,7 +200,7 @@ QueueValidation validate_task_queue(const nlohmann::json& queue)
 
     nlohmann::json normalized = nlohmann::json::array();
     for (std::size_t index = 0; index < queue.size(); ++index) {
-        EntryValidation entry = validate_task_entry(queue.at(index));
+        EntryValidation entry = validate_task_entry(queue.at(index), context);
         if (!entry.ok) {
             return { false, index, std::move(entry.field), std::move(entry.reason),
                 nlohmann::json::array() };

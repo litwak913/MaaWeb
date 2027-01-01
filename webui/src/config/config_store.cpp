@@ -238,6 +238,22 @@ bool is_valid_client_type(std::string_view value)
         || value == "YoStarJP" || value == "YoStarKR" || value == "txwy";
 }
 
+bool doc_is_pc_connection(const nlohmann::json& doc)
+{
+    if (!doc.is_object()) {
+        return false;
+    }
+    const auto connection = doc.find("connection");
+    if (connection == doc.end() || !connection->is_object()) {
+        return false;
+    }
+    const auto config = connection->find("config");
+    if (config == connection->end() || !config->is_string()) {
+        return false;
+    }
+    return trim_copy(config->get_ref<const std::string&>()) == "PC";
+}
+
 std::string doc_client_type(const nlohmann::json& doc)
 {
     if (!doc.is_object()) {
@@ -349,7 +365,8 @@ ApplyResult validate_config(const nlohmann::json& body)
             return make_apply_error(400, "invalid_task_queue", nlohmann::json::object(),
                 "task_queue 必须为 JSON 数组");
         }
-        const tasks::QueueValidation validation = tasks::validate_task_queue(*task_queue);
+        const tasks::TaskContext context { doc_client_type(body), doc_is_pc_connection(body) };
+        const tasks::QueueValidation validation = tasks::validate_task_queue(*task_queue, context);
         if (!validation.ok) {
             return make_apply_error(400, "invalid_task_entry",
                 nlohmann::json {

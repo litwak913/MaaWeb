@@ -46,7 +46,10 @@ void bind_tasks_api(HttpServerConfig& config, app::DaemonContext ctx)
             spdlog::warn("PUT /api/tasks 缺少 queue 数组");
             return error_reply(400, "invalid_task_queue");
         }
-        tasks::QueueValidation validation = tasks::validate_task_queue(*queue_it);
+        const auto doc = ctx.config_store.document();
+        const tasks::TaskContext task_context { config::doc_client_type(doc),
+            config::doc_is_pc_connection(doc) };
+        tasks::QueueValidation validation = tasks::validate_task_queue(*queue_it, task_context);
         if (!validation.ok) {
             spdlog::warn("PUT /api/tasks 队列条目无效: index={} field={} reason={}",
                 validation.index, validation.field, validation.reason);
@@ -63,10 +66,8 @@ void bind_tasks_api(HttpServerConfig& config, app::DaemonContext ctx)
         }
         tasks::LiveParamUpdates updates;
         if (ctx.core_adapter && ctx.core_adapter->running()) {
-            const auto doc = ctx.config_store.document();
             if (const auto error = updates.apply_changes(*ctx.core_adapter, ctx.task_tracker,
-                    doc, validation.normalized, config::doc_client_type(doc),
-                    ctx.infrast_resolver)) {
+                    doc, validation.normalized, task_context, ctx.infrast_resolver)) {
                 return queue_error_reply(*error);
             }
         }
@@ -121,13 +122,18 @@ void bind_tasks_api(HttpServerConfig& config, app::DaemonContext ctx)
             return error_reply(404, "task_not_found", nlohmann::json { { "index", index } });
         }
         auto& entry = current_queue.at(index);
+        const std::optional<nlohmann::json> old_gui
+            = entry.contains("gui") ? std::optional<nlohmann::json>(entry.at("gui"))
+                                    : std::nullopt;
         auto old_params = std::exchange(entry.at("params"), *params_it);
         // 单项 PUT 整份替换 params。删除 stage 也要清空候选首项，避免旧计划恢复它。
         if (entry.at("type") == "Fight" && !params_it->contains("stage")
             && entry.contains("gui") && entry.at("gui").contains("fight")
             && entry.at("gui").at("fight").contains("stage_plan"))
             entry["gui"]["fight"]["stage_plan"][0] = "";
-        tasks::EntryValidation validation = tasks::validate_task_entry(entry);
+        const tasks::TaskContext task_context { config::doc_client_type(doc),
+            config::doc_is_pc_connection(doc) };
+        tasks::EntryValidation validation = tasks::validate_task_entry(entry, task_context);
         if (!validation.ok) {
             spdlog::warn("PUT /api/tasks/{}/params 参数无效: field={} reason={}", index,
                 validation.field, validation.reason);
@@ -145,8 +151,8 @@ void bind_tasks_api(HttpServerConfig& config, app::DaemonContext ctx)
         tasks::LiveParamUpdates updates;
         if (ctx.core_adapter && ctx.core_adapter->running()) {
             if (const auto error = updates.apply_one(*ctx.core_adapter, ctx.task_tracker,
-                    index, entry, std::move(old_params), config::doc_client_type(doc),
-                    ctx.infrast_resolver)) {
+                    index, entry, std::move(old_params), task_context, ctx.infrast_resolver,
+                    old_gui ? &*old_gui : nullptr)) {
                 return queue_error_reply(*error);
             }
         }
