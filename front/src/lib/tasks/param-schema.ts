@@ -70,7 +70,6 @@ const FIELD_LABEL_KEYS: Record<string, Record<string, MessageKey>> = {
 		select: 'Web.Task.Field.select',
 		confirm: 'Web.Task.Field.confirm',
 		times: 'Recruit.MaxTimes',
-		expedite: 'Recruit.AutoUseExpedited',
 		expedite_times: 'Web.Task.Field.expedite_times',
 		extra_tags_mode: 'Recruit.SelectStrategy',
 		refresh: 'Recruit.AutoRefresh',

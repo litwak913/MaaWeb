@@ -165,6 +165,8 @@ class TasksSession {
 	queue = $state<TaskEntry[]>([]);
 	// 跟随条目对象移动，不随 JSON、复制或重新加载传播。
 	stoneOnce = new SvelteSet<TaskEntry>();
+	/** 加急许可仅本轮生效：会话级一次性开关，不写入 params（对齐上游 UseExpedited）。 */
+	expediteOnce = new SvelteSet<TaskEntry>();
 	loaded = $state(false);
 	/** 当前选中条目下标（master-detail 选择源；模块单例保证切路由不丢） */
 	selectedIndex = $state<number | null>(null);
@@ -402,6 +404,7 @@ class TasksSession {
 			return false;
 		}
 		this.stoneOnce.delete(this.queue[index]);
+		this.expediteOnce.delete(this.queue[index]);
 		this.queue.splice(index, 1);
 		if (this.entryStatuses.length > index) {
 			this.entryStatuses.splice(index, 1);
@@ -547,7 +550,12 @@ class TasksSession {
 			if (Number(params.stone) > 0) this.stoneOnce.delete(entry);
 			entry.params = params;
 		} else if (entry.type === 'Recruit') {
-			this.queue[index] = reconcileRecruitCache({ ...entry, params });
+			const next = reconcileRecruitCache({ ...entry, params });
+			if (this.expediteOnce.has(entry)) {
+				this.expediteOnce.delete(entry);
+				this.expediteOnce.add(next);
+			}
+			this.queue[index] = next;
 		} else if (entry.type === 'Infrast') {
 			entry.params = params;
 			// 原始 JSON 改了 facility 后重建已存房间表，避免 gui 与参数不一致。
@@ -642,6 +650,7 @@ class TasksSession {
 				const next = Array.isArray(res?.queue) ? cloneQueue(res.queue) : [];
 				for (const entry of next) ensureInfrastDefaults(entry);
 				this.stoneOnce.clear();
+				this.expediteOnce.clear();
 				this.queue = next;
 				this.#baseline = cloneQueue(next);
 				this.loaded = true;
@@ -858,11 +867,14 @@ class TasksSession {
 						entry.type === previous[index]?.type && entry.enabled === previous[index]?.enabled
 				);
 			const once = previous.map((entry) => this.stoneOnce.has(entry));
+			const expedite = previous.map((entry) => this.expediteOnce.has(entry));
 			this.stoneOnce.clear();
+			this.expediteOnce.clear();
 			this.queue = next;
 			if (sameStructure)
 				this.queue.forEach((entry, i) => {
 					if (once[i]) this.stoneOnce.add(entry);
+					if (expedite[i]) this.expediteOnce.add(entry);
 				});
 			this.#baseline = cloneQueue(next);
 			if (!this.running) {
@@ -970,13 +982,22 @@ class TasksSession {
 					? [{ index: i, count: entry.gui?.fight?.disabled_stone ?? 1, entry }]
 					: [];
 			});
+			const recruit_expedite_once = [...selected].flatMap((i) => {
+				const entry = this.queue[i];
+				return entry?.type === 'Recruit' && this.expediteOnce.has(entry)
+					? [{ index: i, entry }]
+					: [];
+			});
 			const init: RequestInit = { method: 'POST' };
-			if (mode !== 'all' || fight_stone_once.length) {
+			if (mode !== 'all' || fight_stone_once.length || recruit_expedite_once.length) {
 				init.headers = { 'Content-Type': 'application/json' };
-				init.body = JSON.stringify({ mode, index, fight_stone_once });
+				init.body = JSON.stringify({ mode, index, fight_stone_once, recruit_expedite_once });
 			}
 			const accepted = await apiFetch<StartAccepted>('/api/start', init);
+			// 一次性开关在受理后即消耗：本轮未选中的条目也不保留到下一轮，
+			// 自动连接失败也不会带回，需重新勾选。
 			for (const item of fight_stone_once) this.stoneOnce.delete(item.entry);
+			this.expediteOnce.clear();
 			for (const skipped of accepted.skipped_indices ?? []) selected.delete(skipped);
 			if (!this.#runLive) {
 				this.chains = [];

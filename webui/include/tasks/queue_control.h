@@ -63,6 +63,7 @@ private:
         bool live = false;
         core::TaskId task_id = core::kInvalidTaskId;
         std::optional<FightRun> fight;
+        bool expedite_once = false;
     };
     struct Snapshot {
         core::MaaCoreAdapter& adapter;

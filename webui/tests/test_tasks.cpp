@@ -77,12 +77,13 @@ TEST_CASE("describe_task_types：类型唯一，数字枚举保留 JSON 类型�
         CHECK(value.is_number_integer());
     }
 
-    // 全局派生字段不进入 descriptor
+    // 全局派生字段不进入 descriptor；一次性加急许可不落盘，由 /api/start 注入
     CHECK(find_field_in_desc(desc, "StartUp", "client_type") == nullptr);
     CHECK(find_field_in_desc(desc, "CloseDown", "client_type") == nullptr);
     CHECK(find_field_in_desc(desc, "Fight", "client_type") == nullptr);
     CHECK(find_field_in_desc(desc, "Fight", "server") == nullptr);
     CHECK(find_field_in_desc(desc, "Recruit", "server") == nullptr);
+    CHECK(find_field_in_desc(desc, "Recruit", "expedite") == nullptr);
 }
 
 // ---- 条目校验与规范化 ----
@@ -193,6 +194,21 @@ TEST_CASE("Recruit：空星级数组、停用缓存校验、旧支援机械参�
     CHECK(tasks::validate_task_entry(entry).field == "gui.recruit");
     entry["gui"] = json::array();
     CHECK(tasks::validate_task_entry(entry).field == "gui");
+}
+
+TEST_CASE("Recruit：持久化 expedite 规范化移除（仅本轮由启动请求注入）")
+{
+    using nlohmann::json;
+    for (const auto& value : { json(true), json(false), json("yes") }) {
+        CAPTURE(value);
+        const auto r = tasks::validate_task_entry(json {
+            { "type", "Recruit" },
+            { "params", { { "select", { 4 } }, { "confirm", { 4 } }, { "expedite", value }, { "custom", 42 } } },
+        });
+        REQUIRE(r.ok);
+        CHECK_FALSE(r.normalized.at("params").contains("expedite"));
+        CHECK(r.normalized.at("params").at("custom") == 42);
+    }
 }
 
 TEST_CASE("SwitchTheme.themes：缺省规范化为 []（core set_params 要求键存在）")
@@ -537,6 +553,67 @@ TEST_CASE("Recruit：队列和配置保存 GUI，单项热更新仅下发参数�
     params["server"] = "CN";
     CHECK(stub.calls == std::vector<json> { params });
     CHECK(json::parse(read_text(file))["task_queue"][0]["gui"]["recruit"] == cache);
+}
+
+TEST_CASE("Recruit：本轮一次性加急在热更新与回滚中保持，不写入配置")
+{
+    using nlohmann::json;
+    struct ParamStub : core::CoreStub {
+        using CoreStub::CoreStub;
+        std::vector<json> calls;
+        bool running() const override { return true; }
+        bool set_task_params(core::TaskId, const json& params) override
+        {
+            calls.push_back(params);
+            return true;
+        }
+    };
+    TempDir tmp;
+    const auto file = tmp.path / "maaweb.json";
+    cfg::ConfigStore store { file };
+    REQUIRE(store.load_and_init().ok);
+    json queue = json::array({ { { "type", "Recruit" }, { "enabled", true },
+        { "params", { { "select", { 4 } }, { "confirm", { 3, 4 } }, { "times", 4 } } } } });
+    REQUIRE(store.apply_task_queue(queue).ok);
+    std::unique_ptr<core::MaaCoreAdapter> adapter = std::make_unique<ParamStub>(core::CoreCallbacks { });
+    auto& stub = static_cast<ParamStub&>(*adapter);
+    std::mutex mutex;
+    tasks::TaskRunTracker tracker;
+    tasks::ActiveTaskInfo info;
+    info.index = 0;
+    info.type = "Recruit";
+    info.task_id = 11;
+    info.status = "running";
+    info.expedite_once = true;
+    tracker.register_active_tasks({ info });
+    tasks::StartCoordinator coordinator(store, adapter, tracker, mutex);
+    const std::function<void()> shutdown;
+    const maaweb::webui::app::DaemonContext ctx { mutex, store, adapter, tracker, coordinator, shutdown };
+    http::HttpServerConfig api;
+    http::bind_tasks_api(api, ctx);
+    http::bind_config_api(api, ctx, { });
+
+    const auto reply = api.put_task_params(0, R"({"params":{"select":[4],"confirm":[3,4],"times":2}})");
+    REQUIRE(reply.status == 200);
+    REQUIRE(stub.calls.size() == 1);
+    CHECK(stub.calls[0].at("expedite") == true);
+    CHECK(stub.calls[0].at("server") == "CN");
+    CHECK(store.document().at("task_queue").at(0).at("params").at("times") == 2);
+    CHECK_FALSE(store.document().at("task_queue").at(0).at("params").contains("expedite"));
+
+    const json entry = store.document().at("task_queue").at(0);
+    auto next = entry;
+    next["params"]["times"] = 3;
+    {
+        tasks::LiveParamUpdates updates;
+        REQUIRE_FALSE(updates.apply_one(
+            stub, tracker, 0, next, entry.at("params"), "Official"));
+    }
+    REQUIRE(stub.calls.size() == 3);
+    CHECK(stub.calls[1].at("times") == 3);
+    CHECK(stub.calls[1].at("expedite") == true);
+    CHECK(stub.calls[2].at("times") == 2);
+    CHECK(stub.calls[2].at("expedite") == true);
 }
 
 TEST_CASE("队列热更新：下发被拒或写盘失败时补偿已受理的改动")

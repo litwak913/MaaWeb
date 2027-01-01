@@ -2,6 +2,8 @@
 
 #include "core/task_contract.h"
 
+#include <spdlog/spdlog.h>
+
 #include <algorithm>
 #include <iterator>
 #include <optional>
@@ -156,7 +158,6 @@ namespace {
                     f_json("select", nlohmann::json::array(), /*required=*/true, true),
                     f_json("confirm", nlohmann::json::array(), /*required=*/true, true),
                     f_int("times", 0, 0, std::nullopt, false, true),
-                    f_bool("expedite", false, false, true),
                     f_json("recruitment_time", nlohmann::json::object(), false, true),
                     f_enum("extra_tags_mode", { 0, 1, 2 }, 0, false, true),
                     f_str_array("first_tags", false, true),
@@ -373,6 +374,14 @@ ParamFailure normalize_task_params(const TaskTypeSpec& spec, nlohmann::json& par
         for (const auto* key : { "gui", "PreferTagEnabled", "PreserveTagEnabled",
                  "Level3RecruitmentPermitReserveEnabled" }) {
             params.erase(key);
+        }
+        // 加急许可仅本轮有效（对齐上游 UseExpedited 的 [JsonIgnore]）：任何来源的持久化值
+        // 都不落盘，只有 POST /api/start 的 recruit_expedite_once 会在追加与热更新前注入。
+        if (const auto expedite = params.find("expedite"); expedite != params.end()) {
+            if (expedite->is_boolean() && expedite->get<bool>()) {
+                spdlog::debug("丢弃持久化的 Recruit expedite：加急许可仅本轮有效");
+            }
+            params.erase(expedite);
         }
     }
     if (has_derived_client_type(spec.type)) {

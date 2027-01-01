@@ -17,7 +17,6 @@ export function newRecruit(): TaskEntry {
 			refresh: true,
 			force_refresh: true,
 			set_time: true,
-			expedite: false,
 			first_tags: [],
 			preserve_tags: [],
 			extra_tags_mode: 0,

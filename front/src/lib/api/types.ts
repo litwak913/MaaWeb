@@ -24,6 +24,8 @@ export type EntryRunStatus =
 /** 当前轮队列条目 ↔ core TaskId 活动映射（运行中改参定位 + 进度展示） */
 export interface ActiveTaskStatus {
 	stone_once?: boolean;
+	/** 本轮一次性启用加急许可（仅 Recruit；不落盘） */
+	expedite_once?: boolean;
 	/** 配置队列原下标（含 disabled 跳过项） */
 	index: number;
 	type: string;

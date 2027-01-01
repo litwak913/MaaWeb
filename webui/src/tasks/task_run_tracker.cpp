@@ -118,6 +118,16 @@ std::optional<FightRun> TaskRunTracker::fight_run(std::int64_t id) const
     return { };
 }
 
+bool TaskRunTracker::expedite_once(std::int64_t id) const
+{
+    std::lock_guard lock(mutex_);
+    for (const auto& task : active_tasks_) {
+        if (task.task_id == id)
+            return task.expedite_once;
+    }
+    return false;
+}
+
 std::vector<ActiveTaskInfo> TaskRunTracker::active_tasks() const
 {
     std::lock_guard lock(mutex_);

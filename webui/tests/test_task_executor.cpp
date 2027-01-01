@@ -204,6 +204,49 @@ TEST_CASE("start_task_queue 按全局客户端注入派生字段：旧残留值�
     CHECK(eventually_true([&] { return !stub.running(); }));
 }
 
+TEST_CASE("start_task_queue Recruit：一次性加急按选区注入并登记，不污染队列与下一轮")
+{
+    Collector collector;
+    RecordingStub stub(collector.callbacks(), fast_stub());
+    load_and_connect(stub, collector);
+
+    nlohmann::json queue = nlohmann::json::array({
+        enabled_entry("Recruit", { { "select", nlohmann::json::array({ 4 }) }, { "confirm", nlohmann::json::array({ 3, 4 }) } }),
+        enabled_entry("Recruit", { { "select", nlohmann::json::array({ 4 }) }, { "confirm", nlohmann::json::array({ 4 }) } }),
+    });
+    const auto queue_before = queue;
+    tasks::TaskRunTracker tracker;
+    tasks::StartSelection selection;
+    selection.recruit_expedite_once.insert(1);
+    REQUIRE(tasks::start_task_queue(stub, queue, tracker, selection, "Official").ok());
+    REQUIRE(stub.appended.size() == 2);
+    CHECK_FALSE(stub.appended[0].params.contains("expedite"));
+    CHECK(stub.appended[1].params.at("expedite") == true);
+    CHECK(stub.appended[1].params.at("server") == "CN");
+    CHECK(queue == queue_before); // 选区注入不写回队列
+    const auto active = tracker.active_tasks();
+    REQUIRE(active.size() == 2);
+    CHECK_FALSE(active[0].expedite_once);
+    CHECK(active[1].expedite_once);
+    CHECK_FALSE(tracker.expedite_once(active[0].task_id));
+    CHECK(tracker.expedite_once(active[1].task_id));
+
+    REQUIRE(collector.wait_for_msg(AsstMsg::AllTasksCompleted));
+    CHECK(eventually_true([&] { return !stub.running(); }));
+
+    stub.appended.clear();
+    tasks::StartSelection next;
+    REQUIRE(tasks::start_task_queue(stub, queue, tracker, next, "Official").ok());
+    REQUIRE(stub.appended.size() == 2);
+    CHECK_FALSE(stub.appended[0].params.contains("expedite"));
+    CHECK_FALSE(stub.appended[1].params.contains("expedite"));
+    const auto next_active = tracker.active_tasks();
+    REQUIRE(next_active.size() == 2);
+    CHECK_FALSE(next_active[1].expedite_once);
+    CHECK_FALSE(tracker.expedite_once(next_active[1].task_id));
+    CHECK(eventually_true([&] { return !stub.running(); }));
+}
+
 TEST_CASE("start_task_queue 启动前清空失败：拒绝追加任务")
 {
     Collector collector;

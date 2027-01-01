@@ -141,7 +141,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 | `PUT /api/tasks` | `{queue}` → `{queue, live_indices}` | 整份替换。`400 invalid_task_queue`、`409 task_structure_locked`；共用错误见下文 |
 | `PUT /api/tasks/{index}/params` | `{params:{…}}` → `{index, entry, live}` | 整份替换参数。`400 invalid_task_index`、`400 invalid_task_params`、`404 task_not_found`；共用错误见下文 |
 | `GET /api/tasks/types` | `{types:[{type, label_key, runtime_params_supported, fields:[{name, kind, default, required?, values?, min?, max?, runtime_editable}]}]}` | 不含全局派生字段；`fields:[]` 使用原始 JSON 对象编辑器 |
-| `POST /api/start` | 可选 `{mode?, index?, fight_stone_once?}` → `202 {started:true, skipped_indices?, decisions?}` 或 `202 {started:false, connecting:true, call_id, skipped_indices?, decisions?}`（`decisions` 为 027 决策摘要 `{index, skip, level}`，见[日程内核](#日程内核决策协议与执行记录027)） | `400 invalid_start_request`、`404 task_not_found`、`409 task_running` / `no_enabled_tasks` / `no_runnable_tasks` / `task_structure_locked` / `not_connected` / `connection_not_configured`、`502 connect_submit_failed` / `task_append_failed` / `start_failed` |
+| `POST /api/start` | 可选 `{mode?, index?, fight_stone_once?, recruit_expedite_once?}` → `202 {started:true, skipped_indices?, decisions?}` 或 `202 {started:false, connecting:true, call_id, skipped_indices?, decisions?}`（`decisions` 为 027 决策摘要 `{index, skip, level}`，见[日程内核](#日程内核决策协议与执行记录027)） | `400 invalid_start_request`、`404 task_not_found`、`409 task_running` / `no_enabled_tasks` / `no_runnable_tasks` / `task_structure_locked` / `not_connected` / `connection_not_configured`、`502 connect_submit_failed` / `task_append_failed` / `start_failed` |
 | `POST /api/stop` | `202 {stopping:true, cancelled?}` | 异步停止或取消待启动任务。`409 not_running`、`502 stop_failed` |
 | `POST /api/shutdown` | `202 {shutting_down:true}` | 可选头 `X-MaaWeb-Expected-Pid` 不匹配时返回 `409 pid_mismatch`，省略时兼容旧客户端。先响应再触发 `ShutdownSignal`，重复请求幂等 |
 | `GET /api/screenshot` | 同步刷新，返回 `image/png`，`Cache-Control: no-store` | 运行中可用，慢截图不阻塞状态查询或停止。刷新失败可能返回旧帧或黑帧。`409 not_connected`、`502 screenshot_failed` |
@@ -177,7 +177,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 
 ### 状态与启停
 
-- **状态**：按 `running`、`starting`、`connected` 的顺序判断运行、自动连接启动、已连接，否则为空闲。`active_tasks` 仅在运行中列出本轮已追加条目 `{index, type, task_id, status, stone_once?}`。仅临时启用源石的 Fight 带 `stone_once:true`。`index` 是配置队列原下标，`status` 为 `pending`、`running`、`completed`、`error` 或 `stopped`。
+- **状态**：按 `running`、`starting`、`connected` 的顺序判断运行、自动连接启动、已连接，否则为空闲。`active_tasks` 仅在运行中列出本轮已追加条目 `{index, type, task_id, status, stone_once?, expedite_once?}`。仅临时启用源石的 Fight 带 `stone_once:true`；仅一次性启用加急许可的 Recruit 带 `expedite_once:true`。`index` 是配置队列原下标，`status` 为 `pending`、`running`、`completed`、`error` 或 `stopped`。
 - **选区**：无请求体或缺省 `mode` 按 `all` 运行全部启用项。`once` 只运行 `index` 指定项，忽略 `enabled`；`from_here` 从该项起运行启用项。后两者须提供非负整数下标。连接前校验队列和选区，拒绝越界或无可运行项，选区不写回配置。Fight 预检读取资源后复核客户端、队列和连接配置，期间发生变化则返回 `409 task_structure_locked`。部分跳过时响应附 `skipped_indices` 原下标数组。
 - **决策协议（[027](027-schedule-kernel.md)）**：启动预检按条目产出 `{skip, level, overrides, locked, next_due_at, next_change_at, note}`。`skip` 非空的条目不追加并计入 `skipped_indices`；Mall / Award 等**参数门控**条目仍追加，但 `overrides` 改写 params，且被门控的 params 键必须进入 `locked`（运行中热更新复核，拒绝回退到未门控值）。全部跳过仍返回 `409 no_runnable_tasks`。
 - **自动连接**：未连接时按保存的 `connection` 提交连接，`StartCoordinator` 保存队列和选区快照。`starting=true` 期间，连接、断开、再次启动、`PUT /api/tasks*` 和改变队列的 `PUT /api/config` 均返回 `409 task_running`。连接成功后启动快照；连接或启动失败时清除 `starting`，通过 WS `start_failed` 通知。
@@ -205,11 +205,11 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 
 ### 任务级 GUI 状态与自动公招
 
-- `task_queue[].gui` 与顶层 `gui` 独立。整队/整份配置保存和回读包含它，单项 `PUT /api/tasks/{index}/params` 只替换参数。`gui` 的未知字段保留；空对象省略。除下节列出的 Fight 启动时锁定项外，允许运行中修改。单独改变 `gui` 不触发整队热更新。追加、热更新及回滚只使用 `params` 加派生字段。复制任务时深拷贝公招和理智作战偏好，临时碎石开关不复制，删除、排序随条目处理。
+- `task_queue[].gui` 与顶层 `gui` 独立。整队/整份配置保存和回读包含它，单项 `PUT /api/tasks/{index}/params` 只替换参数。`gui` 的未知字段保留；空对象省略。除下节列出的 Fight 启动时锁定项外，允许运行中修改。单独改变 `gui` 不触发整队热更新。追加、热更新及回滚只使用 `params` 加派生字段。复制任务时深拷贝公招和理智作战偏好，临时碎石与加急许可的一次性开关不复制，删除、排序随条目处理。
 - Recruit 的 `gui.recruit` 只在开关关闭时缓存原值：`disabled_first_tags`、`disabled_preserve_tags` 为字符串数组（含空数组），`disabled_level3_recruitment_permit_reserve` 为 1–999 整数。对应 `params` 写 `[]`、`[]`、`0`。开启后恢复值并删除对应缓存。手动写入非空数组或正数优先，规范化时清除冲突缓存。`preserve_tags` 缺席时才解释旧 `skip_robot:true` 为保留「支援机械」。
 - Infrast 的 `gui.infrast`（[011 P2.2](011-taskqueue-parity.md#p22-infrast-基建换班)）：`rooms` 是 11 个房间的完整顺序表，`params.facility` 由其启用项按序投影（daemon 仍只校验 `facility` 为字符串数组，core 常规模式只看启用集合、自定义与轮换模式顺序生效）；原始 JSON 改写 `facility` 后由前端重建 `rooms`，避免两者不一致。`use_weekly_schedule` / `weekly_schedule`（ISO 1–7）与 `plan_auto` 的语义按 [027](027-schedule-kernel.md) 收敛：周排班在启动预检按游戏历星期整条跳过并发 `infrast_skipped_weekly_schedule`；`plan_auto` 为真时由 daemon 按**本机墙钟**解析 `period` 求 `plan_index`（命中闭区间，否则回落首项并告警，跨午夜区间校验报错），`plan_auto` 缺省时 `params.plan_index` 仍按 `0..n-1` 严格校验；daemon 补 `normalize_infrast_gui`。**当前实现仍是前端按浏览器时钟解析、周排班仅存储**，027 落地后本段改为已生效。
 - Mall 的 `gui.mall` 与 Award 的 `gui.award`（[027](027-schedule-kernel.md) P2）：`credit_fight_once_a_day`（默认 `true`）、`visit_friends_once_a_day`（默认 `false`）与 `{green,yellow,red}_ticket_store` 及子项只是门控输入，不直接下发 core；`records` 存游戏历键（`yj_day` / `yj_month` / `iso_week`）+ `client_type` + `at_ms`，由 daemon 独占写。
-- `Recruit.select`、`confirm` 必填、允许空数字数组；`times` 为非负整数；`recruitment_time` 的 `"3"` 至 `"6"` 键如存在必须是整数分钟。新建任务的 WPF 初值由前端设置，旧条目不补写。误填到 Recruit `params` 的 `gui`、`PreferTagEnabled`、`PreserveTagEnabled`、`Level3RecruitmentPermitReserveEnabled` 在规范化时移除。序列化对账见 [011 P2.1](011-taskqueue-parity.md#p21-recruit-自动公招)。
+- `Recruit.select`、`confirm` 必填、允许空数字数组；`times` 为非负整数；`recruitment_time` 的 `"3"` 至 `"6"` 键如存在必须是整数分钟。新建任务的 WPF 初值由前端设置，旧条目不补写。误填到 Recruit `params` 的 `gui`、`PreferTagEnabled`、`PreserveTagEnabled`、`Level3RecruitmentPermitReserveEnabled` 在规范化时移除。`params.expedite` 仅本轮有效、不落盘，规范化时移除（旧配置持久化值不生效）；`POST /api/start` 可带 `recruit_expedite_once:[{index,entry}]`，仅接受本次选区内匹配已保存条目快照的 Recruit，追加时注入 `expedite:true`，自动连接沿用启动时的选区快照，运行中热更新与回滚继续携带本轮值，取消或失败后需重新勾选。序列化对账见 [011 P2.1](011-taskqueue-parity.md#p21-recruit-自动公招)。
 
 ### 理智作战（011 P2.3）
 

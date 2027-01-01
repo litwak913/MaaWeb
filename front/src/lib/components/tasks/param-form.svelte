@@ -26,6 +26,7 @@
 	import FightForm from './fight-form.svelte';
 	import InfrastForm from './infrast-form.svelte';
 	import ParamField from './param-field.svelte';
+	import ParamRecruitExpedite from './param-recruit-expedite.svelte';
 	import ParamStarsField from './param-stars-field.svelte';
 	import RawParamsEditor from './raw-params-editor.svelte';
 
@@ -371,6 +372,25 @@
 										<FightForm {entry} running={tasksSession.running} onError={reportDraftError} />
 									{:else if entry.type === 'Infrast'}
 										<InfrastForm {entry} running={tasksSession.running} issues={issueByField} />
+									{:else if entry.type === 'Recruit'}
+										<!-- 加急许可不落盘：按上游顺序插在「最大招募次数」与星级之间。 -->
+										{@render fieldRows(
+											basicFields.filter((row) => row.field.name === 'times'),
+											entry,
+											entryIndex ?? 0,
+											tasksSession.running,
+											runtimeLocked,
+											ruleContext
+										)}
+										<ParamRecruitExpedite {entry} running={tasksSession.running} />
+										{@render fieldRows(
+											basicFields.filter((row) => row.field.name !== 'times'),
+											entry,
+											entryIndex ?? 0,
+											tasksSession.running,
+											runtimeLocked,
+											ruleContext
+										)}
 									{:else if hasBasic}
 										{@render fieldRows(
 											basicFields,

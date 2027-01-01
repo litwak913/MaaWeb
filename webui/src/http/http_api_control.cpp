@@ -163,6 +163,7 @@ namespace {
         // 空 body 等价 all（兼容既有调用方）；once/from_here 必须带非负整数 index。
         tasks::StartSelection selection;
         auto stone_once = nlohmann::json::array();
+        auto expedite_once = nlohmann::json::array();
         if (!body.empty()) {
             const nlohmann::json parsed
                 = nlohmann::json::parse(body, nullptr, /*allow_exceptions=*/false);
@@ -173,6 +174,11 @@ namespace {
             if (parsed.contains("fight_stone_once")) {
                 stone_once = parsed.at("fight_stone_once");
                 if (!stone_once.is_array())
+                    return error_reply(400, "invalid_start_request");
+            }
+            if (parsed.contains("recruit_expedite_once")) {
+                expedite_once = parsed.at("recruit_expedite_once");
+                if (!expedite_once.is_array())
                     return error_reply(400, "invalid_start_request");
             }
             const auto mode_it = parsed.find("mode");
@@ -210,6 +216,18 @@ namespace {
         }
         if (const auto check = tasks::validate_start_selection(queue, selection); !check.ok()) {
             return start_reply(check);
+        }
+        // 加急许可仅本轮有效：只接受本次选区内、与已保存条目快照一致的 Recruit，且不写回配置。
+        // 已保存队列在规范化时已丢弃 params.expedite，因此带该键的快照必然不匹配。
+        for (const auto& item : expedite_once) {
+            if (!item.contains("index") || !item.at("index").is_number_unsigned()
+                || item.at("index") >= queue.size() || !item.contains("entry"))
+                return error_reply(400, "invalid_start_request");
+            const auto index = item.at("index").get<std::size_t>();
+            if (!tasks::in_start_selection(queue, selection, index)
+                || queue.at(index).at("type") != "Recruit" || queue.at(index) != item.at("entry")
+                || !selection.recruit_expedite_once.insert(index).second)
+                return error_reply(400, "invalid_start_request");
         }
         // 自定义基建方案预检：只校验不改写，追加前由 start_task_queue 再次解析为绝对路径。
         for (std::size_t i = 0; i < queue.size(); ++i) {
@@ -287,6 +305,8 @@ void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
                 });
                 if (task.fight && task.fight->stone_once > 0)
                     active_tasks.back()["stone_once"] = true;
+                if (task.expedite_once)
+                    active_tasks.back()["expedite_once"] = true;
             }
         }
         const nlohmann::json body = {

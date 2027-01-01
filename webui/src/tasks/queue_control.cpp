@@ -73,6 +73,9 @@ std::optional<QueueControlError> LiveParamUpdates::resolve_target(const TaskRunT
                 QueueControlError::Kind::TaskParamsRejected, index, { }, { }, type
             };
     }
+    if (type == "Recruit") {
+        target.expedite_once = tracker.expedite_once(*task_id);
+    }
     if (!entry.at("enabled").get<bool>())
         return std::nullopt;
     target.live = true;
@@ -91,6 +94,11 @@ std::optional<QueueControlError> LiveParamUpdates::dispatch(core::MaaCoreAdapter
     if (target.fight) {
         target.fight->apply(params);
         target.fight->apply(old_params);
+    }
+    if (target.expedite_once) {
+        // 本轮一次性加急许可不落盘：热更新与回滚都必须继续带上，否则 core 会把它改回关闭。
+        params["expedite"] = true;
+        old_params["expedite"] = true;
     }
     // core 只接受真实文件路径：下发与回滚快照都展开为绝对路径，绝不把逻辑 ID 发给 core。
     if (type == "Infrast") {

@@ -6,6 +6,7 @@
 #include "tasks/infrast.h"
 #include <cstddef>
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
 
@@ -42,6 +43,8 @@ struct StartSelection {
     std::size_t index = 0;
     bool tool = false; // 仅内部工具入口设置；临时任务无配置队列下标
     std::map<std::size_t, FightRun> fights;
+    // 本轮一次性启用加急许可的 Recruit 条目下标（不落盘，对齐上游 UseExpedited）。
+    std::set<std::size_t> recruit_expedite_once;
 };
 
 struct StartQueueResult {

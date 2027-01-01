@@ -4,14 +4,14 @@
 > 现状：MaaWeb `front/src/lib/components/tasks/*`、`front/src/lib/tasks/*`、`front/src/lib/api/tasks.svelte.ts`、`webui/src/tasks/task_registry.cpp`、`webui/src/tasks/task_queue.cpp`、`webui/src/tasks/task_executor.cpp`。
 > 关联：[一键长草页对齐计划](011-taskqueue-parity.md)、[任务配置与设置联动](013-task-settings-linkage.md)、[全局设置](018-global-settings-parity.md)、[资源接口（二）](023-resource-data-api-parity.md)、[日志展示](012-subtask-log-parity.md)、[工具箱](017-toolbox-parity.md)、[架构说明](001-architecture.md)、[统一日程内核](027-schedule-kernel.md)。
 > 本文是 2026 年底至 2027-01-02 实现的逐表单对照审计快照，不改变 [011](011-taskqueue-parity.md) 的优先级裁决；[011](011-taskqueue-parity.md) 已记录为有意取舍的项在此标注「取舍」，其余均为当前代码真实缺口。本文只记录现状与建议排序，落地前仍按 [002](002-mvp.md) 流程移入里程碑并补验收标准。
-> **覆盖说明（2027-01-02）**：P1.1 / P1.2 / P1.6 由 [027](027-schedule-kernel.md) 统一覆盖（基建周排班生效、方案时段改由 daemon 按本机墙钟解析、Mall 每日与 Award 月度执行记录），落地后这三条改为已关闭；P1.2 的「取舍说明」已随 [023](023-resource-data-api-parity.md) 契约重开而失效（见 [000](000-overview.md) D27）。
+> **覆盖说明（2027-01-02）**：P1.1 / P1.2 / P1.6 由 [027](027-schedule-kernel.md) 统一覆盖（基建周排班生效、方案时段改由 daemon 按本机墙钟解析、Mall 每日与 Award 月度执行记录），落地后这三条改为已关闭；P1.2 的「取舍说明」已随 [023](023-resource-data-api-parity.md) 契约重开而失效（见 [000](000-overview.md) D27）。P1.3（Recruit 加急许可语义）已于 2027-01-02 修复并关闭。
 
 ## 总览
 
 | 任务类型 / 入口 | 当前状态 | 主要缺口 | 建议优先级 |
 | --- | --- | --- | --- |
 | Fight 理智作战 | 主体完整 | 第三方上报全局化、运行中锁定矩阵、目标库存同轮更新、部分联动/默认值/文案 | P2 |
-| Recruit 自动公招 | 主体完整 | 加急许可语义相反、上报全局化、`expedite_times` 序列化、范围校验 | **P1** |
+| Recruit 自动公招 | 主体完整（加急许可已一次性化） | 上报全局化、`expedite_times` 序列化、范围校验 | P2 |
 | Infrast 基建换班 | 表单完整 | 周排班不生效、方案时间轮换可靠性、完成后自动轮换、菲亚梅塔槽位左移、gui 无后端校验 | **P1** |
 | Mall 信用交易所 | 基础字段 | 「仅一次/天」开关与记录、优先/黑名单默认值、编队 0–4 下拉、客户端默认黑名单、跨 Fight 联动 | P1/P2 |
 | Award 领取奖励 | 基础 7 项 | 凭证交易所月度兑换整套缺失、`recruit` 标签错误、危险选项确认、月度记录回写 | P2 |
@@ -51,6 +51,7 @@
 - 上游：`UseExpedited` 为 `[JsonIgnore] bool?`，勾选时设为 `null`（仅本轮有效），运行结束/下次定时启动前 `ResetRecruitVariables` 复位为 `false`，不写入配置（`RecruitTask.cs:35-36`、`RecruitTaskUserControlModel.cs:143-159,333`、`AsstProxy.cs:1689`、`Res/Localizations/zh-cn.xaml:1522-1524`）。
 - MaaWeb 依据：`front/src/lib/tasks/recruit-params.ts:9-28`、`webui/src/tasks/task_registry.cpp:159`、`front/src/lib/i18n/locales/zh-cn.ts:281-282`、`en-us.ts:300-301`。
 - 影响：会持续消耗加急许可，与上游「仅生效一次」语义相反；需决定是恢复一次性语义（借助任务级 gui/运行时状态），还是在 [011](011-taskqueue-parity.md) 明确登记为有意取舍并修正文案。
+- **处置（2027-01-02，已关闭）**：恢复一次性语义——`params.expedite` 从 descriptor 移除并在规范化时丢弃旧持久化值；前端表单改为会话级一次性开关（`Recruit.AutoUseExpedited*` 与 tooltip 复用 WPF 原文），`POST /api/start` 通过 `recruit_expedite_once:[{index,entry}]` 按选区校验并注入，自动连接沿用同一选区快照，`/api/status.active_tasks[]` 带 `expedite_once:true`，运行中热更新与回滚继续携带本轮值；不写回配置，刷新/重载或下一轮复位。`expedite_times` 序列化差异仍在 P2.2 跟踪。
 
 ### P1.4 StartUp 未按客户端类型/连接模式门控
 
@@ -116,7 +117,7 @@
 其他细节（P3）：
 - Tag 列表只在 UI 编辑时 trim/去重，原始 JSON/旧配置不规范化（WPF `OnDeserialized` 即规范化）。（`RecruitTask.cs:122-135` vs `recruit-params.ts:46-56`、`param-field.svelte:91-96`）
 - 保留词条候选顺序按字节序 vs 资源顺序。（`webui/src/resources/recruit_tag_catalog.cpp:17,41-58` vs `RecruitTaskUserControlModel.cs:57-76`）
-- Tooltip/文案差异：加急许可 `*` 与「仅生效一次」提示、`HighPriority.Tip` 追加说明、6 星提示位置、星级标签连字符、部分 en-us 文案。（`zh-cn.ts:281-286,421`、`en-us.ts:300-306,451`）
+- Tooltip/文案差异：`HighPriority.Tip` 追加说明、6 星提示位置、星级标签连字符、部分 en-us 文案。（`zh-cn.ts:281-286,421`、`en-us.ts:300-306,451`；加急许可 `*` 与「仅生效一次」提示已在 P1.3 对齐）
 
 ### P2.3 Infrast 基建换班
 
@@ -245,7 +246,7 @@
 
 ## 建议实施顺序
 
-1. **P1 行为修正**：Infrast 周排班与方案时间轮换可靠性；Recruit 加急许可语义；StartUp 客户端/PC 门控与 `account_name` 清理；未知任务类型加载降级。
+1. **P1 行为修正**：Infrast 周排班与方案时间轮换可靠性（027）；Recruit 加急许可语义（已完成）；StartUp 客户端/PC 门控与 `account_name` 清理；未知任务类型加载降级。
 2. **P2 数据正确性**：Mall 默认优先/黑名单与编队下拉、仅一次/天；Award 标签修正 + 月度兑换全套（含记录）；Infrast 菲亚梅塔槽位与阈值校验；Roguelike 默认值/条件序列化与开局干员表单；Fight/Recruit 第三方上报全局化（[013 S3](013-task-settings-linkage.md)）。
 3. **P2/P3 大块能力**：Roguelike 完整表单、OperProgress/UserDataUpdate/DepotMaintain、PostAction、ClearTaskData/执行记录回写、Roguelike Wait & Stop。
 4. **改由 [027](027-schedule-kernel.md) 统一覆盖**：Infrast 周排班与方案时段（P1.1 / P1.2）、Mall 每日与 Award 月度记录（P1.6）不再按单表单逐个实现，统一走日程内核的 M5.0–M5.2（见 [002](002-mvp.md)）；其余条目顺序不变。

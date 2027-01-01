@@ -298,7 +298,7 @@ export const enUs = {
 	'Recruit.SelectStrategy.ExtraTags': 'If higher ★ tags appear, always select 3 tags',
 	'Recruit.SelectStrategy.ExtraOnlyRareTags': 'Pick as many high-star Tags as possible',
 	'Recruit.AutoUseExpedited.Tip':
-		'Once saved, every run will try to use Expedited Plans until you turn this off. Watch your Recruitment Permit balance.',
+		'Effective once only.\nRecruitment permits are consumed faster than acquired; normally the timer expires before the next recruit task runs. Use only in emergencies such as severe permit overflow',
 	'Recruit.HighPriority.Tip':
 		'Select as many preferred tags as possible. Auto refresh can still refresh a 3★ result containing preferred tags.',
 	'Recruit.AutoSelectLevel6.Tip':
@@ -321,6 +321,10 @@ export const enUs = {
 	'Web.Recruit.ReserveRange': 'Enter a whole number from 1 to 999.',
 	'Web.Recruit.Increase': 'Increase reserve',
 	'Web.Recruit.Decrease': 'Decrease reserve',
+	'Web.Recruit.ExpediteOnce':
+		'Effective for this run only: it turns off once the run starts and is cancelled on page reload.',
+	'Web.Recruit.ExpediteOnceActive':
+		'Expedited Plans are enabled for this run and turn off when it ends.',
 	'Web.Task.Help.Recruit.expedite_times':
 		'For compatibility with older configurations. The current MaaCore does not use this value to limit Expedited Plans.',
 	'Recruit.PreserveTags.Tip':
@@ -448,7 +452,7 @@ export const enUs = {
 	'Infrast.Fiammetta.Target.Minimalist': 'Minimalist',
 	'Infrast.Fiammetta.Target.Hbound': '旅骨 (Unreleased)',
 	'Recruit.MaxTimes': 'Recruit max times',
-	'Recruit.AutoUseExpedited': 'Auto use Expedited Plans',
+	'Recruit.AutoUseExpedited': 'Auto use Expedited Plan*',
 	'Recruit.SelectStrategy': 'Strategies for Additional Tags',
 	'Recruit.AutoRefresh': 'Auto refresh 3★ Tags',
 	'Recruit.Recognition.AutoSettingTime': 'Auto set time',

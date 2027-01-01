@@ -823,6 +823,98 @@ TEST_CASE("Fight：直接与自动连接启动遵守选区、周计划、一次�
     CHECK(h.store.document().at("task_queue") == doc.at("task_queue"));
 }
 
+TEST_CASE("Recruit：一次性加急许可按选区注入、校验快照且不落盘，自动连接沿用")
+{
+    using Json = nlohmann::json;
+    Harness h(std::chrono::milliseconds(30));
+    h.set_connection(connection_doc("127.0.0.1:5555"));
+    const std::function<void()> shutdown;
+    http::HttpServerConfig api;
+    const maaweb::webui::app::DaemonContext ctx {
+        h.runtime_mutex, h.store, h.adapter, h.tracker, *h.coordinator, shutdown
+    };
+    http::bind_control_api(api, ctx);
+    http::bind_tasks_api(api, ctx);
+    auto doc = h.store.document();
+    doc["task_queue"] = Json::parse(R"([
+        {"type":"Recruit","enabled":true,"params":{"select":[4],"confirm":[3,4],"expedite":true}},
+        {"type":"Award","enabled":true,"params":{}},
+        {"type":"Recruit","enabled":true,"params":{"select":[4],"confirm":[4]}}
+    ])");
+    REQUIRE(h.store.apply(doc).ok);
+    const auto before = h.store.document();
+    const auto listed = Json::parse(api.get_tasks().body).at("queue");
+    REQUIRE(listed.size() == 3);
+    CHECK_FALSE(listed.at(0).at("params").contains("expedite"));
+    const Json armed = { { "index", 2 }, { "entry", listed.at(2) } };
+    Json body = { { "mode", "from_here" }, { "index", 1 },
+        { "recruit_expedite_once", Json::array({ armed }) } };
+    SUBCASE("快照不一致、重复、越界、选区外与非 Recruit 拒绝")
+    {
+        auto bad = body;
+        bad["recruit_expedite_once"][0]["entry"]["params"]["expedite"] = true;
+        CHECK(api.start(bad.dump()).status == 400);
+        bad = body;
+        bad["recruit_expedite_once"].push_back(armed);
+        CHECK(api.start(bad.dump()).status == 400);
+        bad = body;
+        bad["recruit_expedite_once"][0]["index"] = 3;
+        CHECK(api.start(bad.dump()).status == 400);
+        bad = body;
+        bad["mode"] = "once";
+        bad["index"] = 0;
+        CHECK(api.start(bad.dump()).status == 400);
+        bad = body;
+        bad["recruit_expedite_once"][0] = { { "index", 1 }, { "entry", listed.at(1) } };
+        CHECK(api.start(bad.dump()).status == 400);
+        bad = body;
+        bad["recruit_expedite_once"] = Json::object();
+        CHECK(api.start(bad.dump()).status == 400);
+        CHECK_FALSE(h.coordinator->pending());
+        CHECK(h.stub->appended_types().empty());
+        return;
+    }
+    SUBCASE("已连接，从此处运行")
+    {
+        REQUIRE(h.stub->async_connect({ "adb", "127.0.0.1:5555" }) > 0);
+        REQUIRE(eventually_true([&] { return h.stub->connected(); }));
+    }
+    SUBCASE("自动连接，全选")
+    {
+        h.coordinator->start();
+        body = { { "mode", "all" }, { "recruit_expedite_once", Json::array({ armed }) } };
+    }
+    const auto reply = api.start(body.dump());
+    REQUIRE(reply.status == 202);
+    CHECK(eventually_true([&] {
+        const auto status = Json::parse(api.get_status().body);
+        for (const auto& task : status.at("active_tasks")) {
+            if (task.at("index") == 2)
+                return task.value("expedite_once", false);
+        }
+        return false;
+    }));
+    REQUIRE(eventually_true([&] { return !h.log.by_type("completed").empty(); }));
+    const auto types = h.stub->appended_types();
+    const auto params = h.stub->params_snapshot();
+    if (body.at("mode") == "all") {
+        CHECK(types == std::vector<std::string> { "Recruit", "Award", "Recruit" });
+        REQUIRE(params.size() == 3);
+        CHECK_FALSE(params[0].contains("expedite"));
+        CHECK_FALSE(params[1].contains("expedite"));
+        CHECK(params[2].at("expedite") == true);
+        CHECK(params[2].at("server") == "CN");
+    } else {
+        CHECK(types == std::vector<std::string> { "Award", "Recruit" });
+        REQUIRE(params.size() == 2);
+        CHECK_FALSE(params[0].contains("expedite"));
+        CHECK(params[1].at("expedite") == true);
+        CHECK(params[1].at("server") == "CN");
+    }
+    CHECK(h.store.document() == before);
+    CHECK_FALSE(h.log.by_type("completed").empty());
+}
+
 TEST_CASE("配置保存：自动连接期间按规范化队列判断改动")
 {
     using Json = nlohmann::json;

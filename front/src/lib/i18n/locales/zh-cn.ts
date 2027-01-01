@@ -279,7 +279,7 @@ export const zhCn = {
 	'Recruit.SelectStrategy.ExtraTags': '选择高星时总是选择三个 Tag',
 	'Recruit.SelectStrategy.ExtraOnlyRareTags': '尽可能多地选且只选高星 Tag',
 	'Recruit.AutoUseExpedited.Tip':
-		'保存后每次执行都会尝试使用加急许可，直到手动关闭。请留意招聘许可消耗。',
+		'该选项仅生效一次。\n招募券获取速度低于消耗速度，正常情况下下一轮公招任务时自然已到招募时间，仅在招募券严重溢出等应急场景下使用',
 	'Recruit.HighPriority.Tip':
 		'尽可能多选倾向的 Tag。开启自动刷新后，即使遇到倾向的 Tag，也可能刷新 3 星结果。',
 	'Recruit.AutoSelectLevel6.Tip': '仅可通过配置或高级设置中的原始 JSON 开启 6 星自动确认。',
@@ -299,6 +299,8 @@ export const zhCn = {
 	'Web.Recruit.ReserveRange': '请输入 1 至 999 之间的整数。',
 	'Web.Recruit.Increase': '增加保留数量',
 	'Web.Recruit.Decrease': '减少保留数量',
+	'Web.Recruit.ExpediteOnce': '仅本轮生效：开始运行后自动关闭，刷新页面即取消。',
+	'Web.Recruit.ExpediteOnceActive': '本轮已启用加急许可，运行结束后自动关闭。',
 	'Web.Task.Help.Recruit.expedite_times': '兼容旧配置。当前 MaaCore 不使用该数值限制加急次数。',
 	'Recruit.PreserveTags.Tip':
 		'识别到任一已选词条时跳过该次招募并保留该栏位；留空时不保留任何词条。',
@@ -418,7 +420,7 @@ export const zhCn = {
 	'Infrast.Fiammetta.Target.Minimalist': '至简',
 	'Infrast.Fiammetta.Target.Hbound': '旅骨',
 	'Recruit.MaxTimes': '每次执行时最大招募次数',
-	'Recruit.AutoUseExpedited': '自动使用加急许可',
+	'Recruit.AutoUseExpedited': '自动使用加急许可*',
 	'Recruit.SelectStrategy': '公招多选 Tag 的策略',
 	'Recruit.AutoRefresh': '自动刷新 3 星 Tags',
 	'Recruit.Recognition.AutoSettingTime': '自动设置时间',

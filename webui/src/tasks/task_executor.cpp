@@ -135,6 +135,11 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
             params = resolved->second;
         if (fight != selection.fights.end())
             fight->second.apply(params);
+        // 加急许可只在本次启动注入：不写回已保存队列，也不进入下一轮。
+        const bool expedite_once
+            = type == "Recruit" && selection.recruit_expedite_once.contains(index);
+        if (expedite_once)
+            params["expedite"] = true;
         apply_derived_task_params(type, params, client_type);
         const core::TaskId task_id = core_adapter.append_task(type, params);
         if (task_id <= core::kInvalidTaskId) {
@@ -147,6 +152,8 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
         active.push_back({ index, type, task_id });
         if (fight != selection.fights.end())
             active.back().fight = fight->second;
+        if (expedite_once)
+            active.back().expedite_once = true;
         if (!ids.empty()) {
             ids += ", ";
         }

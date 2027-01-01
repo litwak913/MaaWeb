@@ -136,13 +136,14 @@
 | `select`、`confirm` | 新建 `[4]`、`[3,4]`。3 星只加到 `confirm`，4–6 星同时加入两组。两组均必填，允许空数字数组。6 星只能在配置或原始 JSON 开启，表单可关闭。旧自定义组合仅改勾选的星级。 |
 | `recruitment_time`、`set_time` | `"3"` 至 `"6"` 均默认 540 分钟；3/4 星按自动确认启用，1:00–9:00，步长 10 分钟；5/6 星界面固定 9:00。core 接受自定义分钟，历史值保留并提示。WPF 队列固定 `set_time:true`，Web 高级设置可关闭。 |
 | `times`、`refresh`、`force_refresh` | 新建 `4`、`true`、`true`；存量缺省遵循 core 的 `0`、`false`、`true`。次数最小 0，关闭刷新时禁用强制刷新。倾向 Tag 不阻止 3 星刷新。 |
-| `expedite`、`expedite_times` | WPF 仅本轮开启，开启时发送 `expedite_times=times`。Web 沿用显式保存，开启会持续生效，次数保留为独立兼容字段。当前 core 读取但未使用该次数限额。 |
+| `expedite`、`expedite_times` | WPF 勾选仅本轮有效（`UseExpedited` 为 `[JsonIgnore]`，运行结束后复位），开启时发送 `expedite_times=times`。MaaWeb 已对齐一次性语义：`params.expedite` 不落盘（新任务不含、规范化移除旧值），前端会话级勾选经 `POST /api/start` 的 `recruit_expedite_once` 按选区注入，`active_tasks[].expedite_once` 回显且热更新/回滚继续携带；`expedite_times` 仍为独立兼容字段，序列化差异留 [026 P2.2](026-task-form-gap-audit.md)。当前 core 读取但未使用该次数限额。 |
 | `extra_tags_mode`、`first_tags`、`preserve_tags` | 策略下拉保留数字 `0/1/2`。倾向从 `prefer_tag_ids` 取 `client_name`；保留从全部 `tags` 取中文 `id`。展示按 `labels[getLocale()]`，词典不可用可重试。未匹配的旧值原样回显；只有编辑多选时才 trim、去空白项、区分大小写保序去重。`preserve_tags` 即使为空也优先于 `skip_robot`，后者隐藏并在编辑保留项时移除。 |
 | `level3_recruitment_permit_reserve` | 仅勾选 3 星确认时可编辑，初始关闭，开启默认 8，步进 1–999。取消 3 星确认仅禁用控件，保留当前参数。 |
 | `PreferTagEnabled`、`PreserveTagEnabled`、`Level3RecruitmentPermitReserveEnabled` | 仅 GUI 使用。倾向默认开启且列表为空；保留默认关闭，初次启用预选「支援机械」。关闭后 `params` 分别为 `[]`、`[]`、`0`，原值存入条目级 `gui.recruit`，详见 [001](001-architecture.md#任务级-gui-状态与自动公招)。 |
 | `report_to_penguin`、`penguin_id`、`report_to_yituliu`、`yituliu_id`、`server` | WPF 从设置读取上报开关、按开关发送 ID；Web 暂保留任务级开关与 ID（含关闭时的已存值），迁移归 [013 S3](013-task-settings-linkage.md)。服务器按全局客户端注入。 |
 
 - [x] 常规设置星级与时间、策略下拉、两类 Tag 搜索多选与开关、许可保留步进、联动和双语说明。
+- [x] 加急许可改为仅本轮生效（2027-01-02，[026 P1.3](026-task-form-gap-audit.md)）：持久化 `expedite` 移除并兼容清理旧配置，前端会话级一次性勾选经 `POST /api/start` 注入，自动连接/热更新/回滚保持本轮值。
 - [x] Stub 浏览器验证保存回读、复制、跨刷新恢复、旧值、词典降级、移动端和运行中改参；Native 契约测试覆盖追加、改为空数组和清除保留值。
 - [ ] Native 真机运行中改参与下次启动实际效果归 [002](002-mvp.md) 跟踪。外服 `first_tags` 匹配依赖 global 资源加载。
 

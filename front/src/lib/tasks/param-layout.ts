@@ -219,9 +219,6 @@ const RULES: Record<string, FieldRule> = {
 
 	// ---- Recruit ----
 	'Recruit.skip_robot': { visible: () => false },
-	'Recruit.expedite_times': {
-		disabled: (ctx) => !ctx.bool('expedite')
-	},
 	'Recruit.force_refresh': {
 		disabled: (ctx) => !ctx.bool('refresh')
 	},
@@ -399,7 +396,6 @@ const FIELD_TIP_KEYS: Record<string, Record<string, MessageKey>> = {
 		use_abyssal_hunter: 'Infrast.UseAbyssalHunter.Tip'
 	},
 	Recruit: {
-		expedite: 'Recruit.AutoUseExpedited.Tip',
 		expedite_times: 'Web.Task.Help.Recruit.expedite_times',
 		force_refresh: 'Web.Task.Help.Recruit.force_refresh',
 		first_tags: 'Recruit.HighPriority.Tip',

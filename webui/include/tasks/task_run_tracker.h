@@ -21,6 +21,7 @@ struct ActiveTaskInfo {
     std::int64_t task_id = 0;
     std::string status = "pending";
     std::optional<FightRun> fight;
+    bool expedite_once = false; // 本轮一次性启用加急许可（Recruit）
 };
 
 // 运行跟踪者：在 drain 线程串行消费归一化事件，维护当前链、各链起止时间/
@@ -51,6 +52,9 @@ public:
     std::optional<std::int64_t> active_task_id(std::size_t index) const;
 
     std::optional<FightRun> fight_run(std::int64_t id) const;
+
+    // 本轮是否对该任务一次性启用了加急许可；非本轮任务返回 false。
+    bool expedite_once(std::int64_t id) const;
 
     // 当前活动条目快照（/api/status.active_tasks；线程安全）
     std::vector<ActiveTaskInfo> active_tasks() const;

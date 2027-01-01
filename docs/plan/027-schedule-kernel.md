@@ -53,7 +53,7 @@
 | 临期药 / 活动 48h | 参数派生 | 活动窗口 + 游戏历星期 | `FightTaskUserControlModel.cs:1442-1454` | 已实现；`8 - iso_day` 与上游 `((7 - dow + 7) % 7) + 1` **等价**（已核对） |
 | DepotMaintain 活动期 / 资源全开放跳过 | 整条 + 逐 plan 跳过 | 活动窗口 + 游戏历星期 | `DepotMaintainTaskUserControlModel.cs:870-889,960-973` | 未做 |
 | 运行时长限制 | 停止触发 | `DateTime.UtcNow` + 分钟 | `TaskQueueViewModel.cs:941-1010`、`States/RunningState.cs:166-204` | 未做 |
-| 一次性覆盖复位（Recruit 加急、Fight 碎石/药剂/次数/指定掉落） | 运行前复位 | 事件 / 强制定时启动前 | `TaskQueueViewModel.cs:2317-2341`、`AsstProxy.cs:1689` | expedite 语义与上游相反（[026 P1.3](026-task-form-gap-audit.md)） |
+| 一次性覆盖复位（Recruit 加急、Fight 碎石/药剂/次数/指定掉落） | 运行前复位 | 事件 / 强制定时启动前 | `TaskQueueViewModel.cs:2317-2341`、`AsstProxy.cs:1689` | Recruit 加急已一次性化（[026 P1.3](026-task-form-gap-audit.md) 关闭，定时强制启动复位随触发器后置）；Fight 一次性覆盖复位待统一 |
 | 作战日报 / 成就 / 更新检查 | 存储分片 / 统计 / 触发 | 游戏历 | `Helper/DailyReportStore.cs:250`、`AchievementTrackerHelper.cs:551`、`TaskQueueViewModel.cs:1515-1521` | 日报未做（[019](019-daily-report.md)） |
 
 **共享抽象**：上游唯一的游戏时间助手是 `Extensions/DateTimeExtension.cs:26-53`（`ToYjDateTime` = 客户端时区偏移 − 4h），采用率部分；定时器与 Infrast 时段用本机墙钟，活动窗口用 `DateTime.UtcNow`。
