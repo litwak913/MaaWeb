@@ -1,6 +1,6 @@
 # MaaWeb
 
-MAA（明日方舟小助手）的 C++ + Web 跨平台前端。M0–M3 已完成，支持设备连接、任务编排与执行。M4 已实现桌面窗口、DevTools、双模式启动和 `/api/shutdown`，托盘、缩托盘常驻和 Copilot 待做。剩余真机验证见 [MVP 里程碑](docs/plan/002-mvp.md)。
+MAA（明日方舟小助手）的 C++ + Web 跨平台前端。M0–M3 已完成，支持设备连接、任务编排与执行。M4 已实现桌面窗口、DevTools、双模式启动和 `/api/shutdown`，已接入 Windows/Linux 托盘、关窗常驻和 Copilot 单作业流程，平台验收见 [024](docs/plan/024-sdl3-tray.md)。剩余真机验证见 [MVP 里程碑](docs/plan/002-mvp.md)。
 
 ## 定位
 
@@ -43,7 +43,11 @@ pnpm check   # svelte-check + tsc
 MAAWEB_DEVTOOLS=1 ./build/entry/MaaWeb --skip-core  # 启用原生 DevTools
 ```
 
-`--no-gui` 始终优先（直接作为 daemon 运行，不装配窗口）。壳正常退出（关闭窗口）时只对本次自启的 daemon 发送 `POST /api/shutdown` 优雅停机并等待退出；探测到的已有 daemon（例如手动 `--no-gui` 或另一壳拉起）不会被停止。壳被强杀/崩溃时 daemon 独立继续运行，重新打开壳会探测接管。
+Windows 和 Linux 托盘可启动已保存的启用队列、停止任务或取消等待连接、隐藏和恢复窗口。关闭窗口默认退出。要让关窗后任务继续运行，在现有 `config/maaweb.json` 顶层的 `gui` 对象中设置 `"close_to_tray": true`，下次启动桌面壳生效。最小化行为不变。常驻时从托盘选择“退出”结束桌面壳。
+
+Linux 需安装 `libayatana-appindicator3.so.1` 或 `libappindicator3.so.1`，GNOME 还需启用 AppIndicator 扩展。托盘不可用时禁用隐藏，托盘服务消失时自动恢复窗口。
+
+`--no-gui` 始终优先（直接作为 daemon 运行，不装配窗口）。壳正常退出时只对本次自启的 daemon 发送 `POST /api/shutdown` 优雅停机并等待退出；探测到的已有 daemon（例如手动 `--no-gui` 或另一壳拉起）不会被停止。壳被强杀/崩溃时 daemon 独立继续运行，重新打开壳会探测接管。
 
 ```bash
 ./build/entry/MaaWeb --no-gui --skip-core               # Stub 模式（无 core 开发）

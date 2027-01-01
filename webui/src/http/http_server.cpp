@@ -12,6 +12,11 @@
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 #include <atomic>
 #include <charconv>
 #include <chrono>
@@ -269,7 +274,15 @@ void HttpServer::Impl::configure()
             respond(res, error_reply(500, "internal"));
         });
 
-    server.Get("/api/status", api_handler(config.get_status));
+#ifdef _WIN32
+    const auto pid = std::to_string(_getpid());
+#else
+    const auto pid = std::to_string(getpid());
+#endif
+    server.Get("/api/status", [this, pid](const httplib::Request&, httplib::Response& res) {
+        res.set_header("X-MaaWeb-Pid", pid);
+        respond(res, config.get_status());
+    });
     server.Get("/api/config", api_handler(config.get_config));
     server.Put("/api/config", api_handler(config.put_config));
     server.Post("/api/connect", api_handler(config.connect));
@@ -316,7 +329,11 @@ void HttpServer::Impl::configure()
         respond(res, config.get_screenshot());
     });
 
-    server.Post("/api/shutdown", [this](const httplib::Request&, httplib::Response& res) {
+    server.Post("/api/shutdown", [this, pid](const httplib::Request& req, httplib::Response& res) {
+        if (req.has_header("X-MaaWeb-Expected-Pid") && req.get_header_value("X-MaaWeb-Expected-Pid") != pid) {
+            respond(res, error_reply(409, "pid_mismatch"));
+            return;
+        }
         schedule_shutdown();
         respond(res, json_reply(202, { { "shutting_down", true } }));
     });

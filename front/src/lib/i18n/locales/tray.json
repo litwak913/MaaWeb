@@ -1,0 +1,20 @@
+{
+  "start": ["Start", "开始"],
+  "stop": ["Stop", "停止"],
+  "hide": ["Hide window", "隐藏窗口"],
+  "show": ["Show window", "显示窗口"],
+  "quit": ["Quit", "退出"],
+  "timeout": ["Request timed out", "请求超时"],
+  "offline": ["Daemon unreachable", "无法连接后台服务"],
+  "unauthorized": ["Access denied", "认证失败"],
+  "invalid": ["Unexpected response", "响应异常"],
+  "connection_not_configured": ["Configure a device first", "请先配置设备"],
+  "no_enabled_tasks": ["No tasks enabled", "没有启用的任务"],
+  "no_runnable_tasks": ["No runnable tasks", "没有可运行的任务"],
+  "task_running": ["Already running", "任务已在运行"],
+  "not_running": ["No active task", "任务未运行"],
+  "connect_submit_failed": ["Connection request failed", "提交连接失败"],
+  "conflict": ["Task state conflict", "任务状态冲突"],
+  "core_failed": ["Core rejected request", "核心拒绝请求"],
+  "core_not_ready": ["Core loading", "核心装载中"]
+}

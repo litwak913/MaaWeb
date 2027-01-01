@@ -21,7 +21,7 @@
 
 ### 平台与分发
 
-- **Linux 桌面达标**：桌面壳托盘由 [000](000-overview.md) D24 的 SDL3 统一承担（D-Bus SNI + DBusMenu），不再另建 win32/gtk/mac 三套原生托盘或第二套 libappindicator 抽象；KDE 原生支持，GNOME 需 AppIndicator/SNI 扩展，无 watcher 时降级告警并禁用关窗缩托盘。本机系统通知（libnotify，或 [018](018-global-settings-parity.md) G3 统一的壳侧 provider）与 XDG autostart 按平台能力补齐；整体降级链参考 MAAUnified `Platform/`，与 018 启动设置/通知模块对接。
+- **Linux 桌面达标**：桌面壳托盘由 [000](000-overview.md) D24 的 SDL3 统一承担（GTK3 动态加载 libayatana-appindicator3 或 libappindicator3，见 [024](024-sdl3-tray.md)），不再另建 win32/gtk/mac 三套原生托盘或第二套 libappindicator 抽象；KDE 原生支持，GNOME 需 AppIndicator/SNI 扩展，无 watcher、Host 或本进程托盘项时恢复窗口并禁用隐藏。本机系统通知（libnotify，或 [018](018-global-settings-parity.md) G3 统一的壳侧 provider）与 XDG autostart 按平台能力补齐；整体降级链参考 MAAUnified `Platform/`，与 018 启动设置/通知模块对接。
 - **macOS 支持**：WKWebView、托盘（优先复用 D24 SDL 托盘实现并验证 `NSStatusItem` 交互，未达标前保留原生实现回退）、UserNotifications（非 `.app` bundle 不支持，必须显式降级而非伪装成功；注意 `MAA_PLATFORM_ENABLE_MAC_STATUS_ITEM` 先例仅作交互参考）。
 
 ### 功能补齐

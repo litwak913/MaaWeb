@@ -543,3 +543,14 @@ TEST_CASE("restart_hint：CLI 覆盖 → 不生效提示")
     CHECK_FALSE(untouched.restart_required);
     CHECK(untouched.warning.empty());
 }
+
+TEST_CASE("gui.close_to_tray 只接受布尔值并允许未知字段")
+{
+    auto doc = make_doc("127.0.0.1", 9527, "");
+    doc["gui"] = { { "future", 3 }, { "close_to_tray", false } };
+    CHECK(cfg::validate_config(doc).ok);
+    doc["gui"]["close_to_tray"] = "true";
+    CHECK_FALSE(cfg::validate_config(doc).ok);
+    doc["gui"] = nullptr;
+    CHECK_FALSE(cfg::validate_config(doc).ok);
+}

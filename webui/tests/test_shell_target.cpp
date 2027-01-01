@@ -5,6 +5,8 @@
 #include "main/options.h"
 #include "main/shell_target.h"
 #include "test_util.h"
+#include "tray_worker.h"
+#include <tuple>
 
 #include <doctest/doctest.h>
 #include <httplib.h>
@@ -244,4 +246,117 @@ TEST_CASE("daemon 端口关闭：探测为 Absent，停机请求失败")
     std::string error;
     CHECK_FALSE(maaweb::webui::request_daemon_shutdown(target, 500, &error));
     CHECK_FALSE(error.empty());
+}
+
+TEST_CASE("托盘配置只读解析，旧配置默认退出")
+{
+    TempDir tmp;
+    DaemonOptions options;
+    options.config_path = tmp.path / "tray.json";
+    auto doc = make_doc("127.0.0.1", 9527, "");
+    write_text(*options.config_path, doc.dump());
+    CHECK_FALSE(maaweb::webui::resolve_shell_target(options).close_to_tray);
+    doc["gui"]["close_to_tray"] = true;
+    write_text(*options.config_path, doc.dump());
+    CHECK(maaweb::webui::resolve_shell_target(options).close_to_tray);
+    CHECK(read_text(*options.config_path) == doc.dump());
+}
+
+TEST_CASE("托盘状态与子进程归属")
+{
+    using namespace maaweb::webui;
+    for (auto [status, body, queue] : std::initializer_list<std::tuple<int, const char*, QueueState>> {
+             { 503, R"({"error":"core_not_ready"})", QueueState::Unknown },
+             { 200, R"({"webui_version":"1","core_mode":"stub","starting":false,"running":false})", QueueState::Idle },
+             { 200, R"({"webui_version":"1","core_mode":"stub","starting":true,"running":false})", QueueState::Active },
+             { 200, R"({"webui_version":"1","core_mode":"stub","starting":false,"running":true})", QueueState::Active },
+             { 200, R"({"webui_version":"1","core_mode":"stub","starting":null,"running":true})", QueueState::Unknown } }) {
+        ProbeServer server;
+        server.server.Get("/api/status", [&](auto& req, auto& res) {
+            res.set_header("X-MaaWeb-Pid", "123");
+            server.reply(status, body)(req, res);
+        });
+        server.start();
+        auto result = probe_daemon(direct_target(server.port));
+        CHECK(result.queue == queue);
+        CHECK(result.matches_child(123));
+        CHECK_FALSE(result.matches_child(124));
+        result.pid.clear();
+        CHECK_FALSE(result.matches_child(123));
+    }
+}
+
+TEST_CASE("托盘启停使用空请求体、认证且失败不重试")
+{
+    struct Case {
+        bool start;
+        int code;
+        const char* body;
+        const char* error;
+    };
+    const Case cases[] = {
+        { true, 202, R"({"started":true})", "" },
+        { true, 202, R"({"started":false,"connecting":true})", "" },
+        { false, 202, R"({"stopping":true,"cancelled":true})", "" },
+        { true, 401, "{}", "unauthorized" },
+        { false, 409, R"({"error":"not_running"})", "not_running" },
+        { true, 502, "{}", "core_failed" },
+        { true, 503, "{}", "core_not_ready" },
+        { false, 202, "not json", "invalid" },
+        { true, 202, "{}", "invalid" }
+    };
+    for (auto [start, code, body, error] : cases) {
+        ProbeServer server;
+        std::atomic<bool> empty { false };
+        server.server.Post(start ? "/api/start" : "/api/stop", [&](auto& req, auto& res) {
+            empty = req.body.empty();
+            server.reply(code, body)(req, res);
+        });
+        server.start();
+        auto target = direct_target(server.port, "tray");
+        auto result = start ? request_daemon_start(target) : request_daemon_stop(target);
+        server.stop();
+        CHECK(result == error);
+        CHECK(server.calls == 1);
+        CHECK(empty.load());
+        CHECK(server.authorization == "Bearer tray");
+    }
+}
+
+TEST_CASE("托盘串行控制，提交时禁用两项，完成后立即刷新")
+{
+    using maaweb::test::eventually_true;
+    ProbeServer server;
+    std::atomic<bool> active { false };
+    std::atomic<int> starts { 0 };
+    server.server.Get("/api/status", [&](const auto&, auto& res) {
+        res.set_content(active.load()
+                ? R"({"webui_version":"1","core_mode":"stub","running":false,"starting":true})"
+                : R"({"webui_version":"1","core_mode":"stub","running":false,"starting":false})",
+            "application/json");
+    });
+    server.server.Post("/api/start", [&](const auto&, auto& res) {
+        ++starts;
+        std::this_thread::sleep_for(std::chrono::milliseconds(80));
+        active = true;
+        res.status = 202;
+        res.set_content(R"({"connecting":true})", "application/json");
+    });
+    server.server.Post("/api/stop", [&](const auto&, auto& res) {
+        active = false;
+        res.status = 202;
+        res.set_content(R"({"stopping":true})", "application/json");
+    });
+    server.start();
+    maaweb::entry::TrayWorker worker(direct_target(server.port));
+    REQUIRE(eventually_true([&] { return worker.state().can_start; }));
+    worker.submit(true);
+    worker.submit(true);
+    const auto busy = worker.state();
+    CHECK_FALSE(busy.can_start);
+    CHECK_FALSE(busy.can_stop);
+    REQUIRE(eventually_true([&] { return worker.state().can_stop; }, std::chrono::seconds(1)));
+    CHECK(starts == 1);
+    worker.submit(false);
+    CHECK(eventually_true([&] { return worker.state().can_start; }, std::chrono::seconds(1)));
 }

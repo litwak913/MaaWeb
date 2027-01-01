@@ -1,7 +1,7 @@
 # 001 · 架构
 
 > 架构事实来源。与实现冲突时，先裁决本文，再改其中一侧。
-> 进度：M0–M3 已完成。M4 已实现双模式启动、WebView 窗口、DevTools、`/api/shutdown` 和 Copilot 单作业流程。剩余真机验证和 M4 待办见 [MVP 里程碑](002-mvp.md)。
+> 进度：M0–M3 已完成。M4 已实现双模式启动、WebView 窗口、DevTools、`/api/shutdown`、Windows/Linux 托盘和 Copilot 单作业流程。剩余真机验证和 M4 待办见 [MVP 里程碑](002-mvp.md)。
 
 ## 进程拓扑
 
@@ -19,12 +19,12 @@ MaaWeb 壳进程（默认）── HTTP/WS ──┐
 - **壳的连接目标**：`resolve_shell_target` 将空 host 或 `0.0.0.0` 映射到 `127.0.0.1`，`::` 映射到 `::1`，其余 host 原样使用。有 token 时，探测、控制与停机请求带 Bearer 头；仅当目标不属于 `127.0.0.1`、`::1`、`localhost` 时，窗口 URL 才附加编码后的 `?token=`。
 - **daemon 是唯一的业务持有者**（MaaCore 句柄、任务队列、配置、事件总线）。壳与浏览器是同一 API 的两个客户端，无特权通道。
 - **崩溃隔离回归**：MaaCore 崩溃只带走 daemon，壳存活可报错/引导重启；壳崩溃 daemon 无感，任务继续执行。
-- **生命周期联动**：壳启动时先探测已有 daemon（`GET /api/status`，多开去重，活则直接开窗）；无 daemon 时后台 spawn 自身 `--no-gui` 并等端口就绪；**只对本次壳自启的 daemon** 在壳正常退出/关窗时 `POST /api/shutdown` 优雅停机并等待退出，探测到的已有 daemon（`--no-gui`/其他壳拉起）不受影响；壳被强杀/崩溃时 daemon 独立继续运行。托盘真退出复用 `run_shell` 返回后的 `OwnedDaemon` 停机链；关窗缩托盘常驻随托盘轮落地（只隐藏窗口、不结束 `run_shell`，daemon 继续跑任务，托盘“退出”才走真退出链）。
+- **生命周期联动**：壳启动时先探测已有 daemon（`GET /api/status`，多开去重，活则直接开窗）；无 daemon 时后台 spawn 自身 `--no-gui` 并等端口就绪；**只对本次壳自启的 daemon** 在壳正常退出/关窗时 `POST /api/shutdown` 优雅停机并等待退出，探测到的已有 daemon（`--no-gui`/其他壳拉起）不受影响；壳被强杀/崩溃时 daemon 独立继续运行。托盘真退出复用 `run_shell` 返回后的 `OwnedDaemon` 停机链；启用关窗常驻时（只隐藏窗口、不结束 `run_shell`，daemon 继续跑任务，托盘“退出”才走真退出链）。
 - 远程访问即“浏览器客户端 + 非 loopback 绑定 + token”，无额外代码路径。
 
 ## webui 内部分层
 
-`MaaWebUI` 共享库只向 `entry` 导出 `run_daemon`、`executable_path`、`resolve_shell_target`、`probe_daemon` 和 `request_daemon_shutdown`（托盘轮计划在同模块新增供 `entry` 调用的 `request_daemon_start` / `request_daemon_stop`；`desktop` 不直接链接 `MaaWebUI`）。共享库与 `maaweb-tests` 都链接内部静态库 `MaaWebUIInternal`；测试直接编译壳探测和路径入口，无需加载 `MaaWebUI`。
+`MaaWebUI` 共享库只向 `entry` 导出 `run_daemon`、`executable_path`、`resolve_shell_target`、`probe_daemon`、`request_daemon_start`、`request_daemon_stop` 和 `request_daemon_shutdown`（`desktop` 不直接链接 `MaaWebUI`）。共享库与 `maaweb-tests` 都链接内部静态库 `MaaWebUIInternal`；测试直接编译壳探测和路径入口，无需加载 `MaaWebUI`。
 
 ```
 webui/
@@ -130,7 +130,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 
 | 方法/路径 | 请求与成功响应 | 约束与错误 |
 | --- | --- | --- |
-| `GET /api/status` | `{webui_version, platform, core_mode, core_version, core_loaded, connected, running, starting, run_source, tool_type, current_chain, active_tasks}` | `core_mode` 为 `stub` 或 `native`；空闲时 `current_chain=null`、`active_tasks=[]`。连接页按 daemon 的 `platform`（windows/linux/macos）判断平台能力 |
+| `GET /api/status` | `{webui_version, platform, core_mode, core_version, core_loaded, connected, running, starting, run_source, tool_type, current_chain, active_tasks}` | 200 与 503 core_not_ready 均带 `X-MaaWeb-Pid`。判断队列状态需同时检查 starting 和 running。`core_mode` 为 `stub` 或 `native`；空闲时 `current_chain=null`、`active_tasks=[]`。连接页按 daemon 的 `platform`（windows/linux/macos）判断平台能力 |
 | `POST /api/connect` | `{adb_path, address, touch_mode?, config?, extras?}` → `202 {call_id}` | 空闲可重连，按 `async_call_id` 关联 WS 结果。400 见连接参数；`409 task_running`、`502 connect_submit_failed` |
 | `POST /api/disconnect` | `{disconnected:true}` | 仅已连接且空闲时可断开。`409 task_running`、`409 not_connected`、`502 disconnect_failed` |
 | `GET /api/tasks` | `{queue:[{type, enabled, params, name?, gui?}]}` | 读取规范化的 `task_queue`，缺席按 `[]` |
@@ -139,7 +139,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 | `GET /api/tasks/types` | `{types:[{type, label_key, runtime_params_supported, fields:[{name, kind, default, required?, values?, min?, max?, runtime_editable}]}]}` | 不含全局派生字段；`fields:[]` 使用原始 JSON 对象编辑器 |
 | `POST /api/start` | 可选 `{mode?, index?, fight_stone_once?}` → `202 {started:true, skipped_indices?}` 或 `202 {started:false, connecting:true, call_id, skipped_indices?}` | `400 invalid_start_request`、`404 task_not_found`、`409 task_running` / `no_enabled_tasks` / `no_runnable_tasks` / `task_structure_locked` / `not_connected` / `connection_not_configured`、`502 connect_submit_failed` / `task_append_failed` / `start_failed` |
 | `POST /api/stop` | `202 {stopping:true, cancelled?}` | 异步停止或取消待启动任务。`409 not_running`、`502 stop_failed` |
-| `POST /api/shutdown` | `202 {shutting_down:true}` | 任意状态可受理，先响应再触发 `ShutdownSignal`，重复请求幂等 |
+| `POST /api/shutdown` | `202 {shutting_down:true}` | 可选头 `X-MaaWeb-Expected-Pid` 不匹配时返回 `409 pid_mismatch`，省略时兼容旧客户端。先响应再触发 `ShutdownSignal`，重复请求幂等 |
 | `GET /api/screenshot` | 同步刷新，返回 `image/png`，`Cache-Control: no-store` | 运行中可用，慢截图不阻塞状态查询或停止。刷新失败可能返回旧帧或黑帧。`409 not_connected`、`502 screenshot_failed` |
 | `GET /api/config` | 原始配置文档，含监听地址与 token | 结构见配置 schema |
 | `PUT /api/config` | 整份配置 → `{config, restart_required, warning?, live_indices}` | 先完整校验再断连或改参；CLI 覆盖时提示 `warning`。400 见错误码目录；`409 client_type_locked` / `task_structure_locked`、`502 disconnect_failed` |
@@ -290,7 +290,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
     "allow_adb_hard_restart": true, "adb_lite": false, "kill_adb_on_exit": false
   },
   "task_queue": [ { "type": "Fight", "enabled": true, "params": {}, "name": "1-7 刷铁" } ],
-  "gui": {}
+  "gui": { "close_to_tray": false }
 }
 ```
 
@@ -327,35 +327,35 @@ Native 装载直接使用 `CoreDirProbe` 返回的 `lib_path`（命中目录内�
 
 ## desktop 模块结构
 
-M4 窗口、DevTools、entry 探测/spawn/退出联动已落地，托盘与关窗缩托盘待接入（以下托盘设计为实施契约，尚未编码，对应 [000](000-overview.md) D24 与 [002](002-mvp.md) M4）。WebView 依赖由仓库内 overlay port 固定上游 master commit 并提供 `webview::core_static`（`find_package(webview CONFIG REQUIRED)`，见 [000](000-overview.md) D22），`desktop` 直接链接该 target；Windows 的 WebView2 头文件来自 vcpkg `webview2-sdk`，禁止 configure 期 FetchContent。壳侧探测/开窗目标解析由 `libMaaWebUI` 导出（`main/shell_target.h`：只读三层配置解析 `resolve_shell_target` + `probe_daemon` + `request_daemon_shutdown`；`main/paths.h`：可执行文件路径），后台进程平台封装在 `entry/src/daemon_process.*`，desktop 库仍只负责窗口不读取配置/token、不链接 `MaaWebUI`、不直接发业务 HTTP。
+Windows 和 Linux 托盘验收见 [024](024-sdl3-tray.md)。WebView 依赖由仓库内 overlay port 固定上游 master commit 并提供 `webview::core_static`（`find_package(webview CONFIG REQUIRED)`，见 [000](000-overview.md) D22），`desktop` 直接链接该 target；Windows 的 WebView2 头文件来自 vcpkg `webview2-sdk`，禁止 configure 期 FetchContent。壳侧探测/开窗目标解析由 `libMaaWebUI` 导出（`main/shell_target.h`：只读三层配置解析 `resolve_shell_target` + `probe_daemon` + `request_daemon_shutdown`；`main/paths.h`：可执行文件路径），后台进程平台封装在 `entry/src/daemon_process.*`，desktop 库负责窗口与托盘，不读取配置/token、不链接 `MaaWebUI`、不直接发业务 HTTP。
 
 ### 依赖与链接（D24）
 
-- 托盘使用 vcpkg `sdl3`，在 `vcpkg.json` 以 `overrides` 显式 pin `3.4.22`（当前 baseline `ab416f89` 即该版本），声明 `default-features: false` + Linux `features: [{ name: "dbus", platform: "linux" }]`，不引入 alsa/pulseaudio/pipewire/wayland/x11 等默认依赖。Linux 托盘走 D-Bus SNI 不需要 X11/Wayland 窗口后端，portfile 关于未启用窗口后端的提示可忽略。禁止用本地 SDL 源码 `add_subdirectory` 或 FetchContent，也不用 `overlay-ports` 切 preview 版。
-- `desktop` 以 `find_package(SDL3 CONFIG REQUIRED)` **PRIVATE** 链接 `SDL3::SDL3`；公开头文件（`shell.h` 等）不暴露 `SDL_*` 类型。默认 vcpkg triplet 下 `SDL3::SDL3` 解析为共享库（`SDL3.dll` / `libSDL3.so`），须纳入发布打包与目标目录部署；因 D3 规定 `--no-gui` 也会在 `main` 前加载 `MaaWebDesktop` 及其链接依赖，裁剪后的 SDL3 动态库必须在无音频/显示服务器环境正常装载（落地时把 `--no-gui` 启动检查列入验收）。
+- 托盘使用 vcpkg `sdl3`，在 `vcpkg.json` 以 `overrides` 显式 pin `3.4.22`（当前 baseline `ab416f89` 即该版本），声明 `default-features: false` + Linux `features: [{ name: "dbus", platform: "linux" }]`，不引入 alsa/pulseaudio/pipewire/wayland/x11 等默认依赖。Linux 托盘使用 GTK3 AppIndicator， 不需要 X11/Wayland 窗口后端，portfile 关于未启用窗口后端的提示可忽略。禁止用本地 SDL 源码 `add_subdirectory` 或 FetchContent，也不用 `overlay-ports` 切 preview 版。
+- `desktop` 私有链接 `SDL3::SDL3`，公开头不暴露 SDL 类型。D25/D26 发布预设静态链接第三方依赖。开发时如使用动态 SDL，`--no-gui` 也需能加载该库，但不初始化 SDL。
 - 仅在包含 SDL 头的 `.cpp` 中、包含前定义 `SDL_MAIN_HANDLED`（不放进公开头文件，不影响 `entry` 的 `wmain`）；主线程首次初始化前调 `SDL_SetMainReady()`，再 `SDL_Init(SDL_INIT_EVENTS)`，**不启用 `SDL_INIT_VIDEO`**（避免 SDL 触碰 Cocoa `NSApp` delegate / 视频窗口后端）。所有托盘 API 与 `SDL_PumpEvents()` 都在主线程执行。
 
 ```
 desktop/
 ├── include/desktop/        # export.h（SHARED 导出宏）/ shell.h（ShellOptions：窗口 + 托盘开关/文案/动作与状态回调 + run_shell）
 └── src/
-    ├── shell.cpp           # 窗口生命周期：zserge-webview（window 恒 nullptr）；规划 Windows WM_CLOSE 子类化缩托盘
+    ├── shell.cpp           # 窗口生命周期：zserge-webview（window 恒 nullptr）
     ├── devtools.cpp        # MAAWEB_DEVTOOLS 严格等于 "1" 时向 webview_create 传 debug
-    ├── sdl_runtime.*       # 规划（私有）：SDL_SetMainReady / SDL_Init / 主线程周期泵定时器 / 退出清理与 SDL_Quit
-    ├── tray/               # 规划：tray_sdl.cpp，SDL_tray 实现（接口收敛为纯 C++ 固定菜单模型，不暴露 SDL 类型）
+    ├── tray.cpp            # SDL 生命周期、菜单、平台窗口钩子和定时器
+    ├── indicator_watch.h   # Linux GIO 监测托盘注册状态
     └── notify/             # 规划：系统通知 provider（WinRT Toast / libnotify / UserNotifications；SDL 3.6 Toast 仅作后续候选）
 ```
 
-当前窗口固定标题 `MaaWeb`、初始 1280×800、单窗口可缩放；不做窗口位置记忆、自动打开 DevTools 或远程调试端口。托盘与缩托盘代码落地前，关闭窗口即结束壳进程并进入既有 `OwnedDaemon` 停机逻辑。
+当前窗口固定标题 `MaaWeb`、初始 1280×800、单窗口可缩放；不做窗口位置记忆、自动打开 DevTools 或远程调试端口。可选布尔字段 `gui.close_to_tray` 默认 false，启动桌面壳时只读解析。手动隐藏不受该开关影响。
 
-### 托盘、事件泵与缩托盘契约（待实现）
+### 托盘、事件泵与关窗常驻
 
-- **与 `webview_run` 共存的事件泵**：主窗口保持 `webview_create(debug, nullptr)` + `webview_run(w)`。托盘不接管主循环，也不另起 SDL 线程，而是在 `webview_run` 运行期间用**主线程定时器**周期调用 `SDL_PumpEvents()`（Windows 用 `SetTimer`/主线程消息定时器；Linux 用 `g_timeout_add_full` 挂到 webview 默认 GLib main context；建议周期 50–100ms）。`3.4.22` 的 `SDL_PumpEvents` 在无 video 子系统时仍执行 D-Bus 派发（驱动 Linux 托盘回调）与托盘维护；Windows 必须在 `SDL_Init` 前设 `SDL_HINT_WINDOWS_ENABLE_MESSAGELOOP="0"`，禁止 SDL 的 `PeekMessage` 泵抢走 `webview_terminate` 投递的 `WM_QUIT` 或重复分发消息，Win32 托盘窗口消息由 `webview_run` 的 `GetMessageW/DispatchMessageW` 分发到 SDL 过程。
+- **与 `webview_run` 共存的事件泵**：主窗口保持 `webview_create(debug, nullptr)` + `webview_run(w)`。托盘不接管主循环，也不另起 SDL 线程，而是在 `webview_run` 运行期间用**主线程定时器**周期调用 `SDL_PumpEvents()`（Windows 用 `SetTimer`/主线程消息定时器；Linux 用 `g_timeout_add_full` 挂到 webview 默认 GLib main context；周期 50ms，防止重入）。`3.4.22` 的 `SDL_PumpEvents` 在无 video 子系统时仍执行 D-Bus 派发（驱动 Linux 托盘回调）与托盘维护；Windows 必须在 `SDL_Init` 前设 `SDL_HINT_WINDOWS_ENABLE_MESSAGELOOP="0"`，禁止 SDL 的 `PeekMessage` 泵抢走 `webview_terminate` 投递的 `WM_QUIT` 或重复分发消息，Win32 托盘窗口消息由 `webview_run` 的 `GetMessageW/DispatchMessageW` 分发到 SDL 过程。
 - **固定菜单与原地更新**：M4 菜单固定为 `Start`、`Stop`、分隔符、`显示窗口/隐藏窗口`、`退出`（`TrayMenu` 描述收敛）。`3.4.22` 无 `SetTrayMenuOpenCallback`（Linux 后端也不支持打开前回调），因此只原地调用 `SDL_SetTrayEntryLabel` / `SetTrayEntryEnabled` / `SetTrayEntryChecked`，按状态签名去抖后写回，不在菜单弹出时增删项（`TrackPopupMenu` 模态循环内仍可能触发 `WM_TIMER`）。`3.4.22` Windows 左键与右键均弹出菜单，无单独左键直接恢复回调（左键直接恢复留作后续 SDL 3.6 正式版或原生补丁优化）。托盘图标由 `SDL_LoadPNG_IO` 从内嵌 PNG 字节生成 `SDL_Surface*`。
-- **Linux SNI 与降级**：SDL Linux 托盘是纯 D-Bus `org.kde.StatusNotifierItem` + DBusMenu（非 XEmbed，也不链接 libappindicator），与 X11/Wayland 解耦。KDE 原生支持；GNOME 默认需 AppIndicator/SNI 扩展。若 `SDL_CreateTray` 失败（如无 StatusNotifierWatcher），desktop 写告警、**禁用关窗缩托盘并继续运行主窗口**（避免窗口藏进不存在的托盘后无法找回），不得因托盘失败阻断主窗口启动。
-- **动作与状态回调边界**：desktop 不自持业务状态、不直接发 HTTP。Start/Stop 与菜单状态刷新通过 `ShellOptions` 注入回调，由 `entry` 实现：调用 `MaaWebUI` 导出的 `shell_target` 助手（托盘轮补 `request_daemon_start` / `request_daemon_stop`，与 `probe_daemon` 一样复用 `ShellTarget` 的 Bearer token 与 D23 `CurlHttpClient`、始终直连）；HTTP 请求放后台线程执行（避免超时阻塞 GUI 主线程），结果回主线程更新菜单。窗口“显示/隐藏”由 desktop 本地对主窗口句柄操作，不调 daemon。托盘“退出”走下方真退出链，不直接另发一套停机请求。
-- **关窗缩托盘与真退出（Windows 先行）**：托盘落地后用 `SetWindowSubclass` 挂 `webview_get_window(w)`（纯 Win32，非 SDL）：`WM_CLOSE` 在缩托盘开关开启且非系统会话结束（跟踪 `WM_QUERYENDSESSION`/`WM_ENDSESSION`）时不交给 webview 原过程，改 `ShowWindow(hwnd, SW_HIDE)` 并返回，使 `webview_run` 不退出、WebView2 页面状态与 WS 连接保留、daemon 继续跑任务；恢复走 `SW_SHOW` + `SetForegroundWindow`。托盘真退出时先关掉缩托盘开关，再调 `webview_terminate(w)` 让 `webview_run` 正常返回；随后按序清理：停定时器 → `RemoveWindowSubclass` → `SDL_DestroyTray` → `SDL_Quit()` → `webview_destroy`，`run_shell` 返回后由 `entry` 的 `OwnedDaemon` 析构对本次自启 daemon 调 `POST /api/shutdown`（已有 daemon 不联动）。`RemoveWindowSubclass` 与托盘销毁必须先于 `webview_destroy`，防止回调进入已析构上下文。
-- **自启 `owned` 边界对齐**：`entry` 当前自启等待的 15s 超时兜底分支在 daemon 仍为 `Starting` 时继续开窗但 `daemon.owned` 保持 `false`；托盘轮需按“本次壳自启”语义修正（区分自己 spawn 的进程与后续被他人接管的 daemon），保证壳正常/托盘退出时不漏停自己拉起的 daemon。
+- **Linux 降级**：SDL 3.4.22 通过 GTK3 动态加载 `libayatana-appindicator3.so.1` 或 `libappindicator3.so.1`。GIO 监听 `org.kde.StatusNotifierWatcher`，收到信号或每秒异步检查 Host 和当前 PID 对应的托盘项。未确认时禁用隐藏，失去服务时恢复窗口。
+- **控制**：`ShellOptions` 注入回调。`entry` 单个可取消线程立即查询状态，随后每 2 秒查询。启停串行且优先，完成即刷新。状态、开始、停止超时分别为 1、10、3 秒。空闲只允许开始，starting 或 running 只允许停止，未知或提交中禁用两项。菜单按系统语言选中英文，失败原因显示 10 秒并写 stderr。
+- **窗口**：Windows 子类化拦截 WM_CLOSE，放行会话结束；GTK3 监听 delete-event 和 destroy。隐藏保留 WebView 与 WS。托盘退出调用 webview_terminate，移除定时器和监听后依次销毁托盘、SDL、WebView。
+- **归属**：探测结果的 PID 必须与子进程一致，15 秒后仍装载的 503 同样处理。正常退出时只向仍存活的自启进程发送带预期 PID 的停机请求。
 
 ### 系统通知与 Overlay 边界（不因 D24 扩张）
 

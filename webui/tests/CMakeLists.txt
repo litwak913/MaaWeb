@@ -40,3 +40,7 @@ target_link_libraries(maaweb-tests PRIVATE MaaWebUIInternal doctest::doctest)
 add_test(NAME maaweb-tests COMMAND maaweb-tests --test-suite-exclude=native)
 add_test(NAME maaweb-native-tests COMMAND maaweb-tests --native)
 set_tests_properties(maaweb-native-tests PROPERTIES SKIP_RETURN_CODE 77)
+
+# Compile the shell worker against the same loopback client, without loading a GUI.
+set_source_files_properties(test_shell_target.cpp PROPERTIES
+    INCLUDE_DIRECTORIES "${PROJECT_SOURCE_DIR}/entry/src;${PROJECT_SOURCE_DIR}/desktop/include")

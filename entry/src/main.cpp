@@ -1,6 +1,7 @@
 #include <CLI/CLI.hpp>
 
 #include "daemon_process.h"
+#include "tray_worker.h"
 #include "desktop/shell.h"
 #include "main/daemon.h"
 #include "main/options.h"
@@ -85,6 +86,13 @@ struct OwnedDaemon {
     maaweb::entry::SpawnedProcess process;
     maaweb::webui::ShellTarget target;
 
+    void identify(const maaweb::webui::DaemonProbeResult& probe)
+    {
+        owned = probe.matches_child(process.pid);
+        if (!owned)
+            maaweb::entry::release_process(process);
+    }
+
     ~OwnedDaemon() { shutdown(); }
 
     void shutdown()
@@ -92,12 +100,14 @@ struct OwnedDaemon {
         if (!owned)
             return;
         owned = false;
+        int exit_code = 0;
+        if (!process.valid() || maaweb::entry::process_has_exited(process, exit_code))
+            return;
         std::string error;
-        if (!maaweb::webui::request_daemon_shutdown(target, 2000, &error)) {
+        if (!maaweb::webui::request_daemon_shutdown(target, 2000, &error, process.pid)) {
             std::fprintf(stderr, "MaaWeb: 通知 daemon 优雅停机失败: %s\n", error.c_str());
         }
-        int exit_code = 0;
-        if (process.valid() && !maaweb::entry::wait_for_process(process, 5000, exit_code)) {
+        if (!maaweb::entry::wait_for_process(process, 5000, exit_code)) {
             std::fprintf(stderr, "MaaWeb: 等待 daemon 退出超时，daemon 可能仍在运行\n");
             maaweb::entry::release_process(process);
         }
@@ -165,7 +175,7 @@ int run_gui_mode(const maaweb::webui::DaemonOptions& options,
 
             const webui::DaemonProbeResult now = webui::probe_daemon(target);
             if (now.kind == webui::DaemonProbeKind::Running) {
-                daemon.owned = true;
+                daemon.identify(now);
                 ready = true;
                 break;
             }
@@ -192,14 +202,12 @@ int run_gui_mode(const maaweb::webui::DaemonOptions& options,
             if (again.kind == webui::DaemonProbeKind::Running
                 || again.kind == webui::DaemonProbeKind::Starting) {
                 ready = true;
-                entry::release_process(daemon.process);
+                daemon.identify(again);
             }
         }
         if (!ready) {
             print_error("等待 daemon 就绪超时（15s），详见日志 " + daemon_log);
-            // 通知可能已被拉到一半的 daemon 停机并等待退出
-            std::string stop_error;
-            (void)webui::request_daemon_shutdown(target, 1000, &stop_error);
+            // 未确认 PID，不能向端口上的未知服务发送停机请求。
             int code = 0;
             if (!entry::wait_for_process(daemon.process, 3000, code)) {
                 print_error("daemon 启动失败后未在 3s 内退出，继续后台运行（pid="
@@ -215,6 +223,10 @@ int run_gui_mode(const maaweb::webui::DaemonOptions& options,
 
     maaweb::desktop::ShellOptions shell;
     shell.url = target.window_url;
+    entry::TrayWorker worker(target);
+    shell.close_to_tray = target.close_to_tray;
+    shell.tray_state = [&worker] { return worker.state(); };
+    shell.control = [&worker](bool start) { worker.submit(start); };
     const int shell_code = maaweb::desktop::run_shell(shell);
     // OwnedDaemon 析构：仅本次自启的 daemon 发送 /api/shutdown 并等待退出。
     return shell_code;

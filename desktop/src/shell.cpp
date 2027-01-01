@@ -10,6 +10,9 @@
 #include <string_view>
 
 namespace maaweb::desktop {
+#ifdef MAAWEB_TRAY
+webview_error_t run_with_tray(webview_t, const ShellOptions&);
+#endif
 namespace {
 
     bool starts_with_ci(std::string_view text, std::string_view prefix)
@@ -152,7 +155,11 @@ int run_shell(const ShellOptions& options)
     if (const auto error = webview_navigate(webview, options.url.c_str()); error != WEBVIEW_ERROR_OK)
         return fail_and_destroy(webview, "failed to navigate to daemon URL", error);
 
+#ifdef MAAWEB_TRAY
+    const auto run_error = run_with_tray(webview, options);
+#else
     const auto run_error = webview_run(webview);
+#endif
     const auto destroy_error = webview_destroy(webview);
     if (run_error != WEBVIEW_ERROR_OK) {
         report_error("webview main loop failed", run_error);

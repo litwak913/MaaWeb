@@ -1,5 +1,6 @@
 {
   "dependencies": [
+    { "name": "sdl3", "default-features": false, "features": [{ "name": "dbus", "platform": "linux" }] },
     "concurrentqueue",
     "cpp-httplib",
     "curl",
@@ -16,6 +17,7 @@
     }
   },
   "overrides": [
+    { "name": "sdl3", "version": "3.4.22" },
     { "name": "concurrentqueue", "version": "1.0.5" },
     { "name": "cpp-httplib", "version": "0.71.0" },
     { "name": "curl", "version": "8.24.0" },
