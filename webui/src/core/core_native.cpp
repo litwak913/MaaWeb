@@ -104,7 +104,7 @@ namespace {
     // AsstGetImage 的截图缓冲上界：PNG 字节流无"先探 size"协议
     // （null buff 即返回 NullSize），取 2K 级分辨率 PNG 的充分余量。
     // MaaWpfGui 同款做法（1280*720*3 起租，此处放宽到 16MB 覆盖 2560x1440）
-    constexpr AsstSize kScreencapBufferBytes = 16 * 1024 * 1024;
+    constexpr AsstSize kScreencapBufferBytes = AsstSize { 16 } * 1024 * 1024;
 
 } // namespace
 

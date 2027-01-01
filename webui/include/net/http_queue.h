@@ -43,7 +43,7 @@ struct HttpJob {
     RetryPolicy retry;
     int connect_timeout_ms = 5000;
     int total_timeout_ms = 15000;
-    std::size_t max_response_bytes = 16 * 1024;
+    std::size_t max_response_bytes = std::size_t { 16 } * 1024;
     // 已开始的任务在 worker 上回调一次（含取消）。须非阻塞，不得在回调中 stop 或销毁队列。
     std::function<void(const HttpJobResult&)> on_result;
 };

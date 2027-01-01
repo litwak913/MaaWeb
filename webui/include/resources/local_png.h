@@ -22,7 +22,7 @@ inline std::optional<std::string> read_local_png(const std::filesystem::path& pa
         return std::nullopt;
     }
     constexpr std::string_view signature = "\x89PNG\r\n\x1a\n";
-    constexpr std::uintmax_t kMaxPngBytes = 4 * 1024 * 1024;
+    constexpr std::uintmax_t kMaxPngBytes = std::uintmax_t { 4 } * 1024 * 1024;
     auto bytes = util::read_file_bytes(path, kMaxPngBytes);
     if (!bytes || bytes->size() <= signature.size() || !bytes->starts_with(signature)) {
         return std::nullopt;

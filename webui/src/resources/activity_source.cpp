@@ -471,7 +471,7 @@ struct StageActivitySource::Impl {
         cv.notify_one();
     }
 
-    bool run_cycle(std::stop_token stop, std::chrono::milliseconds shared_budget)
+    bool run_cycle(const std::stop_token& stop, std::chrono::milliseconds shared_budget)
     {
         if (transport == nullptr || stop.stop_requested()) {
             return false;
@@ -641,7 +641,7 @@ struct StageActivitySource::Impl {
         return false;
     }
 
-    void run_worker(std::stop_token /*unused*/)
+    void run_worker()
     {
         const std::stop_token stop = stop_source.get_token();
         while (!stop.stop_requested()) {
@@ -681,7 +681,7 @@ struct StageActivitySource::Impl {
             return;
         }
         worker_started = true;
-        worker = std::jthread([this](std::stop_token st) { run_worker(st); });
+        worker = std::jthread([this](const std::stop_token&) { run_worker(); });
     }
 
     void stop()

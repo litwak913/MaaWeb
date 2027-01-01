@@ -29,7 +29,7 @@ namespace {
     }
 } // namespace
 
-void bind_copilot_api(HttpServerConfig& config, app::DaemonContext ctx,
+void bind_copilot_api(HttpServerConfig& config, const app::DaemonContext& ctx,
     const std::filesystem::path& data_dir)
 {
     config.upload_copilot = [data_dir](const std::string& body) {

@@ -14,7 +14,7 @@ struct QueueControlError;
 
 namespace maaweb::webui::http {
 
-ApiReply json_reply(int status, nlohmann::json body);
+ApiReply json_reply(int status, const nlohmann::json& body);
 
 // 统一错误体：{"error":"<code>","params":{...}}，无参数时省略 params
 ApiReply error_reply(int status, std::string_view code,

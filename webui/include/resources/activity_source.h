@@ -89,7 +89,7 @@ namespace resources {
         int connect_timeout_ms = 2000;
         int background_total_timeout_ms = 5000;
         std::chrono::milliseconds retry_cooldown { std::chrono::milliseconds(60'000) };
-        std::size_t max_response_bytes = 1024 * 1024;
+        std::size_t max_response_bytes = std::size_t { 1024 } * 1024;
         bool use_environment_proxy = true;
     };
 

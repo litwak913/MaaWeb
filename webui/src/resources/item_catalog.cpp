@@ -60,7 +60,7 @@ namespace {
                 }
             }
         }
-        const auto field = [&](const char* key, Json fallback) {
+        const auto field = [&](const char* key, const Json& fallback) {
             auto it = item.find(key);
             return it != item.end() && it->is_number_integer() && *it >= -2147483647
                     && *it <= 2147483647

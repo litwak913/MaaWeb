@@ -43,7 +43,7 @@ namespace {
         std::string out;
         out.reserve(text.size());
         for (const char ch : text) {
-            const auto byte = static_cast<unsigned char>(ch);
+            const unsigned int byte = static_cast<unsigned char>(ch);
             const bool unreserved = (byte >= 'A' && byte <= 'Z') || (byte >= 'a' && byte <= 'z')
                 || (byte >= '0' && byte <= '9') || byte == '-' || byte == '.' || byte == '_'
                 || byte == '~';
@@ -51,14 +51,14 @@ namespace {
                 out.push_back(static_cast<char>(byte));
             } else {
                 out.push_back('%');
-                out.push_back(kHex[byte >> 4]);
-                out.push_back(kHex[byte & 0x0F]);
+                out.push_back(kHex[byte >> 4u]);
+                out.push_back(kHex[byte & 0x0Fu]);
             }
         }
         return out;
     }
 
-    net::HttpResponse daemon_request(const ShellTarget& target, int timeout_ms, const char* method, const char* path, std::stop_token stop = { }, unsigned long pid = 0)
+    net::HttpResponse daemon_request(const ShellTarget& target, int timeout_ms, const char* method, const char* path, const std::stop_token& stop = { }, unsigned long pid = 0)
     {
         net::HttpRequest request;
         request.method = method;
@@ -110,7 +110,7 @@ ShellTarget resolve_shell_target(const DaemonOptions& options)
     return target;
 }
 
-DaemonProbeResult probe_daemon(const ShellTarget& target, int timeout_ms, std::stop_token stop)
+DaemonProbeResult probe_daemon(const ShellTarget& target, int timeout_ms, const std::stop_token& stop)
 {
     DaemonProbeResult result;
     const auto res = daemon_request(target, timeout_ms, "GET", "/api/status", stop);
@@ -177,7 +177,7 @@ DaemonProbeResult probe_daemon(const ShellTarget& target, int timeout_ms, std::s
     return result;
 }
 
-static std::string control(const ShellTarget& target, bool start, std::stop_token stop)
+static std::string control(const ShellTarget& target, bool start, const std::stop_token& stop)
 {
     const auto res = daemon_request(target, start ? 10000 : 3000, "POST", start ? "/api/start" : "/api/stop", stop);
     if (!res.transport_ok)
@@ -207,11 +207,11 @@ static std::string control(const ShellTarget& target, bool start, std::stop_toke
     }
 }
 
-std::string request_daemon_start(const ShellTarget& target, std::stop_token stop)
+std::string request_daemon_start(const ShellTarget& target, const std::stop_token& stop)
 {
     return control(target, true, stop);
 }
-std::string request_daemon_stop(const ShellTarget& target, std::stop_token stop)
+std::string request_daemon_stop(const ShellTarget& target, const std::stop_token& stop)
 {
     return control(target, false, stop);
 }

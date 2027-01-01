@@ -52,11 +52,11 @@ struct DaemonProbeResult {
 };
 
 // GET /api/status 探测已有 daemon（同步短超时；非回环目标附 Bearer token）。
-MAAWEB_UI_API DaemonProbeResult probe_daemon(const ShellTarget& target, int timeout_ms = 1000, std::stop_token stop = { });
+MAAWEB_UI_API DaemonProbeResult probe_daemon(const ShellTarget& target, int timeout_ms = 1000, const std::stop_token& stop = { });
 
 // 返回空串表示已受理，否则返回供菜单翻译的错误键。
-MAAWEB_UI_API std::string request_daemon_start(const ShellTarget&, std::stop_token = { });
-MAAWEB_UI_API std::string request_daemon_stop(const ShellTarget&, std::stop_token = { });
+MAAWEB_UI_API std::string request_daemon_start(const ShellTarget&, const std::stop_token& = { });
+MAAWEB_UI_API std::string request_daemon_stop(const ShellTarget&, const std::stop_token& = { });
 
 // POST /api/shutdown 通知 daemon 优雅停机。成功（2xx）返回 true；
 // 失败返回 false 并写 error（人读原因）。

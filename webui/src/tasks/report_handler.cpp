@@ -80,11 +80,11 @@ struct ReportHandler::Impl {
         , queue(http)
         , notify(std::move(failure))
         , is_pc(std::move(pc))
-        , writer([this](std::stop_token stop) { write_ids(stop); })
+        , writer([this](const std::stop_token& stop) { write_ids(stop); })
     {
     }
 
-    void write_ids(std::stop_token stop)
+    void write_ids(const std::stop_token& stop)
     {
         for (;;) {
             std::string id;

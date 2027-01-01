@@ -30,7 +30,7 @@ namespace {
         for (int word = 0; word < 4; ++word) {
             const unsigned value = device();
             for (int shift = 28; shift >= 0; shift -= 4) {
-                token.push_back(kHex[(value >> shift) & 0xF]);
+                token.push_back(kHex[(value >> static_cast<unsigned int>(shift)) & 0xFu]);
             }
         }
         return token;
@@ -39,9 +39,10 @@ namespace {
     // 首次创建时写入完整配置骨架。
     nlohmann::json make_skeleton(const std::string& token)
     {
+        const ListenSpec defaults = default_listen();
         return nlohmann::json {
             { "version", kSchemaVersion },
-            { "listen", { { "host", "127.0.0.1" }, { "port", 9527 }, { "token", token } } },
+            { "listen", { { "host", defaults.host }, { "port", defaults.port }, { "token", token } } },
             { "game", { { "client_type", std::string(kDefaultClientType) } } },
             { "third_party",
                 { { "report_to_penguin", true }, { "penguin_id", "" },
@@ -371,7 +372,7 @@ ListenSpec resolve_listen(const std::optional<ListenSpec>& cli, const nlohmann::
 {
     if (cli)
         return *cli;
-    return doc_listen(doc).value_or(kDefaultListen);
+    return doc_listen(doc).value_or(default_listen());
 }
 
 std::string resolve_token(const std::string& cli, const nlohmann::json& doc)
@@ -438,13 +439,17 @@ namespace {
             }
             doc = read_json_object_file(bak, error);
         }
-        if (doc) {
-            const auto version = check_version(*doc);
-            if (!version.ok) {
-                error = version.detail;
-            } else if (startup_recovery) {
-                error = check_startup_listen(*doc).value_or("");
-            }
+        if (!doc) {
+            result.error = primary_error.empty()
+                ? error + "（" + util::path_to_utf8(file) + "）"
+                : "配置文件损坏: " + primary_error + "；备份不可用: " + error;
+            return result;
+        }
+        const auto version = check_version(*doc);
+        if (!version.ok) {
+            error = version.detail;
+        } else if (startup_recovery) {
+            error = check_startup_listen(*doc).value_or("");
         }
         if (!error.empty()) {
             result.error = primary_error.empty()
@@ -537,9 +542,10 @@ InitResult ConfigStore::load_and_init()
 
     // listen 缺失/null → 先补默认 host/port 骨架（避免写出只有 token 的残缺 listen）
     if (!impl_->doc.contains("listen") || impl_->doc["listen"].is_null()) {
+        const ListenSpec defaults = default_listen();
         impl_->doc["listen"] = nlohmann::json {
-            { "host", kDefaultListen.host },
-            { "port", kDefaultListen.port },
+            { "host", defaults.host },
+            { "port", defaults.port },
         };
     }
 

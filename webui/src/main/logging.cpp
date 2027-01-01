@@ -60,7 +60,7 @@ bool init_logging(const std::filesystem::path& data_dir, LogLevel level)
     }
 
     // stdout sink（前台人类可读）+ 轮转文件 sink（5MB x 5）
-    constexpr std::size_t kMaxSize = 5 * 1024 * 1024;
+    constexpr std::size_t kMaxSize = std::size_t { 5 } * 1024 * 1024;
     constexpr std::size_t kMaxFiles = 5;
 
     const auto log_level = to_spdlog_level(level);
@@ -101,7 +101,7 @@ std::shared_ptr<spdlog::logger> init_events_log(const std::filesystem::path& dat
     }
 
     // 与主 logger 同款轮转参数；pattern 仅 %v：文件即纯 JSONL 流
-    constexpr std::size_t kMaxSize = 5 * 1024 * 1024;
+    constexpr std::size_t kMaxSize = std::size_t { 5 } * 1024 * 1024;
     constexpr std::size_t kMaxFiles = 5;
 
     try {

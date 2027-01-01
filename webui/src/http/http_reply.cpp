@@ -4,7 +4,7 @@
 
 namespace maaweb::webui::http {
 
-ApiReply json_reply(int status, nlohmann::json body)
+ApiReply json_reply(int status, const nlohmann::json& body)
 {
     return { status, body.dump() };
 }

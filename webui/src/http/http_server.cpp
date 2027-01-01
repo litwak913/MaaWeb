@@ -38,7 +38,7 @@ namespace {
 
     // WS read 超时 = 连接线程自排空的节奏上界
     constexpr time_t kWsDrainIntervalSec = 0;
-    constexpr time_t kWsDrainIntervalUsec = 100 * 1000;
+    constexpr time_t kWsDrainIntervalUsec = static_cast<time_t>(100) * 1000;
 
     void respond(httplib::Response& res, ApiReply reply)
     {
@@ -185,7 +185,7 @@ void HttpServer::Impl::configure()
     // 防护默认值（httplib 默认无超时，挂起连接会永久占用线程）
     server.set_read_timeout(5);
     server.set_write_timeout(10);
-    server.set_payload_max_length(8 * 1024 * 1024);
+    server.set_payload_max_length(std::size_t { 8 } * 1024 * 1024);
 
     // 静态挂载（Directory 模式）：搜索序第一个命中者。
     // Embedded 模式不做目录挂载（httplib mount 只认文件系统，读不了 cmrc
@@ -259,7 +259,7 @@ void HttpServer::Impl::configure()
 
     // 异常兜底：人读详情仅进日志，wire 返回稳定 code
     server.set_exception_handler(
-        [](const httplib::Request& req, httplib::Response& res, std::exception_ptr ep) {
+        [](const httplib::Request& req, httplib::Response& res, const std::exception_ptr& ep) {
             std::string detail = "unknown exception";
             try {
                 if (ep) {

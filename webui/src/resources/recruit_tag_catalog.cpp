@@ -18,18 +18,23 @@ namespace {
 
     struct LabelSource {
         std::string_view locale;
-        std::filesystem::path relative_path;
+        std::string_view relative_path;
     };
 
     // 对齐 MaaWpfGui ClientDirectoryMapper + ClientType.ToCustomString()：
     // zh-tw -> txwy，en-us -> YoStarEN，ja-jp -> YoStarJP，ko-kr -> YoStarKR。
-    const std::array<LabelSource, 5> kLabelSources = { {
+    constexpr std::array<LabelSource, 5> kLabelSources = { {
         { "zh-cn", "recruitment.json" },
         { "zh-tw", "global/txwy/resource/recruitment.json" },
         { "en-us", "global/YoStarEN/resource/recruitment.json" },
         { "ja-jp", "global/YoStarJP/resource/recruitment.json" },
         { "ko-kr", "global/YoStarKR/resource/recruitment.json" },
     } };
+
+    std::filesystem::path label_source_path(const LabelSource& source)
+    {
+        return std::filesystem::path(source.relative_path);
+    }
 
     // 只解析 recruitment.json 的 tags 对象（与 WPF DataHelper.ParseRecruit 一致，
     // 不要求 operators 字段存在），仅保留非空 key 与非空字符串 value。
@@ -95,8 +100,8 @@ nlohmann::json build_recruit_tags_snapshot(
         // 客户端自身的语言直接使用 client_name，无需重读同一个文件。
         std::array<TagTable, kLabelSources.size()> label_tables;
         for (std::size_t i = 0; i < kLabelSources.size(); ++i) {
-            if (kLabelSources[i].relative_path != path) {
-                label_tables[i] = parse_tags_file(resource_dir / kLabelSources[i].relative_path);
+            if (label_source_path(kLabelSources[i]) != path) {
+                label_tables[i] = parse_tags_file(resource_dir / label_source_path(kLabelSources[i]));
             }
         }
 
@@ -124,7 +129,7 @@ nlohmann::json build_recruit_tags_snapshot(
 
         return nlohmann::json {
             { "available", true },
-            { "source", path == kLabelSources.front().relative_path ? "base" : "global" },
+            { "source", path == label_source_path(kLabelSources.front()) ? "base" : "global" },
             { "client_type", std::string(client_type) },
             { "tags", std::move(tags) },
             { "prefer_tag_ids", std::move(prefer_tag_ids) },
@@ -181,7 +186,7 @@ nlohmann::json RecruitTagCatalog::snapshot()
     std::array<util::FileFingerprint, kLabelSources.size()> fingerprint;
     for (std::size_t i = 0; i < kLabelSources.size(); ++i) {
         fingerprint[i]
-            = util::fingerprint_of(impl_->resource_dir / kLabelSources[i].relative_path);
+            = util::fingerprint_of(impl_->resource_dir / label_source_path(kLabelSources[i]));
     }
 
     std::lock_guard<std::mutex> lock(impl_->mutex);

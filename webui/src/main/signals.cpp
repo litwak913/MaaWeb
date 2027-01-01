@@ -76,7 +76,7 @@ ShutdownSignal::ShutdownSignal()
 #endif
     // 仅写端非阻塞：管道满时已有停机请求，handler 无需等待。
     const int flags = ::fcntl(pipe[1], F_GETFL);
-    if (!cloexec || flags < 0 || ::fcntl(pipe[1], F_SETFL, flags | O_NONBLOCK) < 0) {
+    if (!cloexec || flags < 0 || ::fcntl(pipe[1], F_SETFL, static_cast<int>(static_cast<unsigned int>(flags) | static_cast<unsigned int>(O_NONBLOCK))) < 0) {
         ::close(pipe[0]);
         ::close(pipe[1]);
         return;

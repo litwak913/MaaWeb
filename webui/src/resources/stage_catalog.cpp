@@ -167,7 +167,7 @@ namespace {
             // WPF：资源/芯片本关联 resourceCollection，开放时不受星期限制；其余常驻项不关联。
             const bool resource_all_open = (group == "resource" || group == "chip")
                 && resource_collection_status == "open";
-            const auto [stage_id, ap_cost] = meta_fields(data, spec.value);
+            auto [stage_id, ap_cost] = meta_fields(data, spec.value);
             seen_values.emplace(spec.value);
             rows.push_back({
                 { "value", spec.value },
@@ -202,7 +202,7 @@ namespace {
                     if (!seen_values.insert(item.value).second) {
                         continue;
                     }
-                    const auto [stage_id, ap_cost] = meta_fields(data, item.value);
+                    auto [stage_id, ap_cost] = meta_fields(data, item.value);
                     rows.push_back({
                         { "value", item.value },
                         { "display", item.display },
@@ -353,7 +353,7 @@ std::optional<int> lookup_ap_cost(const StageFileData& data, std::string_view st
 std::int64_t yj_day_index(std::int64_t now_ms, std::string_view client_type)
 {
     const std::int64_t tz_ms = static_cast<std::int64_t>(client_utc_offset_hours(client_type)) * 3'600'000;
-    const std::int64_t shifted = now_ms + tz_ms - 4 * 3'600'000;
+    const std::int64_t shifted = now_ms + tz_ms - std::int64_t { 4 } * 3'600'000;
     std::int64_t days = shifted / kDayMs;
     if (shifted % kDayMs < 0) {
         --days;

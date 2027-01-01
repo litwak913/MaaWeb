@@ -26,7 +26,7 @@ struct HttpRequest {
     std::string body;
     int connect_timeout_ms = 5000;
     int total_timeout_ms = 15000;
-    std::size_t max_response_bytes = 256 * 1024;
+    std::size_t max_response_bytes = std::size_t { 256 } * 1024;
     bool follow_redirects = false; // 跨主机跳转可能转发自定义头，携带敏感头时保持关闭。
     bool use_environment_proxy = true;
 };

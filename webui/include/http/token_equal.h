@@ -13,9 +13,9 @@ inline bool token_equal(const std::string& given, const std::string& expected)
     }
     const auto a = reinterpret_cast<const unsigned char*>(given.data());
     const auto b = reinterpret_cast<const unsigned char*>(expected.data());
-    unsigned char diff = 0;
+    unsigned int diff = 0;
     for (std::size_t i = 0; i < given.size(); ++i) {
-        diff = static_cast<unsigned char>(diff | (a[i] ^ b[i]));
+        diff |= static_cast<unsigned int>(a[i]) ^ static_cast<unsigned int>(b[i]);
     }
     return diff == 0;
 }

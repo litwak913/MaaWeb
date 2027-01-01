@@ -202,7 +202,7 @@ void StartCoordinator::worker_loop()
             if (stopping_) {
                 return;
             }
-            connected = *pending_result_;
+            connected = pending_result_.value_or(false);
             why = std::move(pending_why_);
             job.generation = generation_;
             job.call_id = pending_call_id_;

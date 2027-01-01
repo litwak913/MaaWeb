@@ -236,7 +236,7 @@ namespace {
 
 ApiReply start_tool(app::DaemonContext ctx, std::string_view type, nlohmann::json params)
 {
-    return start_tasks(ctx, {}, nlohmann::json::array({
+    return start_tasks(std::move(ctx), {}, nlohmann::json::array({
         { { "type", type }, { "enabled", true }, { "params", std::move(params) } },
     }));
 }

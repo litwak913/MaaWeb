@@ -7,7 +7,7 @@
 
 namespace maaweb::webui::copilot {
 
-inline constexpr std::size_t kMaxBytes = 1024 * 1024;
+inline constexpr std::size_t kMaxBytes = std::size_t { 1024 } * 1024;
 
 struct Job {
     std::filesystem::path path;

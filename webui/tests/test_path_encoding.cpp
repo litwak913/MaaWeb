@@ -243,7 +243,7 @@ TEST_CASE("非 ASCII 路径：init_logging 与 init_events_log 在非 ACP 目录
         spdlog::set_default_logger(previous);
     }
 
-    const auto main_log = util::read_file_bytes(data_dir / "logs" / "maaweb.log", 1 << 20);
+    const auto main_log = util::read_file_bytes(data_dir / "logs" / "maaweb.log", 1u << 20u);
     REQUIRE(main_log.has_value());
     CHECK(main_log->find("中文标记") != std::string::npos);
 
@@ -252,7 +252,7 @@ TEST_CASE("非 ASCII 路径：init_logging 与 init_events_log 在非 ACP 目录
     events->info("{\"msg\":\"事件落盘\"}");
     spdlog::drop("events");
     events.reset();
-    const auto events_log = util::read_file_bytes(data_dir / "debug" / "events.log", 1 << 20);
+    const auto events_log = util::read_file_bytes(data_dir / "debug" / "events.log", 1u << 20u);
     REQUIRE(events_log.has_value());
     CHECK(events_log->find("事件落盘") != std::string::npos);
 }

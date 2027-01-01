@@ -17,7 +17,7 @@ namespace maaweb::webui::bus {
 namespace {
 
     // drain 线程空闲阻塞等待粒度 = 停机感知延迟上界
-    constexpr std::int64_t kIdleTickUs = 100 * 1000;
+    constexpr std::int64_t kIdleTickUs = std::int64_t { 100 } * 1000;
 
     // 停机残余排空预算（超时丢弃，不拖长停机）
     constexpr auto kDrainBudget = std::chrono::milliseconds(200);

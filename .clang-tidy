@@ -4,6 +4,7 @@ Checks: >-
   bugprone-*,
   performance-*,
   portability-*,
+  -portability-avoid-pragma-once,
   modernize-use-nullptr,
   modernize-use-override,
   modernize-use-emplace,

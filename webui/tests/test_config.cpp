@@ -20,7 +20,7 @@ using maaweb::test::make_doc;
 using maaweb::test::read_text;
 using maaweb::test::TempDir;
 using maaweb::test::write_text;
-using maaweb::webui::kDefaultListen;
+using maaweb::webui::default_listen;
 using maaweb::webui::ListenSpec;
 
 bool is_hex32(const std::string& token)
@@ -240,8 +240,9 @@ TEST_CASE("listen 显式非 object → 结构化拒启不崩溃；缺失/null �
         REQUIRE(store.load_and_init().ok);
         const auto doc = store.document();
         CHECK(doc["listen"].is_object());
-        CHECK(doc["listen"]["host"] == kDefaultListen.host);
-        CHECK(doc["listen"]["port"] == kDefaultListen.port);
+        const auto defaults = default_listen();
+        CHECK(doc["listen"]["host"] == defaults.host);
+        CHECK(doc["listen"]["port"] == defaults.port);
         CHECK(is_hex32(doc["listen"]["token"].get<std::string>()));
 
         const auto disk = nlohmann::json::parse(read_text(file));
@@ -497,11 +498,11 @@ TEST_CASE("三层优先级：CLI > 配置文件 > 内置默认")
 
     CHECK(cfg::resolve_listen(std::nullopt, conf) == (ListenSpec { "10.0.0.5", 7777 }));
     CHECK(cfg::resolve_listen(cli, conf) == cli);
-    CHECK(cfg::resolve_listen(std::nullopt, nlohmann::json::object()) == kDefaultListen);
+    CHECK(cfg::resolve_listen(std::nullopt, nlohmann::json::object()) == default_listen());
     // 无效字段（port 越界）回默认
     CHECK(cfg::resolve_listen(std::nullopt,
               nlohmann::json { { "listen", { { "host", "h" }, { "port", 0 } } } })
-        == kDefaultListen);
+        == default_listen());
 
     CHECK(cfg::resolve_token("", conf) == "cfg-token");
     CHECK(cfg::resolve_token("cli", conf) == "cli");

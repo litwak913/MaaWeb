@@ -53,8 +53,9 @@ std::optional<ConfigBootstrap> load_config_bootstrap(
     const ListenSpec listen = config::resolve_listen(options.listen, config_doc);
     const std::string token = config::resolve_token(options.token, config_doc);
     if (!options.listen && !config::doc_listen(config_doc)) {
-        spdlog::warn("配置 listen 字段缺失或无效，回退内置默认 {}:{}",
-            kDefaultListen.host, kDefaultListen.port);
+        const ListenSpec defaults = default_listen();
+        spdlog::warn("配置 listen 字段缺失或无效，回退内置默认 {}:{}", defaults.host,
+            defaults.port);
     }
 
     // ---- 启动日志四要素：版本 / 生效 listen / 数据根目录 / core 状态 ----

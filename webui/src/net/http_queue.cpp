@@ -120,11 +120,11 @@ struct HttpQueue::Impl {
             throw std::invalid_argument("HttpQueue capacity and workers must be positive");
         workers.reserve(opts.workers);
         for (std::size_t i = 0; i < opts.workers; ++i)
-            workers.emplace_back([this](std::stop_token stop) { run(stop); });
+            workers.emplace_back([this](const std::stop_token& stop) { run(stop); });
     }
 
     Action send_once(const HttpRequest& request, const RetryPolicy& policy, HttpJobResult& result,
-        std::size_t target, int attempt, std::stop_token stop)
+        std::size_t target, int attempt, const std::stop_token& stop)
     {
         ++result.attempts;
         auto response = transport.send(request, stop);
@@ -137,7 +137,7 @@ struct HttpQueue::Impl {
         return action; // 在退避前释放响应体
     }
 
-    void deliver(HttpJob& job, HttpJobResult& result, std::stop_token stop)
+    void deliver(HttpJob& job, HttpJobResult& result, const std::stop_token& stop)
     {
         HttpRequest request;
         request.method = std::move(job.method);
@@ -179,7 +179,7 @@ struct HttpQueue::Impl {
         }
     }
 
-    void run(std::stop_token stop)
+    void run(const std::stop_token& stop)
     {
         for (;;) {
             HttpJob job;

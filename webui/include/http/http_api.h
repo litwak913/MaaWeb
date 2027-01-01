@@ -24,7 +24,7 @@ void bind_tasks_api(HttpServerConfig& config, app::DaemonContext ctx);
 
 void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx);
 
-void bind_copilot_api(HttpServerConfig& config, app::DaemonContext ctx,
+void bind_copilot_api(HttpServerConfig& config, const app::DaemonContext& ctx,
     const std::filesystem::path& data_dir);
 
 // 仅供后端构造的单次任务使用，调用前不持有 runtime_mutex。

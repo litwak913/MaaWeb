@@ -60,10 +60,13 @@ std::optional<maaweb::webui::ListenSpec> parse_listen(const std::string& text)
 }
 
 // 经 CLI11 校验路径统一报错与退出码（解析错误走 CLI11 惯例，不占 0/1）
-const CLI::Validator kListenFormat {
-    [](const std::string& value) { return parse_listen(value) ? std::string { } : std::string { "格式应为 host:port / 端口号 / host" }; },
-    "LISTEN"
-};
+CLI::Validator make_listen_format_validator()
+{
+    return CLI::Validator {
+        [](const std::string& value) { return parse_listen(value) ? std::string { } : std::string { "格式应为 host:port / 端口号 / host" }; },
+        "LISTEN"
+    };
+}
 
 maaweb::webui::LogLevel parse_log_level(const std::string& text)
 {
@@ -251,7 +254,7 @@ int run_entry(int argc, CharT* argv[])
 
     std::string listen;
     app.add_option("--listen", listen, "监听地址: host:port（纯数字视为端口，缺省 host=127.0.0.1、端口=9527）")
-        ->check(kListenFormat);
+        ->check(make_listen_format_validator());
 
     std::string core_dir;
     app.add_option("--core-dir", core_dir, "MaaCore 与 resource/ 所在目录（指定后只探测此目录）");

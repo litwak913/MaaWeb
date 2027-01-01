@@ -21,7 +21,7 @@ public:
     {
         std::lock_guard lock(mutex_);
         if (!thread_.joinable())
-            thread_ = std::jthread([this](std::stop_token stop) { run(stop); });
+            thread_ = std::jthread([this](const std::stop_token& stop) { run(stop); });
         auto result = state_;
         state_.start_error.clear();
         state_.stop_error.clear();
@@ -39,7 +39,7 @@ public:
     }
 
 private:
-    void run(std::stop_token stop)
+    void run(const std::stop_token& stop)
     {
         using namespace std::chrono_literals;
         std::unique_lock lock(mutex_);

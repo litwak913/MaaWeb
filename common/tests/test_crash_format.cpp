@@ -63,7 +63,7 @@ TEST_CASE("epoch 毫秒换算本地时间并处理负时间")
     CHECK(epoch.second == 0);
     CHECK(epoch.millisecond == 0);
 
-    const LocalTime offset = maaweb::crash::local_time_from_epoch_ms(0, 8 * 3600);
+    const LocalTime offset = maaweb::crash::local_time_from_epoch_ms(0, 8LL * 3600);
     CHECK(offset.year == 1970);
     CHECK(offset.month == 1);
     CHECK(offset.day == 1);

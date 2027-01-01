@@ -181,11 +181,11 @@ struct RecognitionStore::Impl {
     Impl(fs::path dir, Notify callback)
         : root(std::move(dir))
         , notify(std::move(callback))
-        , worker([this](std::stop_token stop) { run(stop); })
+        , worker([this](const std::stop_token& stop) { run(stop); })
     {
     }
 
-    void run(std::stop_token stop)
+    void run(const std::stop_token& stop)
     {
         for (;;) {
             Json event;

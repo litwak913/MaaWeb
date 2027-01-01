@@ -226,7 +226,7 @@ TEST_CASE("StageActivitySource：冷启动 200、磁盘缓存复用、TTL 过期
 #ifndef _WIN32
         struct stat st { };
         REQUIRE(::stat(body_path.c_str(), &st) == 0);
-        CHECK((st.st_mode & 0777) == 0600);
+        CHECK((static_cast<unsigned int>(st.st_mode) & 0777u) == 0600u);
 #endif
         const auto reqs = transport.snapshot_requests();
         REQUIRE(reqs.size() == 1);
@@ -235,12 +235,12 @@ TEST_CASE("StageActivitySource：冷启动 200、磁盘缓存复用、TTL 过期
         CHECK(has_header_value(reqs[0], "Accept", "application/json"));
 
         // TTL 内重复 get 不重复发请求。
-        clock.add(60 * 60 * 1000);
+        clock.add(60LL * 60 * 1000);
         CHECK(source.get("Official").stale == false);
         CHECK(transport.calls.load() == 1);
 
         // 跨 TTL 后未 start worker：立即返回旧数据并标 stale，不在 get 内后台阻塞。
-        clock.add(12 * 60 * 60 * 1000);
+        clock.add(12LL * 60 * 60 * 1000);
         const auto stale_view = source.get("Official");
         CHECK(stale_view.available());
         CHECK(stale_view.stale == true);
@@ -850,7 +850,7 @@ TEST_CASE("StageActivitySource：跨鹰历 04:00 日界触发 stale，与 12h TT
     REQUIRE(source.get("Official").available());
     CHECK(source.get("Official").stale == false);
 
-    clock.add(60 * 60 * 1000); // 到 04:30 CST，已过鹰历 04:00 换日但仅过 1 小时
+    clock.add(60LL * 60 * 1000); // 到 04:30 CST，已过鹰历 04:00 换日但仅过 1 小时
     const auto crossed = source.get("Official");
     CHECK(crossed.stale == true);
 

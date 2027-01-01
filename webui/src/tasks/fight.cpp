@@ -227,7 +227,7 @@ FightRun resolve_fight(const Json& entry, const Json& catalog, const Json& depot
         if (activity.at("status") != "open")
             continue;
         const auto remaining = activity.at("expire_at").get<std::int64_t>() - catalog.at("now").get<std::int64_t>();
-        if (gui.value("use_expire_medicine_for_activity", false) && remaining > 0 && remaining < 48 * 3600000)
+        if (gui.value("use_expire_medicine_for_activity", false) && remaining > 0 && remaining < std::int64_t { 48 } * 3600000)
             run.activity_days = 8 - day;
         break;
     }

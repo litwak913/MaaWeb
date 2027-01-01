@@ -22,10 +22,13 @@ using maaweb::test::TempDir;
 using maaweb::test::write_text;
 
 // MaaWpfGui RecruitTaskUserControlModel._autoRecruitTagList，按界面展示顺序。
-const std::vector<std::string> kWpfPreferTags {
-    "近战位", "远程位", "先锋干员", "近卫干员", "狙击干员", "重装干员", "医疗干员", "辅助干员",
-    "术师干员", "治疗", "费用回复", "输出", "生存", "群攻", "防护", "减速",
-};
+std::vector<std::string> wpf_prefer_tags()
+{
+    return {
+        "近战位", "远程位", "先锋干员", "近卫干员", "狙击干员", "重装干员", "医疗干员", "辅助干员",
+        "术师干员", "治疗", "费用回复", "输出", "生存", "群攻", "防护", "减速",
+    };
+}
 
 void write_json_file(const std::filesystem::path& path, const nlohmann::json& doc)
 {
@@ -35,7 +38,7 @@ void write_json_file(const std::filesystem::path& path, const nlohmann::json& do
 nlohmann::json base_tags_fixture()
 {
     nlohmann::json tags = nlohmann::json::object();
-    for (const auto& id : kWpfPreferTags) {
+    for (const auto& id : wpf_prefer_tags()) {
         tags[id] = id;
     }
     tags["支援机械"] = "支援机械";
@@ -121,7 +124,7 @@ TEST_CASE("公招 Tag 词典：CN 基础资源与候选集/过滤规则")
         CHECK(find_tag(snap, "空值词条") == nullptr);
         CHECK(find_tag(snap, "数字词条") == nullptr);
 
-        CHECK(snap.at("prefer_tag_ids") == kWpfPreferTags);
+        CHECK(snap.at("prefer_tag_ids") == wpf_prefer_tags());
         CHECK(find_tag(snap, "支援机械") != nullptr);
     }
 }
@@ -152,7 +155,7 @@ TEST_CASE("公招 Tag 词典：外服使用本地化词条，缺失的倾向候�
     CHECK(treat->at("labels").at("zh-cn") == "治疗");
     CHECK(treat->at("labels").at("en-us") == "Healing");
 
-    auto expected = kWpfPreferTags;
+    auto expected = wpf_prefer_tags();
     std::erase(expected, "远程位");
     std::erase(expected, "输出");
     CHECK(snap.at("prefer_tag_ids") == expected);
@@ -238,7 +241,7 @@ TEST_CASE("公招 Tag 词典：txwy 缺少男女干员词条按客户端文件�
     CHECK(snap.at("tags").size() == tw_count);
     CHECK(find_tag(snap, "男性干员") == nullptr);
     CHECK(find_tag(snap, "女性干员") == nullptr);
-    CHECK(snap.at("prefer_tag_ids") == kWpfPreferTags);
+    CHECK(snap.at("prefer_tag_ids") == wpf_prefer_tags());
     const auto* treat = find_tag(snap, "治疗");
     REQUIRE(treat != nullptr);
     CHECK(treat->at("client_name") == "繁體:治疗");
@@ -408,7 +411,7 @@ TEST_CASE("公招 Tag 词典：真实 core 资源冒烟" * doctest::test_suite("
     const nlohmann::json cn = resources::build_recruit_tags_snapshot(resource_dir, "Official");
     REQUIRE(cn.at("available") == true);
     CHECK(cn.at("source") == "base");
-    CHECK(cn.at("prefer_tag_ids") == kWpfPreferTags);
+    CHECK(cn.at("prefer_tag_ids") == wpf_prefer_tags());
     for (const auto& item : cn.at("prefer_tag_ids")) {
         CHECK(find_tag(cn, item.get<std::string>()) != nullptr);
     }
