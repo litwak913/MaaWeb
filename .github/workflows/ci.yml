@@ -41,7 +41,11 @@ jobs:
             libgtk-3-dev \
             libwebkit2gtk-4.1-dev \
             ninja-build \
-            pkg-config
+            pkg-config \
+            autoconf \
+            autoconf-archive \
+            automake \
+            libtool
 
       - name: Set up MSVC
         if: matrix.platform == 'windows'
