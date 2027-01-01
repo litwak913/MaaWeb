@@ -96,7 +96,9 @@
 
 ## P1 · 基建方案目录与导入
 
-> 状态（2027-01-02）：本节三接口与任务参数联动已在 daemon 落地（仅后端），契约见 [001 基建方案目录与导入](001-architecture.md#基建方案目录与导入)，doctest 见 `webui/tests/test_infrast_plans.cpp`，Stub HTTP 冒烟见 `test_http_server.cpp` 与 `test_start_coordinator.cpp`。落地时的取舍：存在性校验覆盖全部队列写入口（`PUT /api/tasks`、`PUT /api/tasks/{index}/params`、`PUT /api/config`）与启动预检；`plan_index` 严格校验 `0 ≤ plan_index < plan_count`（不实现 WPF 的 `-1` 时间轮换，由前端按 `period` 选择）；受控目录内的旧绝对路径在保存时改写为逻辑 ID，追加与热更新时两种形式都能解析。导入原始上传名旁存于 `<data_dir>/infrast/.meta/` 供列表与详情展示，缺失时回退生成名；前端 `Infrast.mode` 常量已修正为 `10000 = Custom` / `20000 = Rotation` 并登记错误码文案。前端方案下拉、导入入口与按 `period` 自动选择已于 2027-01-02 落地，见 [011 P2.2](011-taskqueue-parity.md#p22-infrast-基建换班)。
+> 状态（2027-01-02）：本节三接口与任务参数联动已在 daemon 落地（仅后端），契约见 [001 基建方案目录与导入](001-architecture.md#基建方案目录与导入)，doctest 见 `webui/tests/test_infrast_plans.cpp`，Stub HTTP 冒烟见 `test_http_server.cpp` 与 `test_start_coordinator.cpp`。落地时的取舍：存在性校验覆盖全部队列写入口（`PUT /api/tasks`、`PUT /api/tasks/{index}/params`、`PUT /api/config`）与启动预检；`plan_index` 严格校验 `0 ≤ plan_index < plan_count`；受控目录内的旧绝对路径在保存时改写为逻辑 ID，追加与热更新时两种形式都能解析。导入原始上传名旁存于 `<data_dir>/infrast/.meta/` 供列表与详情展示，缺失时回退生成名；前端 `Infrast.mode` 常量已修正为 `10000 = Custom` / `20000 = Rotation` 并登记错误码文案。前端方案下拉、导入入口与按 `period` 自动选择已于 2027-01-02 落地，见 [011 P2.2](011-taskqueue-parity.md#p22-infrast-基建换班)。
+>
+> **已重开（2027-01-02，[027](027-schedule-kernel.md) / [000](000-overview.md) D27）**：本节原先决定「daemon 不实现 WPF 的 `plan_index = -1` 时间轮换、由前端按 `period` 选择」。该决定已推翻：统一日程内核落地后由 **daemon 按本机墙钟**解析 `gui.infrast.plan_auto`（命中 `period` 闭区间，否则回落首项并告警），`params.plan_index` 仅在 `plan_auto` 缺省时生效；`start > end` 的跨午夜区间在校验时报错（D27c）。前端不再用浏览器时钟解析、不再在保存或启动前改写 `plan_index`。当前实现仍是前端解析，落地前需同步 [001](001-architecture.md) 与 [011](011-taskqueue-parity.md) P2.2。
 
 WPF 的 `InfrastTaskUserControlModel` 从 `resource/custom_infrast/` 读取内置 JSON，也允许通过文件选择器使用任意本地 JSON。Web 客户端无法读取 daemon 主机的文件选择结果，因此必须提供受控的服务端目录和导入路径。不能把绝对路径直接暴露给远程浏览器，也不能允许通过任务参数读取任意文件。
 
@@ -156,6 +158,8 @@ WPF 的 `InfrastTaskUserControlModel` 从 `resource/custom_infrast/` 读取内�
 ### 任务参数联动
 
 `Infrast.filename` 不再直接要求前端填写绝对路径。建议保存逻辑 ID 或受控相对名，daemon 在追加任务前解析为绝对路径并再次校验。`plan_index` 继续保存整数，服务端在 `PUT /api/tasks` 和启动预检阶段检查其是否存在。旧配置中的绝对路径只允许在受控目录内迁移，目录外路径返回明确校验错误。
+
+`plan_index` 的时间轮换语义按 [027](027-schedule-kernel.md) 重开（[000](000-overview.md) D27）：`gui.infrast.plan_auto` 为真时由 daemon 按本机墙钟解析 `period`，此时 `params.plan_index` 不生效；`plan_auto` 缺省时仍按 `0 ≤ plan_index < plan_count` 严格校验。本节只提供方案目录、详情与导入接口，不实现时段解析。
 
 验收要求如下。
 
@@ -232,6 +236,7 @@ WPF 的 `InfrastTaskUserControlModel` 从 `resource/custom_infrast/` 读取内�
 - [017](017-toolbox-parity.md) 负责小游戏页面、MiniGame 参数和干员练度同步，`minigames` 接口由本计划提供。
 - [018](018-global-settings-parity.md) 负责第三方设置、界面主题、任务级 GUI 状态和配置持久化。
 - [020](020-update-parity.md) 负责资源更新器和版本信息。
+- [027](027-schedule-kernel.md) 负责统一日程内核：`gui.infrast.plan_auto` 的 daemon 侧时段解析、基建周排班生效与执行记录；本计划只提供基建方案目录、详情与导入接口。
 
 ## 实施顺序与同步清单
 

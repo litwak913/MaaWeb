@@ -5,6 +5,7 @@
 > 已拆出的独立计划（不在此重复立项，按对应文档推进）：
 > - `004-connection-settings.md`：连接设置页对齐（C1–C4，含 Win32/PC 连接、结构化 extras、模拟器探测、重连策略）
 > - `011-taskqueue-parity.md`：一键长草页对齐（P0–P3，含任务队列、参数表单、任务级 GUI 状态、后处理、定时任务、Roguelike/其余任务类型）
+> - `026-task-form-gap-audit.md`：一键长草各任务表单逐项缺口审计快照（2027-01-02，按任务类型列出现状/上游依据/建议优先级）
 > - `023-resource-data-api-parity.md`：任务队列与工具箱候选数据接口（小游戏、基建方案、肉鸽资源聚合）
 > - `013-task-settings-linkage.md`：任务配置与设置页联动收敛（全局客户端类型、第三方上报、派生展示）
 > - 资源/数据接口：[关卡与活动切片](archive/014-resource-data-api.md) 已完成并归档，材料/干员/公招接口已落地（契约见 [001](001-architecture.md)）；剩余动态小游戏、基建方案和肉鸽候选数据见 [023](023-resource-data-api-parity.md)。编队编号与 SwitchTheme 主题名经审计无需列表接口

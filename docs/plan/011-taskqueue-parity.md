@@ -2,7 +2,7 @@
 
 > 基准：`MaaWpfGui/Views/UI/TaskQueueView.xaml`、`Views/UserControl/TaskQueue/*`、`ViewModels/UI/TaskQueueViewModel.cs`、`ViewModels/UserControl/TaskQueue/*`；参考实现版本为当前 `~/Repo/MaaAssistantArknights`。
 > 现状：`front/src/routes/index.svelte`、`front/src/lib/components/tasks/*`、`front/src/lib/api/tasks.svelte.ts`、`front/src/lib/tasks/param-schema.ts`、`webui/src/tasks/task_registry.cpp`。
-> 关联文档：[M3 收尾](archive/010-m3-frontend-wrapup.md)、[日志展示](012-subtask-log-parity.md)、[任务配置与设置页联动](013-task-settings-linkage.md)、[资源接口（一）](archive/014-resource-data-api.md)、[资源接口（二）](023-resource-data-api-parity.md)、[Copilot](016-copilot-parity.md)、[工具箱](017-toolbox-parity.md)、[全局设置](018-global-settings-parity.md)、[作战日报](019-daily-report.md)、[更新](020-update-parity.md)、[后续需求](003-backlog.md)、[连接设置](004-connection-settings.md)。
+> 关联文档：[M3 收尾](archive/010-m3-frontend-wrapup.md)、[日志展示](012-subtask-log-parity.md)、[任务配置与设置页联动](013-task-settings-linkage.md)、[资源接口（一）](archive/014-resource-data-api.md)、[资源接口（二）](023-resource-data-api-parity.md)、[Copilot](016-copilot-parity.md)、[工具箱](017-toolbox-parity.md)、[全局设置](018-global-settings-parity.md)、[作战日报](019-daily-report.md)、[更新](020-update-parity.md)、[后续需求](003-backlog.md)、[连接设置](004-connection-settings.md)、[任务表单缺口审计（2027-01-02）](026-task-form-gap-audit.md)、[统一日程内核（2027-01-02）](027-schedule-kernel.md)。
 > 本文是**缺口盘点与优先级排序**，沿用 [M3 前端决策](archive/005-m3-frontend.md)和[项目决策](000-overview.md)。动工前把对应条目移入[当前里程碑](002-mvp.md)并补验收标准；涉及新 API / 配置 schema / 任务类型注册的条目先同步[架构说明](001-architecture.md)。
 
 ## 原则
@@ -164,7 +164,7 @@
 >
 > 补充修复（2027-01-02）：①自定义模式 `filename` 缺失、未知方案与 `plan_index` 类型/越界错误已并入 `param-form` 的 `issues`/Tab 错误计数与内联字段错误，顶部错误改用本地化字段标签；②缺字段旧条目的 `drones` / `dorm_*` / `replenish` 等按 WPF 初值在前端加载与原始 JSON 写入后补齐（`descriptor` 默认值同步对齐），避免表单回显与 core 缺省不一致；③菲亚梅塔恢复目标改为第一槽必选、后两槽可选「无」的三槽位下拉，并补 `Infrast.Fiammetta.Target.None` 文案。
 
-> 待办：daemon 侧每周排班跳过与 `Infrast.SkippedWeeklySchedule` 日志（需任务级 GUI 字段 + 启动预检 + 运行中锁定）；方案完成后自动轮换与远程控制回写（[P2.5](#p25-任务级-gui-状态与执行记录cleartaskdata)）；设施拖拽排序（可选）。
+> 待办：daemon 侧每周排班跳过与 `Infrast.SkippedWeeklySchedule` 日志（需任务级 GUI 字段 + 启动预检 + 运行中锁定）；方案完成后自动轮换与远程控制回写（[P2.5](#p25-任务级-gui-状态与执行记录cleartaskdata)）；设施拖拽排序（可选）。其中每周排班跳过与方案时段 daemon 解析由 [027](027-schedule-kernel.md) P1 覆盖（已推翻 [023](023-resource-data-api-parity.md) 的前端解析决定，见 [000](000-overview.md) D27）。
 
 > 验收记录（2027-01-02）：Native daemon（`--core-dir ~/maarel`，MaaCore v6.24.0-beta.2）curl 冒烟覆盖方案列表/详情/导入（`201` / `invalid_infrast_plan` / `invalid_infrast_filename` / `413` / `invalid_json`）、`PUT /api/tasks` 的越界/未知/越权/旧绝对路径迁移与非自定义模式免校验、`gui.infrast` 透传、`POST /api/start` 预检 `409 infrast_plan_unavailable`；Chromium（Playwright）35 项断言覆盖三模式显隐、方案下拉、导入后自动选中、时间轮换解析（命中当前时间段得 `plan_index=1`）、房间表派生与顺序保留、未知方案阻断保存、原始 JSON 重建房间表；`MAAWEB_TEST_CORE_DIR=~/maarel ctest -R maaweb-native-tests` 通过。真机执行基建换班未在本轮重复（[002](002-mvp.md) 已记录六链真机验证）。
 
@@ -189,7 +189,7 @@
 - [ ] **Mall**：`formation_index` 改为 WPF 固定范围的编队下拉（当前编队 0、编队 1–4，不新增后端列表接口）；访好友与信用作战的「仅一次/天」开关及任务级存储（WPF GUI 编排字段 `CreditFightLastTime`/`VisitFriendsLastTime`，不发送 core）；`credit_fight` → 编队控件的联动启用；优先列表/黑名单（`first_list`/`blacklist` 编辑与默认值）、`OnlyBuyDiscount`/`ReserveMaxCredit`/`ShoppingIgnoreBlackListWhenFull` 等已有字段的联动与 tooltip；接收室提示块；tooltip 补全。
 - [ ] **Award**：对齐上游 `AwardTask`/`AsstAwardTask`：
   - 基础：`award`/`mail`/`recruit`（标签修正为「每日免费单抽」）/`orundum`/`mining`/`specialaccess`/`signinevent`；
-  - **凭证交易所月度兑换**：绿票商店（`green_ticket_store` + 第一层全部购买 `green_ticket_floor1` + 第二层寻访凭证 `green_ticket_floor2_headhunting_permit` + 招聘许可 `green_ticket_floor2_recruitment_permit`）、黄票商店（`yellow_ticket_store` + 寻访凭证 `yellow_ticket_headhunting_permit` + 模组数据块 `yellow_ticket_module_data_block`）、红票商店（`red_ticket_store` + 模组数据块 `red_ticket_module_data_block`）；子选项在总开关开启时启用并按 WPF 语义序列化（仅发送 core 实际字段）；
+  - **凭证交易所月度兑换**：绿票商店（`green_ticket_store` + 第一层全部购买 `green_ticket_floor1` + 第二层寻访凭证 `green_ticket_floor2_headhunting_permit` + 招聘许可 `green_ticket_floor2_recruitment_permit`）、黄票商店（`yellow_ticket_store` + 寻访凭证 `yellow_ticket_headhunting_permit` + 模组数据块 `yellow_ticket_module_data_block`）、红票商店（`red_ticket_store` + 模组数据块 `red_ticket_module_data_block`）；**core 只读取 6 个键**（`green_ticket_floor1`、`green_ticket_floor2_headhunting_permit`、`green_ticket_floor2_recruitment_permit`、`yellow_ticket_headhunting_permit`、`yellow_ticket_module_data_block`、`red_ticket_module_data_block`），三个 `*_ticket_store` 总开关与 `*LastDate` 属 GUI 状态、**不发送 core**（[026](026-task-form-gap-audit.md) P2.5 已记录该修正）；月度字段运行中不可改，descriptor 须标 `runtime_editable=false`；月度记录与参数门控由 [027](027-schedule-kernel.md) P2 覆盖；
   - **任务级月度完成记录**：`Green/Yellow/RedTicketStoreLastDate` 存于任务 GUI 状态（见 P2.5），当月完成后续跳过；修改绿票子选项/复制任务清空记录；远程控制按任务 ID 回写（见 [018](018-global-settings-parity.md) G5）；
   - descriptor/表单更新与 [001](001-architecture.md) 同步，并补 i18n。
 - [ ] **StartUp**：账号切换开启时有值校验/手动执行入口（若后端提供触发能力）；账号切换/账号名/是否启动客户端保留为任务参数。[013](013-task-settings-linkage.md) S1 已落地全局客户端类型与 `client_type`/`server` 派生注入；剩余表单显隐/账号切换语义按 `013-task-settings-linkage.md` S2 推进（不重复做连接页能力，缺口归 [004](004-connection-settings.md)）。
@@ -197,6 +197,8 @@
 ### P2.5 任务级 GUI 状态与执行记录（ClearTaskData）
 
 MaaWeb 将 core 参数放在 `task_queue[].params`，界面偏好放在条目级 `gui`。Award 月度记录、Mall 每日记录还需要定义复制清空和远程控制回写规则：
+
+> 2027-01-02：本节由 [027](027-schedule-kernel.md) 统一覆盖（记录形态与游戏历键、daemon 独占写、复制/导入清空、事件写回、与 `PUT /api/tasks` 的并发策略），落地后把下列条目改为已勾选。远程控制按 task ID 回写仍归 [018](018-global-settings-parity.md) G5。
 
 - [x] **数据模型**：P2.1 已引入可选 `task_queue[].gui`，先支持公招偏好，契约见 [001](001-architecture.md#任务级-gui-状态与自动公招)。后续执行记录需独立于可复制的偏好。
 - [ ] **ClearTaskData 语义**：对齐 WPF `BaseTask.ClearTaskData`——复制任务、复制配置档案（[018](018-global-settings-parity.md) G1）、重置任务时清空对应执行记录；列出各任务需要记录的数据（Award 月度日期、Mall 每日上次时间、未来周计划/引导沙盒等），提供统一接口/测试。
@@ -217,6 +219,8 @@ MaaWeb 将 core 参数放在 `task_queue[].params`，界面偏好放在条目级
 - [ ] 更新 [003](003-backlog.md)/[001](001-architecture.md)；注意外部通知与脚本钩子归 `018-global-settings-parity.md`（`ExecuteScriptOnManualStop`、通知触发条件需与后处理/手动停止联动），本项只负责后处理字段本身与执行链。
 
 ### P3.2 定时任务（TimerSettings）
+
+> 2027-01-02：本节**后置于** [027](027-schedule-kernel.md)。027 只做薄内核（游戏历与墙钟、决策协议、执行记录、预览），不含触发器；本节落地时复用 027 的时间基准与决策协议。移植注意：上游强制定时启动只重置「右键半选」标志、**不清任何已完成记录**（`TaskQueueViewModel.cs:1254` + `2317-2341`），且分钟 `==` + 单调守卫**无错过补偿**（`TaskQueueViewModel.cs:913-918,1117,1125`），MaaWeb 需自行定义错过策略与时钟回拨处理。
 
 - [ ] 配置 schema 增 `timers`（同步 [001](001-architecture.md)）：对齐 WPF `TimerSettings`/`Timer`——`list[{id, is_enabled(支持 null=仅一次/三态语义), config, hour, minute}]`、`force_scheduled_start`、`show_window_before_force_scheduled_start`、`custom_config`、`notify_before_scheduled_start`、`scheduled_start_notification_minutes`、`scheduled_wake_up`（系统计划任务唤醒，平台能力分级：Windows 优先，Linux/macOS 降级）；后端调度器 + 与运行态/多客户端互斥语义 + 定时配置切换（`custom_config` 对齐 [018](018-global-settings-parity.md) 配置档案）。
 - [ ] **通知联动**：定时前提醒与 [018](018-global-settings-parity.md) 外部通知策略 `send_before_scheduled_start` 对接；`ReminderIntervalMinutes` 与停滞/提醒通知的语义在 [018](018-global-settings-parity.md) 统一。

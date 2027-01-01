@@ -36,7 +36,8 @@ webui/
     ├── net/         # 出站 HTTP 同步传输（HttpTransport / CurlHttpClient）与异步投递（HttpQueue）
     ├── bus/         # 事件总线 + 事件归一化：MaaCore 回调 → 归一化事件 → 广播 sink / 落盘 / 监听者
     ├── core/        # MaaCoreAdapter 接口 + Native(dlopen) / Stub 两实现
-    ├── tasks/       # 任务队列模型、运行跟踪、队列控制、连接与启动编排、report_handler（第三方上报）、infrast（基建方案参数规范化与展开）
+    ├── tasks/       # 任务队列模型、运行跟踪、队列控制、连接与启动编排、report_handler（第三方上报）、infrast（基建方案参数规范化与展开）、entry_decision（027 决策协议）、record_writer（027 执行记录写回）
+    ├── schedule/    # 日程内核（027）：游戏历与墙钟纯函数、门控/时段/记录 due 原语、执行记录形态、预览聚合；只依赖 util 与 nlohmann，不触碰 core、不落盘、不起线程
     ├── config/      # config/maaweb.json 同步原子落盘、.bak 滚动备份与恢复、version 校验
     ├── resources/   # 本地资源目录与活动数据（RecruitTag/Operator/Item/StageCatalog、StageActivitySource、InfrastPlanStore）；本地目录不访问 core 运行时或网络，联网活动数据仅经 net::HttpTransport
     ├── recognition/ # 公招、干员、仓库识别事件处理与分客户端快照
@@ -46,7 +47,7 @@ webui/
 
 顶层 `common/` 同样是不依赖业务模块的叶子模块：`MaaWebCrash` 提供固定缓冲崩溃日志格式化与平台崩溃处理器，只使用系统接口，由 `entry` 与 `MaaWebUIInternal` 静态链接。它不依赖 spdlog、`std::filesystem` 或 webui；处理器内不分配内存、不加锁，安装入口接收平台原生路径。同一链接副本首次成功的非空路径固定落盘目标，后续安装只重新挂接系统处理器；entry 与 webui 各自持有副本，系统层面后安装者生效。
 
-依赖方向：`util` 是不依赖业务模块的底层叶子工具，供各模块共用（配置 `.bak` 恢复与 token 语义仍留在 `config`）。`app` 是唯一装配点与运行时所有者，依赖并持有 `{ http, bus, tasks, core, config, resources, recognition }`；启动装配拆在 `app/daemon_boot`（配置/监听解析、core 探测、静态资源来源）。`DaemonApp` 通过 `app/daemon_context` 的非拥有视图调用各 `http::bind_*_api`，只读目录通过 `bind_resources_api` 单独注入，不持有任务运行锁。
+依赖方向：`util` 是不依赖业务模块的底层叶子工具，供各模块共用（配置 `.bak` 恢复与 token 语义仍留在 `config`）。`schedule`（[027](027-schedule-kernel.md)）是只依赖 `util` 与 nlohmann 的叶子模块，由 `tasks` 与 `http` 依赖，自身不触碰 core、不落盘、不起线程；`resources/stage_catalog` 保留 `resources::yj_day_*` 兼容别名指向同一实现。`app` 是唯一装配点与运行时所有者，依赖并持有 `{ http, bus, tasks, core, config, resources, recognition }`（027 落地后追加持有 `tasks/record_writer` 写回线程）；启动装配拆在 `app/daemon_boot`（配置/监听解析、core 探测、静态资源来源）。`DaemonApp` 通过 `app/daemon_context` 的非拥有视图调用各 `http::bind_*_api`，只读目录通过 `bind_resources_api` 单独注入，不持有任务运行锁。
 
 `http/http_server` 不依赖业务模块，统一按 `ApiReply` 写入状态码、响应体和 Content-Type。停机请求由服务器返回 202，再由延时线程触发停机回调。`http/http_api_*` 负责请求解析、操作编排与稳定错误码映射，通过注入的 `runtime_mutex` 串行化运行态操作。队列校验/热更新的共享策略在 `tasks/queue_control`，返回结构化 `QueueControlError`，不依赖 HTTP；HTTP 层负责将其映射为错误体。
 
@@ -93,7 +94,7 @@ bus: 归一化为 Event{type, payload}
         │
         ├─▶ 注入的广播 sink：由 app 组合根接到 HTTP 层 WS 广播（每连接一个发送队列，慢连接丢弃旧日志事件）
         ├─▶ spdlog 侧：结构化落盘 debug/events.log
-        └─▶ 注册的事件监听者：M3 任务状态机等运行时消费者（drain 线程顺序回调，须非阻塞）
+        └─▶ 注册的事件监听者：M3 任务状态机等运行时消费者（drain 线程顺序回调，须非阻塞）；027 追加执行记录写回监听者（drain 线程只入槽，落盘由独立线程完成）
 
 WS 消息（M1/M2 已落地，前端消费契约；M3 扩展 task_chain/subtask/completed 负载）：
   外层统一帧 { "type": "<type>", "data": <payload> }（帧序列化收敛于 http 层）
@@ -120,6 +121,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
   - **额外信息与错误**：已识别事件使用专用 `kind` 和结构化 `params`。未知 `SubTaskExtraInfo`、`SubTaskError` 分别回退到 `core_event`、`subtask_error`，保留 `details`。
   - **ProcessTask 过滤**：开始和完成只保留选定节点，`SubTaskStopped` 一律过滤。分支探测失败通常无需提示；`UnknownTask` 发 `unknown_task`，其余错误仅在 `Mall` 链顶层 `first` 含 `VisitBegin` 时发 `mall_visit_ignored`（warning）。
   - **SwitchTheme**：按 `taskid` 暂存选中的主题名，链结束时清理。确认、已设置、锁定分别发 `switch_theme_succeeded`、`switch_theme_already_set`、`switch_theme_locked`，均带 `params.theme`。跳过发 `switch_theme_skipped`（空参数），未找到发 `switch_theme_not_found`（带主题名）。
+  - **Award 月度兑换**（[027](027-schedule-kernel.md) 落地）：`ProcessTask` 的 `details.details.task` 为 `MonthlyGreenTicketCompleted` / `MonthlyYellowTicketCompleted` / `MonthlyRedTicketCompleted` 时发 `award_monthly_{green,yellow,red}_completed`（success）；`Monthly*Underfunded` 与 `MonthlyYellowTicketBalanceUnrecognized` 发对应 warning kind 且**不写回**执行记录。当前这些节点落 `Filtered`。
 - `completed`：`AllTasksCompleted` 汇总 `{ts, task_chain, task_id, finished_tasks, duration_ms, chains:[{task_id, task_chain, status, duration_ms, error_kind}]}`；仅在自然完成时发，Stop 路径只有 `task_chain(stopped)`。
 - `GET /api/status` 从 `TaskRunTracker` 读取 `current_chain`（空闲为 `null`）和 `active_tasks`。
 - `ReportRequest`（30000）→ `NormalizeKind::Internal`，`report.request` 的 `{ts,subtask,url,headers,body}` 仅交给监听者，禁止广播。`events.log` 仅写 `{subtask,url_host}` 摘要，未知子任务名记为 `unknown`；非法上报只留消息编号。
@@ -139,7 +141,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 | `PUT /api/tasks` | `{queue}` → `{queue, live_indices}` | 整份替换。`400 invalid_task_queue`、`409 task_structure_locked`；共用错误见下文 |
 | `PUT /api/tasks/{index}/params` | `{params:{…}}` → `{index, entry, live}` | 整份替换参数。`400 invalid_task_index`、`400 invalid_task_params`、`404 task_not_found`；共用错误见下文 |
 | `GET /api/tasks/types` | `{types:[{type, label_key, runtime_params_supported, fields:[{name, kind, default, required?, values?, min?, max?, runtime_editable}]}]}` | 不含全局派生字段；`fields:[]` 使用原始 JSON 对象编辑器 |
-| `POST /api/start` | 可选 `{mode?, index?, fight_stone_once?}` → `202 {started:true, skipped_indices?}` 或 `202 {started:false, connecting:true, call_id, skipped_indices?}` | `400 invalid_start_request`、`404 task_not_found`、`409 task_running` / `no_enabled_tasks` / `no_runnable_tasks` / `task_structure_locked` / `not_connected` / `connection_not_configured`、`502 connect_submit_failed` / `task_append_failed` / `start_failed` |
+| `POST /api/start` | 可选 `{mode?, index?, fight_stone_once?}` → `202 {started:true, skipped_indices?, decisions?}` 或 `202 {started:false, connecting:true, call_id, skipped_indices?, decisions?}`（`decisions` 为 027 决策摘要 `{index, skip, level}`，见[日程内核](#日程内核决策协议与执行记录027)） | `400 invalid_start_request`、`404 task_not_found`、`409 task_running` / `no_enabled_tasks` / `no_runnable_tasks` / `task_structure_locked` / `not_connected` / `connection_not_configured`、`502 connect_submit_failed` / `task_append_failed` / `start_failed` |
 | `POST /api/stop` | `202 {stopping:true, cancelled?}` | 异步停止或取消待启动任务。`409 not_running`、`502 stop_failed` |
 | `POST /api/shutdown` | `202 {shutting_down:true}` | 可选头 `X-MaaWeb-Expected-Pid` 不匹配时返回 `409 pid_mismatch`，省略时兼容旧客户端。先响应再触发 `ShutdownSignal`，重复请求幂等 |
 | `GET /api/screenshot` | 同步刷新，返回 `image/png`，`Cache-Control: no-store` | 运行中可用，慢截图不阻塞状态查询或停止。刷新失败可能返回旧帧或黑帧。`409 not_connected`、`502 screenshot_failed` |
@@ -162,6 +164,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 | `POST /api/tools/depot/start` | 无参数，202 语义和连接、互斥、启动失败码同 `/api/start` | 仅临时执行一次 `Depot {}`，可用 `/api/stop` 取消或停止 |
 | `POST /api/copilot/upload` | `{filename,content}` → `201 {filename,stage_name,task_type}` | 上传单份作业，返回受管文件名和默认任务类型 |
 | `POST /api/copilot` | `{filename,task_type?}` → 202，响应同 `/api/start` | 一次性执行已上传的作业，停止走 `/api/stop` |
+| `GET /api/schedule/preview` | `?mode=all\|once\|from_here&index=N` → `{now, client_type, yj:{day,week,month,day_of_week,next_day_at}, wall:{local_date,local_minute,tz_offset_minutes}, entries:[{index,type,run,skip,level,overrides,note,next_due_at,next_change_at}], all_skipped}` | 只读、不写配置、不触发 core；与 `POST /api/start` 共用同一 evaluate；取关卡/仓库快照时不持 `runtime_mutex`；core 未就绪时库存类决策降级为 `fight_inventory_unavailable`。鉴权同 `/api` |
 | `WS /ws/events` | 帧格式、负载与背压见上节事件流 | 连接后自行拉取快照 |
 
 ### Copilot 单作业
@@ -176,6 +179,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 
 - **状态**：按 `running`、`starting`、`connected` 的顺序判断运行、自动连接启动、已连接，否则为空闲。`active_tasks` 仅在运行中列出本轮已追加条目 `{index, type, task_id, status, stone_once?}`。仅临时启用源石的 Fight 带 `stone_once:true`。`index` 是配置队列原下标，`status` 为 `pending`、`running`、`completed`、`error` 或 `stopped`。
 - **选区**：无请求体或缺省 `mode` 按 `all` 运行全部启用项。`once` 只运行 `index` 指定项，忽略 `enabled`；`from_here` 从该项起运行启用项。后两者须提供非负整数下标。连接前校验队列和选区，拒绝越界或无可运行项，选区不写回配置。Fight 预检读取资源后复核客户端、队列和连接配置，期间发生变化则返回 `409 task_structure_locked`。部分跳过时响应附 `skipped_indices` 原下标数组。
+- **决策协议（[027](027-schedule-kernel.md)）**：启动预检按条目产出 `{skip, level, overrides, locked, next_due_at, next_change_at, note}`。`skip` 非空的条目不追加并计入 `skipped_indices`；Mall / Award 等**参数门控**条目仍追加，但 `overrides` 改写 params，且被门控的 params 键必须进入 `locked`（运行中热更新复核，拒绝回退到未门控值）。全部跳过仍返回 `409 no_runnable_tasks`。
 - **自动连接**：未连接时按保存的 `connection` 提交连接，`StartCoordinator` 保存队列和选区快照。`starting=true` 期间，连接、断开、再次启动、`PUT /api/tasks*` 和改变队列的 `PUT /api/config` 均返回 `409 task_running`。连接成功后启动快照；连接或启动失败时清除 `starting`，通过 WS `start_failed` 通知。
 - **执行**：直接启动与自动连接成功后都在 `runtime_mutex` 内清空残留任务，按原下标顺序追加并启动。追加或启动失败时用 `clear_tasks` 回滚整轮。任务异步执行。
 - **停止**：自动连接期间仅取消后续启动，返回 `cancelled:true`，已提交的连接仍可能完成。运行中受理停止后 `running` 可能暂时为真；手动停止保留连接，当前链发 `task_chain(stopped)`，不发 `completed`。
@@ -203,7 +207,8 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 
 - `task_queue[].gui` 与顶层 `gui` 独立。整队/整份配置保存和回读包含它，单项 `PUT /api/tasks/{index}/params` 只替换参数。`gui` 的未知字段保留；空对象省略。除下节列出的 Fight 启动时锁定项外，允许运行中修改。单独改变 `gui` 不触发整队热更新。追加、热更新及回滚只使用 `params` 加派生字段。复制任务时深拷贝公招和理智作战偏好，临时碎石开关不复制，删除、排序随条目处理。
 - Recruit 的 `gui.recruit` 只在开关关闭时缓存原值：`disabled_first_tags`、`disabled_preserve_tags` 为字符串数组（含空数组），`disabled_level3_recruitment_permit_reserve` 为 1–999 整数。对应 `params` 写 `[]`、`[]`、`0`。开启后恢复值并删除对应缓存。手动写入非空数组或正数优先，规范化时清除冲突缓存。`preserve_tags` 缺席时才解释旧 `skip_robot:true` 为保留「支援机械」。
-- Infrast 的 `gui.infrast` 只承载界面偏好，daemon 不校验、不下发 core（[011 P2.2](011-taskqueue-parity.md#p22-infrast-基建换班)）：`rooms` 是 11 个房间的完整顺序表，`params.facility` 由其启用项按序投影（daemon 仍只校验 `facility` 为字符串数组，core 常规模式只看启用集合、自定义与轮换模式顺序生效）；`plan_auto` 表示自定义方案按 `period` 自动选择，前端在保存与启动前解析为具体 `plan_index`（无命中回落首项），daemon 仍只接受 `0..n-1`；`use_weekly_schedule` / `weekly_schedule` 目前仅存储，尚未在启动时跳过。原始 JSON 改写 `facility` 后由前端重建 `rooms`，避免两者不一致。
+- Infrast 的 `gui.infrast`（[011 P2.2](011-taskqueue-parity.md#p22-infrast-基建换班)）：`rooms` 是 11 个房间的完整顺序表，`params.facility` 由其启用项按序投影（daemon 仍只校验 `facility` 为字符串数组，core 常规模式只看启用集合、自定义与轮换模式顺序生效）；原始 JSON 改写 `facility` 后由前端重建 `rooms`，避免两者不一致。`use_weekly_schedule` / `weekly_schedule`（ISO 1–7）与 `plan_auto` 的语义按 [027](027-schedule-kernel.md) 收敛：周排班在启动预检按游戏历星期整条跳过并发 `infrast_skipped_weekly_schedule`；`plan_auto` 为真时由 daemon 按**本机墙钟**解析 `period` 求 `plan_index`（命中闭区间，否则回落首项并告警，跨午夜区间校验报错），`plan_auto` 缺省时 `params.plan_index` 仍按 `0..n-1` 严格校验；daemon 补 `normalize_infrast_gui`。**当前实现仍是前端按浏览器时钟解析、周排班仅存储**，027 落地后本段改为已生效。
+- Mall 的 `gui.mall` 与 Award 的 `gui.award`（[027](027-schedule-kernel.md) P2）：`credit_fight_once_a_day`（默认 `true`）、`visit_friends_once_a_day`（默认 `false`）与 `{green,yellow,red}_ticket_store` 及子项只是门控输入，不直接下发 core；`records` 存游戏历键（`yj_day` / `yj_month` / `iso_week`）+ `client_type` + `at_ms`，由 daemon 独占写。
 - `Recruit.select`、`confirm` 必填、允许空数字数组；`times` 为非负整数；`recruitment_time` 的 `"3"` 至 `"6"` 键如存在必须是整数分钟。新建任务的 WPF 初值由前端设置，旧条目不补写。误填到 Recruit `params` 的 `gui`、`PreferTagEnabled`、`PreserveTagEnabled`、`Level3RecruitmentPermitReserveEnabled` 在规范化时移除。序列化对账见 [011 P2.1](011-taskqueue-parity.md#p21-recruit-自动公招)。
 
 ### 理智作战（011 P2.3）
@@ -212,6 +217,20 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - `disabled_medicine/stone/times/medicine_expire_days` 分别缓存关闭时数值，`disabled_drop` 缓存关闭的单材料。普通模式写 `params.drops`，非空时优先于 `inventory_target:{id,count}`。每轮按同客户端、同 core 模式的仓库快照换算缺口，不累计同轮掉落。`use_expire_medicine_for_activity` 在第一个进行中活动剩余不足 48h 时取 8 减鹰历星期，与普通临期药天数取最大值。
 - `allow_use_stone_save` 由用户确认后启用，已有正数 stone 的旧配置继续有效。新表单启用碎石强制药量 999，持久启用时用 `before_stone_medicine` 暂存原值，关闭后恢复。`POST /api/start` 可带 `fight_stone_once:[{index,count,entry}]`，仅接受本次选区内匹配已保存条目快照的 Fight，数量 1–999。一次性覆盖仅存于本轮，自动连接沿用启动时准备的同一快照。
 - 三种启动入口均按周计划、首个开放关和库存判断，空关卡为当前/上次。过期活动默认跳过，current 仅对已确认过期的下拉关卡回退。跳过产生 `subtask` 日志，kind 为 `fight_skipped_weekly_schedule`、`fight_skipped_no_open_stage`、`fight_inventory_unavailable` 或 `fight_inventory_enough`，params 含原 index。全部跳过返回 409 no_runnable_tasks。队列 task_chain 可附原 index，跳过项不参与运行映射和汇总。运行中锁定选关、排班、活动临期药开关、库存目标与单次碎石，热更新与回滚复用本轮派生值。
+
+### 日程内核、决策协议与执行记录（027）
+
+统一处理"按时间轮换"任务的薄内核，计划见 [027](027-schedule-kernel.md)，决策见 [000](000-overview.md) D27 / D27a–D27f。**尚未落地**，以下为目标契约。
+
+- **时间基准**：游戏历（客户端固定时区偏移 + 每日 04:00 换日）用于周排班、每日 / 每月 / 每周记录与关卡 `open_days`；**daemon 本机墙钟仅用于 Infrast 自定义方案时段**（含 DST，按分钟比较，不做时区归一）；活动窗口与资源收集是 `StageActivitySource` 解析出的 epoch ms，不是时钟。每次评估实时计算，不缓存星期（不照搬上游惰性 `CurDayOfWeek`）。
+- **模块**：`webui/src/schedule/`（`game_calendar` / `rule` / `records` / `preview`）是只依赖 `util` 与 nlohmann 的叶子模块，`resources/stage_catalog` 保留 `resources::yj_day_*` 兼容别名；`tasks/entry_decision` 按 type 分派各任务策略，`tasks/record_writer` 负责事件写回。
+- **决策协议**：`{skip, level, overrides, locked, next_due_at, next_change_at, note}`，语义见[状态与启停](#状态与启停)；三者共同决定"是否追加、追加什么参数、运行中允许改什么"。
+- **各任务规则**：Fight 迁入（行为与 kind 不变）；Infrast 周排班整条 skip、方案时段按本机墙钟选 `plan_index`；Mall 每日一次与 Award 月度兑换是**参数门控**（`credit_fight` / `visit_friends` 与 6 个凭证商店 core 键），任务本身仍追加。
+- **执行记录**：`gui.<task>.records.<name> = {client_type, yj_day|yj_month|iso_week, at_ms}`；due 判定按游戏历键比较，记录缺失、形态非法或 `client_type` 不匹配一律视为未完成（fail-open）。**daemon 独占写**：`PUT /api/tasks` 与 `PUT /api/config` 中的 `records` 被 daemon 现有值覆盖；复制任务与导入配置清空（上游 Mall 无 `ClearTaskData`、复制继承「今天已完成」，此处为有意差异）。
+- **写回**：`tasks/record_writer` 在 drain 线程只入槽，独立 `jthread` 调 `ConfigStore` 新增的部分更新（仿 `update_third_party_id_if_empty`：持 ConfigStore 锁 → `write_atomic_json(make_bak=true)` → 成功才更新内存）。仅非 tool 轮次写回，用 `TaskRunTracker` 的 `task_id → index` 映射定位，跨轮迟到事件由 tracker 拒绝。停机序：`record_writer.reset()` 必须在 `event_bus->request_stop_and_drain()` 之后。
+- **预览**：`GET /api/schedule/preview` 与启动共用同一 evaluate，只读、不写配置、不触发 core。`next_due_at` 语义：周排班为下一命中游戏日 04:00，Mall 为下一游戏日 04:00，Award 为下一游戏月首日 04:00，方案时段为下一区间起点。
+- **配置**：`gui.infrast` / `gui.mall` / `gui.award` 全部可选，`version` 保持 1（D27d）；`validate_task_entry` 的 gui 分支新增三类归一化，`gui` 未知键继续透传。
+- **不在本轮**：定时触发器与强制启动（[011](011-taskqueue-parity.md) P3.2）、`UserDataUpdate` / `DepotMaintain`、运行时长限制（[018](018-global-settings-parity.md) G2）、Infrast 完成后自动轮换。
 
 ### 公招 Tag 词典
 
@@ -272,7 +291,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - **列表与详情**：`GET /api/resources/infrast-plans` 返回摘要，`index` 恒为 `plans` 数组下标（对齐 WPF `plan.Index = i`），缺省文本字段为 `null`，`period` 统一为 `[["HH:mm","HH:mm"], …]`；`filename` 内置为实际文件名、导入为原始上传名（元数据缺失时回退生成名），`name` 是展示回落（`title` 非空取 `title`，否则 `filename` 去扩展名），`label_key` 仅对 WPF 五个内置预设给出 `Infrast.Preset.*`、其余为 `null`。`GET /api/resources/infrast-plans/{id}` 返回 `{id, source, filename, document}`，`document` 是已验证的完整文档（编辑器回显与诊断用）。httplib 在路由匹配前对 path 做百分号解码，正则路由另有 256 字节路径上限，超长 ID 落到未知 `/api` 路由的 JSON 404。
 - **导入**：`POST /api/resources/infrast-plans` 的 `filename` 只做展示与扩展名校验，不参与路径拼接；服务端生成独立文件名，原子写入 `<data_dir>/infrast/`，落盘内容是校验通过的 `document.dump()`（core 与校验器读同一份字节），不覆盖既有文件、不触碰内置目录；展示用元数据写入失败只记日志并回退生成名，不使已成功的导入失败。首版不提供删除接口。
 - **安全边界**：目标文件 `symlink_status` 必须是普通文件（拒绝符号链接与目录），导入目录及其 `.meta` 目录 `symlink_status` 必须是目录；内置目录允许是用户资源布局中的符号链接。读取不缓存、不持任务运行锁、不调用 MaaCore、不联网。
-- **任务参数联动**：`Infrast.filename` 保存逻辑 ID（或受控目录内的旧绝对路径），仅当 `mode` 为 core 的 `Mode::Custom = 10000` 时校验，其余模式 core 忽略这两个字段。写入前（`PUT /api/tasks`、`PUT /api/tasks/{index}/params`、`PUT /api/config`）解析并规范化回逻辑 ID、校验 `plan_index ∈ [0, plan_count)`，失败返回 `400 invalid_task_entry {index, field, reason}`（`reason` 取 `missing_field` / `infrast_plan_not_found` / `infrast_plan_out_of_scope` / `invalid_infrast_plan` / `infrast_plan_index_out_of_range`）；`POST /api/start` 预检失败返回 `409 infrast_plan_unavailable {index}`；追加与热更新前再解析一次，把 `filename` 展开为绝对路径并复核（回滚快照同样展开），任何情况下都不把逻辑 ID 下发 core，解析失败时不下发也不落盘。旧绝对路径仅在 `parent_path()` 与两个受控目录等价（`std::filesystem::equivalent`）时迁移，目录外、相对路径与 `..` 一律 `infrast_plan_out_of_scope`。读路径不改写，旧值保持到下一次保存。daemon 不实现 WPF 的 `plan_index = -1` 时间轮换：前端按列表返回的 `plans[].period` 在保存与启动前解析为具体下标（`gui.infrast.plan_auto` 记录该选择），无命中回落首项。
+- **任务参数联动**：`Infrast.filename` 保存逻辑 ID（或受控目录内的旧绝对路径），仅当 `mode` 为 core 的 `Mode::Custom = 10000` 时校验，其余模式 core 忽略这两个字段。写入前（`PUT /api/tasks`、`PUT /api/tasks/{index}/params`、`PUT /api/config`）解析并规范化回逻辑 ID、校验 `plan_index ∈ [0, plan_count)`，失败返回 `400 invalid_task_entry {index, field, reason}`（`reason` 取 `missing_field` / `infrast_plan_not_found` / `infrast_plan_out_of_scope` / `invalid_infrast_plan` / `infrast_plan_index_out_of_range`）；`POST /api/start` 预检失败返回 `409 infrast_plan_unavailable {index}`；追加与热更新前再解析一次，把 `filename` 展开为绝对路径并复核（回滚快照同样展开），任何情况下都不把逻辑 ID 下发 core，解析失败时不下发也不落盘。旧绝对路径仅在 `parent_path()` 与两个受控目录等价（`std::filesystem::equivalent`）时迁移，目录外、相对路径与 `..` 一律 `infrast_plan_out_of_scope`。读路径不改写，旧值保持到下一次保存。时间轮换（[027](027-schedule-kernel.md)，[000](000-overview.md) D27）：`gui.infrast.plan_auto` 为真时由 daemon 按**本机墙钟**解析列表返回的 `plans[].period` 求 `plan_index`（命中闭区间，否则回落首项并告警；`start > end` 的跨午夜区间在校验时报错），此时 `params.plan_index` 不生效；`plan_auto` 缺省时仍按 `0..n-1` 严格校验。**当前实现仍是前端在保存与启动前解析并写死 `plan_index`**，027 落地后改为 daemon 解析。
 
 ### 鉴权与错误
 
@@ -313,7 +332,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 
 - `connection`：连接页显式提交成功后合并保存，保留未知字段。上述新增字段均可缺席，版本仍为 1。PUT 校验配置名为字符串、历史为最多 5 项的字符串数组、五个高级选项为布尔值。历史按最近成功地址优先去重。高级选项仅存储，实例选项与重连行为分别见 [004](004-connection-settings.md) C2/C3。自动连接时按上方连接参数规则解析。MaaFw 的 `control_unit` / wlr socket 等依赖 `extras`；前端清空 extras 时删除该键。
 - `third_party`：可选对象，四个字段均可缺省，默认值见上；不升级 `version`，旧文件不强制补写。PUT 校验开关为布尔值、ID 为字符串，未知字段透传。企鹅投递成功时，仅在最新配置的 `penguin_id` 缺失或空白时原子写回；整份 PUT 仍按提交顺序替换，可能覆盖之前写回的值。全局字段暂不注入任务；`Fight` / `Recruit` 仍按逐任务开关和 ID 执行，见 [013 S3](013-task-settings-linkage.md)。
-- `task_queue[].gui` 为可选扩展，保持 `version: 1`，无需迁移旧配置。降级到尚未支持该字段的 daemon 前需移除条目级 `gui`，否则旧版队列校验会拒绝该键。
+- `task_queue[].gui` 为可选扩展，保持 `version: 1`，无需迁移旧配置。降级到尚未支持该字段的 daemon 前需移除条目级 `gui`，否则旧版队列校验会拒绝该键。[027](027-schedule-kernel.md) 在 `gui` 内新增 `infrast` / `mall` / `award` 段（含 `records`），全部可选、同样保持 `version: 1`（[000](000-overview.md) D27d）；`records` 由 daemon 独占写，PUT 提交的值被 daemon 现有值覆盖。
 - `game.client_type`：手动连接、自动连接和任务参数派生统一经 `config::doc_client_type` 读取。合法取值及服务器映射：`Official`、`Bilibili` → `CN`，`YoStarEN` → `US`，`YoStarJP` → `JP`，`YoStarKR` → `KR`，`txwy` → `ZH_TW`。
 - 旧 `connection.client_type`：**不自动迁移**（暂不加配置迁移/版本变更）；仅当 `game.client_type` 缺失/非法时作只读兼容回退，`game.client_type` 存在时被忽略；设置页保存 `game` 或连接表单在已有 `game` 时会清理该旧键。任务 params 中旧的 `client_type`/`server` 在注册表校验时忽略并清理，daemon 在启动/追加/热更新前按全局值覆盖注入。
 - 客户端类型切换：任务运行中或自动连接启动中拒绝修改（`409 client_type_locked`）；空闲已连接时先断开，失败返回 `502 disconnect_failed` 且不保存。下次连接或启动使用新客户端类型。后续支持客户端专属资源时需补充重载或重启提示。
@@ -322,7 +341,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - 落盘：更新时滚动 `.bak`，同步写临时文件并原子替换（POSIX 0600），成功后才更新内存；未知字段原样透传。
 - 启动：已有主文件无法读成 JSON 对象时，尝试从 `.bak` 恢复并回写，备份不可用则拒启。主文件为合法对象但 `version` 不受支持时直接拒启，不采纳备份或自动迁移。
 - WPF 导入器（P1）：存在 `maaweb.json` 时不读旧文件；否则提示一次性导入 `gui.json` / `gui.new.json`（规划归 [018](018-global-settings-parity.md) 配置管理/导入导出）。
-- **规划中的 schema 扩展**（落地前先同步本文件与 `version`/迁移策略，不改变未知字段透传原则）：任务执行记录与 `ClearTaskData`（[011](011-taskqueue-parity.md) P2.5、[013](013-task-settings-linkage.md) S2）；`copilot`（[016](016-copilot-parity.md)）；工具箱 `tools.*`（[017](017-toolbox-parity.md)）；`startup`/`game.runtime`/`notifications`/`third_party` 扩展/`remote_control`/`gui.performance`/配置档案（[018](018-global-settings-parity.md)）；日报存储/配置（[019](019-daily-report.md)）；`update` 域与凭据加密（[020](020-update-parity.md)）。
+- **规划中的 schema 扩展**（落地前先同步本文件与 `version`/迁移策略，不改变未知字段透传原则）：任务执行记录与 `ClearTaskData`（[027](027-schedule-kernel.md)，覆盖 [011](011-taskqueue-parity.md) P2.5）；`copilot`（[016](016-copilot-parity.md)）；工具箱 `tools.*`（[017](017-toolbox-parity.md)）；`startup`/`game.runtime`/`notifications`/`third_party` 扩展/`remote_control`/`gui.performance`/配置档案（[018](018-global-settings-parity.md)）；日报存储/配置（[019](019-daily-report.md)）；`update` 域与凭据加密（[020](020-update-parity.md)）。
 
 ## Windows x64 增量发布（D25）
 
