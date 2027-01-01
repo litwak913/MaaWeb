@@ -1,6 +1,7 @@
 #include "main/signals.h"
 
 #include <atomic>
+#include <csignal>
 #include <thread>
 
 #if defined(_WIN32)
