@@ -11,7 +11,7 @@
 	import { t, getLocale, type MessageKey } from '$lib/i18n/index.svelte.js';
 	import { week, unlimited, annihilations, updateFight } from '$lib/tasks/fight-params.js';
 	import FightCount from './fight-count.svelte';
-	import FightHelp from './fight-help.svelte';
+	import ParamHelp from './param-help.svelte';
 	import FightDrops from './fight-drops.svelte';
 	import ParamStageField from './param-stage-field.svelte';
 
@@ -125,7 +125,7 @@
 	<div class="flex min-w-0 items-center gap-2">
 		<Checkbox id={'fight-' + key} {checked} onCheckedChange={change} {disabled} />
 		<Field.FieldLabel for={'fight-' + key}>{t(key)}</Field.FieldLabel>
-		{#if tip}<FightHelp text={t(tip)} />{/if}
+		{#if tip}<ParamHelp text={t(tip)} />{/if}
 	</div>
 {/snippet}
 
@@ -236,7 +236,7 @@
 		{#if !gui.hide_series}
 			<Field.Field orientation="horizontal">
 				<Field.FieldLabel>{t('TaskQueue.Fight.Series')}</Field.FieldLabel>
-				<FightHelp text={t('TaskQueue.Fight.Series.Tip')} />
+				<ParamHelp text={t('TaskQueue.Fight.Series.Tip')} />
 				{@render select('TaskQueue.Fight.Series', String(series), options, (v) =>
 					updateFight(entry, {}, { series: Number(v) })
 				)}

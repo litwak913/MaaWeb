@@ -3,10 +3,18 @@ import { SvelteSet } from 'svelte/reactivity';
 import { toast } from 'svelte-sonner';
 import { apiFetch, ApiError } from './client.js';
 import { apiCodeToMessage, apiErrorToMessage } from './error-message.js';
+import { infrastPlans } from './infrast-plans.svelte.js';
 import { ws } from './ws.svelte.js';
 import { refreshStatus } from './status.svelte.js';
 import { tm, t, type Message } from '$lib/i18n/index.svelte.js';
 import { fieldLabelKey, validateTaskEntry } from '$lib/tasks/param-schema.js';
+import {
+	ensureInfrastDefaults,
+	newInfrast,
+	reconcileInfrastRooms,
+	resolveAutoPlans,
+	validateInfrastEntry
+} from '$lib/tasks/infrast-params.js';
 import { newRecruit, reconcileRecruitCache } from '$lib/tasks/recruit-params.js';
 import { getParamDraftError } from '$lib/tasks/param-form-status.svelte.js';
 import { nextCopyName, normalizeTaskName, taskEntryDisplayName } from '$lib/tasks/task-entry.js';
@@ -327,7 +335,9 @@ class TasksSession {
 		this.queue.push(
 			type === 'Recruit'
 				? newRecruit()
-				: { type, enabled: true, params: type === 'Fight' ? { series: 0 } : {} }
+				: type === 'Infrast'
+					? newInfrast()
+					: { type, enabled: true, params: type === 'Fight' ? { series: 0 } : {} }
 		);
 		if (this.entryStatuses.length > 0) {
 			this.entryStatuses.push('idle');
@@ -538,6 +548,11 @@ class TasksSession {
 			entry.params = params;
 		} else if (entry.type === 'Recruit') {
 			this.queue[index] = reconcileRecruitCache({ ...entry, params });
+		} else if (entry.type === 'Infrast') {
+			entry.params = params;
+			// 原始 JSON 改了 facility 后重建已存房间表，避免 gui 与参数不一致。
+			reconcileInfrastRooms(entry);
+			ensureInfrastDefaults(entry);
 		} else {
 			entry.params = params;
 		}
@@ -625,6 +640,7 @@ class TasksSession {
 			try {
 				const res = await apiFetch<TasksResponse>('/api/tasks');
 				const next = Array.isArray(res?.queue) ? cloneQueue(res.queue) : [];
+				for (const entry of next) ensureInfrastDefaults(entry);
 				this.stoneOnce.clear();
 				this.queue = next;
 				this.#baseline = cloneQueue(next);
@@ -789,7 +805,11 @@ class TasksSession {
 			) {
 				return { key: 'Web.Fight.StoneConfirm' };
 			}
-			const issue = validateTaskEntry(descriptor, entry.params)[0];
+			const issues =
+				entry.type === 'Infrast'
+					? validateInfrastEntry(descriptor, entry, infrastPlans.catalog)
+					: validateTaskEntry(descriptor, entry.params);
+			const issue = issues[0];
 			if (!issue) {
 				continue;
 			}
@@ -806,11 +826,17 @@ class TasksSession {
 		return null;
 	}
 
+	/** 自定义基建「按时间段自动」在保存/启动前解析为具体计划下标（daemon 只接受 0..n-1）。 */
+	#resolveInfrastPlans(): void {
+		resolveAutoPlans(this.queue, infrastPlans.catalog, new Date());
+	}
+
 	/** PUT /api/tasks 是队列页唯一保存通道：成功清 dirty；错误 toast + 必要时重拉对齐 */
 	async save(): Promise<boolean> {
 		if (this.saving) {
 			return false;
 		}
+		this.#resolveInfrastPlans();
 		const preflight = this.#preflightError();
 		if (preflight) {
 			toast.error(tm(preflight));
@@ -920,6 +946,8 @@ class TasksSession {
 		this.starting = true;
 		this.#startFailedBeforeAccepted = false;
 		try {
+			// 自动计划按当前时间解析；解析结果变化即产生 dirty，随后照常保存。
+			this.#resolveInfrastPlans();
 			if (!this.dirty) {
 				const error = this.#preflightError();
 				if (error) {

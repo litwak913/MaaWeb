@@ -150,15 +150,23 @@
 
 > 已修复（2027-01-02）：`front/src/lib/tasks/param-layout.ts` 与 `param-schema.ts` 的 Infrast `mode` 常量已对齐 core/WPF（`10000 = Custom`、`20000 = Rotation`）；daemon 与前端均按 core 语义校验 `filename` / `plan_index`。基建方案错误码与 `Web.Error.TaskReason.*` 新 reason 文案也已登记到 `error-message.ts` 与 i18n。
 
-- [ ] **自定义基建方案**：方案下拉（内置列表 + 已导入文件）、自定义文件选择/路径输入、打开生成器链接、`plan_index`/`filename` 联动校验；替换裸 `filename`/`plan_index` 输入。后端已提供 `GET /api/resources/infrast-plans`、`GET /api/resources/infrast-plans/{id}` 与 `POST /api/resources/infrast-plans`，`filename` 保存逻辑 ID、`plan_index` 严格 `0..n-1`，契约见 [001](001-architecture.md#基建方案目录与导入)。
-- [ ] **无人机用途**：改为下拉（`_NotUse` + 各合法用途），文案对齐 WPF `UsesOfDronesList`。
-- [ ] **模式联动**：按 `mode`（Normal/Rotation/Custom）切换设施列表、无人机/阈值、Fiammetta 等区块；Rotation 补要求提示。
-- [ ] **设施选择增强**：全选 / 清空；Normal 直接勾选顺序，Rotation/Custom 顺序编辑（保留现有已选顺序徽章，可考虑拖拽）。
-- [ ] **Fiammetta 目标**：基于 P2.0 干员目录与 WPF 目标清单提供多选，替代自由标签；补 `threshold` 百分比语义提示。
-- [ ] **每周排班**（若纳入 P2 后半或随 Fight 一起做）：按星期勾选启用；后端需任务级 GUI 字段承载。
-- [ ] 高级项说明与仅 Normal 生效提示（pinus/perception/worldly/abyssal 等）。
+- [x] **自定义基建方案**：方案下拉（内置列表 + 已导入文件）、导入入口（文件选择或粘贴 JSON，替代路径输入——daemon 只接受逻辑 ID，受控目录外路径会被拒绝）、打开生成器链接、`plan_index`/`filename` 联动校验；替换裸 `filename`/`plan_index` 输入。后端已提供 `GET /api/resources/infrast-plans`、`GET /api/resources/infrast-plans/{id}` 与 `POST /api/resources/infrast-plans`，`filename` 保存逻辑 ID、`plan_index` 严格 `0..n-1`，契约见 [001](001-architecture.md#基建方案目录与导入)。
+- [x] **无人机用途**：descriptor 已是枚举下拉（P2.0），本轮补自定义模式禁用与「不生效」说明、新建条目默认 `Money`（对齐 WPF）。
+- [x] **模式联动**：按 `mode`（Normal/Rotation/Custom）切换方案区块、无人机、阈值、菲亚梅塔与跨设施组合；Rotation 补要求提示与被 core 跳过的房间标注。
+- [x] **设施选择增强**：全选 / 清空；Normal 固定顺序且不提供排序（core 只看启用集合），Rotation/Custom 整表顺序编辑（每行上移/下移 + 执行顺序徽章）。完整房间表存 `gui.infrast.rooms`，`params.facility` 由其启用项按序投影，模式切换不丢自定义顺序；拖拽排序未做（保留按钮，触屏可用）。
+- [x] **Fiammetta 目标**：三个槽位下拉镜像 WPF，第一槽必选、后两槽含「无」（`Infrast.Fiammetta.Target.None`），候选固定为 core `SupportedFiammettaTargets` 的 12 人，未知存量值原样回显；阈值改为 0–100 百分比滑块（params 仍存小数）。未接干员目录头像：core 只认这 12 个名字，目录筛选无收益。
+- [x] **每周排班**：前端表单 + `gui.infrast.use_weekly_schedule` / `weekly_schedule` 存储，界面明示「暂未在启动时生效」；daemon 侧按星期跳过与日志仍待做（见下）。
+- [x] 高级项说明与仅 Normal 生效提示：非常规模式隐藏菲亚梅塔与四个跨设施组合，并给出「仅常规模式生效」说明。
 
 **验收**：三种模式切换下字段正确显隐；自定义方案可从列表选择并回显；设施顺序保存/回读不变；未知/错误方案名有明确校验错误。
+
+> 实施记录（2027-01-02）：新增 `lib/api/infrast-plans.svelte.ts`（目录/导入会话）、`lib/tasks/infrast-params.ts`（房间表、方案选择与自动解析、阈值百分比、菲亚梅塔清单、新建默认值）与 `components/tasks/infrast-{form,plan-field,facility-field,fiammetta-field,import-dialog}.svelte`；`param-form` 在常规/高级页签渲染专用表单（镜像 Fight），原 `param-facility-field` 与 `fight-help` 分别由 `infrast-facility-field` 与通用 `param-help` 取代。与 WPF 的差异：①常规模式写固定展示顺序且不提供排序（core 不敏感）；②WPF 的 `PlanSelect = -1` 时间轮换由前端在保存与启动前按 `period` 解析为具体 `plan_index`（无命中回落首项），daemon 不实现 `-1`（[023](023-resource-data-api-parity.md) 已定）；③方案完成后自动轮换（WPF `IncreaseCustomInfrastPlanIndex`）未做，属 [P2.5](#p25-任务级-gui-状态与执行记录cleartaskdata) 回写；④自定义方案改用导入而非本地路径（Web 端读不到 daemon 主机文件，daemon 亦拒绝越权路径）。原始 JSON 改写 `facility` 后由 `setParams` 重建 `rooms`，未知 `filename` 显示为占位项并由预检阻断保存。`gui.infrast` 语义见 [001](001-architecture.md#任务级-gui-状态与自动公招)。
+>
+> 补充修复（2027-01-02）：①自定义模式 `filename` 缺失、未知方案与 `plan_index` 类型/越界错误已并入 `param-form` 的 `issues`/Tab 错误计数与内联字段错误，顶部错误改用本地化字段标签；②缺字段旧条目的 `drones` / `dorm_*` / `replenish` 等按 WPF 初值在前端加载与原始 JSON 写入后补齐（`descriptor` 默认值同步对齐），避免表单回显与 core 缺省不一致；③菲亚梅塔恢复目标改为第一槽必选、后两槽可选「无」的三槽位下拉，并补 `Infrast.Fiammetta.Target.None` 文案。
+
+> 待办：daemon 侧每周排班跳过与 `Infrast.SkippedWeeklySchedule` 日志（需任务级 GUI 字段 + 启动预检 + 运行中锁定）；方案完成后自动轮换与远程控制回写（[P2.5](#p25-任务级-gui-状态与执行记录cleartaskdata)）；设施拖拽排序（可选）。
+
+> 验收记录（2027-01-02）：Native daemon（`--core-dir ~/maarel`，MaaCore v6.24.0-beta.2）curl 冒烟覆盖方案列表/详情/导入（`201` / `invalid_infrast_plan` / `invalid_infrast_filename` / `413` / `invalid_json`）、`PUT /api/tasks` 的越界/未知/越权/旧绝对路径迁移与非自定义模式免校验、`gui.infrast` 透传、`POST /api/start` 预检 `409 infrast_plan_unavailable`；Chromium（Playwright）35 项断言覆盖三模式显隐、方案下拉、导入后自动选中、时间轮换解析（命中当前时间段得 `plan_index=1`）、房间表派生与顺序保留、未知方案阻断保存、原始 JSON 重建房间表；`MAAWEB_TEST_CORE_DIR=~/maarel ctest -R maaweb-native-tests` 通过。真机执行基建换班未在本轮重复（[002](002-mvp.md) 已记录六链真机验证）。
 
 ### P2.3 Fight 理智作战
 

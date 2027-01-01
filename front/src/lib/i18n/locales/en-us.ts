@@ -233,6 +233,8 @@ export const enUs = {
 	'TaskQueue.Fight.UseExpireMedicineForActivity':
 		'Use potions expiring this week in the last 48 hours of an event',
 	'TaskQueue.UseWeeklySchedule': 'Use weekly schedule',
+	'TaskQueue.UseWeeklySchedule.Tip':
+		'The day of week here is based on in-game time, not real-world time. For example, if the game resets at 4:00, then 3:59 is still counted as the previous day.',
 	'TaskQueue.Fight.SkippedWeeklySchedule':
 		'Skipped combat at position {position}. Today is off schedule.',
 	'TaskQueue.Fight.SkippedNoOpenStage':
@@ -417,6 +419,34 @@ export const enUs = {
 	'Infrast.Room.Processing': 'Workshop',
 	'Infrast.Room.Training': 'Training Room',
 	'Infrast.Room.AssistantChange': 'Assistant change',
+	'Infrast.Mode.Rotation.Tip':
+		'The shift rotation logic of ｢{key=Infrast.Mode.Rotation}｣ is identical to the ｢{key=Infrast.Mode.Rotation}｣ in the base facility:\nIf any operator in the current shift has 0 mood, the entire team will be replaced with the next shift.\nTo customize rotation schedules, please use ｢{key=Infrast.Mode.Custom}｣.',
+	'Infrast.Mode.Rotation.Requirement':
+		'Please manually set up {key=Game.Operator} queues in game before using One-click Rotation Mode',
+	'Infrast.DefaultInfrast': 'Default Base infrastructure',
+	'Infrast.Preset.UserDefined': 'User defined',
+	'Infrast.Preset.153Time3': '153 3 times a day',
+	'Infrast.Preset.153Time4': '153 4 times a day',
+	'Infrast.Preset.243Time3': '243 3 times a day',
+	'Infrast.Preset.243Time4': '243 4 times a day',
+	'Infrast.Preset.333Time3': '333 3 times a day',
+	'Infrast.Custom.TimeSchedule': 'Rotation time ({0})',
+	'Infrast.Custom.FileHasPlanNoPeriod':
+		'Some rotations in the {key=Infrast.Mode.Custom} configuration have time periods set, which may lead to unexpected behavior. To set shift change time periods, ensure all rotations have time periods configured; otherwise, leave them all blank.',
+	'Infrast.CustomInfrastGenerator': 'Custom Base JSON Generator',
+	'Infrast.Fiammetta.Target.None': 'None',
+	'Infrast.Fiammetta.Target.Purestream': 'Purestream',
+	'Infrast.Fiammetta.Target.Closure': 'Closure',
+	'Infrast.Fiammetta.Target.Proviso': 'Proviso',
+	'Infrast.Fiammetta.Target.Shamare': 'Shamare',
+	'Infrast.Fiammetta.Target.Tequila': 'Tequila',
+	'Infrast.Fiammetta.Target.Gladiia': 'Gladiia',
+	'Infrast.Fiammetta.Target.Saileach': 'Saileach',
+	'Infrast.Fiammetta.Target.Greyy2': 'Greyy the Lightningbearer',
+	'Infrast.Fiammetta.Target.Weedy': 'Weedy',
+	'Infrast.Fiammetta.Target.WaaiFu': 'Waai Fu',
+	'Infrast.Fiammetta.Target.Minimalist': 'Minimalist',
+	'Infrast.Fiammetta.Target.Hbound': '旅骨 (Unreleased)',
 	'Recruit.MaxTimes': 'Recruit max times',
 	'Recruit.AutoUseExpedited': 'Auto use Expedited Plans',
 	'Recruit.SelectStrategy': 'Strategies for Additional Tags',
@@ -609,11 +639,14 @@ export const enUs = {
 	'Web.Error.TaskParamsRejected': 'Task parameters were rejected by core (#{index} {type})',
 	'Web.Error.InvalidTaskQueue': 'Invalid task queue',
 	'Web.Error.InvalidTaskEntry': 'Invalid task entry #{index} (field {field}: {reason})',
-	'Web.Error.InvalidInfrastRequest': 'Invalid infrast plan import request (filename and content are required)',
-	'Web.Error.InvalidInfrastFilename': 'Invalid infrast plan filename (must be a single .json file name)',
+	'Web.Error.InvalidInfrastRequest':
+		'Invalid infrast plan import request (filename and content are required)',
+	'Web.Error.InvalidInfrastFilename':
+		'Invalid infrast plan filename (must be a single .json file name)',
 	'Web.Error.InvalidInfrastPlan': 'Infrast plan content validation failed',
 	'Web.Error.InfrastPlanTooLarge': 'Infrast plan file is too large (limit 1 MiB)',
-	'Web.Error.InfrastPlanWriteFailed': 'Failed to write the infrast plan; check write permissions and disk space',
+	'Web.Error.InfrastPlanWriteFailed':
+		'Failed to write the infrast plan; check write permissions and disk space',
 	'Web.Error.InfrastPlanUnavailable': 'Infrast plan unavailable (task #{index})',
 	'Web.Error.ConfigNotObject': 'Config must be a JSON object',
 	'Web.Error.ConfigVersionInvalid':
@@ -642,7 +675,8 @@ export const enUs = {
 	'Web.Error.TaskReason.InvalidField': 'invalid field or value out of allowed set',
 	'Web.Error.TaskReason.InvalidRange': 'value out of allowed range',
 	'Web.Error.TaskReason.InfrastPlanNotFound': 'infrast plan file is missing or invalid',
-	'Web.Error.TaskReason.InfrastPlanOutOfScope': 'infrast plan path is outside the controlled directories',
+	'Web.Error.TaskReason.InfrastPlanOutOfScope':
+		'infrast plan path is outside the controlled directories',
 	'Web.Error.TaskReason.InvalidInfrastPlan': 'invalid infrast plan content',
 	'Web.Error.TaskReason.InfrastPlanIndexOutOfRange': 'infrast plan index is out of range',
 
@@ -758,9 +792,33 @@ export const enUs = {
 	'Web.Task.Stage.Group.Resource': 'Resource collection',
 	'Web.Task.Stage.Group.Annihilation': 'Annihilation',
 	'Web.Task.Field.StarLevel': '{level}★',
-	'Web.Task.Field.FacilityHint':
-		'Check the facilities to include; adjust their order below (choose at least one).',
-	'Web.Task.Field.FacilityOrder': 'Selected order',
+	// ---- Base (Infrast) ----
+	'Web.Infrast.Imported': 'Imported',
+	'Web.Infrast.UnknownPlan': 'Unknown plan (no longer in the catalog)',
+	'Web.Infrast.PlanOutOfRange': 'Out-of-range index {index}',
+	'Web.Infrast.PlanFallback':
+		'No time period matches the current time; the first plan is used when saving and starting.',
+	'Web.Infrast.Import': 'Import',
+	'Web.Infrast.ImportTitle': 'Import base plan',
+	'Web.Infrast.ImportHint':
+		'Select or paste a custom base configuration JSON. It is stored on the server and can then be picked from the plan list.',
+	'Web.Infrast.ImportFile': 'Choose file',
+	'Web.Infrast.ImportPaste': 'Plan content',
+	'Web.Infrast.ImportPlaceholder': 'Paste JSON here',
+	'Web.Infrast.ImportSubmit': 'Import',
+	'Web.Infrast.ImportEmpty': 'Choose a file or paste the plan content first.',
+	'Web.Infrast.ImportSuccess': 'Base plan imported',
+	'Web.Infrast.CatalogUnavailable':
+		'The base plan catalog is unavailable; the current selection is kept. Use the raw JSON editor instead.',
+	'Web.Infrast.Retry': 'Reload plan catalog',
+	'Web.Infrast.DronesCustomDisabled': 'Drone usage has no effect in Custom Base Mode.',
+	'Web.Infrast.FacilityOrderHint':
+		'Numbers show the execution order; adjust it with the up/down buttons. Choose at least one.',
+	'Web.Infrast.RotationSkipped': 'Skipped in rotation mode',
+	'Web.Infrast.NormalOnlyHint':
+		'Fiammetta morale recovery and cross-facility teams only apply in Normal Mode and are hidden here.',
+	'Web.Infrast.WeeklyNotEnforced':
+		'The weekly schedule is only stored for now; tasks are not yet skipped by weekday when starting.',
 	'Web.Task.Field.SquadPlaceholder': 'Squad name (e.g. Special Force, First Class)',
 	'Web.Tasks.StructureLockedTitle': 'Queue structure locked',
 	'Web.Tasks.StructureLockedDescription':

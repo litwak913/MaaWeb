@@ -135,6 +135,54 @@ export interface RecruitGui {
 	disabled_level3_recruitment_permit_reserve?: number;
 }
 
+/** 基建房间表条目：完整 11 间（含未启用），顺序即自定义/轮换模式的执行顺序。 */
+export interface InfrastRoom {
+	room: string;
+	enabled: boolean;
+}
+
+/**
+ * 基建界面偏好（不发送给 core）：
+ * - rooms：完整房间表，params.facility 由其启用项按序投影；
+ * - plan_auto：自定义方案按 period 自动选择（对齐 WPF PlanSelect = -1）；
+ * - use_weekly_schedule / weekly_schedule：每周排班，目前仅存储（daemon 跳过逻辑未实现）。
+ */
+export interface InfrastGui {
+	rooms?: InfrastRoom[];
+	plan_auto?: boolean;
+	use_weekly_schedule?: boolean;
+	weekly_schedule?: number[];
+}
+
+/** 方案文件内的单个计划（index 恒为 plans 数组下标） */
+export interface InfrastPlanRow {
+	index: number;
+	name: string | null;
+	description: string | null;
+	description_post: string | null;
+	period: [string, string][];
+}
+
+/** GET/POST /api/resources/infrast-plans 的方案摘要 */
+export interface InfrastPlanSummary {
+	/** 逻辑 ID：builtin/<文件名> 或 imported/<32hex>.json */
+	id: string;
+	source: 'builtin' | 'imported';
+	filename: string;
+	label_key: string | null;
+	name: string;
+	title: string | null;
+	description: string | null;
+	plan_count: number;
+	plans: InfrastPlanRow[];
+}
+
+export interface InfrastPlanCatalog {
+	available: boolean;
+	resource_dir: boolean;
+	plans: InfrastPlanSummary[];
+}
+
 export interface RecruitTagCatalog {
 	available: boolean;
 	source: 'base' | 'global' | 'none';
@@ -243,7 +291,7 @@ export interface TaskEntry {
 	enabled: boolean;
 	params: Record<string, unknown>;
 	name?: string;
-	gui?: { fight?: FightGui; recruit?: RecruitGui; [key: string]: unknown };
+	gui?: { fight?: FightGui; recruit?: RecruitGui; infrast?: InfrastGui; [key: string]: unknown };
 }
 
 /** GET /api/tasks 响应 */

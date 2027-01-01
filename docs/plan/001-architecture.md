@@ -203,6 +203,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 
 - `task_queue[].gui` 与顶层 `gui` 独立。整队/整份配置保存和回读包含它，单项 `PUT /api/tasks/{index}/params` 只替换参数。`gui` 的未知字段保留；空对象省略。除下节列出的 Fight 启动时锁定项外，允许运行中修改。单独改变 `gui` 不触发整队热更新。追加、热更新及回滚只使用 `params` 加派生字段。复制任务时深拷贝公招和理智作战偏好，临时碎石开关不复制，删除、排序随条目处理。
 - Recruit 的 `gui.recruit` 只在开关关闭时缓存原值：`disabled_first_tags`、`disabled_preserve_tags` 为字符串数组（含空数组），`disabled_level3_recruitment_permit_reserve` 为 1–999 整数。对应 `params` 写 `[]`、`[]`、`0`。开启后恢复值并删除对应缓存。手动写入非空数组或正数优先，规范化时清除冲突缓存。`preserve_tags` 缺席时才解释旧 `skip_robot:true` 为保留「支援机械」。
+- Infrast 的 `gui.infrast` 只承载界面偏好，daemon 不校验、不下发 core（[011 P2.2](011-taskqueue-parity.md#p22-infrast-基建换班)）：`rooms` 是 11 个房间的完整顺序表，`params.facility` 由其启用项按序投影（daemon 仍只校验 `facility` 为字符串数组，core 常规模式只看启用集合、自定义与轮换模式顺序生效）；`plan_auto` 表示自定义方案按 `period` 自动选择，前端在保存与启动前解析为具体 `plan_index`（无命中回落首项），daemon 仍只接受 `0..n-1`；`use_weekly_schedule` / `weekly_schedule` 目前仅存储，尚未在启动时跳过。原始 JSON 改写 `facility` 后由前端重建 `rooms`，避免两者不一致。
 - `Recruit.select`、`confirm` 必填、允许空数字数组；`times` 为非负整数；`recruitment_time` 的 `"3"` 至 `"6"` 键如存在必须是整数分钟。新建任务的 WPF 初值由前端设置，旧条目不补写。误填到 Recruit `params` 的 `gui`、`PreferTagEnabled`、`PreserveTagEnabled`、`Level3RecruitmentPermitReserveEnabled` 在规范化时移除。序列化对账见 [011 P2.1](011-taskqueue-parity.md#p21-recruit-自动公招)。
 
 ### 理智作战（011 P2.3）
@@ -271,7 +272,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - **列表与详情**：`GET /api/resources/infrast-plans` 返回摘要，`index` 恒为 `plans` 数组下标（对齐 WPF `plan.Index = i`），缺省文本字段为 `null`，`period` 统一为 `[["HH:mm","HH:mm"], …]`；`filename` 内置为实际文件名、导入为原始上传名（元数据缺失时回退生成名），`name` 是展示回落（`title` 非空取 `title`，否则 `filename` 去扩展名），`label_key` 仅对 WPF 五个内置预设给出 `Infrast.Preset.*`、其余为 `null`。`GET /api/resources/infrast-plans/{id}` 返回 `{id, source, filename, document}`，`document` 是已验证的完整文档（编辑器回显与诊断用）。httplib 在路由匹配前对 path 做百分号解码，正则路由另有 256 字节路径上限，超长 ID 落到未知 `/api` 路由的 JSON 404。
 - **导入**：`POST /api/resources/infrast-plans` 的 `filename` 只做展示与扩展名校验，不参与路径拼接；服务端生成独立文件名，原子写入 `<data_dir>/infrast/`，落盘内容是校验通过的 `document.dump()`（core 与校验器读同一份字节），不覆盖既有文件、不触碰内置目录；展示用元数据写入失败只记日志并回退生成名，不使已成功的导入失败。首版不提供删除接口。
 - **安全边界**：目标文件 `symlink_status` 必须是普通文件（拒绝符号链接与目录），导入目录及其 `.meta` 目录 `symlink_status` 必须是目录；内置目录允许是用户资源布局中的符号链接。读取不缓存、不持任务运行锁、不调用 MaaCore、不联网。
-- **任务参数联动**：`Infrast.filename` 保存逻辑 ID（或受控目录内的旧绝对路径），仅当 `mode` 为 core 的 `Mode::Custom = 10000` 时校验，其余模式 core 忽略这两个字段。写入前（`PUT /api/tasks`、`PUT /api/tasks/{index}/params`、`PUT /api/config`）解析并规范化回逻辑 ID、校验 `plan_index ∈ [0, plan_count)`，失败返回 `400 invalid_task_entry {index, field, reason}`（`reason` 取 `missing_field` / `infrast_plan_not_found` / `infrast_plan_out_of_scope` / `invalid_infrast_plan` / `infrast_plan_index_out_of_range`）；`POST /api/start` 预检失败返回 `409 infrast_plan_unavailable {index}`；追加与热更新前再解析一次，把 `filename` 展开为绝对路径并复核（回滚快照同样展开），任何情况下都不把逻辑 ID 下发 core，解析失败时不下发也不落盘。旧绝对路径仅在 `parent_path()` 与两个受控目录等价（`std::filesystem::equivalent`）时迁移，目录外、相对路径与 `..` 一律 `infrast_plan_out_of_scope`。读路径不改写，旧值保持到下一次保存。
+- **任务参数联动**：`Infrast.filename` 保存逻辑 ID（或受控目录内的旧绝对路径），仅当 `mode` 为 core 的 `Mode::Custom = 10000` 时校验，其余模式 core 忽略这两个字段。写入前（`PUT /api/tasks`、`PUT /api/tasks/{index}/params`、`PUT /api/config`）解析并规范化回逻辑 ID、校验 `plan_index ∈ [0, plan_count)`，失败返回 `400 invalid_task_entry {index, field, reason}`（`reason` 取 `missing_field` / `infrast_plan_not_found` / `infrast_plan_out_of_scope` / `invalid_infrast_plan` / `infrast_plan_index_out_of_range`）；`POST /api/start` 预检失败返回 `409 infrast_plan_unavailable {index}`；追加与热更新前再解析一次，把 `filename` 展开为绝对路径并复核（回滚快照同样展开），任何情况下都不把逻辑 ID 下发 core，解析失败时不下发也不落盘。旧绝对路径仅在 `parent_path()` 与两个受控目录等价（`std::filesystem::equivalent`）时迁移，目录外、相对路径与 `..` 一律 `infrast_plan_out_of_scope`。读路径不改写，旧值保持到下一次保存。daemon 不实现 WPF 的 `plan_index = -1` 时间轮换：前端按列表返回的 `plans[].period` 在保存与启动前解析为具体下标（`gui.infrast.plan_auto` 记录该选择），无命中回落首项。
 
 ### 鉴权与错误
 
@@ -389,10 +390,10 @@ front/
     ├── app.css               # Tailwind 4 + shadcn 主题变量（oklch，亮/暗双主题）+ Noto Sans 变量字体
     ├── routes/               # sv-router 文件路由（index、copilot、debug、tools/{index,layout,recruit,operbox,depot,gacha,peep,minigame,tutorial-challenge}、settings/{game,connection,appearance,advanced}）。路由表由 Vite 插件构建期生成，设置分区规划见 018-global-settings-parity.md
     └── lib/
-        ├── api/              # daemon 客户端单例：client.ts（含 apiFetchBlob 截图）、error-message.ts（code→i18n）、token.ts、ws.svelte.ts（WS 重连）、status.svelte.ts（快照）、connect.svelte.ts（连接会话；不含 client_type，由全局设置注入）、connect-call.ts（连接提交 + async_call 定音）、tasks.svelte.ts（队列会话：描述符/队列/dirty/保存/start/stop/运行态轮询，条目重命名/复制/删除/拖拽重排 `reorderTask`）、run-log.svelte.ts（日志 store：环形缓冲 1000，重连清空）、debug-events.svelte.ts、types.ts
-        ├── tasks/            # 前端任务逻辑：task-entry.ts（条目展示名/重命名规范化/复制命名）、param-schema.ts（descriptor 字段校验 / 标签与枚举文案）、param-layout.ts（常规/高级分组、字段联动显隐/禁用、tooltip 键、主题相关动态候选项）、param-form-status.svelte.ts（草稿错误桥）、log-format.ts（时长格式）
+        ├── api/              # daemon 客户端单例：client.ts（含 apiFetchBlob 截图）、error-message.ts（code→i18n）、token.ts、ws.svelte.ts（WS 重连）、status.svelte.ts（快照）、connect.svelte.ts（连接会话；不含 client_type，由全局设置注入）、connect-call.ts（连接提交 + async_call 定音）、tasks.svelte.ts（队列会话：描述符/队列/dirty/保存/start/stop/运行态轮询，条目重命名/复制/删除/拖拽重排 `reorderTask`）、infrast-plans.svelte.ts（基建方案目录与导入）、run-log.svelte.ts（日志 store：环形缓冲 1000，重连清空）、debug-events.svelte.ts、types.ts
+        ├── tasks/            # 前端任务逻辑：task-entry.ts（条目展示名/重命名规范化/复制命名）、param-schema.ts（descriptor 字段校验 / 标签与枚举文案 / 设施清单）、param-layout.ts（常规/高级分组、字段联动显隐/禁用、tooltip 键、主题相关动态候选项）、infrast-params.ts（基建房间表、方案选择与按 period 自动解析、阈值百分比、菲亚梅塔目标、新建默认值）、param-form-status.svelte.ts（草稿错误桥）、log-format.ts（时长格式）
         ├── tools/            # 小工具会话：peep.svelte.ts（牛牛监控：自动连接、目标 FPS 拉帧循环、失败重试与停止）
-        ├── components/       # layout/（应用壳导航）、auth-gate、connection-dot、tasks/（queue-list、queue-item、param-form、param-*-field（含 param-difficulty-field）、raw-params-editor、log-view、log-card、run-summary）、tools/（tool-placeholder）、ui/（shadcn-svelte 组件按需引入）
+        ├── components/       # layout/（应用壳导航）、auth-gate、connection-dot、tasks/（queue-list、queue-item、param-form、param-*-field（含 param-difficulty-field）、param-help、raw-params-editor、fight-form、infrast-form、infrast-plan-field、infrast-facility-field、infrast-fiammetta-field、infrast-import-dialog、log-view、log-card、run-summary）、tools/（tool-placeholder）、ui/（shadcn-svelte 组件按需引入）
         ├── i18n/             # 手写 i18n：index.svelte.ts（t/tm/locale/时间格式）+ locales/{zh-cn,en-us}.ts + README（D21）
         ├── nav.ts            # 应用级导航单一数据源（桌面 Tabs 与移动 Drawer 共用）
         └── utils.ts          # cn() 等 shadcn 工具
@@ -405,7 +406,7 @@ front/
 - **连接页**：`settings/connection.svelte` 通过 `lib/api/connect.svelte.ts` 提交 `POST /api/connect`。`connection` 帧记录过程，按 `call_id` 关联的 `async_call` 帧确定结果。成功后尝试读取、合并并保存 `connection`（含可选 `extras`），Stub 模式显示演示横幅。后续规划见[连接设置](004-connection-settings.md)与[全局设置](018-global-settings-parity.md)。
 - **自动战斗页 `/copilot`**：`copilotSession` 在当前标签页内存中保留单份草稿与上传结果。选择文件、拖拽或粘贴后本地预览，点击开始时上传校验并用受管文件名执行，编辑后重新上传。执行复用 `tasksSession` 工具互斥、自动连接、停止及状态轮询。通过 `tool_type` 区分正在自动连接的工具，刷新或跨客户端时也可取消 Copilot 启动。日志复用 `runLog` 与 `LogView`，按工具来源、链名和任务 ID 筛选，重连无终态时显示结果未知。
 - **长草页 `/`**：
-  - **表单与布局**：桌面从左到右为队列与启停按钮、参数表单、日志流，移动端上下堆叠。切换任务回到常规设置；无高级字段时禁用高级页签，原始 JSON 编辑器移至常规页签。
+  - **表单与布局**：桌面从左到右为队列与启停按钮、参数表单、日志流，移动端上下堆叠。切换任务回到常规设置；无高级字段时禁用高级页签，原始 JSON 编辑器移至常规页签。Fight 与 Infrast 使用专用表单（常规/高级分区，镜像 WPF 面板），其余类型走通用字段行；Infrast 表单按 `mode` 联动显隐，自定义模式提供方案下拉、导入与按 `period` 自动选择，设施顺序存 `gui.infrast.rooms`（详见[任务级 GUI 状态](#任务级-gui-状态与自动公招)）。
   - **队列交互**：行内提供复制、重命名、删除，右键菜单提供上移、下移。拖拽重排由 `tasksSession.reorderTask` 同步选中项与条目状态，运行中锁定结构。
   - **保存与同步**：`tasksSession` 显式保存队列，按 `live_indices` 标识热更新。运行中用 `task_chain`、`completed` 跟踪进度，每 3 秒拉取状态，WS 重连后刷新状态和队列。`runLog` 常驻订阅链事件与 `subtask`，单独渲染掉落和公招结果。
   - **自动连接与断开**：未连接时点击开始会自动连接，期间锁定结构与保存，可用「取消连接」取消后续启动。每 3 秒查询状态，结合 `task_chain`、`start_failed` 更新界面；缺配置时引导前往连接设置。已连接时日志面板显示「断开连接」，仅空闲时可用，断开后刷新状态。

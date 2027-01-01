@@ -52,9 +52,10 @@ namespace {
             std::nullopt, std::nullopt, runtime };
     }
 
-    FieldSpec f_str_array(std::string_view name, bool required = false, bool runtime = false)
+    FieldSpec f_str_array(std::string_view name, bool required = false, bool runtime = false,
+        nlohmann::json def = nlohmann::json::array())
     {
-        return FieldSpec { name, FieldKind::StringArray, required, nlohmann::json::array(), { },
+        return FieldSpec { name, FieldKind::StringArray, required, std::move(def), { },
             std::nullopt, std::nullopt, runtime };
     }
 
@@ -130,19 +131,20 @@ namespace {
                     f_enum("drones",
                         { "_NotUse", "Money", "SyntheticJade", "CombatRecord", "PureGold", "OriginStone",
                             "Chip" },
-                        "_NotUse", false, true),
+                        "Money", false, true),
                     f_number("threshold", 0.3, false, true),
                     f_bool("continue_training", false, false, true),
-                    f_bool("dorm_notstationed_enabled", false, false, true),
-                    f_bool("dorm_trust_enabled", false, false, true),
+                    f_bool("dorm_notstationed_enabled", true, false, true),
+                    f_bool("dorm_trust_enabled", true, false, true),
                     f_bool("reception_message_board", true, false, true),
                     f_bool("reception_clue_exchange", true, false, true),
                     f_bool("reception_send_clue", true, false, true),
-                    f_bool("replenish", false, false, true),
+                    f_bool("replenish", true, false, true),
                     f_str("filename"),
                     f_int("plan_index", 0),
                     f_bool("fiammetta_recovery_enabled", false, false, true),
-                    f_str_array("fiammetta_targets", false, true),
+                    f_str_array("fiammetta_targets", false, true,
+                        nlohmann::json::array({ "清流", "可露希尔", "但书" })),
                     f_bool("use_pinus_sylvestris", false, false, true),
                     f_bool("use_perception_information", false, false, true),
                     f_bool("use_worldly_plight", false, false, true),

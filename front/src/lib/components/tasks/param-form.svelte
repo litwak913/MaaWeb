@@ -10,6 +10,7 @@
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import LockIcon from '@lucide/svelte/icons/lock';
 	import type { FieldDescriptor, TaskEntry } from '$lib/api/types.js';
+	import { infrastPlans } from '$lib/api/infrast-plans.svelte.js';
 	import { tasksSession } from '$lib/api/tasks.svelte.js';
 	import { t, type MessageKey } from '$lib/i18n/index.svelte.js';
 	import {
@@ -19,9 +20,11 @@
 		isFieldVisible,
 		type FieldRuleContext
 	} from '$lib/tasks/param-layout.js';
-	import { validateTaskEntry } from '$lib/tasks/param-schema.js';
+	import { fieldLabelKey, validateTaskEntry } from '$lib/tasks/param-schema.js';
+	import { validateInfrastEntry } from '$lib/tasks/infrast-params.js';
 	import { setParamDraftError } from '$lib/tasks/param-form-status.svelte.js';
 	import FightForm from './fight-form.svelte';
+	import InfrastForm from './infrast-form.svelte';
 	import ParamField from './param-field.svelte';
 	import ParamStarsField from './param-stars-field.svelte';
 	import RawParamsEditor from './raw-params-editor.svelte';
@@ -45,10 +48,20 @@
 		tasksSession.running && !runtimeLocked && descriptor !== undefined
 	);
 
-	const issues = $derived(descriptor && entry ? validateTaskEntry(descriptor, entry.params) : []);
+	const issues = $derived.by(() => {
+		if (!descriptor || !entry) return [];
+		return entry.type === 'Infrast'
+			? validateInfrastEntry(descriptor, entry, infrastPlans.catalog)
+			: validateTaskEntry(descriptor, entry.params);
+	});
 	const issueByField = $derived(
 		new Map(issues.map((issue) => [issue.field, issue.reason] as const))
 	);
+
+	function issueFieldLabel(taskType: string, field: string): string {
+		const key = fieldLabelKey(taskType, field);
+		return key ? t(key) : field;
+	}
 	const ruleContext = $derived(
 		entry && descriptor ? createFieldRuleContext(entry.params, descriptor.fields) : null
 	);
@@ -315,9 +328,9 @@
 					</p>
 				{/if}
 
-				{#if entry.type === 'Fight' && issues.length}
+				{#if (entry.type === 'Fight' || entry.type === 'Infrast') && issues.length}
 					{#each issues as issue (issue.field)}<Field.FieldError>
-							{issue.field} · {t(issue.reason)}
+							{issueFieldLabel(entry.type, issue.field)} · {t(issue.reason)}
 						</Field.FieldError>{/each}
 				{/if}
 				{#if isRawJson}
@@ -356,6 +369,8 @@
 								<div class="flex flex-col gap-4">
 									{#if entry.type === 'Fight'}
 										<FightForm {entry} running={tasksSession.running} onError={reportDraftError} />
+									{:else if entry.type === 'Infrast'}
+										<InfrastForm {entry} running={tasksSession.running} issues={issueByField} />
 									{:else if hasBasic}
 										{@render fieldRows(
 											basicFields,
@@ -386,24 +401,38 @@
 												running={tasksSession.running}
 												onError={reportDraftError}
 											/>
+											{@render fieldRows(
+												advancedFields.filter((row) =>
+													[
+														'report_to_penguin',
+														'penguin_id',
+														'report_to_yituliu',
+														'yituliu_id'
+													].includes(row.field.name)
+												),
+												entry,
+												entryIndex ?? 0,
+												tasksSession.running,
+												runtimeLocked,
+												ruleContext
+											)}
+										{:else if entry.type === 'Infrast'}
+											<InfrastForm
+												{entry}
+												advanced
+												running={tasksSession.running}
+												issues={issueByField}
+											/>
+										{:else}
+											{@render fieldRows(
+												advancedFields,
+												entry,
+												entryIndex ?? 0,
+												tasksSession.running,
+												runtimeLocked,
+												ruleContext
+											)}
 										{/if}
-										{@render fieldRows(
-											entry.type === 'Fight'
-												? advancedFields.filter((row) =>
-														[
-															'report_to_penguin',
-															'penguin_id',
-															'report_to_yituliu',
-															'yituliu_id'
-														].includes(row.field.name)
-													)
-												: advancedFields,
-											entry,
-											entryIndex ?? 0,
-											tasksSession.running,
-											runtimeLocked,
-											ruleContext
-										)}
 										{@render rawJsonSection(
 											entry.type,
 											entry.params,

@@ -24,7 +24,6 @@
 		fieldPlaceholderKey
 	} from '$lib/tasks/param-schema.js';
 	import ParamDifficultyField from './param-difficulty-field.svelte';
-	import ParamFacilityField from './param-facility-field.svelte';
 	import ParamJsonField from './param-json-field.svelte';
 	import ParamNumberField from './param-number-field.svelte';
 	import ParamRecruitReserve from './param-recruit-reserve.svelte';
@@ -42,7 +41,6 @@
 
 	/** 特化渲染器注册表：`(type, field)` 键；未注册字段走通用控件 */
 	const SPECIALIZED_RENDERERS: Record<string, Component<SpecializedProps>> = {
-		'Infrast.facility': ParamFacilityField,
 		'SwitchTheme.themes': ParamThemesField
 	};
 
@@ -107,17 +105,12 @@
 	const inputId = $derived(`task-field-${entryIndex}-${taskType}-${field.name}`);
 	const placeholderKey = $derived(fieldPlaceholderKey(taskType, field.name));
 	const isGroupControl = $derived(
-		(field.kind === 'string_array' && !Specialized) ||
-			specializedKey === 'Infrast.facility' ||
-			specializedKey === 'SwitchTheme.themes'
+		(field.kind === 'string_array' && !Specialized) || specializedKey === 'SwitchTheme.themes'
 	);
 	const labelFor = $derived(isGroupControl ? undefined : inputId);
 	const isBool = $derived(!Specialized && field.kind === 'bool');
 
 	const hint = $derived.by<string | null>(() => {
-		if (specializedKey === 'Infrast.facility') {
-			return t('Web.Task.Field.FacilityHint');
-		}
 		if (option) return null;
 		if (specializedKey === 'SwitchTheme.themes') {
 			return t('Web.Task.Field.SwitchThemesHint');

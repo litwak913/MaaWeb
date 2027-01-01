@@ -13,7 +13,7 @@
 	import type { TaskEntry, FightDrop } from '$lib/api/types.js';
 	import { updateFight, unlimited } from '$lib/tasks/fight-params.js';
 	import FightCount from './fight-count.svelte';
-	import FightHelp from './fight-help.svelte';
+	import ParamHelp from './param-help.svelte';
 
 	let {
 		entry,
@@ -94,7 +94,7 @@
 			/>
 		{/if}
 		<Field.FieldLabel for="fight-drops">{t('TaskQueue.Fight.AssignedMaterial')}</Field.FieldLabel>
-		<FightHelp text={t('TaskQueue.Fight.SpecifiedDrops.Tip')} />
+		<ParamHelp text={t('TaskQueue.Fight.SpecifiedDrops.Tip')} />
 		{#if multi}
 			<Button variant="outline" size="sm" onclick={() => (replacing = true)}>
 				{t('Web.Fight.Replace')}
@@ -187,7 +187,7 @@
 							· {t('Web.Fight.Enough')}{/if}
 					{/if}
 				</Field.FieldDescription>
-				<FightHelp text={synced} />
+				<ParamHelp text={synced} />
 			</div>
 		{/if}
 	{/if}
