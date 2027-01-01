@@ -1,7 +1,7 @@
 # 016 · Copilot 自动战斗对齐计划（对标 MaaWpfGui）
 
 > 基准：`MaaWpfGui/ViewModels/UI/CopilotViewModel.cs`、`Views/UI/CopilotView.xaml`、`Configuration/Single/Settings/Copilot.cs`、`Models/Copilot/*`、`ViewModels/Items/CopilotItemViewModel.cs`、`Helper/CopilotHelper.cs`、`Models/AsstTasks/AsstCopilotTask.cs`、`Models/AsstTasks/AsstSSSCopilotTask.cs`。
-> 现状：P0 前后端已完成，接口见 [001 · Copilot 单作业](001-architecture.md#copilot-单作业)。浏览器与 Stub 联调已通过，Native 真机执行待验收。
+> 现状：P0 前后端已完成，接口见 [001 · Copilot 单作业](001-architecture.md#copilot-单作业)。浏览器与 Stub 联调已通过，Native 真机执行已验收（2027-01-02）。
 > 关联：[M4 Copilot MVP 验收](002-mvp.md)、[REST/WS/配置](001-architecture.md)、[backlog](003-backlog.md)、[任务队列](011-taskqueue-parity.md)、[全局客户端/第三方设置](013-task-settings-linkage.md)、[资源/干员](archive/014-resource-data-api.md)、[出站 HTTP](015-outbound-http-queue.md)、[工具箱 / OperBox](017-toolbox-parity.md)、[全局设置 / 脚本钩子](018-global-settings-parity.md)。
 > 性质：把 `002-mvp.md` M4 的「粘贴/导入 + 执行」最小验收扩展为 Copilot 全量对齐计划。既有决策不变（D1 核心闭环优先、D4 无 SSR、D15 安全模型、D21 i18n）。
 
@@ -41,7 +41,7 @@ MaaWeb 已支持本地单作业导入、预览、执行和日志展示。作业�
 - [x] **日志与状态**：沿用 WS 生命周期事件和 `run_source:"tool"`，增加 `copilot_action`、`copilot_file_read_error`、`copilot_stage_not_supported`，Stub 可回放动作序列。
 - [x] **前端页面**：支持文件选择、拖拽、快捷粘贴和手动编辑。预览关卡、类型与作业说明，点击开始时上传校验并执行。展示校验错误、执行状态、取消连接和停止操作，复用 `run-log`/`log-view` 筛选单作业日志。
 - [x] **安全**：作业上限 1 MiB，原始文件名仅作校验。服务端分配独立文件名并原子写入 `<data>/copilot/`，执行前复查文件和内容。沿用 D15 鉴权。
-- [ ] **真机执行**：待定（2026-12-31 暂缓，未执行）。用户提供作业 JSON、准备编队并导航到对应关卡后，核对关卡、代理指挥关闭状态和理智预算。优先使用演习或零理智关卡，验证导入、开战、动作日志、自然结束及另一次手动停止。2027-01-01 首次尝试已导入上传并开战，因 Linux 下 OpenCV 内嵌 libjpeg 被系统 `libjpeg.so.8` 符号插入，保存 `debug/map` 时 daemon 崩溃、未部署干员；已加 `RTLD_DEEPBIND` 修复，待重测。
+- [x] **真机执行**（2027-01-02）：官服演习模式，`~/maarel` core v6.24.0-beta.2，MaaFw / MaaLinuxControlUnit，`os-ex-6.json`（OS-EX-6，编队已由用户准备）。上传返回 `201 {filename,stage_name:"act46side_ex06",task_type:"Copilot"}`，执行后状态为 `run_source:"tool"`、`current_chain:"Copilot"`、`active_tasks:[]`；WS 收到 `copilot_action` 顺序 `SwitchSpeed` → `Deploy`（塔露拉）→ `SkillDaemon`，`BattleProcessTask` 保存 `debug/map` 调试图未崩溃（确认 `RTLD_DEEPBIND` 修复有效），51.756 秒收到 `task_chain(completed)` 与 `completed`，游戏画面为三星「行动结束」。首次尝试记录见 [002](002-mvp.md)。真机手动停止未在本轮复测（Stub 已覆盖）。
 
 **后端验证（2026-12-30）**：本地 30 份普通作业、77 份保全作业通过上传校验。Stub HTTP/WS 冒烟覆盖三类任务、动作与完成事件、重复提交、取消自动连接、停止及大小限制。Native 契约测试通过临时文件验证三类作业的 `append_task` 和 `clear_tasks`，未启动战斗。
 
