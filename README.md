@@ -22,6 +22,15 @@ cmake --build build
 ctest --test-dir build
 ```
 
+Clang-Tidy 默认关闭。开发时可在配置阶段显式启用，检查 `webui`、`desktop`、`entry` 和 `webui/tests` 的项目源码：
+
+```bash
+cmake --preset vcpkg -DMAAWEB_ENABLE_CLANG_TIDY=ON
+cmake --build build
+```
+
+规则位于根目录 `.clang-tidy`。检查结果只作为诊断输出，不会自动修复源码，也不会把告警升级为编译错误。配置过程会生成 `build/compile_commands.json`，供 IDE 和独立分析工具使用。
+
 开发构建默认启用 `BUILD_TESTING`。配置时加 `-DBUILD_TESTING=OFF` 可跳过测试目标和 doctest 依赖。指定构建类型的预设为 `vcpkg-debug`（`build-debug`，`Debug`）和 `vcpkg-relwithdebinfo`（`build-relwithdebinfo`，`RelWithDebInfo`）。
 
 前端（pnpm）：

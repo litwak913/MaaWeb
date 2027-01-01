@@ -9,6 +9,18 @@ endif()
 project(MaaWeb)
 
 set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(MAAWEB_ENABLE_CLANG_TIDY "在 C++ 编译中运行 Clang-Tidy" OFF)
+if(MAAWEB_ENABLE_CLANG_TIDY)
+    find_program(CLANG_TIDY_EXECUTABLE NAMES clang-tidy)
+    if(NOT CLANG_TIDY_EXECUTABLE)
+        message(FATAL_ERROR
+            "MAAWEB_ENABLE_CLANG_TIDY=ON 但未找到 clang-tidy，请安装 Clang-Tidy 或关闭该选项")
+    endif()
+    set(CMAKE_CXX_CLANG_TIDY
+        "${CLANG_TIDY_EXECUTABLE};--config-file=${CMAKE_SOURCE_DIR}/.clang-tidy;--extra-arg-before=-std=c++20")
+endif()
 
 if(MSVC)
     # 源码为无 BOM UTF-8；部分目标不链接 spdlog/fmt，不能依赖其传递 /utf-8
