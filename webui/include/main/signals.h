@@ -3,10 +3,20 @@
 #if defined(_WIN32)
 #include <atomic>
 #else
+#include <atomic>
 #include <signal.h>
 #endif
 
+#include <string>
+
 namespace maaweb::webui {
+
+// 停机触发来源：用于日志区分系统信号与 HTTP/外部调用。
+enum class ShutdownTrigger {
+    Caller = 0,
+    PosixSignalBase = 100,
+    ConsoleEventBase = 200,
+};
 
 // 停机信号：请求方只投递，等待方阻塞消费。
 // 与 AGENTS.md 规则 3（回调只投递）同一哲学：信号 handler 内禁止做任何别的事。
@@ -18,15 +28,23 @@ public:
     ShutdownSignal(const ShutdownSignal&) = delete;
     ShutdownSignal& operator=(const ShutdownSignal&) = delete;
 
-    // 请求停机。
+    // 请求停机（HTTP / 壳等普通线程调用）。
     // POSIX handler 仅写非阻塞管道；Windows 控制台回调在普通线程上通知原子变量。
     void request();
 
     // 阻塞直到收到停机请求。
     void wait();
 
+    // 返回触发停机的来源描述（供 wait 返回后写日志；信号 handler 只记录原子编号）。
+    std::string trigger_description() const;
+
+    // 供信号 handler / 控制台回调记录触发编号后投递；普通调用方用 request()。
+    void request_with_trigger(int trigger);
+
 private:
     friend bool install_shutdown_handler(ShutdownSignal& sig);
+
+    std::atomic<int> trigger_ { static_cast<int>(ShutdownTrigger::Caller) };
 
 #if defined(_WIN32)
     std::atomic<bool> requested_ { false };

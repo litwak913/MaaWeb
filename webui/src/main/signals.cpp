@@ -19,11 +19,11 @@ namespace {
     std::atomic<unsigned> g_handlers { 0 };
     static_assert(decltype(g_shutdown)::is_always_lock_free && decltype(g_handlers)::is_always_lock_free);
 
-    void request_shutdown()
+    void request_shutdown(int trigger)
     {
         ++g_handlers;
         if (auto* sig = g_shutdown.load())
-            sig->request();
+            sig->request_with_trigger(trigger);
         --g_handlers;
     }
 
@@ -43,17 +43,17 @@ namespace {
         case CTRL_CLOSE_EVENT:
         case CTRL_SHUTDOWN_EVENT:
         case CTRL_LOGOFF_EVENT:
-            request_shutdown();
+            request_shutdown(static_cast<int>(ShutdownTrigger::ConsoleEventBase) + static_cast<int>(event));
             return TRUE;
         default:
             return FALSE;
         }
     }
 #else
-    void handle_posix_signal(int)
+    void handle_posix_signal(int signal_number)
     {
         const int saved_errno = errno;
-        request_shutdown();
+        request_shutdown(static_cast<int>(ShutdownTrigger::PosixSignalBase) + signal_number);
         errno = saved_errno;
     }
 #endif
@@ -107,6 +107,13 @@ ShutdownSignal::~ShutdownSignal()
 
 void ShutdownSignal::request()
 {
+    request_with_trigger(static_cast<int>(ShutdownTrigger::Caller));
+}
+
+void ShutdownSignal::request_with_trigger(int trigger)
+{
+    int expected = static_cast<int>(ShutdownTrigger::Caller);
+    trigger_.compare_exchange_strong(expected, trigger);
 #if defined(_WIN32)
     requested_.store(true);
     requested_.notify_all();
@@ -115,6 +122,25 @@ void ShutdownSignal::request()
     while (::write(pipe_fd_[1], &byte, 1) < 0 && errno == EINTR) {
     }
 #endif
+}
+
+std::string ShutdownSignal::trigger_description() const
+{
+    const int trigger = trigger_.load();
+    if (trigger >= static_cast<int>(ShutdownTrigger::PosixSignalBase)
+        && trigger < static_cast<int>(ShutdownTrigger::PosixSignalBase) + 100) {
+        const int signal_number = trigger - static_cast<int>(ShutdownTrigger::PosixSignalBase);
+        if (signal_number == SIGINT)
+            return "POSIX signal SIGINT(2)";
+        if (signal_number == SIGTERM)
+            return "POSIX signal SIGTERM(15)";
+        return "POSIX signal " + std::to_string(signal_number);
+    }
+    if (trigger >= static_cast<int>(ShutdownTrigger::ConsoleEventBase)
+        && trigger < static_cast<int>(ShutdownTrigger::ConsoleEventBase) + 100) {
+        return "Windows console event " + std::to_string(trigger - static_cast<int>(ShutdownTrigger::ConsoleEventBase));
+    }
+    return "HTTP /api/shutdown or caller";
 }
 
 void ShutdownSignal::wait()

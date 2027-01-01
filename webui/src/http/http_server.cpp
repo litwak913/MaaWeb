@@ -330,7 +330,13 @@ void HttpServer::Impl::configure()
     });
 
     server.Post("/api/shutdown", [this, pid](const httplib::Request& req, httplib::Response& res) {
-        if (req.has_header("X-MaaWeb-Expected-Pid") && req.get_header_value("X-MaaWeb-Expected-Pid") != pid) {
+        const auto expected_pid = req.has_header("X-MaaWeb-Expected-Pid")
+            ? req.get_header_value("X-MaaWeb-Expected-Pid") : std::string { };
+        spdlog::info("POST /api/shutdown 请求 remote={} user_agent=\"{}\" expected_pid={}",
+            req.remote_addr, req.get_header_value("User-Agent"),
+            expected_pid.empty() ? std::string { "<absent>" } : expected_pid);
+        if (!expected_pid.empty() && expected_pid != pid) {
+            spdlog::warn("POST /api/shutdown 拒绝 pid_mismatch（本进程 pid={}）", pid);
             respond(res, error_reply(409, "pid_mismatch"));
             return;
         }

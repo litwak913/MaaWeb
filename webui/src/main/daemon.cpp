@@ -46,7 +46,7 @@ int run_daemon(const DaemonOptions& options)
 
     spdlog::info("daemon 就绪，等待停机请求");
     shutdown.wait();
-    spdlog::info("收到停机请求，开始优雅停机");
+    spdlog::info("收到停机请求（来源：{}），开始优雅停机", shutdown.trigger_description());
 
     daemon.stop();
 
