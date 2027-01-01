@@ -54,6 +54,8 @@ const char* start_queue_error_code(StartQueueError error)
         return "start_failed";
     case StartQueueError::IndexOutOfRange:
         return "task_not_found";
+    case StartQueueError::InfrastPlanUnavailable:
+        return "infrast_plan_unavailable";
     }
     return "internal";
 }
@@ -63,7 +65,7 @@ nlohmann::json StartQueueResult::error_params() const
     if (error == StartQueueError::AppendFailed) {
         return { { "index", index }, { "type", type } };
     }
-    if (error == StartQueueError::IndexOutOfRange) {
+    if (error == StartQueueError::IndexOutOfRange || error == StartQueueError::InfrastPlanUnavailable) {
         return { { "index", index } };
     }
     return nullptr;
@@ -83,7 +85,8 @@ StartQueueResult validate_start_selection(const nlohmann::json& normalized_queue
 
 StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
     const nlohmann::json& normalized_queue, TaskRunTracker& tracker,
-    const StartSelection& selection, std::string_view client_type)
+    const StartSelection& selection, std::string_view client_type,
+    const InfrastPlanResolver& infrast)
 {
     if (core_adapter.running()) {
         return { StartQueueError::TaskRunning };
@@ -94,6 +97,22 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
 
     if (const auto check = validate_start_selection(normalized_queue, selection); !check.ok()) {
         return check;
+    }
+
+    // 预检与追加之间文件可能已变化：追加前把逻辑 ID 展开为绝对路径并复核。
+    std::map<std::size_t, nlohmann::json> infrast_params;
+    for (const auto index : selected_indices(normalized_queue, selection)) {
+        const auto& entry = normalized_queue.at(index);
+        if (entry.at("type") != "Infrast") {
+            continue;
+        }
+        auto params = entry.at("params");
+        if (const auto failure = expand_infrast_params(params, infrast)) {
+            spdlog::warn("基建方案解析失败，拒绝启动: index={} field={} reason={}", index,
+                failure->field, failure->reason);
+            return { StartQueueError::InfrastPlanUnavailable, index, "Infrast" };
+        }
+        infrast_params.emplace(index, std::move(params));
     }
 
     // 防御性清空：正常情况下空闲态队列已空；若上次异常留下残留，
@@ -112,6 +131,8 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
         const auto& entry = normalized_queue.at(index);
         const auto& type = entry.at("type").get_ref<const std::string&>();
         auto params = entry.at("params");
+        if (const auto resolved = infrast_params.find(index); resolved != infrast_params.end())
+            params = resolved->second;
         if (fight != selection.fights.end())
             fight->second.apply(params);
         apply_derived_task_params(type, params, client_type);

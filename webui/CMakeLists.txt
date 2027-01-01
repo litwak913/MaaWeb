@@ -35,12 +35,14 @@ add_library(
     src/net/http_client.cpp
     src/net/http_queue.cpp
     src/resources/activity_source.cpp
+    src/resources/infrast_plan_store.cpp
     src/resources/operator_catalog.cpp
     src/resources/item_catalog.cpp
     src/resources/recruit_tag_catalog.cpp
     src/resources/stage_catalog.cpp
     src/tasks/connect_request.cpp
     src/tasks/fight.cpp
+    src/tasks/infrast.cpp
     src/tasks/queue_control.cpp
     src/tasks/report_handler.cpp
     src/tasks/start_coordinator.cpp

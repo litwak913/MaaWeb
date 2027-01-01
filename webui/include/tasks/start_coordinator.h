@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tasks/connect_request.h"
+#include "tasks/infrast.h"
 #include "tasks/task_executor.h"
 
 #include <condition_variable>
@@ -38,7 +39,7 @@ public:
 
     StartCoordinator(config::ConfigStore& config_store,
         std::unique_ptr<core::MaaCoreAdapter>& core_adapter, TaskRunTracker& tracker,
-        std::mutex& runtime_mutex);
+        std::mutex& runtime_mutex, InfrastPlanResolver infrast = { });
     ~StartCoordinator();
 
     StartCoordinator(const StartCoordinator&) = delete;
@@ -81,6 +82,7 @@ private:
     std::unique_ptr<core::MaaCoreAdapter>& core_adapter_;
     TaskRunTracker& tracker_;
     std::mutex& runtime_mutex_;
+    InfrastPlanResolver infrast_;
 
     mutable std::mutex state_mutex_;
     std::condition_variable cv_;

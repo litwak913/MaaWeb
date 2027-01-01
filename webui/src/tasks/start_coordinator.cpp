@@ -10,11 +10,12 @@ namespace maaweb::webui::tasks {
 
 StartCoordinator::StartCoordinator(config::ConfigStore& config_store,
     std::unique_ptr<core::MaaCoreAdapter>& core_adapter, TaskRunTracker& tracker,
-    std::mutex& runtime_mutex)
+    std::mutex& runtime_mutex, InfrastPlanResolver infrast)
     : config_store_(config_store)
     , core_adapter_(core_adapter)
     , tracker_(tracker)
     , runtime_mutex_(runtime_mutex)
+    , infrast_(std::move(infrast))
 {
 }
 
@@ -232,7 +233,7 @@ void StartCoordinator::worker_loop()
         const std::string client_type
             = config::doc_client_type(config_store_.document());
         const auto result = start_task_queue(
-            *core_adapter_, job.queue, tracker_, job.selection, client_type);
+            *core_adapter_, job.queue, tracker_, job.selection, client_type, infrast_);
         if (!result.ok()) {
             const auto code = start_queue_error_code(result.error);
             spdlog::warn("自动连接成功但任务队列启动失败: code={} index={} type={}", code,

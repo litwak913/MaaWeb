@@ -25,6 +25,7 @@
 #include <ctime>
 #include <exception>
 #include <mutex>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -233,8 +234,13 @@ void HttpServer::Impl::configure()
             // 未知 API 路由 → 统一 JSON 404（已带体的错误原样放行）
             if (req.path.rfind("/api", 0) == 0) {
                 if (res.body.empty() && res.status == httplib::StatusCode::PayloadTooLarge_413) {
-                    respond(res, error_reply(413, req.path == "/api/copilot/upload"
-                        ? "copilot_too_large" : "payload_too_large"));
+                    std::string_view code = "payload_too_large";
+                    if (req.path == "/api/copilot/upload") {
+                        code = "copilot_too_large";
+                    } else if (req.path == "/api/resources/infrast-plans") {
+                        code = "infrast_plan_too_large";
+                    }
+                    respond(res, error_reply(413, code));
                 } else if (res.body.empty()) {
                     respond(res, error_reply(404, "not_found"));
                 }
@@ -299,6 +305,15 @@ void HttpServer::Impl::configure()
     server.Get("/api/resources/operators", api_handler(config.get_resource_operators));
     server.Get("/api/resources/items", api_handler(config.get_resource_items));
     server.Get("/api/resources/stages", api_handler(config.get_resource_stages));
+    server.Get("/api/resources/infrast-plans", api_handler(config.get_resource_infrast_plans));
+    // 逻辑 ID 形如 builtin/<name>.json 或 imported/<32hex>.json；httplib 在匹配前已对
+    // path 做百分号解码，正则路由另有 256 字节路径上限（超长按未知 /api 路由返回 JSON 404）。
+    server.Get(R"(/api/resources/infrast-plans/((?:builtin|imported)/[^/]{1,255}))",
+        [this](const httplib::Request& req, httplib::Response& res) {
+            res.set_header("Cache-Control", "private, no-cache");
+            respond(res, config.get_resource_infrast_plan(req.matches[1].str()));
+        });
+    server.Post("/api/resources/infrast-plans", api_handler(config.post_resource_infrast_plan));
     server.Get(R"(/api/resources/items/([A-Za-z0-9_-]{1,128})/icon)",
         [this](const httplib::Request& req, httplib::Response& res) {
             res.set_header("Cache-Control", "private, no-cache");

@@ -2,6 +2,7 @@
 
 #include "config/config_store.h"
 #include "core/maa_core_adapter.h"
+#include "tasks/infrast.h"
 #include "tasks/start_coordinator.h"
 #include "tasks/task_run_tracker.h"
 
@@ -27,6 +28,8 @@ struct DaemonContext {
     resources::StageCatalog* stage_catalog = nullptr;
     std::filesystem::path data_dir;
     std::function<void(const nlohmann::json&)> publish_skip;
+    // 自定义基建方案逻辑 ID → 受控目录内绝对路径（由组合根注入 resources 侧实现）。
+    tasks::InfrastPlanResolver infrast_resolver;
 };
 
 } // namespace maaweb::webui::app

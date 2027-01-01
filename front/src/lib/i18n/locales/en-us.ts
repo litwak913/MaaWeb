@@ -609,6 +609,12 @@ export const enUs = {
 	'Web.Error.TaskParamsRejected': 'Task parameters were rejected by core (#{index} {type})',
 	'Web.Error.InvalidTaskQueue': 'Invalid task queue',
 	'Web.Error.InvalidTaskEntry': 'Invalid task entry #{index} (field {field}: {reason})',
+	'Web.Error.InvalidInfrastRequest': 'Invalid infrast plan import request (filename and content are required)',
+	'Web.Error.InvalidInfrastFilename': 'Invalid infrast plan filename (must be a single .json file name)',
+	'Web.Error.InvalidInfrastPlan': 'Infrast plan content validation failed',
+	'Web.Error.InfrastPlanTooLarge': 'Infrast plan file is too large (limit 1 MiB)',
+	'Web.Error.InfrastPlanWriteFailed': 'Failed to write the infrast plan; check write permissions and disk space',
+	'Web.Error.InfrastPlanUnavailable': 'Infrast plan unavailable (task #{index})',
 	'Web.Error.ConfigNotObject': 'Config must be a JSON object',
 	'Web.Error.ConfigVersionInvalid':
 		'Config version is missing or not an integer (supported: {supported})',
@@ -635,6 +641,10 @@ export const enUs = {
 	'Web.Error.TaskReason.MissingField': 'missing required field',
 	'Web.Error.TaskReason.InvalidField': 'invalid field or value out of allowed set',
 	'Web.Error.TaskReason.InvalidRange': 'value out of allowed range',
+	'Web.Error.TaskReason.InfrastPlanNotFound': 'infrast plan file is missing or invalid',
+	'Web.Error.TaskReason.InfrastPlanOutOfScope': 'infrast plan path is outside the controlled directories',
+	'Web.Error.TaskReason.InvalidInfrastPlan': 'invalid infrast plan content',
+	'Web.Error.TaskReason.InfrastPlanIndexOutOfRange': 'infrast plan index is out of range',
 
 	// ---- Task queue / run status ----
 	'Web.Tasks.Status.Idle': 'Idle',

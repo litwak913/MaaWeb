@@ -2,6 +2,7 @@
 #include "http/http_server.h"
 #include "net/http_client.h"
 #include "resources/activity_source.h"
+#include "resources/infrast_plan_store.h"
 #include "resources/item_catalog.h"
 #include "resources/operator_catalog.h"
 #include "resources/recruit_tag_catalog.h"
@@ -18,6 +19,7 @@ using maaweb::test::write_text;
 using maaweb::webui::resources::activity_status;
 using maaweb::webui::resources::ActivitySourceOptions;
 using maaweb::webui::resources::ActivityWindow;
+using maaweb::webui::resources::InfrastPlanStore;
 using maaweb::webui::resources::ItemCatalog;
 using maaweb::webui::resources::lookup_ap_cost;
 using maaweb::webui::resources::migrate_legacy_resource_stage;
@@ -487,7 +489,8 @@ TEST_CASE("HTTP：GET /api/resources/stages 经 bind_resources_api 返回 200 �
     StageCatalog stages(tmp.path, [] { return std::string("Official"); }, [] { return kOfficialMonday; });
 
     maaweb::webui::http::HttpServerConfig config;
-    maaweb::webui::http::bind_resources_api(config, tags, operators, items, stages);
+    InfrastPlanStore infrast_plans(tmp.path, tmp.path);
+    maaweb::webui::http::bind_resources_api(config, tags, operators, items, stages, infrast_plans);
     config.listen.host = "127.0.0.1";
     const int port = free_loopback_port();
     config.listen.port = port;
@@ -534,7 +537,8 @@ TEST_CASE("HTTP：GET /api/resources/stages 接入活动数据且契约字段类
     StageCatalog stages(tmp.path, [] { return std::string("Official"); }, [&] { return now; }, &source);
 
     maaweb::webui::http::HttpServerConfig config;
-    maaweb::webui::http::bind_resources_api(config, tags, operators, items, stages);
+    InfrastPlanStore infrast_plans(tmp.path, tmp.path);
+    maaweb::webui::http::bind_resources_api(config, tags, operators, items, stages, infrast_plans);
     config.listen.host = "127.0.0.1";
     const int port = free_loopback_port();
     config.listen.port = port;

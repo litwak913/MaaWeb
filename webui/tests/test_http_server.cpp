@@ -222,3 +222,62 @@ TEST_CASE("Copilot HTTP 路由传递请求体，超过 httplib 上限保留 JSON
     CHECK(large->status == 413);
     CHECK(nlohmann::json::parse(large->body).at("error") == "copilot_too_large");
 }
+
+TEST_CASE("基建方案 HTTP 路由：列表、详情、导入命中钩子，未知 ID 与超限返回稳定错误码")
+{
+    HttpServerConfig config;
+    config.get_resource_infrast_plans = [] {
+        return ApiReply { 200, R"({"available":true,"resource_dir":true,"plans":[]})" };
+    };
+    config.get_resource_infrast_plan = [](const std::string& id) {
+        if (id != "builtin/a.json") {
+            return ApiReply { 404, R"({"error":"not_found"})" };
+        }
+        return ApiReply { 200, nlohmann::json { { "id", id } }.dump() };
+    };
+    config.post_resource_infrast_plan = [](const std::string& body) { return ApiReply { 201, body }; };
+
+    int port = 0;
+    auto server = start_server(std::move(config), port);
+    REQUIRE(server != nullptr);
+    httplib::Client client { "127.0.0.1", port };
+
+    const auto list = client.Get("/api/resources/infrast-plans");
+    REQUIRE(list);
+    CHECK(list->status == 200);
+    CHECK(nlohmann::json::parse(list->body).at("plans").is_array());
+
+    const auto detail = client.Get("/api/resources/infrast-plans/builtin/a.json");
+    REQUIRE(detail);
+    CHECK(detail->status == 200);
+    CHECK(nlohmann::json::parse(detail->body).at("id") == "builtin/a.json");
+    // httplib 在路由匹配前解码百分号，编码后的 ID 与原样等价。
+    const auto encoded = client.Get("/api/resources/infrast-plans/builtin%2Fa.json");
+    REQUIRE(encoded);
+    CHECK(encoded->status == 200);
+
+    const auto missing = client.Get("/api/resources/infrast-plans/builtin/missing.json");
+    REQUIRE(missing);
+    CHECK(missing->status == 404);
+    CHECK(nlohmann::json::parse(missing->body).at("error") == "not_found");
+    // 未知来源与多段文件名不匹配详情路由，按未知 /api 路由返回 JSON 404。
+    for (const auto* path : { "/api/resources/infrast-plans/other/a.json",
+             "/api/resources/infrast-plans/builtin/a/b.json" }) {
+        CAPTURE(path);
+        const auto res = client.Get(path);
+        REQUIRE(res);
+        CHECK(res->status == 404);
+        CHECK(nlohmann::json::parse(res->body).at("error") == "not_found");
+    }
+
+    const auto created = client.Post("/api/resources/infrast-plans", "{}", "application/json");
+    REQUIRE(created);
+    CHECK(created->status == 201);
+    CHECK(created->body == "{}");
+
+    const auto large = client.Post("/api/resources/infrast-plans",
+        std::string(8 * 1024 * 1024 + 1, 'a'), "application/json");
+    REQUIRE(large);
+    CHECK(large->status == 413);
+    CHECK(nlohmann::json::parse(large->body).at("error") == "infrast_plan_too_large");
+}

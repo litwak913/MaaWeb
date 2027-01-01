@@ -11,6 +11,7 @@ class RecruitTagCatalog;
 class OperatorCatalog;
 class ItemCatalog;
 class StageCatalog;
+class InfrastPlanStore;
 }
 
 namespace maaweb::webui::http {
@@ -32,7 +33,7 @@ ApiReply start_tool(app::DaemonContext ctx, std::string_view type, nlohmann::jso
 
 void bind_resources_api(HttpServerConfig& config, resources::RecruitTagCatalog& tags,
     resources::OperatorCatalog& operators, resources::ItemCatalog& items,
-    resources::StageCatalog& stages);
+    resources::StageCatalog& stages, resources::InfrastPlanStore& infrast_plans);
 
 void bind_recognition_api(HttpServerConfig& config, app::DaemonContext ctx,
     const std::filesystem::path& data_dir);

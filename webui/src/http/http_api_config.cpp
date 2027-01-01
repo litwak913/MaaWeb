@@ -40,6 +40,14 @@ void bind_config_api(HttpServerConfig& config, app::DaemonContext ctx,
         const auto task_queue = parsed.find("task_queue");
         if (task_queue != parsed.end()) {
             *task_queue = tasks::validate_task_queue(*task_queue).normalized;
+            // 自定义基建方案：旧绝对路径改写为逻辑 ID，越界或越权路径拒绝落盘。
+            if (const auto failure
+                = tasks::normalize_infrast_queue(*task_queue, ctx.infrast_resolver)) {
+                spdlog::warn("PUT /api/config 基建方案无效: index={} field={} reason={}",
+                    failure->index, failure->failure.field, failure->failure.reason);
+                return invalid_entry_reply(400, failure->index, failure->failure.field,
+                    failure->failure.reason);
+            }
         }
         if (ctx.start_coordinator.pending()) {
             nlohmann::json current_queue;
@@ -78,7 +86,7 @@ void bind_config_api(HttpServerConfig& config, app::DaemonContext ctx,
             const auto empty_queue = nlohmann::json::array();
             const auto& incoming = task_queue == parsed.end() ? empty_queue : *task_queue;
             if (const auto error = updates.apply_changes(*ctx.core_adapter, ctx.task_tracker,
-                    before, incoming, after_client_type)) {
+                    before, incoming, after_client_type, ctx.infrast_resolver)) {
                 return queue_error_reply(*error);
             }
         }

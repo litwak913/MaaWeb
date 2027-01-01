@@ -96,6 +96,8 @@
 
 ## P1 · 基建方案目录与导入
 
+> 状态（2027-01-02）：本节三接口与任务参数联动已在 daemon 落地（仅后端），契约见 [001 基建方案目录与导入](001-architecture.md#基建方案目录与导入)，doctest 见 `webui/tests/test_infrast_plans.cpp`，Stub HTTP 冒烟见 `test_http_server.cpp` 与 `test_start_coordinator.cpp`。落地时的取舍：存在性校验覆盖全部队列写入口（`PUT /api/tasks`、`PUT /api/tasks/{index}/params`、`PUT /api/config`）与启动预检；`plan_index` 严格校验 `0 ≤ plan_index < plan_count`（不实现 WPF 的 `-1` 时间轮换，由前端按 `period` 选择）；受控目录内的旧绝对路径在保存时改写为逻辑 ID，追加与热更新时两种形式都能解析。导入原始上传名旁存于 `<data_dir>/infrast/.meta/` 供列表与详情展示，缺失时回退生成名；前端 `Infrast.mode` 常量已修正为 `10000 = Custom` / `20000 = Rotation` 并登记错误码文案。前端方案下拉与导入入口归 [011 P2.2](011-taskqueue-parity.md#p22-infrast-基建换班)。
+
 WPF 的 `InfrastTaskUserControlModel` 从 `resource/custom_infrast/` 读取内置 JSON，也允许通过文件选择器使用任意本地 JSON。Web 客户端无法读取 daemon 主机的文件选择结果，因此必须提供受控的服务端目录和导入路径。不能把绝对路径直接暴露给远程浏览器，也不能允许通过任务参数读取任意文件。
 
 ### `GET /api/resources/infrast-plans`
@@ -245,5 +247,5 @@ WPF 的 `InfrastTaskUserControlModel` 从 `resource/custom_infrast/` 读取内�
 - [x] 将本文件加入 `docs/plan/003-backlog.md` 的独立计划索引。
 - [x] 在 [011](011-taskqueue-parity.md) P2.0 的资源接口条目中改为链接本文件，并保留已落地接口清单。
 - [x] 在 [017](017-toolbox-parity.md) 中把 `GET /api/resources/minigames` 的契约引用改为本文件。
-- [ ] 动工前把三组接口加入 [001](001-architecture.md) REST 表、错误码目录和资源模块结构。
-- [ ] 为每组接口补 doctest 和 Stub HTTP 冒烟。联网活动数据继续使用假 `HttpTransport`，不依赖真实公网。
+- [ ] 动工前把三组接口加入 [001](001-architecture.md) REST 表、错误码目录和资源模块结构。（基建方案一组已于 2027-01-02 同步；小游戏与肉鸽待做）
+- [ ] 为每组接口补 doctest 和 Stub HTTP 冒烟。联网活动数据继续使用假 `HttpTransport`，不依赖真实公网。（基建方案一组已补：纯解析/枚举/导入/迁移/并发 doctest、`bind_resources_api` 钩子冒烟、路由与 413 冒烟、任务参数联动冒烟，以及 `MAAWEB_TEST_CORE_DIR` 下的真实 core 枚举与追加）

@@ -82,7 +82,7 @@ std::optional<QueueControlError> LiveParamUpdates::resolve_target(const TaskRunT
 
 std::optional<QueueControlError> LiveParamUpdates::dispatch(core::MaaCoreAdapter& adapter,
     std::size_t index, const nlohmann::json& entry, nlohmann::json old_params,
-    std::string_view client_type, Target target)
+    std::string_view client_type, Target target, const InfrastPlanResolver& infrast)
 {
     if (!target.live)
         return std::nullopt;
@@ -91,6 +91,20 @@ std::optional<QueueControlError> LiveParamUpdates::dispatch(core::MaaCoreAdapter
     if (target.fight) {
         target.fight->apply(params);
         target.fight->apply(old_params);
+    }
+    // core 只接受真实文件路径：下发与回滚快照都展开为绝对路径，绝不把逻辑 ID 发给 core。
+    if (type == "Infrast") {
+        if (const auto failure = expand_infrast_params(params, infrast)) {
+            spdlog::warn("基建方案解析失败，取消热更新: index={} field={} reason={}", index,
+                failure->field, failure->reason);
+            return QueueControlError { QueueControlError::Kind::InfrastPlan, index,
+                failure->field, failure->reason, type };
+        }
+        if (const auto failure = expand_infrast_params(old_params, infrast)) {
+            // 回滚只恢复 core 已受理的旧参数；core 运行中不重读自定义配置，保留原值即可。
+            spdlog::warn("基建方案旧参数无法展开，回滚将使用已保存值: index={} field={} reason={}",
+                index, failure->field, failure->reason);
+        }
     }
     apply_derived_task_params(type, params, client_type);
     apply_derived_task_params(type, old_params, client_type);
@@ -110,17 +124,19 @@ std::optional<QueueControlError> LiveParamUpdates::dispatch(core::MaaCoreAdapter
 
 std::optional<QueueControlError> LiveParamUpdates::apply_one(core::MaaCoreAdapter& adapter,
     const TaskRunTracker& tracker, std::size_t index, const nlohmann::json& entry,
-    nlohmann::json old_params, std::string_view client_type)
+    nlohmann::json old_params, std::string_view client_type, const InfrastPlanResolver& infrast)
 {
     Target target;
     if (auto error = resolve_target(tracker, index, entry, target))
         return error;
-    return dispatch(adapter, index, entry, std::move(old_params), client_type, std::move(target));
+    return dispatch(adapter, index, entry, std::move(old_params), client_type, std::move(target),
+        infrast);
 }
 
 std::optional<QueueControlError> LiveParamUpdates::apply_changes(core::MaaCoreAdapter& adapter,
     const TaskRunTracker& tracker, const nlohmann::json& current_doc,
-    const nlohmann::json& incoming_queue, std::string_view client_type)
+    const nlohmann::json& incoming_queue, std::string_view client_type,
+    const InfrastPlanResolver& infrast)
 {
     nlohmann::json current_queue;
     if (auto error = normalized_current_queue(current_doc, current_queue)) {
@@ -145,7 +161,7 @@ std::optional<QueueControlError> LiveParamUpdates::apply_changes(core::MaaCoreAd
             continue;
         }
         if (auto error = dispatch(adapter, index, incoming, std::move(old_params), client_type,
-                std::move(target))) {
+                std::move(target), infrast)) {
             return error;
         }
     }

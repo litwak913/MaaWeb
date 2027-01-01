@@ -2,6 +2,7 @@
 
 #include "core/maa_core_adapter.h"
 #include "tasks/fight.h"
+#include "tasks/infrast.h"
 
 #include <cstddef>
 #include <optional>
@@ -22,6 +23,7 @@ struct QueueControlError {
         InvalidEntry, // 当前配置的队列条目校验失败
         StructureLocked, // 运行中不可修改队列结构
         TaskParamsRejected, // core 拒绝参数热更新
+        InfrastPlan, // 自定义基建方案无法解析为受控目录内的绝对路径
     };
 
     Kind kind = Kind::InvalidQueue;
@@ -44,12 +46,15 @@ public:
     LiveParamUpdates& operator=(const LiveParamUpdates&) = delete;
 
     // 调用方已确认 core 运行中。单条即使参数未变也下发；批量只下发变化项。
+    // 自定义基建方案在下发前展开为绝对路径；解析失败时不下发、不落盘。
     std::optional<QueueControlError> apply_one(core::MaaCoreAdapter& adapter,
         const TaskRunTracker& tracker, std::size_t index, const nlohmann::json& entry,
-        nlohmann::json old_params, std::string_view client_type);
+        nlohmann::json old_params, std::string_view client_type,
+        const InfrastPlanResolver& infrast = { });
     std::optional<QueueControlError> apply_changes(core::MaaCoreAdapter& adapter,
         const TaskRunTracker& tracker, const nlohmann::json& current_doc,
-        const nlohmann::json& incoming_queue, std::string_view client_type);
+        const nlohmann::json& incoming_queue, std::string_view client_type,
+        const InfrastPlanResolver& infrast = { });
 
     std::vector<std::size_t> commit();
 
@@ -69,7 +74,7 @@ private:
         std::size_t index, const nlohmann::json& entry, Target& target);
     std::optional<QueueControlError> dispatch(core::MaaCoreAdapter& adapter, std::size_t index,
         const nlohmann::json& entry, nlohmann::json old_params, std::string_view client_type,
-        Target target);
+        Target target, const InfrastPlanResolver& infrast);
     std::vector<Snapshot> snapshots_;
 };
 

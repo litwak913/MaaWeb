@@ -36,9 +36,9 @@ webui/
     ├── net/         # 出站 HTTP 同步传输（HttpTransport / CurlHttpClient）与异步投递（HttpQueue）
     ├── bus/         # 事件总线 + 事件归一化：MaaCore 回调 → 归一化事件 → 广播 sink / 落盘 / 监听者
     ├── core/        # MaaCoreAdapter 接口 + Native(dlopen) / Stub 两实现
-    ├── tasks/       # 任务队列模型、运行跟踪、队列控制、连接与启动编排、report_handler（第三方上报）
+    ├── tasks/       # 任务队列模型、运行跟踪、队列控制、连接与启动编排、report_handler（第三方上报）、infrast（基建方案参数规范化与展开）
     ├── config/      # config/maaweb.json 同步原子落盘、.bak 滚动备份与恢复、version 校验
-    ├── resources/   # 本地资源目录与活动数据（RecruitTag/Operator/Item/StageCatalog 及 StageActivitySource）；本地目录不访问 core 运行时或网络，联网活动数据仅经 net::HttpTransport
+    ├── resources/   # 本地资源目录与活动数据（RecruitTag/Operator/Item/StageCatalog、StageActivitySource、InfrastPlanStore）；本地目录不访问 core 运行时或网络，联网活动数据仅经 net::HttpTransport
     ├── recognition/ # 公招、干员、仓库识别事件处理与分客户端快照
     ├── util/        # 通用文件工具（util/file_io）：限长读取、JSON 读取、跨平台原子写（tmp+rename/0600/可选 .bak）、文件指纹与 mtime
     └── app/         # 组合根 / 运行时所有者：装载配置与 core、持有全部组件、安装端点、固定启动/停机顺序
@@ -151,6 +151,9 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 | `GET /api/resources/items` | `{available,source,client_type,items:[…]}` | 无有效索引返回 200、`available:false`、`source:"none"`、空数组 |
 | `GET /api/resources/items/{id}/icon` | `image/png`，鉴权同头像 | 未收录、无效或不可读返回 `404 not_found` |
 | `GET /api/resources/stages` | `{now,client_type,server,day_of_week,activity_data,resource_collection,activities,stages:[…]}` | 鉴权沿用 `/api`；资源目录/活动数据缺失或损坏、联网失败均仍返回 200（常驻骨架兜底，活动数据按可用性降级），无新增 5xx |
+| `GET /api/resources/infrast-plans` | `{available,resource_dir,plans:[{id,source,filename,label_key,name,title,description,plan_count,plans:[{index,name,description,description_post,period}]}]}` | 无请求参数；内置按文件名升序在前、导入按 id 升序在后。目录缺失或单文件损坏仍返回 200（跳过坏文件并写 daemon 日志）；`resource_dir` 表示内置目录可用，`available` 表示至少一条可返回 |
+| `GET /api/resources/infrast-plans/{id}` | `{id,source,filename,document}`，`document` 为已验证的完整方案文档（未知字段保留） | 只接受列表返回的逻辑 ID；未知 ID、内置/导入文件缺失与校验失败统一 `404 not_found` |
+| `POST /api/resources/infrast-plans` | `{filename,content}` → `201` 列表项摘要 | 语义对齐 `POST /api/copilot/upload`，`filename` 只做展示与扩展名校验。`400 invalid_json` / `invalid_infrast_request` / `invalid_infrast_filename` / `invalid_infrast_plan {field,reason}`、`413 infrast_plan_too_large`、`500 infrast_plan_write_failed` |
 | `POST /api/tools/recruit/start` | 无参数，202 同 `/api/start` | 一次性公招计算，固定不招募、不选标签、不调时间 |
 | `POST /api/tools/operbox/start` | 无参数，202 同 `/api/start` | 一次性本地干员识别 `OperBox {}` |
 | `GET /api/recruit` | `{available,client_type,core_mode,synced_at,tags,level,result}` | 最近成功的工具箱计算，无快照时数组为空、level 为 0 |
@@ -194,6 +197,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - **校验错误**：队列或条目非法分别返回 `invalid_task_queue`、`invalid_task_entry`。请求数据有误为 400，读取已保存队列发现错误为 500。
 - **热更新**：运行中整份替换队列或配置时，长度和各项 `type`、`enabled`、`name` 必须保持不变（缺席 `task_queue` 按空队列）。只下发参数有变化的条目；单项请求直接替换指定参数。仅启用且有 `pending` 或 `running` 映射的条目调用 `AsstSetTaskParams`，以 `live_indices` 或 `live:true` 标识，其余仅保存。
 - **失败处理**：写入队列、单项参数或整份配置时均先下发再保存。core 拒绝时停止下发且不写盘（`409 task_params_rejected`）；保存失败保留原配置（`500 config_write_failed`）。两种情况都按逆序用原任务 ID 和含派生字段的旧参数恢复已受理项。单项恢复失败只记日志，继续恢复其余项，保留原 HTTP 错误。
+- **基建方案参数**：`Infrast.filename` 保存逻辑 ID 而非绝对路径，写入、启动预检与下发时的解析规则见[基建方案目录与导入](#基建方案目录与导入)。
 
 ### 任务级 GUI 状态与自动公招
 
@@ -260,6 +264,15 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - 缓存失效同时检查 `stages.json` 指纹（存在性/大小/mtime）与 `version.json` 内容：因 zip 解压可能保留原 mtime，对齐 WPF `StageApCostHelper` 把 `version.json`（`last_updated` 提交标记）作为资源更新信号（内容比较避免同尺寸快速重写时 mtime 不变），并保留 stages 的 mtime/size 兜底手工替换。模块另提供对齐 WPF `StageApCostHelper.GetApCost` 的内部查询 `ap_cost_for`（大小写不敏感、去末尾 `-Hard/-Normal`、仅 `apCost>0`、`CE/LS/CA/AP/SK` 返回系列最低消耗下界）与纯函数 `migrate_legacy_resource_stage`（仅 `CE-6→CE`、`LS-6→LS`、`CA-5→CA`、`AP-5→AP`、`SK-5→SK`），用于 P2.3 非手动模式的关卡规范化。
 - `resource_dir` 解析同公招词典：`--core-dir > MAA_CORE_DIR > 可执行文件目录` 探测命中（含 `--skip-core`）即取其 `resource/`；未命中或目录不可用时仅按空元数据返回常驻骨架。`client_type` 每次请求读取当前配置，客户端切换下一次请求生效。活动缓存目录固定为 `data_dir / "cache" / "gui"`（不受 core 是否装载或 `--skip-core` 影响）。
 
+### 基建方案目录与导入
+
+- **来源与逻辑 ID**：内置方案取 `<core_dir>/resource/custom_infrast/` 的顶层 `.json`（不进子目录），导入方案取 `<data_dir>/infrast/`。[InfrastPlanStore](../../webui/src/resources/infrast_plan_store.cpp) 分配的 `id` 是逻辑 ID——`builtin/<单段文件名>.json` 或 `imported/<32 位小写十六进制>.json`——不是操作系统路径；文件名规则与 Copilot 上传一致（单段、`.json` 大小写不敏感、≤ 255 字节、不以点开头、无路径分隔符与控制字符），导入目录只认 daemon 生成的文件名。导入时的原始上传名仅用于展示，旁存为 `<data_dir>/infrast/.meta/<32hex>.json`（每个导入文件独立元数据，原子写入，避免并发写共享索引）；读取时校验该目录与文件均为非符号链接普通文件，元数据缺失或损坏时 `filename` 回退为 daemon 生成名。
+- **校验上限**（内置与导入共用）：单文件 1 MiB、JSON 深度 64、`plans` 为 1–64 项、每计划 `period` ≤ 48 且每项恰 2 个时间、`title` ≤ 256 字节、其余文本 ≤ 4096 字节；时间接受 `H:mm` / `HH:mm`（00–23 时、00–59 分）并归一为 `HH:mm`；未知字段全部保留；拒绝 NUL 字节。校验失败的文件在列表中跳过并写 daemon 日志（部分可用），详情返回 `404 not_found`。
+- **列表与详情**：`GET /api/resources/infrast-plans` 返回摘要，`index` 恒为 `plans` 数组下标（对齐 WPF `plan.Index = i`），缺省文本字段为 `null`，`period` 统一为 `[["HH:mm","HH:mm"], …]`；`filename` 内置为实际文件名、导入为原始上传名（元数据缺失时回退生成名），`name` 是展示回落（`title` 非空取 `title`，否则 `filename` 去扩展名），`label_key` 仅对 WPF 五个内置预设给出 `Infrast.Preset.*`、其余为 `null`。`GET /api/resources/infrast-plans/{id}` 返回 `{id, source, filename, document}`，`document` 是已验证的完整文档（编辑器回显与诊断用）。httplib 在路由匹配前对 path 做百分号解码，正则路由另有 256 字节路径上限，超长 ID 落到未知 `/api` 路由的 JSON 404。
+- **导入**：`POST /api/resources/infrast-plans` 的 `filename` 只做展示与扩展名校验，不参与路径拼接；服务端生成独立文件名，原子写入 `<data_dir>/infrast/`，落盘内容是校验通过的 `document.dump()`（core 与校验器读同一份字节），不覆盖既有文件、不触碰内置目录；展示用元数据写入失败只记日志并回退生成名，不使已成功的导入失败。首版不提供删除接口。
+- **安全边界**：目标文件 `symlink_status` 必须是普通文件（拒绝符号链接与目录），导入目录及其 `.meta` 目录 `symlink_status` 必须是目录；内置目录允许是用户资源布局中的符号链接。读取不缓存、不持任务运行锁、不调用 MaaCore、不联网。
+- **任务参数联动**：`Infrast.filename` 保存逻辑 ID（或受控目录内的旧绝对路径），仅当 `mode` 为 core 的 `Mode::Custom = 10000` 时校验，其余模式 core 忽略这两个字段。写入前（`PUT /api/tasks`、`PUT /api/tasks/{index}/params`、`PUT /api/config`）解析并规范化回逻辑 ID、校验 `plan_index ∈ [0, plan_count)`，失败返回 `400 invalid_task_entry {index, field, reason}`（`reason` 取 `missing_field` / `infrast_plan_not_found` / `infrast_plan_out_of_scope` / `invalid_infrast_plan` / `infrast_plan_index_out_of_range`）；`POST /api/start` 预检失败返回 `409 infrast_plan_unavailable {index}`；追加与热更新前再解析一次，把 `filename` 展开为绝对路径并复核（回滚快照同样展开），任何情况下都不把逻辑 ID 下发 core，解析失败时不下发也不落盘。旧绝对路径仅在 `parent_path()` 与两个受控目录等价（`std::filesystem::equivalent`）时迁移，目录外、相对路径与 `..` 一律 `infrast_plan_out_of_scope`。读路径不改写，旧值保持到下一次保存。
+
 ### 鉴权与错误
 
 鉴权（M1 httplib 装配已实现；M1 前端收尾轮修订）：`set_pre_routing_handler` 单点校验，覆盖 REST（`/api`）与 WS 升级（`/ws`），**静态 SPA 壳放开**——前端产物开源无机密，数据全在 API/WS 鉴权后，远程无凭据冷开由前端门页引导输入 token，而非裸 401；loopback 免验按**请求来源**（`remote_addr` 为回环）而非监听地址；非 loopback 校验 `Authorization: Bearer <token>` **或** `?token=` 查询参数（两者等价——浏览器导航带不了 Authorization 头，desktop 壳与远程页面靠后者）。token 融入三层优先级（CLI `--token` 最高）并首次启动生成写入配置；非回环监听且 token 为空时拒绝启动。
@@ -270,8 +283,9 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - 连接：`missing_field` / `invalid_adb_path` / `invalid_touch_mode` / `invalid_config` / `invalid_extras` / `connect_submit_failed` / `connection_not_configured`；`task_running` 共用 409
 - 配置：`config_not_object` / `config_version_invalid {supported}` / `config_version_unsupported {version,supported}` / `config_listen_missing` / `config_listen_invalid` / `config_token_invalid` / `config_game_invalid` / `config_connection_invalid` / `config_client_type_invalid` / `config_third_party_invalid` / `config_write_failed` / `invalid_task_queue` / `invalid_task_entry {index,field,reason}`
 - 任务队列 / 状态机：`not_connected` / `task_running` / `not_running` / `no_enabled_tasks` / `no_runnable_tasks` / `task_append_failed {index,type}` / `start_failed` / `stop_failed` / `disconnect_failed` / `invalid_task_params` / `task_not_found {index}` / `task_structure_locked` / `task_params_rejected {index,type}` / `client_type_locked` / `screenshot_failed`
+- 基建方案：`invalid_infrast_request` / `invalid_infrast_filename` / `invalid_infrast_plan {field,reason}` / `infrast_plan_too_large` / `infrast_plan_write_failed` / `infrast_plan_unavailable {index}`；`invalid_task_entry.reason` 另含 `infrast_plan_not_found` / `infrast_plan_out_of_scope` / `invalid_infrast_plan` / `infrast_plan_index_out_of_range`
 
-前端 `lib/api/error-message.ts` 统一将 `code` 映射为 `Message`：连接专属码用 `Web.Connection.Error.*`，其余用 `Web.Error.*`，`invalid_task_entry.reason` 用 `Web.Error.TaskReason.*`，未知码、非 JSON 响应和网络异常有兜底文案。
+前端 `lib/api/error-message.ts` 统一将 `code` 映射为 `Message`：连接专属码用 `Web.Connection.Error.*`，其余用 `Web.Error.*`，`invalid_task_entry.reason` 用 `Web.Error.TaskReason.*`，未知码、非 JSON 响应和网络异常有兜底文案。基建方案错误码与新增 `reason` 已登记对应 `Web.Error.*` / `Web.Error.TaskReason.*` 文案。
 
 ## 配置 schema（M1 落地，M2 增 `connection.extras`，含全局 `game.client_type`）
 

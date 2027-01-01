@@ -3,6 +3,7 @@
 #include "core/maa_core_adapter.h"
 
 #include "tasks/fight.h"
+#include "tasks/infrast.h"
 #include <cstddef>
 #include <map>
 #include <string>
@@ -23,6 +24,7 @@ enum class StartQueueError {
     AppendFailed, // 某条 append_task 返回 0（已回滚此前追加项）
     StartFailed, // 启动前清空失败或 start() 拒绝
     IndexOutOfRange, // Once/FromHere 指定的队列下标越界
+    InfrastPlanUnavailable, // 自定义基建方案在追加前无法解析为受控目录内的绝对路径
 };
 
 const char* start_queue_error_code(StartQueueError error);
@@ -64,10 +66,12 @@ StartQueueResult validate_start_selection(const nlohmann::json& normalized_queue
 // 顺序：
 //   未运行 + 已连接 → 选区有效 → 清空空闲残留队列 → 按序 append_task → start()
 // 每条 params 追加前按 client_type 注入/覆盖派生字段（client_type/server）。
+// 自定义基建方案在追加前把逻辑 ID 展开为受控目录内的绝对路径并复核 plan_index。
 // append/start 失败时调用 clear_tasks() 回滚，保证 core 侧不残留半套待跑任务。
 // 在 start() 前登记 active 映射（事件可能早于 start 返回），启动失败时清理。
 StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
     const nlohmann::json& normalized_queue, TaskRunTracker& tracker,
-    const StartSelection& selection, std::string_view client_type);
+    const StartSelection& selection, std::string_view client_type,
+    const InfrastPlanResolver& infrast = { });
 
 } // namespace maaweb::webui::tasks

@@ -143,8 +143,8 @@ interface FieldRule {
 }
 
 const MODE_INFRAST_NORMAL = 0;
-const MODE_INFRAST_ROTATION = 10000;
-const MODE_INFRAST_CUSTOM = 20000;
+const MODE_INFRAST_ROTATION = 20000;
+const MODE_INFRAST_CUSTOM = 10000;
 
 const THEME_PHANTOM = 'Phantom';
 const THEME_MIZUKI = 'Mizuki';

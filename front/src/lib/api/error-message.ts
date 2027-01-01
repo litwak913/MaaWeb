@@ -58,6 +58,12 @@ const ERROR_KEYS: Record<string, MessageKey> = {
 	copilot_too_large: 'Web.Copilot.TooLarge',
 	copilot_read_failed: 'Web.Copilot.ReadFailed',
 	copilot_write_failed: 'Web.Copilot.WriteFailed',
+	invalid_infrast_request: 'Web.Error.InvalidInfrastRequest',
+	invalid_infrast_filename: 'Web.Error.InvalidInfrastFilename',
+	invalid_infrast_plan: 'Web.Error.InvalidInfrastPlan',
+	infrast_plan_too_large: 'Web.Error.InfrastPlanTooLarge',
+	infrast_plan_write_failed: 'Web.Error.InfrastPlanWriteFailed',
+	infrast_plan_unavailable: 'Web.Error.InfrastPlanUnavailable',
 	recruit_empty: 'Web.Scan.Empty',
 	operbox_empty: 'Web.Scan.Empty',
 	recruit_failed: 'Web.Scan.Failed',
@@ -78,7 +84,11 @@ const TASK_REASON_KEYS: Record<string, MessageKey> = {
 	invalid_params_type: 'Web.Error.TaskReason.InvalidParamsType',
 	missing_field: 'Web.Error.TaskReason.MissingField',
 	invalid_field: 'Web.Error.TaskReason.InvalidField',
-	invalid_range: 'Web.Error.TaskReason.InvalidRange'
+	invalid_range: 'Web.Error.TaskReason.InvalidRange',
+	infrast_plan_not_found: 'Web.Error.TaskReason.InfrastPlanNotFound',
+	infrast_plan_out_of_scope: 'Web.Error.TaskReason.InfrastPlanOutOfScope',
+	invalid_infrast_plan: 'Web.Error.TaskReason.InvalidInfrastPlan',
+	infrast_plan_index_out_of_range: 'Web.Error.TaskReason.InfrastPlanIndexOutOfRange'
 };
 
 type TParamMap = Record<string, string | number>;

@@ -46,18 +46,27 @@ void bind_tasks_api(HttpServerConfig& config, app::DaemonContext ctx)
             spdlog::warn("PUT /api/tasks 缺少 queue 数组");
             return error_reply(400, "invalid_task_queue");
         }
-        const tasks::QueueValidation validation = tasks::validate_task_queue(*queue_it);
+        tasks::QueueValidation validation = tasks::validate_task_queue(*queue_it);
         if (!validation.ok) {
             spdlog::warn("PUT /api/tasks 队列条目无效: index={} field={} reason={}",
                 validation.index, validation.field, validation.reason);
             return invalid_entry_reply(400, validation.index, validation.field,
                 validation.reason);
         }
+        // 自定义基建方案：旧绝对路径在此改写为逻辑 ID，越界或越权路径拒绝落盘。
+        if (const auto failure
+            = tasks::normalize_infrast_queue(validation.normalized, ctx.infrast_resolver)) {
+            spdlog::warn("PUT /api/tasks 基建方案无效: index={} field={} reason={}", failure->index,
+                failure->failure.field, failure->failure.reason);
+            return invalid_entry_reply(400, failure->index, failure->failure.field,
+                failure->failure.reason);
+        }
         tasks::LiveParamUpdates updates;
         if (ctx.core_adapter && ctx.core_adapter->running()) {
             const auto doc = ctx.config_store.document();
             if (const auto error = updates.apply_changes(*ctx.core_adapter, ctx.task_tracker,
-                    doc, validation.normalized, config::doc_client_type(doc))) {
+                    doc, validation.normalized, config::doc_client_type(doc),
+                    ctx.infrast_resolver)) {
                 return queue_error_reply(*error);
             }
         }
@@ -125,10 +134,19 @@ void bind_tasks_api(HttpServerConfig& config, app::DaemonContext ctx)
             return invalid_entry_reply(400, index, validation.field, validation.reason);
         }
         entry = std::move(validation.normalized);
+        if (entry.at("type") == "Infrast") {
+            if (const auto failure
+                = tasks::normalize_infrast_params(entry.at("params"), ctx.infrast_resolver)) {
+                spdlog::warn("PUT /api/tasks/{}/params 基建方案无效: field={} reason={}", index,
+                    failure->field, failure->reason);
+                return invalid_entry_reply(400, index, failure->field, failure->reason);
+            }
+        }
         tasks::LiveParamUpdates updates;
         if (ctx.core_adapter && ctx.core_adapter->running()) {
             if (const auto error = updates.apply_one(*ctx.core_adapter, ctx.task_tracker,
-                    index, entry, std::move(old_params), config::doc_client_type(doc))) {
+                    index, entry, std::move(old_params), config::doc_client_type(doc),
+                    ctx.infrast_resolver)) {
                 return queue_error_reply(*error);
             }
         }

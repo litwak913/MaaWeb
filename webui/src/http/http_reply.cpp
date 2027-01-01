@@ -44,6 +44,9 @@ ApiReply queue_error_reply(const tasks::QueueControlError& error)
                 { "index", error.index },
                 { "type", error.type },
             });
+    case tasks::QueueControlError::Kind::InfrastPlan:
+        return error_reply(409, "infrast_plan_unavailable",
+            nlohmann::json { { "index", error.index } });
     }
     return error_reply(500, "internal");
 }

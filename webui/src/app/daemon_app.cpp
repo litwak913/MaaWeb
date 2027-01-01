@@ -14,6 +14,7 @@
 #include "net/http_queue.h"
 #include "recognition/recognition_store.h"
 #include "resources/activity_source.h"
+#include "resources/infrast_plan_store.h"
 #include "resources/item_catalog.h"
 #include "resources/operator_catalog.h"
 #include "resources/recruit_tag_catalog.h"
@@ -28,7 +29,9 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace maaweb::webui::app {
@@ -63,6 +66,9 @@ struct DaemonApp::Impl {
     std::unique_ptr<resources::ItemCatalog> item_catalog;
     std::unique_ptr<resources::StageActivitySource> activity_source;
     std::unique_ptr<resources::StageCatalog> stage_catalog;
+    // 声明在 http_server 与 start_coordinator 之前：两者都只捕获本指针/引用，
+    // 逆序析构保证它们先释放。
+    std::unique_ptr<resources::InfrastPlanStore> infrast_plan_store;
     std::unique_ptr<http::HttpServer> http_server;
     std::unique_ptr<tasks::TaskRunTracker> task_tracker;
     std::unique_ptr<tasks::StartCoordinator> start_coordinator;
@@ -136,11 +142,28 @@ struct DaemonApp::Impl {
         item_catalog = std::make_unique<resources::ItemCatalog>(resource_dir, client_type);
         stage_catalog = std::make_unique<resources::StageCatalog>(
             resource_dir, client_type, std::function<std::int64_t()> { }, activity_source.get());
+        infrast_plan_store = std::make_unique<resources::InfrastPlanStore>(resource_dir, data_dir);
+        // 任务侧只认逻辑 ID：resources 侧解析结果在此适配为 tasks::InfrastPlanTarget。
+        const tasks::InfrastPlanResolver infrast_resolver
+            = [store = infrast_plan_store.get()](std::string_view filename, std::string& code)
+            -> std::optional<tasks::InfrastPlanTarget> {
+            if (store == nullptr) {
+                code = "infrast_plan_not_found";
+                return std::nullopt;
+            }
+            auto resolved = store->resolve(filename);
+            if (!resolved.ok()) {
+                code = resolved.error;
+                return std::nullopt;
+            }
+            return tasks::InfrastPlanTarget { std::move(resolved.target.id),
+                std::move(resolved.target.path), resolved.target.plan_count };
+        };
 
         // 运行跟踪与事件归一化（drain 线程更新 tracker；status 只读当前链）
         task_tracker = std::make_unique<tasks::TaskRunTracker>();
         start_coordinator = std::make_unique<tasks::StartCoordinator>(
-            *config_store, core_adapter, *task_tracker, runtime_mutex);
+            *config_store, core_adapter, *task_tracker, runtime_mutex, infrast_resolver);
 
         // 端点实现拆于 http_api_*：REST 解析/编排不进入生命周期组合根。
         const DaemonContext context {
@@ -153,13 +176,14 @@ struct DaemonApp::Impl {
             stage_catalog.get(),
             data_dir,
             [this](const nlohmann::json& payload) { event_bus->publish("subtask", payload); },
+            infrast_resolver,
         };
         http::bind_config_api(http_config, context, options);
         http::bind_tasks_api(http_config, context);
         http::bind_control_api(http_config, context);
         http::bind_copilot_api(http_config, context, data_dir);
         http::bind_resources_api(http_config, *recruit_tag_catalog, *operator_catalog, *item_catalog,
-            *stage_catalog);
+            *stage_catalog, *infrast_plan_store);
         http::bind_recognition_api(http_config, context, data_dir);
 
         http_server = std::make_unique<http::HttpServer>(std::move(http_config));

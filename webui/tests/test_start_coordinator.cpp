@@ -6,7 +6,9 @@
 #include "core/core_stub.h"
 #include "http/http_api.h"
 #include "main/paths.h"
+#include "resources/infrast_plan_store.h"
 #include "tasks/connect_request.h"
+#include "tasks/queue_control.h"
 #include "tasks/start_coordinator.h"
 #include "tasks/task_queue.h"
 #include "tasks/task_run_tracker.h"
@@ -46,6 +48,7 @@ struct RecordingStub : public core::CoreStub {
     mutable std::mutex mutex;
     std::vector<std::string> appended;
     std::vector<nlohmann::json> appended_params;
+    std::vector<nlohmann::json> updated_params;
     nlohmann::json connection_extras = nlohmann::json::object();
 
     bool set_connection_extras(std::string_view name, const nlohmann::json& extras) override
@@ -81,6 +84,15 @@ struct RecordingStub : public core::CoreStub {
         return CoreStub::append_task(type, params);
     }
 
+    bool set_task_params(core::TaskId id, const nlohmann::json& params) override
+    {
+        {
+            std::lock_guard lock(mutex);
+            updated_params.push_back(params);
+        }
+        return CoreStub::set_task_params(id, params);
+    }
+
     bool start() override { return fault != Fault::Start && CoreStub::start(); }
 
     std::vector<std::string> appended_types() const
@@ -93,6 +105,12 @@ struct RecordingStub : public core::CoreStub {
     {
         std::lock_guard lock(mutex);
         return appended_params;
+    }
+
+    std::vector<nlohmann::json> updated_snapshot() const
+    {
+        std::lock_guard lock(mutex);
+        return updated_params;
     }
 };
 
@@ -139,6 +157,8 @@ struct Harness {
     tasks::TaskRunTracker tracker;
     EventLog log;
     std::mutex runtime_mutex;
+    // 由测试在构造后注入（基建方案目录依赖 TempDir 路径）；未注入时自定义基建一律拒绝。
+    tasks::InfrastPlanResolver infrast_resolver;
     std::unique_ptr<bus::EventBus> event_bus;
     std::unique_ptr<tasks::StartCoordinator> coordinator;
     std::unique_ptr<core::MaaCoreAdapter> adapter;
@@ -162,7 +182,15 @@ struct Harness {
         adapter = std::move(owned);
         REQUIRE(adapter->load(core::CorePaths { }).ok);
         coordinator = std::make_unique<tasks::StartCoordinator>(
-            store, adapter, tracker, runtime_mutex);
+            store, adapter, tracker, runtime_mutex,
+            [this](std::string_view filename, std::string& code)
+                -> std::optional<tasks::InfrastPlanTarget> {
+                if (!infrast_resolver) {
+                    code = "infrast_plan_not_found";
+                    return std::nullopt;
+                }
+                return infrast_resolver(filename, code);
+            });
         tasks::StartCoordinator* const coordinator_ptr = coordinator.get();
         event_bus->add_listener(
             [coordinator_ptr](const std::string& type, const nlohmann::json& payload) {
@@ -924,4 +952,161 @@ TEST_CASE("识别工具：自动连接期间保留身份、互斥，固定公招
         CHECK_FALSE(h.stub->CoreStub::start());
     }
     CHECK(h.store.document() == before);
+}
+
+TEST_CASE("Infrast：写入规范化、启动预检、绝对路径下发与运行中改参")
+{
+    using Json = nlohmann::json;
+    Harness h(std::chrono::milliseconds(50));
+    maaweb::webui::resources::InfrastPlanStore plans(h.dir.path / "resource", h.dir.path / "data");
+    h.infrast_resolver = [&plans](std::string_view filename, std::string& code)
+        -> std::optional<tasks::InfrastPlanTarget> {
+        auto resolved = plans.resolve(filename);
+        if (!resolved.ok()) {
+            code = resolved.error;
+            return std::nullopt;
+        }
+        return tasks::InfrastPlanTarget { resolved.target.id, resolved.target.path,
+            resolved.target.plan_count };
+    };
+    const auto builtin_file
+        = h.dir.path / "resource" / "custom_infrast" / "153_layout_3_times_a_day.json";
+    maaweb::test::write_text(builtin_file,
+        R"({"title":"153","plans":[{"name":"A","rooms":{}},{"name":"B","rooms":{}}]})");
+    const auto absolute = maaweb::webui::util::path_to_utf8(builtin_file);
+
+    http::HttpServerConfig api;
+    const std::function<void()> shutdown;
+    const maaweb::webui::app::DaemonContext ctx {
+        h.runtime_mutex, h.store, h.adapter, h.tracker, *h.coordinator, shutdown,
+        nullptr, h.dir.path, { }, h.infrast_resolver
+    };
+    http::bind_tasks_api(api, ctx);
+    http::bind_control_api(api, ctx);
+    http::bind_config_api(api, ctx, { });
+
+    const auto entry = [](const Json& filename, int plan_index) {
+        return Json { { "type", "Infrast" },
+            { "enabled", true },
+            { "params", { { "mode", tasks::kInfrastModeCustom }, { "facility", { "Mfg" } },
+                { "filename", filename }, { "plan_index", plan_index } } } };
+    };
+    const auto put = [&](const Json& item) {
+        return api.put_tasks(Json { { "queue", Json::array({ item }) } }.dump());
+    };
+    const auto entry_error = [](const http::ApiReply& reply, const char* field, const char* reason) {
+        CHECK(reply.status == 400);
+        const Json body = Json::parse(reply.body);
+        CHECK(body.at("error") == "invalid_task_entry");
+        CHECK(body.at("params").at("index") == 0);
+        CHECK(body.at("params").at("field") == field);
+        CHECK(body.at("params").at("reason") == reason);
+    };
+
+    SUBCASE("写入：逻辑 ID 与受控目录内旧绝对路径都规范化为逻辑 ID")
+    {
+        const auto saved = put(entry("builtin/153_layout_3_times_a_day.json", 1));
+        REQUIRE(saved.status == 200);
+        CHECK(Json::parse(saved.body).at("queue").at(0).at("params").at("filename")
+            == "builtin/153_layout_3_times_a_day.json");
+        CHECK(h.store.document().at("task_queue").at(0).at("params").at("filename")
+            == "builtin/153_layout_3_times_a_day.json");
+        CHECK(Json::parse(maaweb::test::read_text(h.dir.path / "maaweb.json"))
+                  .at("task_queue")
+                  .at(0)
+                  .at("params")
+                  .at("filename")
+            == "builtin/153_layout_3_times_a_day.json");
+
+        const auto migrated = put(entry(absolute, 0));
+        REQUIRE(migrated.status == 200);
+        CHECK(Json::parse(migrated.body).at("queue").at(0).at("params").at("filename")
+            == "builtin/153_layout_3_times_a_day.json");
+        CHECK(h.store.document().at("task_queue").at(0).at("params").at("plan_index") == 0);
+    }
+    SUBCASE("写入：越权路径、缺失文件、缺 filename 与越界 plan_index 拒绝落盘")
+    {
+        const auto before = h.store.document();
+        entry_error(put(entry("/etc/passwd", 0)), "params.filename", "infrast_plan_out_of_scope");
+        entry_error(put(entry("builtin/missing.json", 0)), "params.filename",
+            "infrast_plan_not_found");
+        entry_error(put(entry("builtin/153_layout_3_times_a_day.json", 2)), "params.plan_index",
+            "infrast_plan_index_out_of_range");
+        entry_error(put(Json { { "type", "Infrast" },
+                             { "params", { { "mode", tasks::kInfrastModeCustom },
+                                 { "facility", { "Mfg" } } } } }),
+            "params.filename", "missing_field");
+        CHECK(h.store.document() == before);
+    }
+    SUBCASE("单项改参与整份配置写入口同样校验")
+    {
+        REQUIRE(put(entry("builtin/153_layout_3_times_a_day.json", 0)).status == 200);
+        const auto before = h.store.document();
+        entry_error(api.put_task_params(
+                        0, Json { { "params", entry("/etc/passwd", 0).at("params") } }.dump()),
+            "params.filename", "infrast_plan_out_of_scope");
+        auto doc = before;
+        doc["task_queue"] = Json::array({ entry("builtin/153_layout_3_times_a_day.json", 7) });
+        entry_error(api.put_config(doc.dump()), "params.plan_index",
+            "infrast_plan_index_out_of_range");
+        CHECK(h.store.document() == before);
+    }
+    SUBCASE("启动：预检通过后按绝对路径追加，配置仍保存逻辑 ID")
+    {
+        REQUIRE(put(entry("builtin/153_layout_3_times_a_day.json", 1)).status == 200);
+        REQUIRE(h.stub->async_connect({ "adb", "127.0.0.1:5555" }) > 0);
+        REQUIRE(eventually_true([&] { return h.stub->connected(); }));
+        const auto reply = api.start("");
+        REQUIRE(reply.status == 202);
+        CHECK(Json::parse(reply.body).at("started") == true);
+        REQUIRE(h.stub->appended_types() == std::vector<std::string> { "Infrast" });
+        const auto params = h.stub->params_snapshot();
+        REQUIRE(params.size() == 1);
+        CHECK(params[0].at("filename") == absolute);
+        CHECK(params[0].at("plan_index") == 1);
+        CHECK(h.store.document().at("task_queue").at(0).at("params").at("filename")
+            == "builtin/153_layout_3_times_a_day.json");
+    }
+    SUBCASE("启动预检：方案文件缺失返回 409 且不追加任务")
+    {
+        REQUIRE(put(entry("builtin/153_layout_3_times_a_day.json", 0)).status == 200);
+        REQUIRE(h.stub->async_connect({ "adb", "127.0.0.1:5555" }) > 0);
+        REQUIRE(eventually_true([&] { return h.stub->connected(); }));
+        std::filesystem::remove(builtin_file);
+        const auto reply = api.start("");
+        CHECK(reply.status == 409);
+        CHECK(Json::parse(reply.body)
+            == Json { { "error", "infrast_plan_unavailable" }, { "params", { { "index", 0 } } } });
+        CHECK(h.stub->appended_types().empty());
+    }
+    SUBCASE("运行中改参：下发与回滚都展开为绝对路径，解析失败不下发")
+    {
+        const auto old_params = entry("builtin/153_layout_3_times_a_day.json", 1).at("params");
+        const auto task_id = h.stub->append_task("Infrast", old_params);
+        REQUIRE(task_id > core::kInvalidTaskId);
+        h.tracker.register_active_tasks({ { 0, "Infrast", task_id, "running" } });
+        {
+            tasks::LiveParamUpdates updates;
+            REQUIRE_FALSE(updates.apply_one(*h.adapter, h.tracker, 0,
+                entry("builtin/153_layout_3_times_a_day.json", 0), old_params, "Official",
+                h.infrast_resolver));
+            const auto updated = h.stub->updated_snapshot();
+            REQUIRE(updated.size() == 1);
+            CHECK(updated[0].at("filename") == absolute);
+            CHECK(updated[0].at("plan_index") == 0);
+        }
+        // 未 commit 即析构：回滚快照同样展开为绝对路径。
+        const auto rolled_back = h.stub->updated_snapshot();
+        REQUIRE(rolled_back.size() == 2);
+        CHECK(rolled_back.back().at("filename") == absolute);
+        CHECK(rolled_back.back().at("plan_index") == 1);
+
+        tasks::LiveParamUpdates rejected;
+        const auto error = rejected.apply_one(*h.adapter, h.tracker, 0, entry("/etc/passwd", 0),
+            old_params, "Official", h.infrast_resolver);
+        REQUIRE(error.has_value());
+        CHECK(error->kind == tasks::QueueControlError::Kind::InfrastPlan);
+        CHECK(error->index == 0);
+        CHECK(h.stub->updated_snapshot().size() == 2);
+    }
 }

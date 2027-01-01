@@ -144,6 +144,9 @@ namespace {
             case StartQueueError::NoEnabledTasks:
                 spdlog::info("POST /api/start 拒绝：{}", code);
                 return error_reply(409, code);
+            case StartQueueError::InfrastPlanUnavailable:
+                spdlog::warn("POST /api/start 拒绝：基建方案不可用 index={}", result.index);
+                return error_reply(409, code, result.error_params());
             case StartQueueError::AppendFailed:
             case StartQueueError::StartFailed:
                 return error_reply(502, code, result.error_params());
@@ -208,11 +211,27 @@ namespace {
         if (const auto check = tasks::validate_start_selection(queue, selection); !check.ok()) {
             return start_reply(check);
         }
+        // 自定义基建方案预检：只校验不改写，追加前由 start_task_queue 再次解析为绝对路径。
+        for (std::size_t i = 0; i < queue.size(); ++i) {
+            if (!tasks::in_start_selection(queue, selection, i)
+                || queue.at(i).at("type") != "Infrast") {
+                continue;
+            }
+            auto params = queue.at(i).at("params");
+            if (const auto failure
+                = tasks::normalize_infrast_params(params, ctx.infrast_resolver)) {
+                spdlog::warn("POST /api/start 拒绝：基建方案无效 index={} field={} reason={}", i,
+                    failure->field, failure->reason);
+                return error_reply(409, "infrast_plan_unavailable",
+                    nlohmann::json { { "index", i } });
+            }
+        }
         const auto client = config::doc_client_type(doc);
         if (auto error = prepare_fights(ctx, lock, doc, queue, selection, stone_once, skipped))
             return *error;
         if (ctx.core_adapter->connected()) {
-            return start_reply(tasks::start_task_queue(*ctx.core_adapter, queue, ctx.task_tracker, selection, client));
+            return start_reply(tasks::start_task_queue(*ctx.core_adapter, queue, ctx.task_tracker,
+                selection, client, ctx.infrast_resolver));
         }
         core::AsyncCallId call_id = core::kInvalidAsyncCallId;
         switch (ctx.start_coordinator.begin(queue, selection, call_id)) {

@@ -146,8 +146,8 @@ export function enumValueLabelKey(
 ): MessageKey | null {
 	if (taskType === 'Infrast' && fieldName === 'mode') {
 		if (value === 0) return 'Infrast.Mode.Normal';
-		if (value === 10000) return 'Infrast.Mode.Rotation';
-		if (value === 20000) return 'Infrast.Mode.Custom';
+		if (value === 20000) return 'Infrast.Mode.Rotation';
+		if (value === 10000) return 'Infrast.Mode.Custom';
 		return null;
 	}
 	if (taskType === 'Recruit' && fieldName === 'extra_tags_mode') {

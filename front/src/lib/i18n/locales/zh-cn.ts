@@ -559,6 +559,12 @@ export const zhCn = {
 	'Web.Error.TaskParamsRejected': '任务参数被 core 拒绝（#{index} {type}）',
 	'Web.Error.InvalidTaskQueue': '任务队列格式非法',
 	'Web.Error.InvalidTaskEntry': '任务条目 #{index} 非法（字段 {field}：{reason}）',
+	'Web.Error.InvalidInfrastRequest': '基建方案导入请求格式非法（需要 filename 与 content）',
+	'Web.Error.InvalidInfrastFilename': '基建方案文件名无效（需单段 .json 文件名）',
+	'Web.Error.InvalidInfrastPlan': '基建方案内容校验失败',
+	'Web.Error.InfrastPlanTooLarge': '基建方案文件过大（上限 1 MiB）',
+	'Web.Error.InfrastPlanWriteFailed': '基建方案写入失败，请检查写入权限与磁盘空间',
+	'Web.Error.InfrastPlanUnavailable': '基建方案不可用（任务 #{index}）',
 	'Web.Error.ConfigNotObject': '配置必须为 JSON 对象',
 	'Web.Error.ConfigVersionInvalid': '配置 version 缺失或非整数（当前支持 {supported}）',
 	'Web.Error.ConfigVersionUnsupported': '不支持的配置版本 {version}（当前支持 {supported}）',
@@ -581,6 +587,10 @@ export const zhCn = {
 	'Web.Error.TaskReason.MissingField': '缺少必填字段',
 	'Web.Error.TaskReason.InvalidField': '字段无效或取值不在允许范围内',
 	'Web.Error.TaskReason.InvalidRange': '数值超出允许范围',
+	'Web.Error.TaskReason.InfrastPlanNotFound': '基建方案文件不存在或已损坏',
+	'Web.Error.TaskReason.InfrastPlanOutOfScope': '基建方案路径不在受控目录内',
+	'Web.Error.TaskReason.InvalidInfrastPlan': '基建方案内容无效',
+	'Web.Error.TaskReason.InfrastPlanIndexOutOfRange': '基建方案计划索引超出范围',
 
 	// ---- 任务队列 / 运行状态 ----
 	'Web.Tasks.Status.Idle': '空闲',
