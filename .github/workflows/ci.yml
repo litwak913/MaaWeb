@@ -49,6 +49,13 @@ jobs:
         with:
           arch: x64
 
+      - name: Restore repository vcpkg environment on Windows
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          "VCPKG_ROOT=$env:GITHUB_WORKSPACE/.vcpkg" >> $env:GITHUB_ENV
+          "VCPKG_DEFAULT_BINARY_CACHE=$env:GITHUB_WORKSPACE/.vcpkg-cache" >> $env:GITHUB_ENV
+
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
@@ -77,6 +84,16 @@ jobs:
             .vcpkg-cache
             vcpkg_installed
           key: ${{ runner.os }}-vcpkg-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'overlay-ports/**') }}
+
+      - name: Prepare vcpkg binary cache on Linux
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
+
+      - name: Prepare vcpkg binary cache on Windows
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
 
       - name: Set up vcpkg on Linux
         if: matrix.platform == 'linux'
