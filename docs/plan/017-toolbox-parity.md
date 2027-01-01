@@ -32,7 +32,7 @@
 - [x] **路由与布局** 已按 WPF 顺序补齐 7 个 Tab，`/tools/tutorial-challenge` 复用占位页。`/tools` 默认进入当前可用的 `/tools/peep`。窄屏支持横向滚动，直达、切换和窗口变窄时选中项自动入视区。见[架构说明](001-architecture.md)。
 - [x] **工具箱任务触发契约**：`POST /api/tools/{recruit,operbox,depot}/start` 共用队列与 Copilot 的运行互斥、自动连接、停止和回滚。`GET /api/status` 的 `tool_type` 在连接阶段即可识别工具。公招采用 MaaCore 与 WPF 的 `confirm=[-1]` 计算模式，当前固定不选标签、不调时间。见 [001](001-architecture.md#工具箱一次性任务与识别结果)。
 - [x] **结果回流**：WS `recruit`、`operbox`、`depot` 通知进度和保存状态，`GET /api/{recruit,operbox,depot}` 返回最近成功快照。按客户端及 core 模式隔离，队列干员和仓库识别同步更新，队列公招保留手动计算快照。干员数据按 WPF 本地格式写入 `OperBoxData.json`。公招、干员通过 Debug 验证，仓库使用正式页。
-- [ ] **资源扩展**：结合[资源接口计划](archive/014-resource-data-api.md)，把 `StageActivityV2.json` 的 `miniGame` 解析/缓存纳入 `resources/` 模块（或由工具箱直接读取同一缓存文件，避免两条网络/缓存实现）；提供 `GET /api/resources/minigames`（分类、时间窗、`MinimumRequired`、图标/文案 key），同步资源接口计划与[架构说明](001-architecture.md)。
+- [ ] **资源扩展**：按[资源接口（二）](023-resource-data-api-parity.md)把 `StageActivityV2.json` 的 `miniGame` 解析/缓存纳入 `resources/` 模块（或由工具箱直接读取同一缓存文件，避免两条网络/缓存实现）；提供 `GET /api/resources/minigames`（分类、时间窗、`MinimumRequired`、图标/文案 key），同步[架构说明](001-architecture.md)。
 - [ ] **配置持久化**：按页拆配置域（`tools.peep.target_fps` 替代/兼容现有 localStorage；`tools.gacha`、`tools.minigame`、`tools.reclamation` 等），写入 `maaweb.json` 前更新 [001](001-architecture.md) schema 与校验。
 
 **验收**：七个 Tab 路由可达且顺序对齐 WPF；任一工具箱任务提交时与队列页运行状态互斥/协作正确，日志与结果可回流；刷新页面后结果/配置回显；`miniGame` 数据来源有单一实现。
@@ -82,7 +82,7 @@
 
 ## 配置 / API 变更面（动工前同步 [001](001-architecture.md)）
 
-- **REST/WS**：工具箱任务提交/停止/结果查询（复用或新增 `/api/tools/*`）、`GET /api/resources/minigames`（或 [014](archive/014-resource-data-api.md) 扩展）、干员数据同步触发；错误码 code 化并纳入前端 `error-message.ts`。
+- **REST/WS**：工具箱任务提交/停止/结果查询（复用或新增 `/api/tools/*`）、`GET /api/resources/minigames`（契约见 [023](023-resource-data-api-parity.md)）、干员数据同步触发；错误码 code 化并纳入前端 `error-message.ts`。
 - **配置**：`tools.{peep,gacha,minigame,reclamation,operbox,depot}` 等域；`custom` 任务顺序参数；与 [018](018-global-settings-parity.md) 第三方设置、[014](archive/014-resource-data-api.md) 资源缓存、[016](016-copilot-parity.md) 干员数据共享同一事实来源。
 - **测试**：daemon 侧工具箱任务编排/结果解析/资源过滤/配置校验补 doctest；前端以无头冒烟为主（遵循前端 MVP 不立测试的约定）。
 

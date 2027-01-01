@@ -214,7 +214,7 @@
 - [已落地] `GET /api/resources/items`、`GET /api/resources/items/{id}/icon` 与独立的 `GET /api/depot`（2026-12-30）：物品元数据按 ID 关联库存，P2.3 掉落目标、P3 仓库维护可复用，契约见 [001](../001-architecture.md#物品目录与仓库库存)。
 - [已落地] `GET /api/resources/recruit-tags`（公招 Tag 词典，2026-12-29）：`DaemonApp` 持有 `RecruitTagCatalog`，由 `bind_resources_api` 绑定。契约见 [001 REST 表](../001-architecture.md)。
 - [已落地] `GET /api/resources/operators`、`GET /api/resources/operators/{id}/avatar`（2026-12-30）：`OperatorCatalog` 读取本地 `battle_data.json` 与 `template/avatar/`，Debug 页可测试。P2.2 Fiammetta / P3 Roguelike、OperProgress 可复用，契约见 [001](../001-architecture.md#干员目录与头像)。
-- `GET /api/resources/minigames`（`StageActivityV2.miniGame` 动态条目 + 内置常驻条目，[017](../017-toolbox-parity.md) 工具箱/牛杂依赖；需含分类/开放过期/`MinimumRequired`）；
-- 编队、基建方案文件、主题列表等（P2.2/P2.4/P3）。
+- `GET /api/resources/minigames`（`StageActivityV2.miniGame` 动态条目 + 内置常驻条目，[017](../017-toolbox-parity.md) 工具箱/牛杂依赖；契约与实现计划见 [023](../023-resource-data-api-parity.md)）；
+- 基建方案文件、肉鸽主题与开局候选聚合见 [023](../023-resource-data-api-parity.md)。编队编号和 SwitchTheme 主题名经审计不需要列表接口。
 
 以上共用 `/api/resources/*` 命名空间与 `resources/` 模块，后续切片分别补 [001](../001-architecture.md) 契约与数据来源说明。`StageActivityV2` 的解析、缓存与失败回落应保持单一实现，供 `stages` 与 `minigames` 共用（见 [017](../017-toolbox-parity.md)）。复用 `DaemonApp` 已为公招词典计算的 `resource_dir`（`core_probe.found ? core_probe.dir / "resource" : 空`）。

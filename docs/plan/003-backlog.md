@@ -5,8 +5,9 @@
 > 已拆出的独立计划（不在此重复立项，按对应文档推进）：
 > - `004-connection-settings.md`：连接设置页对齐（C1–C4，含 Win32/PC 连接、结构化 extras、模拟器探测、重连策略）
 > - `011-taskqueue-parity.md`：一键长草页对齐（P0–P3，含任务队列、参数表单、任务级 GUI 状态、后处理、定时任务、Roguelike/其余任务类型）
+> - `023-resource-data-api-parity.md`：任务队列与工具箱候选数据接口（小游戏、基建方案、肉鸽资源聚合）
 > - `013-task-settings-linkage.md`：任务配置与设置页联动收敛（全局客户端类型、第三方上报、派生展示）
-> - 资源/数据接口：关卡与活动切片（014）已完成并[归档](archive/014-resource-data-api.md)，材料/干员/公招接口已落地（契约见 [001](001-architecture.md)）；`minigames` 见 [017](017-toolbox-parity.md)，编队/基建方案/主题列表按需另立项
+> - 资源/数据接口：[关卡与活动切片](archive/014-resource-data-api.md) 已完成并归档，材料/干员/公招接口已落地（契约见 [001](001-architecture.md)）；剩余动态小游戏、基建方案和肉鸽候选数据见 [023](023-resource-data-api-parity.md)。编队编号与 SwitchTheme 主题名经审计无需列表接口
 > - `015-outbound-http-queue.md`：出站 HTTP 与第三方数据上报。外部通知、远程控制状态上报复用 `net::HttpQueue`；拉取任务等需要立即响应的请求使用 `net::HttpTransport` / `CurlHttpClient`。
 > - `016-copilot-parity.md`：Copilot 自动战斗对齐
 > - `017-toolbox-parity.md`：工具箱对齐（7 Tab：识别三页、牛牛、牛杂/MiniGame/生息演算/卫戍协议、教程关与牛牛币商城）

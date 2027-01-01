@@ -56,7 +56,7 @@ MaaWeb 已支持本地单作业导入、预览、执行和日志展示。作业�
 - [ ] **作业站协议**（经 [015](015-outbound-http-queue.md) `net::HttpClient`）：解析 `maa://`、`prts://`、`prts://s` 前缀；拉取 prts.plus 作业与作业集 API、状态映射（成功/未找到/网络错误/版本不符）、ETag/缓存策略；作业集展开为多条作业；错误文案进 i18n。
 - [ ] **任务类型与分类**：Copilot / SSSCopilot / ParadoxCopilot 适配与前端分类 Tab（主线与 SideStory / SSS / 悖论模拟 / 其他活动关）；分类仅影响候选/展示，不改变执行状态机。
 - [ ] **多作业列表执行**：`UseCopilotList` 顺序执行勾选作业、失败处理、`LoopTimes`、理智药开关（对齐 WPF 字段）；状态/日志呈现与队列页一致性。
-- [ ] **基础选项**：`IgnoreRequirements`、`SupportUnitUsage`、`AutoSquad`、`UseFormation`/`SelectFormation` 的表单与序列化；编队列表数据源按 [014](archive/014-resource-data-api.md)/[017](017-toolbox-parity.md) 资源接口接入，未接入前给出明确降级提示。
+- [ ] **基础选项**：`IgnoreRequirements`、`SupportUnitUsage`、`AutoSquad`、`UseFormation`/`SelectFormation` 的表单与序列化；编队选项沿用 WPF 固定的 1–4 编号，不新增编队列表接口，core 不支持时给出明确降级提示。
 - [ ] **日志与错误**：Copilot 子任务事件沿用现有 normalizer；补充作业解析/网络/参数错误 kind 与 i18n。
 
 **验收**：`prts://` 作业与本地 JSON 均可加入作业库并执行；作业集可展开；多作业按勾选顺序执行；执行失败不误点赞、不产生重复任务链；prts.plus 断网/404 有明确提示且不影响本地作业。
@@ -75,7 +75,7 @@ MaaWeb 已支持本地单作业导入、预览、执行和日志展示。作业�
 
 - **配置**：`copilot` 域（TaskList 元数据、执行选项、UserAdditional），文件仍落 `<data>/config/copilot/`（或复用 `<data>/copilot/`，落地时定）；凭据/一图流 token 归 [018](018-global-settings-parity.md) 第三方设置。
 - **REST/WS**：`POST /api/copilot/upload`、作业库 CRUD/拉取/评分端点（按需新增，建议 `/api/copilot/*` 命名空间）；执行沿用 `POST /api/copilot` 与共享任务状态机。错误码延续 `error-message.ts` 的 code 化规范。
-- **资源依赖**：干员/编队/关卡/作业要求数据依赖 [014](archive/014-resource-data-api.md) 与 [017](017-toolbox-parity.md)；网络依赖 [015](015-outbound-http-queue.md)。
+- **资源依赖**：干员/关卡/作业要求数据依赖 [014](archive/014-resource-data-api.md)，动态候选数据审计见 [023](023-resource-data-api-parity.md)，工具箱联动见 [017](017-toolbox-parity.md)；网络依赖 [015](015-outbound-http-queue.md)。编队编号沿用 WPF 固定的 1–4，不等待编队列表接口。
 - **测试**：daemon 端作业 JSON 校验/文件落盘/协议解析/错误态单测（doctest），WS 事件归一化回归；前端 MVP 不立测试（与项目约定一致），手动/无头冒烟。
 
 ## 非目标 / 有意取舍

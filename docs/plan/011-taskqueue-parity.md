@@ -2,7 +2,7 @@
 
 > 基准：`MaaWpfGui/Views/UI/TaskQueueView.xaml`、`Views/UserControl/TaskQueue/*`、`ViewModels/UI/TaskQueueViewModel.cs`、`ViewModels/UserControl/TaskQueue/*`；参考实现版本为当前 `~/Repo/MaaAssistantArknights`。
 > 现状：`front/src/routes/index.svelte`、`front/src/lib/components/tasks/*`、`front/src/lib/api/tasks.svelte.ts`、`front/src/lib/tasks/param-schema.ts`、`webui/src/tasks/task_registry.cpp`。
-> 关联文档：[M3 收尾](archive/010-m3-frontend-wrapup.md)、[日志展示](012-subtask-log-parity.md)、[任务配置与设置页联动](013-task-settings-linkage.md)、[资源接口](archive/014-resource-data-api.md)、[Copilot](016-copilot-parity.md)、[工具箱](017-toolbox-parity.md)、[全局设置](018-global-settings-parity.md)、[作战日报](019-daily-report.md)、[更新](020-update-parity.md)、[后续需求](003-backlog.md)、[连接设置](004-connection-settings.md)。
+> 关联文档：[M3 收尾](archive/010-m3-frontend-wrapup.md)、[日志展示](012-subtask-log-parity.md)、[任务配置与设置页联动](013-task-settings-linkage.md)、[资源接口（一）](archive/014-resource-data-api.md)、[资源接口（二）](023-resource-data-api-parity.md)、[Copilot](016-copilot-parity.md)、[工具箱](017-toolbox-parity.md)、[全局设置](018-global-settings-parity.md)、[作战日报](019-daily-report.md)、[更新](020-update-parity.md)、[后续需求](003-backlog.md)、[连接设置](004-connection-settings.md)。
 > 本文是**缺口盘点与优先级排序**，沿用 [M3 前端决策](archive/005-m3-frontend.md)和[项目决策](000-overview.md)。动工前把对应条目移入[当前里程碑](002-mvp.md)并补验收标准；涉及新 API / 配置 schema / 任务类型注册的条目先同步[架构说明](001-architecture.md)。
 
 ## 原则
@@ -106,19 +106,19 @@
   - [x] `Recruit.preserve_tags`（string_array；前端补标签多选，`skip_robot` 标为弃用）。
   - [x] `Roguelike` 缺失的核心参数：`investment_with_more_score`、`core_char`、`core_char_list`、`use_support`、`collectible_mode_roles`、`collectible_mode_core_char_list`，以及 WPF 当前发送的 `blackflow_*` / `start_with_seed` / `seed` / `stop_at_max_level` / `stop_when_investment_full` 等（按 WPF 实际序列化清单核对）。
   - [x] 枚举化：`Recruit.extra_tags_mode` 补 values 与文案；`Infrast.drones` 改为 enum（对齐 core 合法取值）；`Roguelike.mode` / `difficulty` 提供可选值与展示。
-  - [ ] `Mall.formation_index` 提供编队候选数据源（归资源/数据接口，未做）。
+  - [x] `Mall.formation_index` 沿用 WPF 固定的“当前编队”0 与 1–4 编队编号，不新增编队资源接口；表单仍需把裸数字改为下拉。
 - [ ] **最新 WPF 序列化对账（pull 后必做）**：按当前 `MaaWpfGui/Models/AsstTasks/*` 与 `Configuration/Single/MaaTask/*` 重新核对 descriptor 与字段类型/默认值/运行中可编辑性：
   - `Award`：新增月度兑换字段（见 P2.4）；
   - [x] `Recruit`：GUI 开关、星级时间、Tag 规范化、派生字段与运行中改参已核对，见 P2.1；
   - [x] `Fight` 已核对关卡归一化、GUI 偏好与 core 字段分离、启停和运行中改参，见 P2.3。
   - `Roguelike`：核对最新 `RoguelikeTask`/`AsstRoguelikeTask` 字段（`StartingOpers` 数组、`FindPlaytimeTarget`、BlackFlow 结局/快进/开局动物、Sami 密文板、`stop_at_final_boss`/`stop_when_deposit_full`/`stop_when_level_max`、`start_with_seed`/`seed` 等），不沿用旧清单；
   - `DepotMaintain`/`UserDataUpdate` 字段按 P3.4 当前 WPF 配置对账。
-- [ ] **资源/数据接口**（需后端或配置提供；关卡/活动切片已落地并[归档](archive/014-resource-data-api.md)，工具箱/小游戏数据见 [017](017-toolbox-parity.md)）：
+- [ ] **资源/数据接口**（需后端或配置提供；已落地接口与新增接口拆分见[资源接口（二）](023-resource-data-api-parity.md)）：
   - [x] 关卡清单与今日开放/过期状态、活动到期信息：`GET /api/resources/stages` 常驻骨架 + `stages.json` 元数据 + `StageActivityV2` 联网/缓存、活动状态与 `resourceCollection` 联动已于 2026-12-30 在 daemon 落地（014）。P2.3 已接入动态关卡目录。
   - [x] 材料清单与图标、仓库库存：`GET /api/resources/items`、`GET /api/resources/items/{id}/icon`、`GET /api/depot` 与单次识别已落地。Debug → 材料与仓库可试算目标库存缺口，见 [001](001-architecture.md#物品目录与仓库库存)。Fight 表单见 P2.3，同轮掉落增量回写另列待办。
   - [x] 公招 Tag 字典（用于优先级/保留标签多选）：`GET /api/resources/recruit-tags` 已落地（[001](001-architecture.md) 契约已同步，2026-12-29）；前端选择器见 P2.1；
   - [x] 干员列表与头像：`GET /api/resources/operators` 和 `GET /api/resources/operators/{id}/avatar` 已落地，支持在 Debug → 干员资源测试，见 [001](001-architecture.md#干员目录与头像)。培养计划、Roguelike 开局干员、Fiammetta 目标的候选限制与表单接入分别归 P3.4、P3.3、P2.2；
-  - [ ] 编队列表、基建方案文件列表、主题列表等。
+  - [ ] 动态小游戏目录、基建方案目录/详情/导入、肉鸽主题与开局候选聚合见[资源接口（二）](023-resource-data-api-parity.md)。编队编号和 SwitchTheme 主题名经审计不需要后端列表接口。
 
 > 实施记录：展示/联动元数据放前端 `param-layout.ts`（`(type, field)` 注册表），descriptor 只保留数据形态与校验事实；新增常规设置/高级设置 Tabs 分区（替换原高级折叠区；无高级字段时保留并禁用高级 Tab、条目切换回常规、错误分区自动跳转并在 Tab 上计错）、联动显隐/禁用、tooltip 图标及非空 descriptor 的「高级：编辑原始 JSON」折叠区（复用 `RawParamsEditor`，收进高级 Tab，无高级 Tab 时回退到常规 Tab）。新增 descriptor 字段：`Recruit.preserve_tags`；`Roguelike` 补 `roles`、`core_char`、`use_support`、`core_char_list`、`stop_at_max_level`、`investment_with_more_score`、`investments_count`、`stop_when_investment_full`、`use_nonfriend_support`、`collectible_mode_start_list`、`collectible_mode_roles`、`collectible_mode_core_char_list`、`expected_collapsal_paradigms`、`monthly_squad_auto_iterate`、`monthly_squad_check_comms`、`deep_exploration_auto_iterate`、`start_with_seed`、`blackflow_strategy`、`blackflow_start_animals`、`blackflow_start_rewards`、`blackflow_start_utopia`、`blackflow_start_reward_priority`。核对结论：core 只有 `start_with_seed`（无 `seed` 参数）；`blackflow_cultivation_target` / `blackflow_diagnostics` 等当前 WPF 不发送，仍可经原始 JSON 透传。`Recruit.extra_tags_mode` / `Infrast.drones` / `Roguelike.mode` 严格枚举校验（旧配置非法值会以 `invalid_field` 提示并可在表单中改选，不静默迁移）；`Roguelike.difficulty` 保持 int，由前端按主题静态最大难度表生成 Select；`Roguelike.mode` 前端按主题过滤候选项（保留当前旧值回显）；`Mall.formation_index` 保留数字输入。tooltip 复用 WPF `.Tip`（含 `{key=}` 引用闭环），WPF 无说明的高危字段补 `Web.Task.Help.*`。
 
@@ -175,7 +175,7 @@
 
 ### P2.4 Mall / Award / StartUp
 
-- [ ] **Mall**：`formation_index` 改为编队下拉（需编队列表数据源/接口）；访好友与信用作战的「仅一次/天」开关及任务级存储（WPF GUI 编排字段 `CreditFightLastTime`/`VisitFriendsLastTime`，不发送 core）；`credit_fight` → 编队控件的联动启用；优先列表/黑名单（`first_list`/`blacklist` 编辑与默认值）、`OnlyBuyDiscount`/`ReserveMaxCredit`/`ShoppingIgnoreBlackListWhenFull` 等已有字段的联动与 tooltip；接收室提示块；tooltip 补全。
+- [ ] **Mall**：`formation_index` 改为 WPF 固定范围的编队下拉（当前编队 0、编队 1–4，不新增后端列表接口）；访好友与信用作战的「仅一次/天」开关及任务级存储（WPF GUI 编排字段 `CreditFightLastTime`/`VisitFriendsLastTime`，不发送 core）；`credit_fight` → 编队控件的联动启用；优先列表/黑名单（`first_list`/`blacklist` 编辑与默认值）、`OnlyBuyDiscount`/`ReserveMaxCredit`/`ShoppingIgnoreBlackListWhenFull` 等已有字段的联动与 tooltip；接收室提示块；tooltip 补全。
 - [ ] **Award**：对齐上游 `AwardTask`/`AsstAwardTask`：
   - 基础：`award`/`mail`/`recruit`（标签修正为「每日免费单抽」）/`orundum`/`mining`/`specialaccess`/`signinevent`；
   - **凭证交易所月度兑换**：绿票商店（`green_ticket_store` + 第一层全部购买 `green_ticket_floor1` + 第二层寻访凭证 `green_ticket_floor2_headhunting_permit` + 招聘许可 `green_ticket_floor2_recruitment_permit`）、黄票商店（`yellow_ticket_store` + 寻访凭证 `yellow_ticket_headhunting_permit` + 模组数据块 `yellow_ticket_module_data_block`）、红票商店（`red_ticket_store` + 模组数据块 `red_ticket_module_data_block`）；子选项在总开关开启时启用并按 WPF 语义序列化（仅发送 core 实际字段）；
