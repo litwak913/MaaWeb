@@ -142,10 +142,11 @@
 				</Empty.Header>
 			</Empty.Root>
 		{:else}
+			<!-- 窄屏单列没有固定行高，限制滚动区高度以免多行日志撑开整个虚拟列表。 -->
 			<div
 				bind:this={scrollEl}
 				onscroll={handleScroll}
-				class="min-h-0 flex-1 overflow-y-auto px-2 py-1"
+				class="min-h-0 flex-1 overflow-y-auto px-2 py-1 max-lg:max-h-[60svh]"
 			>
 				<div class="relative w-full" style={`height: ${$virtualizer.getTotalSize()}px`}>
 					{#each $virtualizer.getVirtualItems() as row (row.key)}

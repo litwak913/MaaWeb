@@ -57,12 +57,8 @@ export function stageDropStats(value: unknown): DropStat[] {
 	return stats.sort((a, b) => b.addQuantity - a.addQuantity || b.quantity - a.quantity);
 }
 
-function tagNames(value: unknown): string[] {
-	return Array.isArray(value)
-		? value
-				.filter((tag): tag is string => typeof tag === 'string' && tag.trim() !== '')
-				.map((tag) => tag.trim())
-		: [];
+function stringList(value: unknown): string[] {
+	return Array.isArray(value) ? value.map(text).filter(Boolean) : [];
 }
 
 function starLevel(value: unknown): number {
@@ -88,7 +84,7 @@ export function recruitLogResult(params: LogEntry['params']) {
 	const nativeGroups: RecruitCombination[] = [];
 	for (const row of rows) {
 		if (!isRecord(row)) continue;
-		const tags = tagNames(row.tags);
+		const tags = stringList(row.tags);
 		const opers = recruitOperators(row.opers);
 		if (tags.length || opers.length)
 			nativeGroups.push({ tags, opers, level: starLevel(row.level) });
@@ -96,7 +92,7 @@ export function recruitLogResult(params: LogEntry['params']) {
 	const native = nativeGroups.length > 0;
 	const groups: RecruitCombination[] = [...nativeGroups];
 	if (!native) {
-		const tags = tagNames(params.tags);
+		const tags = stringList(params.tags);
 		const opers = recruitOperators(params.opers);
 		if (tags.length || opers.length) groups.push({ tags, opers, level: starLevel(params.level) });
 	}
@@ -116,23 +112,80 @@ export function recruitLogTags({ kind, params }: LogEntry): string[] {
 	switch (kind) {
 		case 'recruit_tags_detected':
 		case 'recruit_tags_selected':
-			return tagNames(params.tags);
+			return stringList(params.tags);
 		case 'recruit_special_tag':
 		case 'recruit_preserved_tag':
 		case 'recruit_robot_tag':
-			return tagNames([params.tag]);
+			return stringList([params.tag]);
 		default:
 			return [];
 	}
 }
 
 function formatFacility({ facility, index }: LogEntry['params']): string {
-	if (typeof facility !== 'string' || !facility) {
-		return '';
-	}
-	const key = facilityLabelKey(facility);
-	const name = key ? t(key) : facility;
+	const id = text(facility);
+	if (!id) return '';
+	const key = facilityLabelKey(id);
+	const name = key ? t(key) : id;
 	return isCount(index) ? `${name} ${String(index + 1).padStart(2, '0')}` : name;
+}
+
+// InfrastProductionTask 识别当前产物和切换成功时使用的名称不同。
+const PRODUCT_KEYS = new Map<string, MessageKey>([
+	['CombatRecord', 'Web.Log.Infrast.Product.CombatRecord'],
+	['MiddleBattleRecord', 'Web.Log.Infrast.Product.MiddleBattleRecord'],
+	['PureGold', 'Web.Log.Infrast.Product.PureGold'],
+	['OriginStone', 'Web.Log.Infrast.Product.OriginiumShard'],
+	['OriginiumShard', 'Web.Log.Infrast.Product.OriginiumShard'],
+	['Chip', 'Web.Log.Infrast.Product.Chip'],
+	['Money', 'Web.Log.Infrast.Product.Money'],
+	['SyntheticJade', 'Web.Log.Infrast.Product.SyntheticJade']
+]);
+
+function formatProduct(entry: LogEntry): string {
+	const { kind, params, message } = entry;
+	const id = text(params.product);
+	const key = PRODUCT_KEYS.get(id);
+	const product = key ? t(key) : id;
+	let label = tm(message);
+	if (product && kind === 'product_incorrect') {
+		label = t('Web.Log.Infrast.ProductMismatch', { product });
+	} else if (product && kind === 'product_changed') {
+		label = t('Web.Log.Infrast.ProductChanged', { product });
+	} else if (product) {
+		label = t('Web.Log.Infrast.ProductError', { message: label, product });
+	}
+	return [formatFacility(params), formatError(entry, label)].filter(Boolean).join(' · ');
+}
+
+function formatRecycleProducts({ params, message }: LogEntry): string {
+	const lines = [tm(message)];
+	if (!Array.isArray(params.drops)) return lines[0];
+	for (const drop of params.drops) {
+		if (!isRecord(drop)) continue;
+		const name = text(drop.itemName) || text(drop.itemId);
+		if (!name) continue;
+		lines.push(
+			isCount(drop.quantity)
+				? t('Web.Log.Infrast.RecycleItem', { name, quantity: drop.quantity })
+				: name
+		);
+	}
+	return lines.join('\n');
+}
+
+function formatTraining({ kind, params, message }: LogEntry): string {
+	const parts = [text(params.operator), text(params.skill)];
+	if (isCount(params.level, 1) && params.level <= 3) {
+		parts.push(t('Web.Log.Infrast.TrainingLevel', { level: params.level }));
+	}
+	const time = text(params.time);
+	parts.push(
+		kind === 'infrast_training_time_left' && time
+			? t('Web.Log.Infrast.TrainingTimeLeft', { time })
+			: tm(message)
+	);
+	return parts.filter(Boolean).join(' · ');
 }
 
 function formatFightTimes(params: LogEntry['params']): string {
@@ -161,9 +214,8 @@ function subtaskErrorLabel({ message, params, what, why }: LogEntry): string {
 	return what?.trim() && what !== name && what !== why ? `${label} · ${what}` : label;
 }
 
-function formatError(entry: LogEntry): string {
+function formatError(entry: LogEntry, label = tm(entry.message)): string {
 	const { kind, message, why } = entry;
-	const label = kind === 'subtask_error' ? subtaskErrorLabel(entry) : tm(message);
 	if (!why?.trim() || (kind === 'drops_recognition_error' && why === 'recognition error')) {
 		return label;
 	}
@@ -234,6 +286,28 @@ export function formatSubtask(entry: LogEntry): string {
 		}
 		case 'stage_queue_unable_to_agent':
 			return [stage, tm(message)].filter(Boolean).join(' · ');
+		case 'enter_facility': {
+			const facility = formatFacility(params);
+			return facility ? t('Asst.Infrast.ThisFacility') + facility : tm(message);
+		}
+		case 'product_incorrect':
+		case 'product_unknown':
+		case 'product_changed':
+		case 'product_change_fail':
+			return formatProduct(entry);
+		case 'infrast_recycle_product':
+			return formatRecycleProducts(entry);
+		case 'infrast_training_completed':
+		case 'infrast_training_time_left':
+			return formatTraining(entry);
+		case 'infrast_rooms_not_configured':
+		case 'infrast_confirm_button':
+		case 'not_enough_staff':
+			return [formatFacility(params), tm(message)].filter(Boolean).join(' · ');
+		case 'credit_full_only_buy_discount':
+			return isCount(params.credit)
+				? t('Web.Log.Mall.CreditOverflow', { credit: params.credit })
+				: tm(message);
 		case 'recruit_support_operator':
 			return typeof params.name === 'string' && params.name.trim()
 				? t('Asst.Recruit.SupportOperator', [params.name])
@@ -253,11 +327,20 @@ export function formatSubtask(entry: LogEntry): string {
 			return isCount(params.current)
 				? t('Asst.Recruit.PermitReserved', [params.current])
 				: tm(message);
-		case 'not_enough_staff':
-			return [formatFacility(params), tm(message)].filter(Boolean).join(' · ');
 		case 'penguin_upload_skipped':
 			return [stage, formatError(entry)].filter(Boolean).join(' · ');
+		case 'unknown_task': {
+			// WPF 收到 UnknownTask 后会主动停队列，MaaWeb 只报告当前错误。
+			const tasks = stringList(params.tasks);
+			const label = tasks.length
+				? t('Web.Log.UnknownTaskInChain', { tasks: tasks.join(', ') })
+				: tm(message);
+			return entry.why?.trim()
+				? formatError(entry, label)
+				: t('Web.Log.UnknownTaskHint', { message: label });
+		}
 		case 'subtask_error':
+			return formatError(entry, subtaskErrorLabel(entry));
 		case 'recruit_error':
 		case 'drops_recognition_error':
 		case 'check_stage_invalid':

@@ -4,11 +4,10 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 
 const LOCALES = ['zh-cn', 'en-us'];
 const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/lib/i18n/locales');
-// 键值均为双引号字符串字面量，允许值跨行书写
-const ENTRY_RE = /"((?:[^"\\]|\\.)+)"\s*:\s*"((?:[^"\\]|\\.)*)"/gs;
 
 const errors = [];
 const catalogs = {};
@@ -16,15 +15,23 @@ const catalogs = {};
 for (const locale of LOCALES) {
 	const file = path.join(dir, `${locale}.ts`);
 	const entries = new Map();
-	const source = readFileSync(file, 'utf8').replace(/^\s*\/\/.*$/gm, '');
-	for (const match of source.matchAll(ENTRY_RE)) {
-		const key = JSON.parse(`"${match[1]}"`);
-		if (entries.has(key)) {
-			errors.push(`${locale}: duplicate key "${key}"`);
-			continue;
+	// 从 TS 语法树读取字面量，兼容 Prettier 的单双引号，且重复键不会被覆盖。
+	const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest);
+	ts.forEachChild(source, function visit(node) {
+		if (ts.isPropertyAssignment(node) && ts.isStringLiteral(node.name)) {
+			const key = node.name.text;
+			if (entries.has(key)) {
+				errors.push(`${locale}: duplicate key "${key}"`);
+			} else if (!ts.isStringLiteral(node.initializer)) {
+				errors.push(`${locale}: expected a string literal for "${key}"`);
+			} else {
+				entries.set(key, node.initializer.text);
+			}
+			return;
 		}
-		entries.set(key, JSON.parse(`"${match[2]}"`));
-	}
+		ts.forEachChild(node, visit);
+	});
+	if (!entries.size) errors.push(`${locale}: no messages found`);
 	catalogs[locale] = entries;
 }
 

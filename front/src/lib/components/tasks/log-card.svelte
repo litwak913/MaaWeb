@@ -2,7 +2,7 @@
 	import { Badge } from '$lib/components/ui/badge/index.js';
 	import { formatClock, t, tm } from '$lib/i18n/index.svelte.js';
 	import { cn } from '$lib/utils.js';
-	import { usesParamsSummary, type LogEntry, type LogLevel } from '$lib/api/run-log.svelte.js';
+	import type { LogEntry, LogLevel } from '$lib/api/run-log.svelte.js';
 	import { formatChainName } from '$lib/tasks/log-format.js';
 	import {
 		formatSubtask,
@@ -44,43 +44,6 @@
 	function isRecord(value: unknown): value is Record<string, unknown> {
 		return typeof value === 'object' && value !== null && !Array.isArray(value);
 	}
-
-	function formatParamValue(value: unknown): string {
-		if (typeof value === 'string') {
-			return value;
-		}
-		if (typeof value === 'number' || typeof value === 'boolean') {
-			return String(value);
-		}
-		if (Array.isArray(value)) {
-			return value
-				.map((item) =>
-					typeof item === 'object' && item !== null ? JSON.stringify(item) : String(item)
-				)
-				.join(', ');
-		}
-		if (typeof value === 'object' && value !== null) {
-			return JSON.stringify(value);
-		}
-		return '';
-	}
-
-	const paramsSummary = $derived.by(() => {
-		if (!usesParamsSummary(entry.kind)) {
-			return '';
-		}
-		const parts: string[] = [];
-		for (const [key, value] of Object.entries(entry.params)) {
-			if (value === undefined || value === null || value === '') {
-				continue;
-			}
-			const text = formatParamValue(value);
-			if (text.length > 0) {
-				parts.push(`${key}: ${text}`);
-			}
-		}
-		return parts.join(' · ');
-	});
 
 	const stageDrops = $derived.by(() => {
 		const params = entry.params;
@@ -288,7 +251,7 @@
 					{entry.params.doc}
 				</div>
 			{/if}
-			<div class={cn('text-sm wrap-anywhere', LEVEL_TEXT[entry.level])}>
+			<div class={cn('text-sm wrap-anywhere whitespace-pre-line', LEVEL_TEXT[entry.level])}>
 				{formatSubtask(entry)}
 			</div>
 			{#if entry.kind === 'copilot_action' && typeof entry.params.elapsed_time === 'number' && entry.params.elapsed_time >= 0}
@@ -308,9 +271,6 @@
 							: 'Asst.Drop.NoDrop'
 					)}
 				</div>
-			{/if}
-			{#if paramsSummary}
-				<div class="mt-0.5 text-xs break-words text-muted-foreground">{paramsSummary}</div>
 			{/if}
 		</div>
 	</div>

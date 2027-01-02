@@ -51,20 +51,22 @@
 
 **Infrast / Award / Mall**
 
-- [ ] `enter_facility`：本地化设施名 + 两位序号（对齐 WPF「当前设施: 贸易站 03」），隐藏原始 `facility/index`
-- [ ] `infrast_recycle_product`：标题 + 产物逐行列表（对齐 WPF 回收站产出），不显示原始 `drops` JSON/数组摘要
-- [ ] `product_incorrect`、`product_unknown`、`product_changed`、`product_change_fail`、`infrast_confirm_button`：核对语义与必要参数（设施/产物名若存在则本地化展示）
-- [ ] `infrast_training_idle`、`infrast_training_completed`、`infrast_training_time_left`、`infrast_rooms_not_configured`：消费技能/时间等参数生成完整句
-- [ ] `credit_full_only_buy_discount`：带信用点数值的可读文案（对齐 WPF 显示 `credit`）
-- [ ] `credit_fight_completed`、`visit_completed`、`dorm_double_confirmed`、`clue_exchange_unlocked`：核对完整句，必要时接入干员/线索等参数
-- [ ] `unknown_task` 等错误类：展示关键原因，隐藏 `taskchain/taskid/subtask` 内部字段（`start_game_failed` / `stop_game_failed` 已在 Fight / StartUp 完成）
+- [x] `enter_facility`：本地化设施名，零基 `index` 加一并补足两位，如「当前设施: 贸易站 03」。未知设施保留原名，缺序号时只展示名称。
+- [x] `infrast_recycle_product`：标题下按 `drops` 原顺序逐行显示名称和数量。缺名称时回退到 `itemId`，缺数量时只显示名称。
+- [x] `product_incorrect`、`product_unknown`、`product_changed`、`product_change_fail`：有设施或产物时显示本地化名称，区分当前产物与切换后的产物。兼容 Core 的 `OriginStone` / `OriginiumShard` 等不同标识。`infrast_confirm_button` 表示已确认干员安排。
+- [x] `infrast_training_idle`、`infrast_training_completed`、`infrast_training_time_left`：区分训练室空闲、训练完成与训练中，按回调展示干员、技能、专精等级和剩余时间。`infrast_rooms_not_configured` 提示从该房间起未配置排班，保持原样。
+- [x] `credit_full_only_buy_discount`：说明仅购买折扣商品后信用点超限，有 `credit` 时显示余额。
+- [x] `credit_fight_completed`、`visit_completed`、`dorm_double_confirmed`、`clue_exchange_unlocked`：复用 WPF 任务名、调动确认和线索交流文案。这些 ProcessTask 节点没有干员或线索明细。
+- [x] `unknown_task`：列出 `tasks` 中的未定义任务名并展示 `why`，缺原因时提示资源可能损坏或版本不匹配。隐藏内部字段，不推断整个队列已停止。
+
+Award 目前通过任务链分节与汇总展示领取奖励的执行结果。月度兑换节点的归一化与执行记录见 [027](027-schedule-kernel.md)。本节沿用现有 WS 契约。
 
 **TaskChain / 错误通用**
 
 - [x] `task_chain_*` 分节与 `completed` 汇总卡沿用原结构，按任务类型描述符本地化链名，未知链保留原名。耗时和错误码用徽标展示，`OutOfMemory` / `GpuDeviceRemoved` 附简短说明。`extra` 保留 `what` / `why` 原文，隐藏参数摘要。`finished_tasks` 可能含失败项，显示为「已执行任务」；按 `chains[].status` 提示本轮是否有任务出错。
 - [x] `subtask_error` 通用兜底：按实际提供的 `subtask`、`what`、`why` 组合错误文案，省略重复信息；缺少上下文时仍显示「子任务出错」。
   > 保留 native SwitchTheme 实测后的过滤规则：`ProcessTask` 非 `UnknownTask` 的探测/翻页未命中过滤，`Mall` 的 `VisitBegin` 例外发 `mall_visit_ignored` 警告。`SwitchTheme` 精选结果沿用 WPF `TaskQueue.SwitchTheme.*` 文案与插值。
-- [x] 错误类 `why` 映射表：Fight / StartUp / Recruit 与通用 `subtask_error` 共用 `front/src/lib/tasks/subtask-log.ts` 的 WPF `GetLocalizedWhy` 映射，未收录值原样返回。
+- [x] 错误类 `why` 映射表：Fight / StartUp / Recruit、基建产物、`unknown_task` 与通用 `subtask_error` 共用 `front/src/lib/tasks/subtask-log.ts` 的 WPF `GetLocalizedWhy` 映射，未收录值原样返回。
 
 ### P2 · 交互增强（可选，不阻塞）
 

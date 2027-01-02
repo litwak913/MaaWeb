@@ -431,7 +431,8 @@ front/
 - **长草页 `/`**：
   - **表单与布局**：桌面从左到右为队列与启停按钮、参数表单、日志流，移动端上下堆叠。切换任务回到常规设置；无高级字段时禁用高级页签，原始 JSON 编辑器移至常规页签。Fight 与 Infrast 使用专用表单（常规/高级分区，镜像 WPF 面板），其余类型走通用字段行；Infrast 表单按 `mode` 联动显隐，自定义模式提供方案下拉、导入与按 `period` 自动选择，设施顺序存 `gui.infrast.rooms`（详见[任务级 GUI 状态](#任务级-gui-状态与自动公招)）。
   - **队列交互**：行内提供复制、重命名、删除，右键菜单提供上移、下移。拖拽重排由 `tasksSession.reorderTask` 同步选中项与条目状态，运行中锁定结构。
-  - **保存与同步**：`tasksSession` 显式保存队列，按 `live_indices` 标识热更新。运行中用 `task_chain`、`completed` 跟踪进度，每 3 秒拉取状态，WS 重连后刷新状态和队列。`runLog` 常驻订阅链事件与 `subtask`，单独渲染掉落和公招结果。
+  - **保存与同步**：`tasksSession` 显式保存队列，按 `live_indices` 标识热更新。运行中用 `task_chain`、`completed` 跟踪进度，每 3 秒拉取状态，WS 重连后刷新状态和队列。
+  - **运行日志**：`runLog` 常驻订阅 `task_chain`、`subtask` 和 `completed`，保留最近 1000 条，重连清空。前端按 `kind` 和当前事件的 `params` 在渲染时生成双语文案，不输出参数摘要。设施序号从 1 开始，回收站产出按回调顺序逐行显示。`stage_drops` 和 `recruit_result` 使用专用卡片，`core_event` 和未知 kind 显示 `what` / `why` 原文。详见[日志展示计划](012-subtask-log-parity.md)。
   - **自动连接与断开**：未连接时点击开始会自动连接，期间锁定结构与保存，可用「取消连接」取消后续启动。每 3 秒查询状态，结合 `task_chain`、`start_failed` 更新界面；缺配置时引导前往连接设置。已连接时日志面板显示「断开连接」，仅空闲时可用，断开后刷新状态。
 - **小工具页 `/tools`** 由 `tools/index.svelte` 重定向至 `/tools/peep`，替换当前历史记录。
   - `tools/layout.svelte` 按 WPF `ToolboxView` 顺序显示公招识别、干员识别、仓库识别、牛牛抽卡、牛牛监控、牛杂、牛币（教程关卡）。选中项由子路由决定。窄屏下 Tab 栏可横向滚动，直达、切换或窗口变窄时自动将选中项滚入可视区。

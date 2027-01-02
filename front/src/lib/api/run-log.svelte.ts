@@ -15,34 +15,25 @@ const BUFFER_LIMIT = 1000;
 
 export type LogLevel = 'info' | 'success' | 'warning' | 'error';
 
-/** 012 尚未迁移的条目暂留参数摘要，避免丢失设施等信息。 */
-const LEGACY_SUMMARY_KEYS = {
+/** 后端 EventNormalizer 精选的 subtask kind → 文案键。 */
+export const SUBTASK_KIND_KEYS = {
 	enter_facility: 'Web.Log.Kind.enter_facility',
-	product_incorrect: 'Web.Log.Kind.product_incorrect',
-	product_unknown: 'Web.Log.Kind.product_unknown',
-	product_changed: 'Web.Log.Kind.product_changed',
-	product_change_fail: 'Web.Log.Kind.product_change_fail',
-	infrast_recycle_product: 'Web.Log.Kind.infrast_recycle_product',
+	product_incorrect: 'Asst.Infrast.ProductIncorrect',
+	product_unknown: 'Asst.Infrast.ProductUnknown',
+	product_changed: 'Asst.Infrast.ProductChanged',
+	product_change_fail: 'Asst.Infrast.ProductChangeFail',
+	infrast_recycle_product: 'Asst.Infrast.RecycleProduct',
 	infrast_confirm_button: 'Web.Log.Kind.infrast_confirm_button',
-	infrast_training_idle: 'Web.Log.Kind.infrast_training_idle',
-	infrast_training_completed: 'Web.Log.Kind.infrast_training_completed',
+	infrast_training_idle: 'Asst.Infrast.TrainingIdle',
+	infrast_training_completed: 'Asst.Infrast.TrainingCompleted',
 	infrast_training_time_left: 'Web.Log.Kind.infrast_training_time_left',
 	infrast_rooms_not_configured: 'Web.Log.Kind.infrast_rooms_not_configured',
 	credit_full_only_buy_discount: 'Web.Log.Kind.credit_full_only_buy_discount',
 	unknown_task: 'Web.Log.Kind.unknown_task',
-	dorm_double_confirmed: 'Web.Log.Kind.dorm_double_confirmed',
+	dorm_double_confirmed: 'Asst.Infrast.DormDoubleConfirmed',
 	credit_fight_completed: 'Web.Log.Kind.credit_fight_completed',
 	visit_completed: 'Web.Log.Kind.visit_completed',
-	clue_exchange_unlocked: 'Web.Log.Kind.clue_exchange_unlocked'
-} as const;
-
-export function usesParamsSummary(kind: string): boolean {
-	return Object.hasOwn(LEGACY_SUMMARY_KEYS, kind);
-}
-
-/** 后端 EventNormalizer 精选的 subtask kind → 文案键。 */
-export const SUBTASK_KIND_KEYS = {
-	...LEGACY_SUMMARY_KEYS,
+	clue_exchange_unlocked: 'Asst.Infrast.ClueExchangeUnlocked',
 	copilot_action: 'Asst.Copilot.CurrentSteps',
 	copilot_file_read_error: 'Copilot.FileReadError',
 	copilot_stage_not_supported: 'Asst.Copilot.UnsupportedStages',
