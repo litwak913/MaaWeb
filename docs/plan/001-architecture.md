@@ -388,6 +388,9 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 目录内应含 `MaaCore.dll`/`libMaaCore.so` 与 `resource/`；`AsstSetUserDir` 指向用户数据目录，`AsstLoadResource` 传 resource 的**上级目录**。资源按客户端分组/平台差异加载（含 PC 模式 `platform_diff/PC/resource` 与外服 `platform_diff/PC/global/<client>/resource`）的规则与重载/重启策略见 [013](013-task-settings-linkage.md) S4、[004](004-connection-settings.md) C3 与 [020](020-update-parity.md)，落地前补入本文件 core 装载说明。
 任一环节失败 → 结构化错误（哪个路径、缺什么、怎么修），禁止半初始化状态。
 Native 装载直接使用 `CoreDirProbe` 返回的 `lib_path`（命中目录内的动态库完整路径，符号链接原样保留）。
+
+`CoreNative::load` 只在实际装载失败时读取系统错误，不额外加载或卸载 MaaCore。错误码仍为 `dlopen_failed`，`detail` 包含库路径、系统错误和[修复建议](../../webui/src/core/load_diagnostics.cpp)。Windows 立即保存 `GetLastError()`，用 `FormatMessageW` 取系统文本并转成 UTF-8。126 提示检查依赖 DLL 和 VC++ 运行库，193 提示检查架构，127 和 1114 分别提示入口点和初始化失败。Linux / macOS 保留 `dlerror()` 原文，能识别缺失依赖时列出文件名和检查命令（`ldd` / `otool -L`），位数或架构不匹配时单独提示。错误文本只用于诊断，启动决策仍依据结构化结果和目录来源。
+
 装载与降级（D20）：`--skip-core` 显式 Stub；**`--core-dir` 显式给出时独占候选链**（CLI 显式即整体覆盖，不做链内回落），探测或装载失败一律拒启——显式意图不容静默回落；非 skip 自动探测（env / exe 同目录）命中后 `dlopen` → 失败警告 + 降级 Stub，未命中警告 + 降级 Stub；降级事实经 `core_mode` 如实上报。
 
 ## desktop 模块结构

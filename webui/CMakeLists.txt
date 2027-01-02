@@ -18,6 +18,7 @@ add_library(
     src/core/core_native.cpp
     src/core/core_paths.cpp
     src/core/core_stub.cpp
+    src/core/load_diagnostics.cpp
     src/recognition/recognition_store.cpp
     src/http/debug_auth_bypass.cpp
     src/http/embedded_front.cpp

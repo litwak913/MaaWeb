@@ -2,6 +2,7 @@
 
 #include "core/asst/AsstCaller.h"
 #include "core/asst/AsstPort.h"
+#include "core/load_diagnostics.h"
 #include "core/task_contract.h"
 #include "util/path_encoding.h"
 
@@ -11,6 +12,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <mutex>
 #include <shared_mutex>
 #include <string>
@@ -32,6 +34,28 @@ namespace {
     // 句柄类型。装载成功后永不关闭（见 CoreNative 类注释）
 #if defined(_WIN32)
     using LibHandle = HMODULE;
+
+    std::string windows_error_message(DWORD code)
+    {
+        wchar_t* buffer = nullptr;
+        const DWORD length = ::FormatMessageW(
+            FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+            nullptr, code, 0, reinterpret_cast<LPWSTR>(&buffer), 0, nullptr);
+        if (length == 0) {
+            return { }; // 仍由 windows_load_error 给出错误码和建议
+        }
+        const std::unique_ptr<wchar_t, decltype(&::LocalFree)> message(buffer, ::LocalFree);
+        const int chars = static_cast<int>(length);
+        const int size = ::WideCharToMultiByte(CP_UTF8, 0, message.get(), chars, nullptr, 0, nullptr, nullptr);
+        if (size == 0) {
+            return { };
+        }
+        std::string utf8(size, '\0');
+        if (::WideCharToMultiByte(CP_UTF8, 0, message.get(), chars, utf8.data(), size, nullptr, nullptr) == 0) {
+            return { };
+        }
+        return utf8;
+    }
 #else
     using LibHandle = void*;
 #endif
@@ -40,10 +64,10 @@ namespace {
     std::string open_library(LibHandle& handle, const std::filesystem::path& path)
     {
 #if defined(_WIN32)
-        handle = ::LoadLibraryW(path.wstring().c_str());
+        handle = ::LoadLibraryW(path.c_str());
         if (handle == nullptr) {
-            return "LoadLibraryW 失败（GetLastError=" + std::to_string(::GetLastError())
-                + "）。检查依赖 DLL 是否齐备、位数是否匹配（x64）";
+            const DWORD code = ::GetLastError();
+            return windows_load_error(code, windows_error_message(code));
         }
         return { };
 #else
@@ -62,9 +86,7 @@ namespace {
         );
         if (handle == nullptr) {
             const char* error = ::dlerror();
-            return std::string("dlopen 失败: ").append(error != nullptr ? error : "未知原因")
-                + "。常见原因：core 的依赖库（MaaUtils/opencv/onnxruntime 等）不可解析——"
-                  "确认其与 MaaCore 动态库同目录，或以 ldd 检查缺失项";
+            return posix_load_error(error != nullptr ? error : "");
         }
         return { };
 #endif

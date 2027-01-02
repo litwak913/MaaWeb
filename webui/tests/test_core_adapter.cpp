@@ -4,6 +4,7 @@
 #include "core/core_native.h"
 #include "core/core_paths.h"
 #include "core/core_stub.h"
+#include "core/load_diagnostics.h"
 #include "core/maa_core_adapter.h"
 #include "recognition/recognition_store.h"
 #include "resources/stage_catalog.h"
@@ -162,6 +163,68 @@ TEST_CASE("CoreNative::load：文本文件冒充动态库时返回 dlopen_failed
     const auto result = native.load({ lib, tmp.path, tmp.path });
     CHECK_FALSE(result.ok);
     CHECK(result.code == "dlopen_failed");
+    CHECK(result.detail.find(maaweb::webui::util::path_to_utf8(lib)) != std::string::npos);
+#if defined(_WIN32)
+    CHECK(result.detail.find("GetLastError=") != std::string::npos);
+#else
+    CHECK(result.detail.find("dlopen 失败") != std::string::npos);
+    CHECK(result.detail.find("无法加载依赖库") == std::string::npos);
+#endif
+}
+
+TEST_CASE("core 装载诊断：Win32 保留错误码与系统文本，按错误码给出修复建议")
+{
+    const auto missing = core::windows_load_error(126, "找不到指定的模块。\r\n");
+    CHECK(missing.find("GetLastError=126") != std::string::npos);
+    CHECK(missing.find("找不到指定的模块。") != std::string::npos);
+    CHECK(missing.find_first_of("\r\n") == std::string::npos);
+    CHECK(missing.find("VCRedist 2015+ x64") != std::string::npos);
+    CHECK(missing.find("onnxruntime") != std::string::npos);
+    CHECK(core::windows_load_error(193, "").find("x64 / arm64") != std::string::npos);
+    CHECK(core::windows_load_error(127, "").find("入口点") != std::string::npos);
+    CHECK(core::windows_load_error(1114, "").find("初始化失败") != std::string::npos);
+
+    const auto unknown = core::windows_load_error(9999, "");
+    CHECK(unknown.find("GetLastError=9999") != std::string::npos);
+    CHECK(unknown.find("检查依赖 DLL") != std::string::npos);
+}
+
+TEST_CASE("core 装载诊断：保留 dlerror 原文，定位缺失的库名和版本号")
+{
+    constexpr std::string_view glibc
+        = "libopencv_world4.so.412: cannot open shared object file: No such file or directory";
+    const auto linux_error = core::posix_load_error(glibc);
+    CHECK(linux_error.find(glibc) != std::string::npos);
+    CHECK(linux_error.find("无法加载依赖库 libopencv_world4.so.412") != std::string::npos);
+    CHECK(linux_error.find("ldd libMaaCore.so") != std::string::npos);
+    const auto musl = core::posix_load_error(
+        "Error loading shared library libMaaUtils.so: No such file or directory (needed by /tmp/libMaaCore.so)");
+    CHECK(musl.find("无法加载依赖库 libMaaUtils.so") != std::string::npos);
+
+    constexpr std::string_view dyld = "dlopen(/tmp/libMaaCore.dylib, 0x0002): Library not loaded: "
+                                      "@rpath/libonnxruntime.1.dylib\n  Referenced from: /tmp/libMaaCore.dylib\n"
+                                      "  Reason: image not found";
+    const auto mac_error = core::posix_load_error(dyld);
+    CHECK(mac_error.find(dyld) != std::string::npos);
+    CHECK(mac_error.find("无法加载依赖库 libonnxruntime.1.dylib") != std::string::npos);
+    CHECK(mac_error.find("otool -L") != std::string::npos);
+}
+
+TEST_CASE("core 装载诊断：权限、符号、架构错误不误报为缺库")
+{
+    for (const auto* message : {
+             "libMaaUtils.so: cannot open shared object file: Permission denied",
+             "/tmp/libMaaCore.so: undefined symbol: Foo",
+             "libstdc++.so.6: version 'GLIBCXX_3.4.30' not found (required by libMaaCore.so)",
+             "libMaaCore.so: wrong ELF class: ELFCLASS32",
+             "Library not loaded: @rpath/libFoo.dylib\n  Reason: incompatible architecture",
+         }) {
+        const auto detail = core::posix_load_error(message);
+        CHECK(detail.find(message) != std::string::npos);
+        CHECK(detail.find("无法加载依赖库") == std::string::npos);
+    }
+    CHECK(core::posix_load_error("wrong ELF class: ELFCLASS32").find("架构") != std::string::npos);
+    CHECK(core::posix_load_error("").find("未知原因") != std::string::npos);
 }
 
 // ---- 连接 ----

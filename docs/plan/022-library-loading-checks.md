@@ -27,7 +27,6 @@
 
 缺口：
 
-- [ ] Windows `LoadLibraryW` 失败时 `detail` 只有 `GetLastError=N`，无系统错误文本与分类提示（缺 VC++ runtime / 位数不匹配 / 依赖 DLL 缺失）
 - [ ] `--core-dir` / `MAA_CORE_DIR` 指向 exe 同目录以外时，Windows 默认搜索顺序不保证解析 core 同目录的兄弟依赖 DLL（Linux 依赖 `$ORIGIN` RUNPATH）
 - [ ] 数据根目录（`AsstSetUserDir` 及 core 写 `cache/`、`debug/`）无启动前可写性预检
 - [ ] 自动降级 Stub / 装载失败原因只进日志，`/api/status` 只有 `core_mode`，前端不知道“为什么降级、怎么修”
@@ -38,14 +37,16 @@
 
 ### P0 · core 装载诊断（`webui/src/core/core_native.cpp`）
 
-- [ ] **不做独立预检**：不照搬 `LoadLibrary(MaaCore.dll)` → `FreeLibrary` 探针，避免 core 静态初始化执行两遍，也与 D20 不卸载冲突；直接增强 `CoreNative::load` 的失败信息
-- [ ] Windows：`FormatMessageW(GetLastError())` 取系统错误文本，并按错误码补充提示：
+- [x] [CoreNative::load](../../webui/src/core/core_native.cpp) 直接增强实际装载失败时的 `detail`，保留 `dlopen_failed` 错误码，不做独立加载探针，遵循 D20 不卸载约定
+- [x] Windows 在 `LoadLibraryW` 失败后立即保存 `GetLastError()`，用 `FormatMessageW` 取系统错误文本并转成 UTF-8，按错误码补充提示
   - `126 ERROR_MOD_NOT_FOUND`：依赖 DLL 缺失或 VC++ 运行库未安装（提示安装 VCRedist 2015+ x64，检查 core 同目录的 onnxruntime / opencv 等）
   - `193 ERROR_BAD_EXE_FORMAT`：位数 / 架构不匹配（x64 / arm64）
   - `127` / `1114` 等：入口点或初始化失败，指向损坏或不配套的 core
   - 保留现有“检查依赖 DLL 是否齐备、位数是否匹配（x64）”文案并细化
-- [ ] Linux / macOS：保留 `dlerror` 原文，提取缺失的 `lib*.so` / `dylib` 名称并提示 `ldd` 检查或放到同目录
-- [ ] 错误码映射抽成纯函数，便于单测
+- [x] Linux / macOS 保留 `dlerror` 原文，提取缺失的 `lib*.so[.版本]` / `.dylib` 名称，提示补齐同目录依赖并用 `ldd` / `otool -L` 检查
+- [x] [错误码映射与诊断文本生成](../../webui/src/core/load_diagnostics.cpp)抽成纯函数。[单测](../../webui/tests/test_core_adapter.cpp)覆盖 Win32 错误码和系统文本、glibc / musl / dyld 报错样例及权限、符号、版本和架构错误
+
+Linux x86_64 已用 MaaCore v6.24.0 临时副本验证。移除 `libonnxruntime.so.1` 后，日志保留系统原文、完整库名和 `ldd libMaaCore.so` 指引。显式 `--core-dir` 退出码为 1，改用 `MAA_CORE_DIR` 时警告并降级为 Stub。将副本的 ELF 类别改为 `ELFCLASS32` 后，显式启动提示检查位数与架构并返回 1。完整发布包可正常装载。Windows 和 macOS 尚未在对应系统上构建或实测。
 
 ### P0 · Windows 依赖搜索路径限定（`webui/src/core/core_native.cpp`）
 
@@ -106,9 +107,11 @@
 
 ## 验收要点
 
-- [ ] `--core-dir` 指向缺少依赖 DLL / 位数不匹配的 core 时，`detail` 给出系统错误文本 + 分类修复提示；自动探测失败降级 Stub 后 `/api/status` 可看到原因
+- [x] Linux `--core-dir` 指向缺少依赖或位数不匹配的 core 时，`detail` 给出系统错误原文和分类修复提示
+- [ ] Windows 缺少依赖 DLL / 位数不匹配及 macOS 缺少 dylib 时，实测 `detail` 的系统错误文本和分类修复提示
+- [ ] 自动探测失败降级 Stub 后 `/api/status` 可看到原因
 - [ ] `--core-dir` 指向非 exe 同目录、依赖同目录的 Windows core 可正常装载
 - [ ] 数据根目录不可写时启动前给出明确错误（而不是 core 侧模糊失败）
 - [ ] 删除 `MaaWebUI` / `MaaWebDesktop` 共享库或使用错误位数库时，entry 给出可操作提示并返回非零退出码，且不进入业务逻辑；`--no-gui` 在 desktop 库缺失时仍可运行
 - [ ] 共享库 ABI 版本不匹配时被 entry 拦截
-- [ ] 现有 Stub / Native 契约测试与 `MAAWEB_TEST_CORE_DIR` 门控子集保持通过
+- [x] Linux 现有 Stub / Native 契约测试与 `MAAWEB_TEST_CORE_DIR` 门控子集通过（MaaCore v6.24.0）
