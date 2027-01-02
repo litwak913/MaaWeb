@@ -101,12 +101,10 @@ public:
     // AsstSetInstanceOption：值域见 InstanceOptionKey 注释；非法值 → false
     virtual bool set_instance_option(InstanceOptionKey key, std::string_view value) = 0;
 
-    // AsstSetConnectionExtras：touch mode 对应 control-unit
-    // 的附加配置（MaaFw 的 MaaLinuxControlUnit / MumuExtras 的 mumu 路径等）。
-    // name 即 touch mode 取值；extras 必须为 JSON 对象（C API 侧 core 非对象
-    // 输入行为未定义，适配器层先行校验拦截）。注意 C API 返回 void，此处的
-    // false 只代表"校验未过未透传"，透传成功不代表 core 侧配置合法。
-    // 时序约束：须在 async_connect 之前调用
+    // 在设置实例选项后、async_connect 前下发连接附加配置。调用方通过 extras_name
+    // 选择名称，默认用 touch_mode，仅在非 MaaFw 模式下对指定模拟器用 config。
+    // 适配器要求已装载、name 非空且 extras 为 JSON 对象，校验失败返回 false。
+    // AsstSetConnectionExtras 返回 void，Native 返回 true 仅表示已透传。
     virtual bool set_connection_extras(std::string_view name, const nlohmann::json& extras) = 0;
 
     // append_task / set_task_params 共用参数契约：对象原样传递，null / discarded

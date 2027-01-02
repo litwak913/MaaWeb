@@ -493,7 +493,8 @@ struct StageActivitySource::Impl {
             if (url.empty()) {
                 continue;
             }
-            for (int round = 0; round < 2; ++round) { // round=0 带 ETag；仅孤立 304 时 round=1 不带 ETag 重试
+            // 首次请求按正文来源决定是否带 ETag，仅遇到孤立 304 时无条件重试一次。
+            for (int round = 0; round < 2; ++round) {
                 if (stop.stop_requested()) {
                     return false;
                 }
@@ -745,7 +746,7 @@ struct StageActivitySource::Impl {
                 continue;
             }
 
-            // 冷启动已尝试过且仍在失败冷却期：尝试排入后台刷新并立即返回当前视图。
+            // 首拉失败后立即返回当前视图。冷却到期后再次访问才会请求后台刷新。
             request_bg_locked(now);
             return make_view_locked(now, client);
         }

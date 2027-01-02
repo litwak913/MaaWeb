@@ -93,9 +93,9 @@ namespace resources {
         bool use_environment_proxy = true;
     };
 
-    // StageActivityV2 单一拉取/缓存来源：同步直连 HttpTransport（不进 HttpQueue），
-    // 自带 ETag（仅关联当前正文的来源 URL）、主备切换、原子缓存写盘与单 worker 后台刷新。
-    // 非线程安全问题由内部锁保证。
+    // 直接调用 HttpTransport 拉取 StageActivityV2，主备共用一份原子写入的正文。
+    // 读盘时仅采信大小和哈希均与正文匹配的元数据。只向正文来源 URL 发送关联的
+    // ETag，收到 304 时须确认本次请求带有该条件头且标签仍匹配当前正文。
     class StageActivitySource {
     public:
         StageActivitySource(net::HttpTransport* transport, ActivitySourceOptions options,
@@ -105,16 +105,19 @@ namespace resources {
         StageActivitySource(const StageActivitySource&) = delete;
         StageActivitySource& operator=(const StageActivitySource&) = delete;
 
-        // 启动后台刷新 worker（幂等）；不调用 start() 时 get() 仅做读盘/冷启动同步首拉，不触发后台刷新。
+        // 幂等启动单个 worker。未启动时 get() 仍可读盘和同步首拉。
         void start();
+        // 请求取消在途发送，唤醒等待者并等待 worker 退出。
         void stop();
 
-        // 读取当前客户端活动快照：有缓存立即返回并按需排入后台刷新；
-        // 无缓存首次允许一次有界同步拉取（并发读者合并等待），后台刷新在途时不等待，
-        // 无正文直接返回 available:false。失败冷却到期后由后续访问触发一次补拉。
+        // 无正文时同步首拉一次，主备共享 initial_sync_budget。仅此时并发读者可能等待，
+        // 每次 wait_for(initial_sync_budget + 500 ms) 后复核状态。等待未传停止令牌，
+        // stop() 置 stopping 并通知所有等待者。
+        // 有正文时立即返回，过期则请求后台刷新。后台刷新期间不等待，无正文时
+        // available() 为 false。冷却期内不预约刷新，到期后由后续 get() 按需触发补拉。
         ActivityDataView get(std::string_view client_type);
 
-        // 同步执行一次主备刷新周期（测试/工具可直接调用；与首次同步、后台刷新共用单飞状态）。
+        // 测试/工具主动刷新，忽略冷却。已有刷新在途时用停止令牌等待，不另起一轮。
         bool refresh_once();
 
     private:

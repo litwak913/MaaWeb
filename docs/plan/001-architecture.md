@@ -68,7 +68,7 @@ webui/
 | `load` | Native 设置用户目录，向 `AsstLoadResource` 传入 `resource/` 的上级目录，再创建实例。失败返回 `code` 与 `detail`，不发布半初始化实例。 |
 | `mode`、`version` | 用 `mode` 区分 `native` 与 `stub`，`version` 仅提供版本信息。 |
 | `connected`、`running` | 连接与运行状态独立查询。 |
-| `set_instance_option`、`set_connection_extras` | daemon 在连接前设置触控模式和客户端类型；可选 extras 以触控模式为名，必须是对象。透传成功不保证 core 接受配置。 |
+| `set_instance_option`、`set_connection_extras` | daemon 先设置触控模式和客户端类型，再按需下发 `extras` 对象。名称默认取 `touch_mode`，仅在非 MaaFw 模式下对[指定模拟器](#连接参数)取 `config`。Native 返回成功仅表示已透传。 |
 | `async_connect` | 非阻塞提交，返回正数表示受理。按 `AsyncCallInfo.async_call_id` 关联结果，用 `details.ret` 判断成败。 |
 | `disconnect` | 仅已连接且空闲时允许。Native 重建实例并保留已加载资源；Stub 清除连接状态与待跑队列。 |
 | `append_task`、`set_task_params` | 追加失败返回 `0`；按任务 ID 整份替换参数，失败返回 `false`。两者将 `null` 和 `discarded` 视为 `{}`，其余只接受对象。 |
@@ -99,7 +99,7 @@ bus: 归一化为 Event{type, payload}
 WS 消息（M1/M2 已落地，前端消费契约；M3 扩展 task_chain/subtask/completed 负载）：
   外层统一帧 { "type": "<type>", "data": <payload> }（帧序列化收敛于 http 层）
   type = connection   // AsstMsg::ConnectionInfo 展开
-       | task_chain   // TaskChain* 开始/完成/出错
+       | task_chain   // TaskChain* 开始/完成/出错/停止/额外信息
        | subtask      // SubTask* → 日志卡片
        | async_call   // 异步连接/截图结果
        | completed    // AllTasksCompleted
@@ -112,7 +112,9 @@ WS 消息（M1/M2 已落地，前端消费契约；M3 扩展 task_chain/subtask/
 
 **WS 背压**：每个连接独立排队。`subtask`、`heartbeat` 可丢；`connection`、`async_call`、`task_chain`、`completed`、`start_failed`、`recruit`、`operbox`、`depot`、`report_failed` 为可靠帧。满队列收到新帧时，先淘汰最旧的可丢帧；若队内全是可靠帧，关闭慢连接。客户端重连后主动拉取 REST 快照恢复当前状态，服务端不重放历史事件。
 
-core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁入队。drain 线程用 `bus::EventNormalizer` 将原始消息转换为 `bus::Event`。`app` 将 `TaskRunTracker::observe(type, payload)` 作为观察回调注入归一化器，只有 `task_chain`（除 `extra`）与 `completed` 在扇出前调用它。回调更新运行状态并就地补全负载；返回 `false` 的陈旧事件不广播、不落盘、不通知监听者。drain 线程在连续取件之间检查停机位，观察到后仅在 200ms 预算内按序排空残余前缀，预算耗尽即丢弃余下事件；空闲等待最长 100ms 感知停机，正在执行的单次回调不中断。扇出依次为广播、落盘、监听者，三路异常分别隔离，归一化成功的事件仍通知监听者一次。
+core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁入队。drain 线程用 `bus::EventNormalizer` 将原始消息转换为 `bus::Event`。`app` 将 `TaskRunTracker::observe(type, payload)` 作为观察回调注入归一化器，只有 `task_chain`（除 `extra`）与 `completed` 在扇出前调用它。回调更新运行状态并就地补全负载。返回 `false` 的陈旧事件不广播、不落盘、不通知监听者。扇出依次为广播、落盘、监听者，三路异常分别隔离，归一化成功的事件仍通知监听者一次。
+
+停机时，[EventBus](../../webui/src/bus/event_bus.cpp) 置停机位并等待 drain 线程退出。线程在两次取件之间检查停机位，空闲时每次最多等待 100 ms。从观察到停机请求起，线程用 200 ms 预算按序处理积压事件。每项开始处理前检查预算，耗尽即丢弃余项。已开始的处理会执行完毕，因此 `request_stop_and_drain()` 可能超过 200 ms。
 
 - 所有归一化事件 payload 补 `ts`（daemon 归一化时刻 epoch 毫秒）；`connection`/`async_call` 语义不变。
 - `task_chain`：稳定 `action`（`start|completed|error|stopped|extra`）+ `task_chain/task_id/ts`；完成/错误/停止带 tracker 计算的 `duration_ms`，错误带 `error_kind`（core `details.error`），extra 展平 `what/why/params`。空 payload 的 `TaskChainStopped`（core 异常兜底 `{}`）由 tracker 补齐当前链。
@@ -190,7 +192,9 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 
 - `adb_path`、`address` 必须是去除首尾空白后非空的字符串，否则返回 `missing_field`。提交前检查 daemon 上的 adb 文件可执行（裸命令查 PATH），失败返回 `invalid_adb_path`。MaaFw + MaaLinuxControlUnit 不调用 adb，允许非空占位值。
 - `touch_mode`、`config` 去除首尾空白后透传 core；缺席或空串分别使用 `minitouch`、`General`。非字符串（含 `null`）分别返回 `invalid_touch_mode`、`invalid_config`。core 拒绝触控模式也返回 `invalid_touch_mode`。
-- `extras` 缺席、`null` 或 `{}` 时跳过。仅非空对象在设置实例选项之后、`async_connect` 之前传给 `AsstSetConnectionExtras`，MuMuEmulator12、LDPlayer、ModAVD、WSA、WSAOld、ARPS 使用配置名，其余及 MaaFw 控制器沿用 `touch_mode`。其他类型或适配器拒绝时返回 `invalid_extras`。下发时兼容 ModAVD 的 `root_path` → `root` 和 MuMu 的 `emulator_path` → `path`，选择 MumuExtras 时补 `touch: true`，显式 core 键优先。
+- `extras` 缺席、`null` 或 `{}` 时跳过。仅非空对象在设置实例选项之后、`async_connect` 之前传给 `AsstSetConnectionExtras(name, extras)`。其他类型或适配器拒绝时返回 `invalid_extras`。
+  - [`extras_name`](../../webui/src/tasks/connect_request.cpp) 先检查 `touch_mode`。若为 `MaaFw`，无论 `config` 如何都用 `MaaFw`。否则，`config` 为 `MuMuEmulator12`、`LDPlayer`、`ModAVD`、`WSA`、`WSAOld`、`ARPS` 时用 `config`，其余用 `touch_mode`。
+  - 按最终的 `name` 补齐字段。`ModAVD` 兼容 `root_path` → `root`，`MuMuEmulator12` 兼容 `emulator_path` → `path`，后者在 `touch_mode` 为 `MumuExtras` 时还补 `touch: true`。显式 core 键优先。
 - 忽略请求体中的 `client_type`，两条路径均从配置读取全局客户端类型，旧配置回退规则见下方配置 schema。
 
 ### 队列与运行中改参
@@ -200,7 +204,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - **参数**：未知参数透传。校验时清除 `StartUp`、`CloseDown`、`Fight` 的 `client_type` 和 `Fight`、`Recruit` 的 `server`，追加或热更新前按全局客户端类型注入。队列校验与下发携带 `TaskContext{client_type, pc_connection}`（来自全局 `game.client_type` 与 `connection.config == "PC"`）：StartUp 的 `account_name` 去除首尾空白，PC 连接或客户端不属于 `Official/Bilibili/txwy/YoStarKR` 时清空，PC 连接强制 `start_game_enabled=false`；`params` 内的 `AccountSwitchEnabled`、`account_switch_enabled`、`gui` 在规范化时移除。
 - **校验错误**：队列或条目非法分别返回 `invalid_task_queue`、`invalid_task_entry`。请求数据有误为 400，读取已保存队列发现错误为 500。
 - **未登记的任务类型**（[026 P1.7](archive/026-task-form-gap-audit-closed.md#p17-未知任务类型导致整个队列页加载失败)）：`UserDataUpdate` / `DepotMaintain` 等 WPF 侧任务不在注册表内。读取已存队列（`GET /api/tasks`）、`PUT /api/tasks` 与 `PUT /api/config` 一律**原样保留**（仍做条目结构校验：`type` 非空字符串、`enabled` 布尔、`params` 对象、`name` 字符串、`gui` 对象；缺省 `enabled` 和 `params` 时分别补 `true` 和 `{}`，不做类型级参数校验，`name` 不规范化）。`GET /api/tasks` 和 `PUT /api/tasks` 在响应 `unknown_entries:[{index,type}]` 中上报；只有客户端显式移除才会从配置消失。单项 `PUT /api/tasks/{index}/params` 保持严格（`400 invalid_task_entry {field:type, reason:unknown_type}`）。`POST /api/start` 选区内含未登记类型时拒绝启动（`409 unknown_task_type {index,type}`），未选中或已禁用的未知条目不阻塞。前端在队列页展示「不支持」徽标与提示，提供逐条/全部移除入口，不提供参数编辑。
-- **热更新**：运行中整份替换队列或配置时，长度和各项 `type`、`enabled`、`name` 必须保持不变（缺席 `task_queue` 按空队列）。只下发参数有变化的条目；单项请求直接替换指定参数。仅启用且有 `pending` 或 `running` 映射的条目调用 `AsstSetTaskParams`，以 `live_indices` 或 `live:true` 标识，其余仅保存。
+- **热更新**时，整份替换队列或配置须保持长度和各项 `type`、`enabled`、`name` 不变（缺席 `task_queue` 按空队列）。批量请求只下发参数有变化的条目，单项请求直接替换指定参数。仅启用且有 `pending` 或 `running` 映射的条目调用 `AsstSetTaskParams`，以 `live_indices` 或 `live:true` 标识。`once` 选中的禁用项也有活动映射，改参须通过本轮锁定检查，通过后仅保存。
 - **失败处理**：写入队列、单项参数或整份配置时均先下发再保存。core 拒绝时停止下发且不写盘（`409 task_params_rejected`）；保存失败保留原配置（`500 config_write_failed`）。两种情况都按逆序用原任务 ID 和含派生字段的旧参数恢复已受理项。单项恢复失败只记日志，继续恢复其余项，保留原 HTTP 错误。
 - **基建方案参数**：`Infrast.filename` 保存逻辑 ID 而非绝对路径，写入、启动预检与下发时的解析规则见[基建方案目录与导入](#基建方案目录与导入)。
 
@@ -249,7 +253,8 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 
 ### 工具箱一次性任务与识别结果
 
-- `GET /api/status` 的 `run_source` 为 `queue`、`tool` 或空闲时 null，涵盖自动连接阶段。工具运行期间 `active_tasks=[]`，不占用队列下标或热更新映射。工具的 WS `task_chain`、`completed`、`start_failed` 带 `run_source:"tool"`，队列页仅同步忙闲状态，保留队列进度和汇总。
+- `GET /api/status` 的 `run_source` 为 `queue`、`tool` 或空闲时 null，涵盖自动连接阶段。工具运行期间 `active_tasks=[]`，不占用队列下标或热更新映射。队列页仅同步忙闲状态，保留队列进度和汇总。
+- 工具的 WS `task_chain` 生命周期事件（`start`、`completed`、`error`、`stopped`）和整轮 `completed` 由 `TaskRunTracker` 补上 `run_source:"tool"`。`start_failed` 由 `StartCoordinator` 标明同一来源。[归一化器](../../webui/src/bus/event_normalizer.cpp) 将 `TaskChainExtraInfo` 直接转成 `task_chain`（`action:"extra"`），跳过观察回调，不带顶层 `run_source`，也不改变运行状态。
 - `tool_type` 在工具自动连接及运行期间为 core 任务类型（含 Copilot 各变体），其他时候为 null。工具的 `start_failed` 也携带 `tool_type`。识别、Copilot 与队列共用 `runtime_mutex`、自动连接、追加与启动回滚、`POST /api/stop`。运行或等待连接期间再次启动返回 `409 task_running`。识别参数由 daemon 构造，不读取队列草稿。
 - 公招仅使用工具链 `Recruit`，参数固定为 `{"select":[],"confirm":[-1],"times":0,"set_time":false,"refresh":false,"expedite":false}`，另按全局客户端注入 `server`。MaaCore v6.24.0-beta.2 的 `AutoRecruitTask::is_calc_only_task` 依赖 `confirm` 中的 -1。读取 `RecruitTagsDetected` 和 `RecruitResult` 的归一化 `params`，保留全部标签、保底星级及有序 `result:[{tags,level,opers:[{id,name,level}]}]`，存入 `data/recruit/<client>.json`。队列公招仅保留日志。
 - 队列与工具的 `OperBox` 和 `Depot` 均更新各自快照。`OperBoxInfo` 每次翻页返回累计列表，归一化为内部 `operbox.info`，舍弃 `all_opers`，只记录时间、任务 ID 和数量。取 `done:true` 的完整拥有列表，写入 `data/operbox/<client>/OperBoxData.json`，结构为 `{done:true,source:"local",syncTime,own_opers:[{id,name,own,elite,level,potential,rarity}]}`。保留形态 ID，本地识别不填充技能和模组。GET 将 `syncTime` 映射为 `synced_at`。
@@ -267,16 +272,19 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - `GET /api/resources/stages` 由 [StageCatalog](../../webui/src/resources/stage_catalog.cpp) 提供，无请求参数。顶层返回 `{now, client_type, server, day_of_week, activity_data, resource_collection, activities, stages}`：时间为 epoch ms；`server` 由全局 `game.client_type` 派生（`Official/Bilibili→CN`、`txwy→ZH_TW`、`YoStarEN→US`、`YoStarJP→JP`、`YoStarKR→KR`）；`day_of_week` 为 ISO 1–7（1=Mon），按对应服务器时区（UTC+8 / UTC-7 / UTC+9）每日 04:00 鹰历换日计算。
 - **活动数据源与出站约束**：[StageActivitySource](../../webui/src/resources/activity_source.cpp) 在 `<data_dir>/cache/gui/` 缓存并拉取 `StageActivityV2.json`：主 `https://api.maa.plus/MaaAssistantArknights/api/gui/StageActivityV2.json`，备 `https://api2.maa.plus/MaaAssistantArknights/api/gui/StageActivityV2.json`。只拉取活动时效 JSON，不属于资源包下载/解压更新器。出站直接同步调用 `net::HttpTransport`（生产为 `CurlHttpClient`），**不进 `HttpQueue`**，不依赖 `http` 入站模块；TLS 证书/主机名验证开启、默认环境代理、不跟随重定向、响应体上限 1 MiB（`body_truncated` 拒绝）。libcurl 不可用时传空 transport，仅读本地缓存、禁用联网刷新且不拒启 daemon。
 - **缓存文件与 ETag**：正文落盘于 `<data_dir>/cache/gui/StageActivityV2.json`（原始响应字节 tmp+rename 原子替换，保留分组顺序、POSIX 0600、无 `.bak`），与 WPF 主缓存路径一致，兼容手工拷入；主备共享一份正文，不另建 `.api2`。sidecar `<data_dir>/cache/gui/StageActivityV2.meta.json` 保存 `{fetched_at, body_size, hash, source_url, etag}`，只为当前正文保留提供它的 URL 与 ETag（200 无标签则清空）；仅当 `body_size` 与 FNV-1a 64 hash 同当前正文匹配时才采信 sidecar 的 `fetched_at` 与显式关联标签，否则忽略旧 ETag 且 `fetched_at` 回落文件 mtime。旧格式 `etags` 表无法证明标签归属，保留正文但舍弃标签。因此 ETag 不跨主备串用，也不会覆盖 WPF 全局 `cache/etag.json`。
-- **刷新策略与并发/停机**：
-  - `StageActivitySource` 内存保存全量 5 个客户端分节解析结果（`shared_ptr<const StageActivityDocument>`），`Bilibili` 查 `Official` 分节，其余按客户端名查对应分节；运行时 `game.client_type` 切换后下一次 GET 直接用内存文档切换分节，无需重新联网。
-  - 无有效数据时首次 `GET` 在 4s 主备共享预算内做一次同步拉取（主失败用剩余预算试备），仅这次首次同步允许并发读者经 CV 合并等待同一在途请求（定时等待 `initial_sync_budget+500ms`，未绑定停止令牌，超时后循环复核）；成功返回 `source:"network"`。
-  - 有有效数据时立即返回当前内存视图；若距 `fetched_at` 超过 12h TTL 或按当前客户端时区跨过鹰历 04:00 日界（比较鹰历日序号），标记 `stale:true` 并非阻塞唤醒后台 worker 刷新。单飞状态区分首次同步与后台刷新，同一时刻最多一轮刷新（首次同步、后台刷新与 `refresh_once` 不叠加）；后台在途时 GET 不等待，直接返回当前视图，无正文则 `available:false`。
-  - 后台 `connect_timeout_ms=2000`、`total_timeout_ms=5000`；刷新失败设 60s 冷却（`next_retry_after_ms`），冷却内 GET 立即返回当前视图且不再重复排入后台；冷却不会自动预约到期刷新，只在下一次访问时触发一次补拉。`StageCatalog` 在自身 `stages.json` 锁外调用 `activity_source->get()`，避免网络首拉阻塞本地元数据锁。
-- **条件请求、容错写盘与回落**：
-  - 仅当请求目标是当前正文的来源 URL 时才携带其关联 ETag 发 `If-None-Match`。304 仅在本次请求确实携带与当前正文匹配的条件头时视为成功：更新 `fetched_at` 与 sidecar、`source` 变为 `"cache"`、不重写正文；其余孤立 304 自动对该 URL 补发一次无条件 GET。200 仅在 `transport_ok && !body_truncated` 且解析通过最小结构校验（根为对象且至少含一个已知客户端对象分节）时替换内存与正文/sidecar，并把来源 URL 与响应 ETag（缺失即清空）收敛到该正文；错误 JSON（如限流对象）不覆盖旧缓存。正文写盘失败时内存数据仍生效，但不写新 sidecar。
+- **条件请求**只向当前正文的来源 URL 发送带关联 ETag 的 `If-None-Match`。
+  - 304 仅在本次请求带有该条件头且当前正文、来源和标签仍匹配时有效。此时更新 `fetched_at`，采纳响应中的非空 ETag，保留正文并将 `source` 设为 `"cache"`。遇到孤立 304 时，在剩余预算内对同一 URL 补发一次无条件 GET。
+  - 200 仅在传输成功、正文非空且未截断、JSON 根为对象且至少含一个已知客户端对象分节时替换缓存。新正文只关联此次响应的 URL 和 ETag，未返回标签则清空旧标签。写盘失败仍使用内存中的新正文。200 和 304 都只在对应正文已落盘时写入 sidecar。
+- **刷新策略**由 [`StageActivitySource`](../../webui/include/resources/activity_source.h) 统一管理。`StageCatalog` 在 `stages.json` 锁外调用 `get()`，首拉期间不占用本地元数据锁。
+  - 内存文档（`shared_ptr<const StageActivityDocument>`）保留五个客户端中所有可用分节。`Bilibili` 查 `Official` 分节，其余按客户端名查询。切换 `game.client_type` 后下一次读取即可切换分节。
+  - 无有效缓存时，首次 `get()` 同步拉取一次，主备请求和重试共享 `initial_sync_budget`（默认 4 秒）。只有首拉期间仍缺正文的并发读者才会等待。每次 `wait_for` 最多等 `initial_sync_budget + 500 ms`，超时后循环复核，可能再次等待。
+  - 有正文时立即返回当前视图。距 `fetched_at` 达到 12 小时或跨过当前客户端的鹰历 04:00 日界时，标记 `stale:true` 并请求后台刷新。后台每次请求的连接超时为 2 秒，总超时为 5 秒。后台刷新期间 `get()` 不等待，无正文也立即返回 `available:false`。
+  - 整轮刷新失败后冷却 60 秒。冷却期间 `get()` 直接返回当前视图，不排队，也不预约到期刷新。冷却结束后，下一次 `get()` 发现正文缺失或过期时才触发补拉。
+  - 测试和工具可通过 `refresh_once()` 跳过冷却主动刷新。首拉、后台刷新与主动刷新同一时刻最多执行一轮。已有刷新在途时，`refresh_once()` 等待其结束或收到停机请求。
+- **停机**时，`DaemonApp` 先调用 `http_server->stop()`，再调用 `activity_source->stop()`，之后才停 core、限时排空总线。`send`、后台 worker 的等待和 `refresh_once()` 的等待共用同一停止令牌。`get()` 的定时等待未传停止令牌，靠 `stopping` 标志和条件变量通知退出。`stop()` 设置标志、请求取消并唤醒所有等待者，随后等待后台 worker 退出。`stage_catalog` 先于 `activity_source` 析构。
+- **活动数据解析**
   - 活动 `Tip/StageName` 为 API 原文（随数据分节语言），daemon 不翻译；`UtcStartTime/UtcExpireTime` 严格按 `yyyy/MM/dd HH:mm:ss`（合法日历日期、精确 19 字符）与 `TimeZone` 整数小时偏移（`-14..14`）换算 epoch ms。活动窗口状态为 `now <= start → upcoming`、`start < now < expire → open`、`now >= expire → expired`。`resourceCollection` 非法仅置空该节；分组时间非法跳过该组并告警，其余组保留；兼容 WPF `activity/stages/minimumRequired` 小写别名。
-  - `StageActivitySource` 持有单 `std::jthread` worker 与共享 `std::stop_source`，所有 `send` 与 CV 等待使用同一 token。`DaemonApp` 在 `start()` 中创建并 `start()`，停机时先 `http_server->stop()`，再 `activity_source->stop()`（中断在途 curl 请求并 join），最后才停 core、排空总线。声明顺序保证 `stage_catalog` 先于 `activity_source` 析构。
-- **`activity_data` 语义**：`{available, source, fetched_at, stale}`。`source:"network"` 表示当前正文来自本进程一次成功的网络 200；`"cache"` 表示当前正文来自磁盘缓存、304 校验后的本地正文或刷新失败后沿用的旧正文；无有效数据时 `available:false, source:"none", fetched_at:null, stale:false`。`fetched_at` 为最近一次成功 200/304 时间（手工缓存未校验前取 sidecar 或文件 mtime）；`stale` 表示超 12h TTL 或跨当前客户端鹰历日界，304 成功更新 `fetched_at` 后恢复 `false`。
+  - `activity_data` 包含 `{available, source, fetched_at, stale}`。成功的网络 200 返回 `source:"network"`，读盘、304 验证成功或刷新失败后沿用旧正文时返回 `"cache"`。无有效数据时返回 `available:false, source:"none", fetched_at:null, stale:false`。`fetched_at` 取最近一次成功 200/304 的时间，手工缓存未校验前取匹配的 sidecar 时间或文件 mtime。成功刷新后 `stale` 恢复为 `false`。
 - **`resource_collection` 与 `activities`**：`resource_collection` 无有效项时为 `null`，否则 `{tip, start_at, expire_at, status}`；`activities` 按 API 原分组顺序包含所有有效分组（含未开始与已过期），每项 `{id, stage_name, tip, start_at, expire_at, status}`。解析用 `ordered_json` 后存入有序 `vector`，不丢原 key 顺序。
 - `stages` 返回 19 个常驻骨架项（顺序 `main → resource → chip → annihilation`，末尾为 `hidden:true` 的常驻活动关 `OF-1`/`OF-F3`）后追加 SideStory 活动关，项结构为 `{value, display, label_key, group, stage_id, ap_cost, open_days, activity_id, status, hidden, tip_key, drop}`。`group` 取 `main | resource | chip | annihilation | side_story`；`open_days` 为 ISO 星期数组（`[]` 表示每天开放）：
   - 常驻 `resource` 与 `chip` 项关联 `resource_collection`：其状态为 `open` 时直接 `status:"open"`，为 `upcoming/expired/null` 时回落各自 `open_days`（在 `open_days` 内或数组为空 → `open`，否则 `closed_today`）。主线、剿灭及常驻隐藏项不关联 `resource_collection`。常驻 `tip_key` 按 WPF 原键下发，今日开放摘要按 `label_key` 翻译关卡名称。
@@ -334,8 +342,8 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 
 - `PUT /api/config` 由 [`tasks::ConfigUpdate`](../../webui/src/tasks/queue_control.cpp) 统一预检。先调用 [`config::validate_config_fields`](../../webui/src/config/config_store.cpp) 按顶层对象、`version`、`gui`、`listen`、`listen.token`、`game`、`connection`、`third_party` 的顺序校验。再按新配置的客户端和连接模式校验并规范化一次 `task_queue`，所有条目通过后才解析自定义基建方案。校验失败时不触发断连、改参或写盘。
 - 队列比对、热更新、整份提交和成功响应共用同一份规范化文档。`task_queue` 缺席时按空队列比对，保存时保留缺席，显式 `null` 返回 `400 invalid_task_queue`。仅在自动连接启动中或任务运行中读取并规范化旧队列，空闲时可整份替换损坏的旧队列。启动装载与壳只读探测均不执行 PUT 校验。
-- `PUT /api/config` 保存成功后，按当前 CLI 参数解析新配置。监听地址（host、port）或 token 与本次 daemon 启动时的生效值有任一差异，`restart_required` 就为 `true`。重复保存仍提示重启，全部改回运行值后返回 `false`。清空或省略 `listen.token` 时，下次启动会重新生成 token。
-- `--listen` 和 `--token` 各自覆盖对应字段。被覆盖的字段不影响 `restart_required`，只有本次保存改动了这些字段时才返回 `warning`。
+- `PUT /api/config` 保存成功后，[`restart_hint`](../../webui/src/config/config_store.cpp) 将未受 CLI 覆盖的监听地址（host、port）和 token 与 daemon 启动时的生效值比较。任一不同即返回 `restart_required:true`，重复保存仍提示重启，全部改回运行值后返回 `false`。清空或省略 `listen.token` 时，下次启动会重新生成 token。
+- `--listen` 和 `--token` 分别覆盖监听地址和 token。被覆盖的字段只比较本次保存前后的值，有变化才返回 `warning`。一次保存可以同时触发重启提示和 CLI 覆盖警告。
 - `connection`：连接页显式提交成功后合并保存，保留未知字段。上述新增字段均可缺席，版本仍为 1。PUT 校验配置名为字符串、历史为最多 5 项的字符串数组、五个高级选项为布尔值。历史按最近成功地址优先去重。高级选项仅存储，实例选项与重连行为分别见 [004](004-connection-settings.md) C2/C3。自动连接时按上方连接参数规则解析。MaaFw 的 `control_unit` / wlr socket 等依赖 `extras`；前端清空 extras 时删除该键。
 - `third_party`：可选对象，四个字段均可缺省，默认值见上；不升级 `version`，旧文件不强制补写。PUT 校验开关为布尔值、ID 为字符串，未知字段透传。企鹅投递成功时，仅在最新配置的 `penguin_id` 缺失或空白时原子写回；整份 PUT 仍按提交顺序替换，可能覆盖之前写回的值。全局字段暂不注入任务；`Fight` / `Recruit` 仍按逐任务开关和 ID 执行，见 [013 S3](013-task-settings-linkage.md)。
 - `task_queue[].gui` 为可选扩展，保持 `version: 1`，无需迁移旧配置。降级到尚未支持该字段的 daemon 前需移除条目级 `gui`，否则旧版队列校验会拒绝该键。[027](027-schedule-kernel.md) 在 `gui` 内新增 `infrast` / `mall` / `award` 段（含 `records`），全部可选、同样保持 `version: 1`（[000](000-overview.md) D27d）；`records` 由 daemon 独占写，PUT 提交的值被 daemon 现有值覆盖。

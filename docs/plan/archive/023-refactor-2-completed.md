@@ -29,4 +29,4 @@
 
 ## D4 · Copilot 进度说明
 
-[AGENTS.md](../../../AGENTS.md) 已记录 Copilot 单作业功能。[真机执行记录](016-copilot-parity-p0.md)见 2027-01-02 的官服演习验收。D4 的 Native 测试范围说明仍在[现行计划](../023-refactor-2.md)跟踪。
+[AGENTS.md](../../../AGENTS.md) 已记录 Copilot 单作业功能。[真机执行记录](016-copilot-parity-p0.md)见 2027-01-02 的官服演习验收。D4 的 Native 测试范围说明已在[现行计划](../023-refactor-2.md#三文档与注释问题)中完成。

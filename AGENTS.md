@@ -50,7 +50,7 @@ cmake --preset vcpkg
 cmake --build build
 ctest --test-dir build
 
-# 可选：真实 core 的 Native 契约测试子集（未设则跳过该用例）
+# 可选，启用真实 core 契约与资源测试（未设或为空时跳过整个 Native 组）
 MAAWEB_TEST_CORE_DIR=/path/to/core ctest --test-dir build
 
 # 无显示环境运行 daemon 必须加 --no-gui；默认模式会尝试打开 WebView
@@ -89,7 +89,12 @@ Skill：前端涉及 shadcn-svelte 组件（新增/更新/定制/组合）时，
 ## 测试约定
 
 - C++ 使用 **doctest**（vcpkg），测试源文件与 CTest 分组见 [webui/tests/CMakeLists.txt](webui/tests/CMakeLists.txt)。
-- `maaweb-native-tests` 覆盖 Adapter 安全子集和公招词典。`MAAWEB_TEST_CORE_DIR` 应指向含 core 动态库与 `resource/recruitment.json` 的目录；未设置时 CTest 报 `Skipped`，报告验证结果时须注明。
+- `maaweb-tests` 排除 `native` 套件，`maaweb-native-tests` 单独运行该套件。Native 组验证 Adapter 安全子集和下列真实资源，无需连接设备，不启动游戏任务。
+  - 公招 Tag 词典读取 `resource/recruitment.json`，有英文服资源时也检查译名。
+  - 干员目录读取 `resource/battle_data.json`，有阿米娅头像时也检查头像读取。
+  - 物品目录读取 `resource/item_index.json`，检查固源岩及其图标 `resource/template/items/30012.png`。
+  - 基建方案枚举 `resource/custom_infrast/` 中的内置预设，验证自定义基建任务追加、改参与越界拒绝。
+- `MAAWEB_TEST_CORE_DIR` 应指向与平台匹配的 MaaCore 发布目录，包含动态库、运行依赖和完整的 `resource/`。未设置或为空时，`maaweb-tests --native` 返回 77，CTest 将 Native 组标为 `Skipped`。报告验证结果时须单列该组是否实际运行。
 - HTTP/WS handler 靠 curl / wscat 冒烟，不为覆盖率立 KPI。
 - 前端 MVP 不立测试。
 

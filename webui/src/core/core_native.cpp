@@ -378,8 +378,7 @@ bool CoreNative::set_instance_option(InstanceOptionKey key, std::string_view val
 bool CoreNative::set_connection_extras(std::string_view name, const nlohmann::json& extras)
 {
     std::lock_guard lock(impl_->mutex);
-    // 适配器层先行校验：C API 返回 void，且 core 对非对象输入行为未定义
-    // （ResourceLoader::set_connection_extras 直接 as_object）
+    // AsstSetConnectionExtras 返回 void，调用前在适配器层校验名称和对象类型。
     if (!impl_->loaded || name.empty() || !extras.is_object()) {
         spdlog::debug("CoreNative set_connection_extras 参数无效: loaded={} name={} is_object={}",
             impl_->loaded, std::string(name), extras.is_object());

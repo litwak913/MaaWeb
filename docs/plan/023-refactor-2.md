@@ -42,13 +42,15 @@
 
 | 编号 | 影响 | 风险 | 校正依据 |
 | --- | --- | --- | --- |
-| D1 | 中 | 低 | [001 的 Adapter 表](001-architecture.md#maacoreadapter) 和 [接口注释](../../webui/include/core/maa_core_adapter.h) 仍把 extras 名称写成触控模式。按 [extras_name](../../webui/src/tasks/connect_request.cpp) 区分指定模拟器配置名与 MaaFw 等触控模式，具体名单只保留在 [连接参数](001-architecture.md#连接参数)。 |
-| D2 | 中 | 低 | [001 的工具箱说明](001-architecture.md#工具箱一次性任务与识别结果) 泛指所有工具 `task_chain` 都带来源。[TaskChainExtraInfo](../../webui/src/bus/event_normalizer.cpp) 在观察回调前直接返回。明确生命周期事件与 `extra` 的差异，[active_task_id](../../webui/include/tasks/task_run_tracker.h) 也应注明禁用项可经 `once` 获得映射。 |
-| D3 | 中 | 低 | C11 已同步 [001](001-architecture.md) 和相应头文件中的校验归属。随 C4、C7、C8、C10 核对缓存验证与等待边界、停机预算和重启提示。当前 `get` 的定时等待未传停止令牌，冷却期间也不会自动预约到期刷新。 |
-| D4 | 低 | 低 | [AGENTS.md](../../AGENTS.md) 的 Native 子集说明还缺干员和物品目录，测试范围以 [CTest 分组](../../webui/tests/CMakeLists.txt) 和四个 `native` 用例为准。 |
+| D1 | 中 | 低 | 已完成。[Adapter 表](001-architecture.md#maacoreadapter)和[接口注释](../../webui/include/core/maa_core_adapter.h)按 [`extras_name`](../../webui/src/tasks/connect_request.cpp) 区分配置名与触控模式，明确 MaaFw 优先。具体名单只保留在[连接参数](001-architecture.md#连接参数)。 |
+| D2 | 中 | 低 | 已完成。[工具箱说明](001-architecture.md#工具箱一次性任务与识别结果)区分带来源的生命周期事件和跳过观察回调的 `extra`。[`active_task_id`](../../webui/include/tasks/task_run_tracker.h) 已注明 `once` 选中的禁用项也有活动映射。 |
+| D3 | 中 | 低 | 已完成。[001](001-architecture.md) 与对应头文件已核对[活动缓存](../../webui/include/resources/activity_source.h)的 ETag 归属、首拉等待和冷却后按需刷新（C4、C8）、[事件总线](../../webui/include/bus/event_bus.h)的停机排空预算（C7）、[重启提示](../../webui/include/config/config_store.h)的比较基准（C10）及[整份配置校验](../../webui/include/tasks/queue_control.h)的职责划分（C11）。 |
+| D4 | 低 | 低 | 已完成。[AGENTS.md](../../AGENTS.md#测试约定) 和 [README](../../README.md) 已按 [CTest 分组](../../webui/tests/CMakeLists.txt)及当前 `native` 套件更新，覆盖 Adapter 安全子集、公招词典、干员目录、物品目录和基建方案。 |
+
+本批仅修改文档与注释。Linux 开发构建、常规测试和 Stub HTTP/WS 冒烟通过，使用 MaaCore 发布目录运行的 Native 组 5 个用例全部通过。未连接真实设备。
 
 ## 四、实施顺序与完成条件
 
-C13–C15 按模块独立提交，C12 单列跨平台验证。T4、D1–D4 随对应模块更新，保留 021 历史记录。
+C13–C15 按模块独立提交，C12 单列跨平台验证。T4、D1–D4 已完成，保留 021 历史记录。
 
 每批运行 `cmake --build build` 和 `ctest --test-dir build --output-on-failure`。涉及路由、WS 或停机的批次，再用 `--no-gui --skip-core` 冒烟确认启动窗口、任务启停、事件顺序和关停。Native 子集单列结果，未启用时明确标记跳过。保持 HTTP 先于 core 装载、回调只投递、鉴权边界、Stub 降级和配置版本不变。

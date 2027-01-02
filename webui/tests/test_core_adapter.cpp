@@ -691,9 +691,7 @@ TEST_CASE("Native 契约（安全子集）：装载/版本/选项值域/任务�
     CHECK_FALSE(native.set_instance_option(core::InstanceOptionKey::TouchMode, "OpenTouch"));
     CHECK_FALSE(native.set_instance_option(static_cast<core::InstanceOptionKey>(99), "x"));
 
-    // extras 契约：对象透传受理；空名/非对象在适配器层拦截（core 对非对象行为未定义）。
-    // name 取 "UnitTestExtras"：非 touch mode 取值，连接期不会被消费（真值名
-    // 会触发对应 control-unit 装配，留给手动冒烟）
+    // 使用与本次连接的配置名和触控模式均无关的名称，仅验证对象透传和适配器拦截。
     CHECK(native.set_connection_extras(
         "UnitTestExtras", nlohmann::json { { "control_unit", "MaaLinuxControlUnit" } }));
     CHECK_FALSE(native.set_connection_extras("", nlohmann::json::object()));

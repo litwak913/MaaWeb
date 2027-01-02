@@ -29,8 +29,8 @@ struct ActiveTaskInfo {
 // 后续 Start/Stop 状态机复用本读模型。
 class TaskRunTracker {
 public:
-    // 消费 task_chain（除 extra）和 completed，就地补全 payload
-    // （task_chain 的 duration_ms / 空 stopped 的链补齐；completed 的 duration_ms/chains）。
+    // 消费 task_chain 生命周期事件和 completed，补全时长、空 stopped 的链及汇总。
+    // 工具轮次补 run_source="tool"。归一化器直接返回 extra，不调用 observe。
     // 返回 false 表示拒绝该事件（如跨轮残留），调用方应停止分发。
     bool observe(std::string_view type, nlohmann::json& payload);
 
@@ -47,9 +47,11 @@ public:
     // 清空活动映射（start 失败回滚 / stop / 运行结束）
     void clear_active_tasks();
 
-    // 仅返回队列中 pending/running 的映射（含 Once 选中的禁用项）。
+    // 仅返回本轮队列中 pending/running 的映射，工具轮次返回 nullopt。
     // 热更新一次加锁取得同一活动任务的 ID、本轮决策与一次性开关。
     std::optional<ActiveTaskInfo> active_task(std::size_t index) const;
+
+    // 取 active_task(index) 的 ID。once 选中的禁用项也有映射，仍受本轮参数锁定约束。
     std::optional<std::int64_t> active_task_id(std::size_t index) const;
 
     // 本轮是否对该任务一次性启用了加急许可；非本轮任务返回 false。

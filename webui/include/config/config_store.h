@@ -56,7 +56,8 @@ struct RestartHint {
     // 仅提示本次保存改动且被 CLI 覆盖的字段（空 = 无）。
     std::string warning;
 };
-// after 为通过 PUT 校验并成功保存的文档。
+// after 为通过 PUT 校验并成功保存的文档。与启动快照 running 比较决定是否提示重启，
+// 仅在判断本次是否改动 CLI 覆盖的字段时与 before 比较。
 RestartHint restart_hint(const RestartBaseline& running,
     const nlohmann::json& before, const nlohmann::json& after);
 
@@ -88,7 +89,8 @@ struct ApplyResult {
     std::string error; // 人读详情（写入日志，不直接返回给客户端）
 };
 
-// 仅校验整份 PUT 的基础字段。队列由写入方继续校验，启动与壳探测不走此路径。
+// 仅校验整份 PUT 的基础字段。tasks::ConfigUpdate 继续校验队列与基建方案。
+// 启动装载与壳只读探测不走此路径。
 ApplyResult validate_config_fields(const nlohmann::json& body);
 
 // config/maaweb.json 读写。持有完整 JSON 文档——未知字段
