@@ -245,3 +245,68 @@ TEST_CASE("执行记录：每日和月度门控只改下发参数，缺省参数
     CHECK_FALSE(plain.accepts(queue[1]));
 }
 } // namespace
+
+TEST_CASE("执行记录：迟到写回拒绝删除、替换、导入与客户端不匹配，按商店校验目标版本")
+{
+    TempDir tmp;
+    const auto file = tmp.path / "maaweb.json";
+    cfg::ConfigStore store(file);
+    REQUIRE(store.load_and_init().ok);
+    auto doc = store.document();
+    doc["task_queue"] = Json::parse(R"([{"type":"Award"},{"type":"Award"}])");
+    REQUIRE(tasks::ConfigUpdate(doc).apply(store).ok);
+    const auto [original, ids] = store.snapshot_for_start();
+    const auto month = make_record(Period::Month, january, "Official");
+    const Json patch = { { "green", month }, { "yellow", month }, { "red", month } };
+    auto queue = original.at("task_queue");
+    SUBCASE("删除后同类型条目移入原下标")
+    {
+        const Json sources = { 1 };
+        REQUIRE(store.apply_task_queue(Json::array({ queue[1] }), &sources).ok);
+    }
+    SUBCASE("删除再新建相同的任务")
+    {
+        REQUIRE(store.apply_task_queue(Json::array()).ok);
+        REQUIRE(store.apply_task_queue(queue).ok);
+    }
+    SUBCASE("相同配置重新导入") { REQUIRE(tasks::ConfigUpdate(original).apply_import(store).ok); }
+    SUBCASE("切换客户端")
+    {
+        doc["game"]["client_type"] = "YoStarEN";
+        REQUIRE(tasks::ConfigUpdate(doc).apply(store).ok);
+    }
+    SUBCASE("普通保存和总开关沿用标识，绿票目标来回切换后旧事件只可写黄票和红票")
+    {
+        auto& prefs = queue[0]["gui"]["award"];
+        prefs["yellow_ticket_store"] = true;
+        prefs["green_ticket_floor1"] = true;
+        REQUIRE(store.apply_task_queue(queue).ok);
+        CHECK(store.snapshot_for_start().record_ids == ids);
+        prefs["green_ticket_floor1"] = false;
+        REQUIRE(store.apply_task_queue(queue).ok);
+        REQUIRE(tasks::ConfigUpdate(original).apply(store).ok);
+        REQUIRE(store.apply_task_records(0, patch, ids[0]));
+        CHECK(task_records(store.document()["task_queue"][0]) == Json { { "yellow", month }, { "red", month } });
+
+        doc["task_queue"][0]["gui"]["award"]["yellow_ticket_module_data_block"] = false;
+        REQUIRE(tasks::ConfigUpdate(doc).apply(store).ok);
+        REQUIRE(store.apply_task_records(0, patch, ids[0]));
+        CHECK(task_records(store.document()["task_queue"][0]) == Json { { "red", month } });
+        CHECK(store.snapshot_for_start().record_ids[1] == ids[1]);
+        return;
+    }
+    SUBCASE("写盘失败不能提前作废标识")
+    {
+        queue[0]["gui"]["award"]["green_ticket_floor1"] = false;
+        std::filesystem::rename(file, tmp.path / "previous.json");
+        std::filesystem::create_directory(file);
+        CHECK_FALSE(store.apply_task_queue(queue).ok);
+        CHECK(store.snapshot_for_start().record_ids == ids);
+        return;
+    }
+
+    const auto before = store.document();
+    CHECK_FALSE(store.apply_task_records(0, patch, ids[0]));
+    CHECK(store.document() == before);
+    CHECK(Json::parse(read_text(file)) == before);
+}

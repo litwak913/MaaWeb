@@ -284,6 +284,22 @@ namespace {
                 return ProcessKind { "visit_completed", "info" };
             }
         }
+        if (chain == "Award") {
+            if (task == "MonthlyGreenTicketCompleted")
+                return ProcessKind { "award_monthly_green_completed", "success" };
+            if (task == "MonthlyYellowTicketCompleted")
+                return ProcessKind { "award_monthly_yellow_completed", "success" };
+            if (task == "MonthlyRedTicketCompleted")
+                return ProcessKind { "award_monthly_red_completed", "success" };
+            if (task == "MonthlyGreenTicketUnderfunded")
+                return ProcessKind { "award_monthly_green_underfunded", "warning" };
+            if (task == "MonthlyYellowTicketUnderfunded")
+                return ProcessKind { "award_monthly_yellow_underfunded", "warning" };
+            if (task == "MonthlyRedTicketUnderfunded")
+                return ProcessKind { "award_monthly_red_underfunded", "warning" };
+            if (task == "MonthlyYellowTicketBalanceUnrecognized")
+                return ProcessKind { "award_monthly_yellow_balance_unrecognized", "warning" };
+        }
         if (chain == "Infrast" && task == "UnlockClues") {
             return ProcessKind { "clue_exchange_unlocked", "success" };
         }

@@ -8,9 +8,11 @@
 #include "main/paths.h"
 #include "resources/infrast_plan_store.h"
 #include "resources/stage_catalog.h"
+#include "schedule/game_calendar.h"
 #include "schedule/records.h"
 #include "tasks/connect_request.h"
 #include "tasks/queue_control.h"
+#include "tasks/record_writer.h"
 #include "tasks/start_coordinator.h"
 #include "tasks/task_queue.h"
 #include "tasks/task_run_tracker.h"
@@ -20,12 +22,15 @@
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
+#include <semaphore>
 #include <string>
 #include <utility>
 #include <vector>
@@ -175,6 +180,7 @@ struct Harness {
         [this] { return cfg::doc_client_type(store.document()); }, [this] { return now_ms(); } };
     // 由测试在构造后注入（基建方案目录依赖 TempDir 路径）；未注入时自定义基建一律拒绝。
     tasks::InfrastPlanResolver infrast_resolver;
+    std::unique_ptr<tasks::RecordWriter> writer;
     std::unique_ptr<bus::EventBus> event_bus;
     std::unique_ptr<tasks::StartCoordinator> coordinator;
     std::unique_ptr<core::MaaCoreAdapter> adapter;
@@ -182,6 +188,12 @@ struct Harness {
 
     explicit Harness(std::chrono::milliseconds step = std::chrono::milliseconds(20),
         bool start_bus = true, const nlohmann::json& legacy_queue = nullptr)
+        : Harness(core::StubConfig { step }, bus::system_now_ms, start_bus, legacy_queue)
+    {
+    }
+
+    Harness(core::StubConfig config, bus::NormalizerClock clock,
+        bool start_bus = false, const nlohmann::json& legacy_queue = nullptr)
         : store(dir.path / "maaweb.json")
     {
         if (!legacy_queue.is_null()) {
@@ -192,13 +204,13 @@ struct Harness {
         }
         REQUIRE(store.load_and_init().ok);
         event_bus = std::make_unique<bus::EventBus>(log.sink(), nullptr,
-            bus::EventNormalizer { std::bind_front(&tasks::TaskRunTracker::observe, &tracker) });
+            bus::EventNormalizer { std::bind_front(&tasks::TaskRunTracker::observe, &tracker), std::move(clock) });
         bus::EventBus* const bus_ptr = event_bus.get();
         auto owned = std::make_unique<RecordingStub>(
             core::CoreCallbacks { [bus_ptr](core::AsstMsgId msg, std::string_view details) {
                 bus_ptr->publish_raw(msg, details);
             } },
-            core::StubConfig { step });
+            config);
         stub = owned.get();
         adapter = std::move(owned);
         REQUIRE(adapter->load(core::CorePaths { }).ok);
@@ -245,7 +257,17 @@ struct Harness {
     maaweb::webui::app::DaemonContext context()
     {
         return { runtime_mutex, store, adapter, tracker, *coordinator, shutdown, stages, dir.path,
-            { }, infrast_resolver };
+            { }, infrast_resolver, [this] { if (writer) writer->flush(); } };
+    }
+
+    void start_with_records(tasks::RecordWriter::Commit commit = { })
+    {
+        writer = commit ? std::make_unique<tasks::RecordWriter>(tracker, std::move(commit))
+                        : std::make_unique<tasks::RecordWriter>(store, tracker);
+        event_bus->add_listener(std::bind_front(&tasks::RecordWriter::on_event, writer.get()));
+        event_bus->start();
+        coordinator->start();
+        set_connection(connection_doc("127.0.0.1:5555"));
     }
 
     void set_connection(const nlohmann::json& conn)
@@ -1763,4 +1785,147 @@ TEST_CASE("执行记录：Mall 与 Award 预览、直接启动和自动连接共
         CHECK(appended.at(index) == expected);
     }
     CHECK(h.store.document() == before);
+}
+
+TEST_CASE("执行记录：Stub 自动连接后写回，连续启动按日和月门控，告警商店下次继续兑换")
+{
+    using Json = nlohmann::json;
+    namespace schedule = maaweb::webui::schedule;
+    auto config = maaweb::test::fast_stub();
+    config.green = core::StubConfig::Exchange::Underfunded;
+    config.yellow_balance_unrecognized = true;
+    std::atomic<std::int64_t> now { 1798401600000LL };
+    Harness h(config, [&] { return now.load(); });
+    h.now_ms = [&] { return now.load(); };
+    h.start_with_records();
+    // Fight 让启动和预览共享固定的关卡时钟。
+    REQUIRE(h.store.apply_task_queue(Json::parse(R"([
+        {"type":"Fight","params":{}},
+        {"type":"Mall","params":{"credit_fight":true},"gui":{"mall":{"visit_friends_once_a_day":true}}},
+        {"type":"Award","gui":{"award":{"green_ticket_store":true,"yellow_ticket_store":true,"red_ticket_store":true}}}
+    ])"))
+            .ok);
+    http::HttpServerConfig api;
+    http::bind_control_api(api, h.context());
+    const auto run = [&](std::size_t round) {
+        const auto reply = api.start("");
+        REQUIRE(reply.status == 202);
+        CHECK(Json::parse(reply.body).at("started") == (round > 1));
+        REQUIRE(eventually_true([&] {
+            return h.log.by_type("completed").size() == round && !h.stub->running();
+        }));
+    };
+    run(1);
+    const auto preview = api.get_schedule_preview("all", "");
+    REQUIRE(preview.status == 200);
+    const auto entries = Json::parse(preview.body).at("entries");
+    CHECK(entries[1]["overrides"] == Json { { "credit_fight", false }, { "visit_friends", false } });
+    CHECK(entries[2]["overrides"]["green_ticket_floor1"] == true);
+    CHECK(entries[2]["overrides"]["yellow_ticket_headhunting_permit"] == true);
+    CHECK(entries[2]["overrides"]["red_ticket_module_data_block"] == false);
+    const auto saved = h.store.document().at("task_queue");
+    CHECK(schedule::task_records(saved[1]).size() == 2);
+    CHECK(schedule::task_records(saved[2]).size() == 1);
+    CHECK(schedule::task_records(saved[2]).contains("red"));
+
+    run(2);
+    const auto count = [&](const char* kind) {
+        const auto events = h.log.by_type("subtask");
+        return std::ranges::count_if(events, [&](const Json& event) { return event.at("kind") == kind; });
+    };
+    CHECK(count("credit_fight_completed") == 1);
+    CHECK(count("visit_completed") == 1);
+    CHECK(count("award_monthly_red_completed") == 1);
+    CHECK(count("award_monthly_green_underfunded") == 2);
+    CHECK(count("award_monthly_yellow_balance_unrecognized") == 2);
+    now = schedule::next_yj_day_ms(now, "Official");
+    run(3);
+    CHECK(count("credit_fight_completed") == 2);
+    CHECK(count("award_monthly_red_completed") == 1);
+    now = schedule::next_yj_month_ms(now, "Official");
+    run(4);
+    CHECK(count("visit_completed") == 3);
+    CHECK(count("award_monthly_red_completed") == 2);
+    h.writer->flush();
+    CHECK(schedule::task_records(h.store.document()["task_queue"][2])["red"]["at_ms"] == now.load());
+}
+
+TEST_CASE("执行记录：禁用项 once 启动，预览与再次启动都等待已入槽的慢写")
+{
+    using namespace std::chrono_literals;
+    using Json = nlohmann::json;
+    std::binary_semaphore writing(0), resume(0), waiting(0);
+    Harness h(1ms, false);
+    h.start_with_records([&](const tasks::RecordTarget& target, Json patch) {
+        writing.release();
+        if (resume.try_acquire_for(5s))
+            h.store.apply_task_records(target.index, std::move(patch), target.ids);
+    });
+    REQUIRE(h.store.apply_task_queue(Json::parse(R"([
+        {"type":"Mall","enabled":false,"params":{"credit_fight":true,"visit_friends":false}}
+    ])"))
+            .ok);
+    http::HttpServerConfig api;
+    auto ctx = h.context();
+    ctx.flush_task_records = [&] {
+        if (!h.log.by_type("completed").empty())
+            waiting.release();
+        h.writer->flush();
+    };
+    http::bind_control_api(api, ctx);
+    const std::string once = R"({"mode":"once","index":0})";
+    REQUIRE(api.start(once).status == 202);
+    REQUIRE(writing.try_acquire_for(2s));
+    REQUIRE(eventually_true([&] { return !h.log.by_type("completed").empty() && !h.stub->running(); }));
+    bool preview = false;
+    SUBCASE("预览") { preview = true; }
+    SUBCASE("连续启动") { }
+    auto pending = std::async(std::launch::async, [&] {
+        return preview ? api.get_schedule_preview("once", "0") : api.start(once);
+    });
+    CHECK(waiting.try_acquire_for(2s));
+    CHECK(pending.wait_for(20ms) == std::future_status::timeout);
+    resume.release();
+    const auto reply = pending.get();
+    if (preview) {
+        REQUIRE(reply.status == 200);
+        CHECK(Json::parse(reply.body)["entries"][0]["overrides"]["credit_fight"] == false);
+    } else {
+        REQUIRE(reply.status == 202);
+        CHECK(h.stub->params_snapshot().at(1).at("credit_fight") == false);
+    }
+}
+
+TEST_CASE("执行记录：运行中更改购买目标不影响本轮下发，旧目标有日志但不恢复记录")
+{
+    using namespace std::chrono_literals;
+    using Json = nlohmann::json;
+    namespace schedule = maaweb::webui::schedule;
+    Harness h(10ms, false);
+    h.start_with_records();
+    const auto queue = Json::parse(R"([
+        {"type":"Award","gui":{"award":{"green_ticket_store":true,"yellow_ticket_store":true,"red_ticket_store":true}}}
+    ])");
+    REQUIRE(h.store.apply_task_queue(queue).ok);
+    http::HttpServerConfig api;
+    http::bind_control_api(api, h.context());
+    http::bind_tasks_api(api, h.context());
+    REQUIRE(api.start("").status == 202);
+    REQUIRE(eventually_true([&] { return h.tracker.current_chain() == "Award"; }));
+    auto incoming = queue;
+    auto& prefs = incoming[0]["gui"]["award"];
+    prefs["green_ticket_floor2_recruitment_permit"] = false;
+    prefs["yellow_ticket_store"] = false;
+    REQUIRE(api.put_tasks(Json { { "queue", incoming } }.dump()).status == 200);
+    CHECK(h.stub->updated_snapshot().empty());
+    REQUIRE(eventually_true([&] { return !h.log.by_type("completed").empty(); }));
+    h.writer->flush();
+    const auto events = h.log.by_type("subtask");
+    CHECK(std::ranges::any_of(events, [](const Json& event) {
+        return event.at("kind") == "award_monthly_green_completed";
+    }));
+    const auto records = schedule::task_records(h.store.document()["task_queue"][0]);
+    CHECK_FALSE(records.contains("green"));
+    CHECK(records.contains("yellow"));
+    CHECK(records.contains("red"));
 }

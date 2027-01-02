@@ -312,6 +312,16 @@ export function formatSubtask(entry: LogEntry): string {
 		case 'infrast_confirm_button':
 		case 'not_enough_staff':
 			return [formatFacility(params), tm(message)].filter(Boolean).join(' · ');
+		case 'award_monthly_green_completed':
+		case 'award_monthly_green_underfunded':
+			return t(message.key, [t('TaskQueue.Award.MonthlyExchange.GreenTicketStore')]);
+		case 'award_monthly_yellow_completed':
+		case 'award_monthly_yellow_underfunded':
+		case 'award_monthly_yellow_balance_unrecognized':
+			return t(message.key, [t('TaskQueue.Award.MonthlyExchange.YellowTicketStore')]);
+		case 'award_monthly_red_completed':
+		case 'award_monthly_red_underfunded':
+			return t(message.key, [t('TaskQueue.Award.MonthlyExchange.RedTicketStore')]);
 		case 'credit_full_only_buy_discount':
 			return isCount(params.credit)
 				? t('Web.Log.Mall.CreditOverflow', { credit: params.credit })

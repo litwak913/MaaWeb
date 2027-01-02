@@ -1,7 +1,9 @@
 #pragma once
 
+#include <compare>
 #include <cstdint>
 #include <string_view>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -35,9 +37,19 @@ const nlohmann::json& task_records(const nlohmann::json& entry);
 bool patch_task_records(nlohmann::json& entry, const nlohmann::json& patch, std::string_view client_type);
 void clear_task_records(nlohmann::json& queue);
 
+// 记录由进程内条目标识和记录名定位。绿票和黄票另带购买目标版本，
+// 即使改完又改回，也不能采纳旧目标的迟到事件。零标识表示尚未分配。
+struct RecordIds {
+    std::uint64_t entry = 0;
+    std::uint64_t green = 0;
+    std::uint64_t yellow = 0;
+
+    auto operator<=>(const RecordIds&) const = default;
+};
+
 // 普通保存按同下标、同类型继承。结构编辑可指定原下标，null 表示新建或复制。
-// 来源必须互异、存在且类型相同，否则拒绝整次更新。
+// 来源必须互异、存在且类型相同。记录和标识共用同一次来源校验与目标比对。
 bool merge_task_records(nlohmann::json& queue, const nlohmann::json& stored,
-    const nlohmann::json* source_indices = nullptr);
+    std::vector<RecordIds>& ids, const nlohmann::json* source_indices = nullptr);
 
 } // namespace maaweb::webui::schedule

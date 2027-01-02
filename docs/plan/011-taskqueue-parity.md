@@ -66,25 +66,22 @@
 
 ### P2.4 Mall / Award / StartUp
 
-- [ ] **Mall**：`formation_index` 改为 WPF 固定范围的编队下拉（当前编队 0、编队 1–4，不新增后端列表接口）；访好友与信用作战的「仅一次/天」开关及任务级存储（WPF GUI 编排字段 `CreditFightLastTime`/`VisitFriendsLastTime`，不发送 core）；`credit_fight` → 编队控件的联动启用；优先列表/黑名单（`first_list`/`blacklist` 编辑与默认值）、`OnlyBuyDiscount`/`ReserveMaxCredit`/`ShoppingIgnoreBlackListWhenFull` 等已有字段的联动与 tooltip；接收室提示块；tooltip 补全。
+- [ ] **Mall**：`formation_index` 改为 WPF 固定范围的编队下拉（当前编队 0、编队 1–4，不新增后端列表接口）；访好友与信用作战的「仅一次/天」表单开关（记录与门控已完成，见 P2.5）；`credit_fight` → 编队控件的联动启用；优先列表/黑名单（`first_list`/`blacklist` 编辑与默认值）、`OnlyBuyDiscount`/`ReserveMaxCredit`/`ShoppingIgnoreBlackListWhenFull` 等已有字段的联动与 tooltip；接收室提示块；tooltip 补全。
 - [ ] **Award**：对齐上游 `AwardTask`/`AsstAwardTask`：
   - 基础：`award`/`mail`/`recruit`（标签修正为「每日免费单抽」）/`orundum`/`mining`/`specialaccess`/`signinevent`；
   - **凭证交易所月度兑换**：绿票商店（`green_ticket_store` + 第一层全部购买 `green_ticket_floor1` + 第二层寻访凭证 `green_ticket_floor2_headhunting_permit` + 招聘许可 `green_ticket_floor2_recruitment_permit`）、黄票商店（`yellow_ticket_store` + 寻访凭证 `yellow_ticket_headhunting_permit` + 模组数据块 `yellow_ticket_module_data_block`）、红票商店（`red_ticket_store` + 模组数据块 `red_ticket_module_data_block`）；**core 只读取 6 个键**（`green_ticket_floor1`、`green_ticket_floor2_headhunting_permit`、`green_ticket_floor2_recruitment_permit`、`yellow_ticket_headhunting_permit`、`yellow_ticket_module_data_block`、`red_ticket_module_data_block`），三个 `*_ticket_store` 总开关与 `*LastDate` 属 GUI 状态、**不发送 core**（[026](026-task-form-gap-audit.md) P2.5 已记录该修正）；[M5.2](002-mvp.md) 已完成商店偏好校验和六个字段的 `runtime_editable=false` 标记。[月度参数门控](../../webui/src/tasks/record_gates.cpp)已接入预览与启动。
-  - **任务级月度完成记录**：`gui.award.records.{green,yellow,red}` 按月判断是否已完成。修改绿票或黄票子选项时清空对应记录，复制任务清空全部记录。完成事件写回见 [M5.2](002-mvp.md) 第三项。远程控制按任务 ID 回写（见 [018](018-global-settings-parity.md) G5）；
-  - descriptor/表单更新与 [001](001-architecture.md) 同步，并补 i18n。
+  - **任务级月度完成记录**已接入 [M5.2](002-mvp.md)。剩余月度跳过日志、免费单抽标签和危险选项确认见 [026 P2.5](026-task-form-gap-audit.md)。
+  - 补齐商店开关与购买子项表单、联动和译文，沿用 [001](001-architecture.md) 的配置契约。
 - [ ] **StartUp**：账号切换/账号名/是否启动客户端保留为任务参数；[013](archive/013-task-settings-linkage-completed.md) S1 已落地全局客户端类型与 `client_type`/`server` 派生注入，S2 已落地账号切换开关（`gui.startup.account_switch_enabled`）、按客户端/PC 门控、`account_name` 规范化与迁移（2027-01-02，[026 P1.4](archive/026-task-form-gap-audit-closed.md) 关闭）。剩余手动「立即切换」入口（若后端提供触发能力）与运行中锁定差异见 [026 P2.7](026-task-form-gap-audit.md)（不重复做连接页能力，缺口归 [004](004-connection-settings.md)）。
 
 ### P2.5 任务级 GUI 状态与执行记录（ClearTaskData）
 
-MaaWeb 将 core 参数放在 `task_queue[].params`，界面偏好放在条目级 `gui`。执行记录需要独立于可复制的偏好，保留复制时清空和远程控制回写规则。
+MaaWeb 将 core 参数放在 `task_queue[].params`，界面偏好与执行记录放在条目级 `gui`。[M5.2](002-mvp.md) 已完成下列 Mall 与 Award 行为。
 
-> 2027-01-02：本节由 [027](027-schedule-kernel.md) 统一覆盖（记录形态与游戏历键、daemon 独占写、复制/导入清空、事件写回、与 `PUT /api/tasks` 的并发策略），落地后把下列条目改为已勾选。远程控制按 task ID 回写仍归 [018](018-global-settings-parity.md) G5。
-
-- [ ] **ClearTaskData 语义**：对齐 WPF `BaseTask.ClearTaskData`——复制任务、复制配置档案（[018](018-global-settings-parity.md) G1）、重置任务时清空对应执行记录；列出各任务需要记录的数据（Award 月度日期、Mall 每日上次时间、未来周计划/引导沙盒等），提供统一接口/测试。
-- [ ] **回写路径**：任务完成/特定子任务事件后由 daemon 更新记录（Award 商店完成、Mall 信用战斗/访友完成），并触发配置落盘（防抖/原子写）；远程控制（[018](018-global-settings-parity.md) G5）按 task ID 绑定并回写；运行中更新 `PUT /api/tasks` 不得覆盖并发回写（锁/版本策略）。
-- [ ] **迁移兼容**：旧配置无 `gui` 状态可空缺；WPF 导入器（[018](018-global-settings-parity.md)）若读到旧记录字段可映射或丢弃并说明；测试覆盖复制清空/保存回读/运行中并发回写。
-
-**验收**：Award 月度兑换/ Mall 仅一次天在跨日/当月重复启动时按记录跳过，复制任务或复制配置后记录清空；GUI 状态不被发送到 core 参数；配置读写/热更/回读不丢 GUI 记录且不破坏未知字段。
+- [x] **记录和门控**。信用作战与访友按实际完成事件记录游戏日。绿票、黄票、红票商店分别记录兑换成功的游戏月。整链完成和警告均不产生记录，未完成的商店下轮继续兑换。
+- [x] **保存与清除**。旧配置可以没有 `gui`。复制任务、新建条目和导入配置清空执行记录，重排时记录随原条目移动。更改绿票或黄票购买子项只使对应商店的旧记录与在途完成事件失效，单独切换总开关保留记录。
+- [x] **并发写回**。daemon 按本轮任务 ID 定位，三种 PUT 都保留最新记录。见[写回测试](../../webui/tests/test_record_writer.cpp)和[保存测试](../../webui/tests/test_tasks.cpp)。
+- [ ] 复制配置档案、重置任务、WPF 导入器和其他任务的 `ClearTaskData` 语义仍需接入。远程控制按任务 ID 绑定和回写归 [018 G1 / G5](018-global-settings-parity.md)。
 
 ---
 

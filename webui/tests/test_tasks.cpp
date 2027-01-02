@@ -6,6 +6,7 @@
 #include "schedule/records.h"
 #include "tasks/fight.h"
 #include "tasks/queue_control.h"
+#include "tasks/record_writer.h"
 #include "tasks/task_queue.h"
 #include "tasks/task_registry.h"
 #include "tasks/task_run_tracker.h"
@@ -1692,12 +1693,24 @@ TEST_CASE("执行记录：运行中热更新与提交之间收到完成记录，
     queue = store.document().at("task_queue");
     const Json clock = { { "now", day.at("at_ms") }, { "client_type", "Official" } };
     const auto decision = tasks::evaluate_selection(queue, { }, clock, { }).at(0);
-    tracker.register_active_tasks({ { 0, "Mall", 17, "running", decision } });
+    tasks::RecordWriter writer(store, tracker);
+    tasks::ActiveTaskInfo mall { 0, "Mall", 17, "pending", decision };
+    mall.record_ids = store.snapshot_for_start().record_ids.at(0);
+    tracker.register_active_tasks({ mall }, false, "Official");
+    Json start = { { "action", "start" }, { "task_id", 17 }, { "task_chain", "Mall" } };
+    REQUIRE(tracker.observe("task_chain", start));
     int calls = 0;
     recording->on_set = [&](const Json& params) {
         ++calls;
         CHECK(params == Json { { "credit_fight", false }, { "shopping", false } });
-        REQUIRE(store.apply_task_records(0, { { "visit_friends", day } }));
+        writer.on_event("subtask", {
+                                       { "task_id", 17 },
+                                       { "task_chain", "Mall" },
+                                       { "kind", "visit_completed" },
+                                       { "ts", day.at("at_ms") },
+                                       { "source", { { "msg", "SubTaskCompleted" }, { "subtask", "ProcessTask" } } },
+                                   });
+        writer.flush();
     };
     CHECK(api.put_tasks(Json { { "queue", queue }, { "source_indices", { nullptr } } }.dump()).status == 409);
     CHECK(api.put_task_params(0, R"({"params":{}})").status == 409);

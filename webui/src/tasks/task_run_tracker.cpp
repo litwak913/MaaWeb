@@ -104,6 +104,21 @@ std::optional<ActiveTaskInfo> TaskRunTracker::active_task(std::size_t index) con
     return std::nullopt;
 }
 
+std::optional<RecordTarget> TaskRunTracker::record_target(std::int64_t task_id, std::string_view chain) const
+{
+    std::lock_guard lock(mutex_);
+    if (task_id <= 0 || tool_ || !run_active_ || !current_ || client_type_.empty())
+        return std::nullopt;
+    const auto& current = chains_.at(*current_);
+    if (current.task_id != task_id || current.task_chain != chain || current.status != "running")
+        return std::nullopt;
+    for (const auto& task : active_tasks_) {
+        if (task.task_id == task_id && task.type == chain && task.status == "running" && task.record_ids.entry)
+            return RecordTarget { task.index, task.type, client_type_, task.record_ids };
+    }
+    return std::nullopt;
+}
+
 std::optional<std::int64_t> TaskRunTracker::active_task_id(std::size_t index) const
 {
     if (const auto task = active_task(index))

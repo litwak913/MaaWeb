@@ -152,7 +152,9 @@ namespace {
         auto& queue = plan.queue;
         if (!parse_selection(request, selection))
             return error_reply(400, "invalid_start_request");
-        const auto doc = ctx.config_store.document();
+        if (ctx.flush_task_records)
+            ctx.flush_task_records();
+        auto [doc, ids] = ctx.config_store.snapshot_for_start();
         if (!selection.tool) {
             if (const auto error = tasks::normalized_current_queue(doc, queue))
                 return queue_error_reply(*error);
@@ -210,9 +212,10 @@ namespace {
                 if (auto error = check_start_state(ctx))
                     return error;
             }
-            const auto current = ctx.config_store.document();
+            const auto [current, current_ids] = ctx.config_store.snapshot_for_start();
             if ((needs.catalog && catalog.at("client_type") != client)
                 || config::doc_client_type(current) != client
+                || current_ids != ids
                 || current.value("task_queue", Json()) != doc.value("task_queue", Json())
                 || current.value("connection", Json()) != doc.value("connection", Json()))
                 return error_reply(409, "task_structure_locked");
@@ -222,6 +225,8 @@ namespace {
             spdlog::warn("基建方案无效 index={} field={} reason={}", index, failure.field, failure.reason);
             return error_reply(409, "infrast_plan_unavailable", { { "index", index } });
         }
+        if (!selection.tool && action == QueueAction::Start)
+            selection.record_ids = std::move(ids);
         return std::nullopt;
     }
 

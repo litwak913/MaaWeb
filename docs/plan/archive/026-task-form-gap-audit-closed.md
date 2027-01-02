@@ -42,6 +42,13 @@
 - 关联：[013 S2](013-task-settings-linkage-completed.md) 仍未完成；`account_name` 在 PC/不支持客户端下需清空，`AccountSwitchEnabled` 等 GUI 键需从 params 剥离。
 - **处置（2027-01-02，已关闭）**：StartUp 表单改为专用 `startup-form.svelte`——账号切换开关存于条目级 `gui.startup.account_switch_enabled`（缺省按 `account_name` 非空迁移，对齐 WPF），输入框随开关显隐并补齐 `Connection.AccountSwitch.Tip`；非 PC 且客户端为 `Official/Bilibili/txwy/YoStarKR` 才显示账号切换，PC 隐藏启动客户端并提示，前端从全局 `game.client_type` / `connection.config` 快照取数并在设置保存、连接持久化、任务页聚焦时刷新。daemon 规范化与派发均按 `TaskContext{client_type,pc_connection}` 执行：`account_name` trim，PC/不支持客户端清空，开关关闭不发；PC 强制 `start_game_enabled=false`；`params` 中的 `AccountSwitchEnabled` / `account_switch_enabled` / `gui` 剥离；队列/配置读写、单项热更新与自动连接共用同一上下文。手动「立即切换」入口与运行中锁定差异保留在 P2.7。
 
+### P1.6 Mall / Award 任务级每日/月度执行记录缺失
+
+- 现状：已有记录可门控启动和预览，实际完成事件尚未写回，重复启动可能再次执行同一子项。
+- 上游依据见 `MallTask.cs:50,70,100-134`、`MallTaskUserControlModel.cs:240-242`、`AsstProxy.cs:2357-2382`、`AwardTask.cs:63-133`、`AwardTaskUserControlModel.cs:137-159,194-229,239-334` 与 `AsstAwardTask.cs:73-104`。
+- **处置（2027-01-02，已关闭）** [M5.2](../002-mvp.md) 已按客户端游戏历记录信用作战、访友和三家商店兑换。凭证不足和黄票余额识别失败只显示告警。启动与预览等待已接收的写回。复制和导入清空记录，其中 Mall 复制清空是与上游的有意差异。剩余表单和月度跳过日志归 [026 P2.4 / P2.5](../026-task-form-gap-audit.md)。
+- **验证** [写回测试](../../../webui/tests/test_record_writer.cpp)、[保存测试](../../../webui/tests/test_tasks.cpp)和[启动测试](../../../webui/tests/test_start_coordinator.cpp)覆盖换日、跨月、并发保存和旧目标失效。Stub 重启后仍按记录门控，Chromium 中英文日志均通过冒烟。真实游戏回调待真机复核。
+
 ### P1.7 未知任务类型导致整个队列页加载失败
 
 - 现状：配置含有 MaaWeb 未注册的 `UserDataUpdate` / `DepotMaintain` 时，`GET /api/tasks` 经 `normalized_current_queue` 校验失败返回 500；前端 `loadQueue` 捕获后 `loaded` 保持 false，队列页停在加载态，无降级/提示。

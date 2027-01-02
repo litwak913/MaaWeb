@@ -159,6 +159,8 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
         spdlog::debug("任务已加入 core 待跑队列: index={} type={} task_id={}", index, type,
             task_id);
         active.push_back({ index, type, task_id });
+        if (index < selection.record_ids.size())
+            active.back().record_ids = selection.record_ids[index];
         if (decision)
             active.back().decision = *decision;
         if (expedite_once)

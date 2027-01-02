@@ -689,3 +689,52 @@ TEST_CASE("OperBoxInfo：仅内部传递拥有列表，不广播全量干员或�
     CHECK_FALSE(out.event.payload.contains("all_opers"));
     CHECK(out.internal_log == nlohmann::json { { "ts", 1000 }, { "task_id", 9 }, { "count", 1 } });
 }
+
+TEST_CASE("执行记录：Mall 和 Award 精确匹配指定链的 ProcessTask 完成节点，保留原始详情")
+{
+    struct Node {
+        const char* chain;
+        const char* task;
+        const char* kind;
+        const char* level;
+    };
+    const Node nodes[] = {
+        { "Mall", "StageDrops-Stars-3", "credit_fight_completed", "success" },
+        { "Mall", "StageDrops-Stars-Adverse", "credit_fight_completed", "success" },
+        { "Mall", "VisitLimited", "visit_completed", "info" },
+        { "Mall", "VisitNextBlack", "visit_completed", "info" },
+        { "Award", "MonthlyGreenTicketCompleted", "award_monthly_green_completed", "success" },
+        { "Award", "MonthlyYellowTicketCompleted", "award_monthly_yellow_completed", "success" },
+        { "Award", "MonthlyRedTicketCompleted", "award_monthly_red_completed", "success" },
+        { "Award", "MonthlyGreenTicketUnderfunded", "award_monthly_green_underfunded", "warning" },
+        { "Award", "MonthlyYellowTicketUnderfunded", "award_monthly_yellow_underfunded", "warning" },
+        { "Award", "MonthlyRedTicketUnderfunded", "award_monthly_red_underfunded", "warning" },
+        { "Award", "MonthlyYellowTicketBalanceUnrecognized", "award_monthly_yellow_balance_unrecognized", "warning" },
+    };
+    Harness h;
+    for (const auto& [chain, task, kind, level] : nodes) {
+        CAPTURE(task);
+        auto details = process_details(chain, 7, task);
+        const auto out = h.raw(AsstMsg::SubTaskCompleted, details);
+        REQUIRE(out.kind == bus::NormalizeKind::Event);
+        CHECK(out.event.type == "subtask");
+        CHECK(out.event.payload == nlohmann::json {
+                  { "ts", h.now },
+                  { "task_chain", chain },
+                  { "task_id", 7 },
+                  { "kind", kind },
+                  { "level", level },
+                  { "params", details.at("details") },
+                  { "source", { { "msg", "SubTaskCompleted" }, { "subtask", "ProcessTask" } } },
+              });
+        CHECK(h.raw(AsstMsg::SubTaskStart, details).kind == bus::NormalizeKind::Filtered);
+        details["taskchain"] = "Fight";
+        CHECK(h.raw(AsstMsg::SubTaskCompleted, details).kind == bus::NormalizeKind::Filtered);
+        details["taskchain"] = chain;
+        details["subtask"] = "Other";
+        CHECK(h.raw(AsstMsg::SubTaskCompleted, details).kind == bus::NormalizeKind::Filtered);
+        details["subtask"] = "ProcessTask";
+        details["details"]["task"] = std::string(task) + "Next";
+        CHECK(h.raw(AsstMsg::SubTaskCompleted, details).kind == bus::NormalizeKind::Filtered);
+    }
+}

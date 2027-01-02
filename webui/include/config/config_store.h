@@ -1,6 +1,7 @@
 #pragma once
 
 #include "main/options.h"
+#include "schedule/records.h"
 
 #include <cstddef>
 #include <filesystem>
@@ -8,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -119,6 +121,13 @@ public:
     // GET /api/config：配置原文，含明文 token
     nlohmann::json document() const;
 
+    // 配置及同一时刻的记录标识。后者只随内部启动决策传递，不进入 JSON。
+    struct StartSnapshot {
+        nlohmann::json doc;
+        std::vector<schedule::RecordIds> record_ids;
+    };
+    StartSnapshot snapshot_for_start() const;
+
     // 整份 PUT 比对用的旧 listen、game 和 connection。仅在需要比对队列时复制 task_queue。
     nlohmann::json snapshot_for_update(bool include_queue) const;
 
@@ -128,8 +137,10 @@ public:
     // 仅允许 penguin_id / yituliu_id；缺失或为空才写，成功落盘返回 true。
     bool update_third_party_id_if_empty(std::string_view key, std::string value);
 
-    // daemon 完成事件按记录名部分写回。下标、任务类型、客户端或记录非法时整批拒绝。
-    bool apply_task_records(std::size_t index, const nlohmann::json& patch);
+    // 异步写回必须携带启动时的标识，跟随移位的条目，剔除目标已变的商店。
+    // 同步按当前下标写入时可省略标识。任务类型、客户端或记录非法时整批拒绝。
+    bool apply_task_records(std::size_t index, nlohmann::json patch,
+        std::optional<schedule::RecordIds> expected = std::nullopt);
 
     // PUT /api/tasks：只替换 task_queue 槽位，保留文档其余字段与未知字段；
     // .bak 滚动 + tmp/rename 原子写，成功才更新内存。

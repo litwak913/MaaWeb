@@ -1,11 +1,14 @@
 #pragma once
 
+#include "schedule/records.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
 #include <set>
 #include <string>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -42,6 +45,7 @@ struct StartSelection {
     bool tool = false; // 仅内部工具入口设置，临时任务无配置队列下标
     EntryDecisions decisions;
     std::set<std::size_t> recruit_expedite_once; // 本轮一次性加急许可，不落盘
+    std::vector<schedule::RecordIds> record_ids; // 与决策使用同一配置快照，自动连接期间保持不变
 };
 
 bool in_start_selection(const nlohmann::json& queue, const StartSelection& selection, std::size_t index);

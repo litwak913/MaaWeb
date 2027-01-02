@@ -47,7 +47,7 @@ webui/
 
 顶层 `common/` 同样是不依赖业务模块的叶子模块：`MaaWebCrash` 提供固定缓冲崩溃日志格式化与平台崩溃处理器，只使用系统接口，由 `entry` 与 `MaaWebUIInternal` 静态链接。它不依赖 spdlog、`std::filesystem` 或 webui；处理器内不分配内存、不加锁，安装入口接收平台原生路径。同一链接副本首次成功的非空路径固定落盘目标，后续安装只重新挂接系统处理器；entry 与 webui 各自持有副本，系统层面后安装者生效。
 
-依赖方向：`util` 是不依赖业务模块的底层叶子工具，供各模块共用（配置 `.bak` 恢复与 token 语义仍留在 `config`）。`schedule`（[027](027-schedule-kernel.md)）是只依赖 `util` 与 nlohmann 的叶子模块，供 `config`、`resources`、`tasks` 与 `http` 使用，自身不触碰 core、不落盘、不起线程。`resources/stage_catalog` 保留 `resources::yj_day_*` 兼容别名指向同一实现。`app` 是唯一装配点与运行时所有者，依赖并持有 `{ http, bus, tasks, core, config, resources, recognition }`（027 落地后追加持有 `tasks/record_writer` 写回线程）；启动装配拆在 `app/daemon_boot`（配置/监听解析、core 探测、静态资源来源）。`DaemonApp` 通过 `app/daemon_context` 的非拥有视图调用各 `http::bind_*_api`，只读目录通过 `bind_resources_api` 单独注入，不持有任务运行锁。
+依赖方向：`util` 是不依赖业务模块的底层叶子工具，供各模块共用（配置 `.bak` 恢复与 token 语义仍留在 `config`）。`schedule`（[027](027-schedule-kernel.md)）是只依赖 `util` 与 nlohmann 的叶子模块，供 `config`、`resources`、`tasks` 与 `http` 使用，自身不触碰 core、不落盘、不起线程。`resources/stage_catalog` 保留 `resources::yj_day_*` 兼容别名指向同一实现。`app` 是唯一装配点与运行时所有者，依赖并持有 `{ http, bus, tasks, core, config, resources, recognition }`，独占 [RecordWriter](../../webui/include/tasks/record_writer.h) 及其写回线程；启动装配拆在 `app/daemon_boot`（配置/监听解析、core 探测、静态资源来源）。`DaemonApp` 通过 `app/daemon_context` 的非拥有视图调用各 `http::bind_*_api`，只读目录通过 `bind_resources_api` 单独注入，不持有任务运行锁。
 
 `http/http_server` 不依赖业务模块，统一按 `ApiReply` 写入状态码、响应体和 Content-Type。停机请求由服务器返回 202，再由延时线程触发停机回调。`http/http_api_*` 负责请求解析、操作编排与稳定错误码映射，通过注入的 `runtime_mutex` 串行化运行态操作。`tasks/queue_control` 负责整份配置写入前的校验与规范化，也负责已存队列读取和热更新。前者通过 `config::ApplyResult` 报错，后两者使用 `QueueControlError`，均由 HTTP 层映射为错误体。
 
@@ -94,7 +94,7 @@ bus: 归一化为 Event{type, payload}
         │
         ├─▶ 注入的广播 sink：由 app 组合根接到 HTTP 层 WS 广播（每连接一个发送队列，慢连接丢弃旧日志事件）
         ├─▶ spdlog 侧：结构化落盘 debug/events.log
-        └─▶ 注册的事件监听者：M3 任务状态机等运行时消费者（drain 线程顺序回调，须非阻塞）；027 追加执行记录写回监听者（drain 线程只入槽，落盘由独立线程完成）
+        └─▶ 注册的事件监听者：M3 任务状态机等运行时消费者（drain 线程顺序回调，须非阻塞）；执行记录写回监听者（drain 线程只入槽，落盘由独立线程完成）
 
 WS 消息（M1/M2 已落地，前端消费契约；M3 扩展 task_chain/subtask/completed 负载）：
   外层统一帧 { "type": "<type>", "data": <payload> }（帧序列化收敛于 http 层）
@@ -123,7 +123,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
   - **额外信息与错误**：已识别事件使用专用 `kind` 和结构化 `params`。未知 `SubTaskExtraInfo`、`SubTaskError` 分别回退到 `core_event`、`subtask_error`，保留 `details`。
   - **ProcessTask 过滤**：开始和完成只保留选定节点，`SubTaskStopped` 一律过滤。分支探测失败通常无需提示；`UnknownTask` 发 `unknown_task`，其余错误仅在 `Mall` 链顶层 `first` 含 `VisitBegin` 时发 `mall_visit_ignored`（warning）。
   - **SwitchTheme**：按 `taskid` 暂存选中的主题名，链结束时清理。确认、已设置、锁定分别发 `switch_theme_succeeded`、`switch_theme_already_set`、`switch_theme_locked`，均带 `params.theme`。跳过发 `switch_theme_skipped`（空参数），未找到发 `switch_theme_not_found`（带主题名）。
-  - **Award 月度兑换**（[027](027-schedule-kernel.md) 落地）：`ProcessTask` 的 `details.details.task` 为 `MonthlyGreenTicketCompleted` / `MonthlyYellowTicketCompleted` / `MonthlyRedTicketCompleted` 时发 `award_monthly_{green,yellow,red}_completed`（success）；`Monthly*Underfunded` 与 `MonthlyYellowTicketBalanceUnrecognized` 发对应 warning kind 且**不写回**执行记录。当前这些节点落 `Filtered`。
+  - **Mall 与 Award** 只识别对应链的 `ProcessTask` 完成事件，保留原有 `subtask` 负载。Mall 的 `StageDrops-Stars-3` / `StageDrops-Stars-Adverse` 发 `credit_fight_completed`（success），`VisitLimited` / `VisitNextBlack` 发 `visit_completed`（info）。Award 的 `Monthly{Green,Yellow,Red}TicketCompleted` 发 `award_monthly_{green,yellow,red}_completed`（success）。凭证不足和黄票余额识别失败发 `award_monthly_{green,yellow,red}_underfunded` 和 `award_monthly_yellow_balance_unrecognized`（warning）。[日志](../../front/src/lib/tasks/subtask-log.ts)复用 WPF 月度兑换译文。告警和整链完成均不写记录。
 - `completed`：`AllTasksCompleted` 汇总 `{ts, task_chain, task_id, finished_tasks, duration_ms, chains:[{task_id, task_chain, status, duration_ms, error_kind}]}`；仅在自然完成时发，Stop 路径只有 `task_chain(stopped)`。
 - `GET /api/status` 从 `TaskRunTracker` 读取 `current_chain`（空闲为 `null`）和 `active_tasks`。
 - `ReportRequest`（30000）→ `NormalizeKind::Internal`，`report.request` 的 `{ts,subtask,url,headers,body}` 仅交给监听者，禁止广播。`events.log` 仅写 `{subtask,url_host}` 摘要，未知子任务名记为 `unknown`；非法上报只留消息编号。
@@ -235,7 +235,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 
 ### 日程内核、决策协议与执行记录（027）
 
-统一处理"按时间轮换"任务的薄内核，计划见 [027](027-schedule-kernel.md)，决策见 [000](000-overview.md) D27 / D27a–D27f。[游戏历与墙钟](../../webui/include/schedule/game_calendar.h)、[决策协议](../../webui/include/tasks/entry_decision.h)、Fight 策略、Infrast 周排班与方案时段、只读预览接口与启动响应中的 `decisions` 摘要已实现。Mall 和 Award 策略仍为目标契约。
+统一处理"按时间轮换"任务的薄内核，计划见 [027](027-schedule-kernel.md)，决策见 [000](000-overview.md) D27 / D27a–D27f。[游戏历与墙钟](../../webui/include/schedule/game_calendar.h)、[决策协议](../../webui/include/tasks/entry_decision.h)、Fight 策略、Infrast 周排班与方案时段、只读预览接口与启动响应中的 `decisions` 摘要已实现。Mall 和 Award 已按完成事件写回记录，并在预览和启动时应用门控。
 
 - **时间基准**：游戏历（客户端固定时区偏移 + 每日 04:00 换日）用于周排班、每日 / 每月 / 每周记录与关卡 `open_days`；**daemon 本机墙钟仅用于 Infrast 自定义方案时段**（含 DST，按分钟比较，不做时区归一）；活动窗口与资源收集是 `StageActivitySource` 解析出的 epoch ms，不是时钟。每次评估实时计算，不缓存星期（不照搬上游惰性 `CurDayOfWeek`）。
 - **模块**：`webui/src/schedule/`（`game_calendar` / `rule` / `records` / `preview`）是只依赖 `util` 与 nlohmann 的叶子模块，`resources/stage_catalog` 保留 `resources::yj_day_*` 兼容别名；`tasks/entry_decision` 按 type 分派各任务策略，`tasks/record_writer` 负责事件写回。
@@ -244,7 +244,9 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - **执行记录**存于 `gui.<task>.records.<name>`。Mall 的 `credit_fight` / `visit_friends` 使用 `yj_day`，Award 的 `green` / `yellow` / `red` 使用 `yj_month`，周记录预留 `iso_week`。每条记录还有 `client_type` 和非负整数 `at_ms`（Unix 毫秒，仅供审计）。[到期判断](../../webui/src/schedule/records.cpp)比较游戏历键，记录缺失、非法或客户端不匹配均视为未完成。
 - **daemon 独占写**。[ConfigStore](../../webui/src/config/config_store.cpp) 在锁内用最新记录覆盖 `PUT /api/tasks` 与 `PUT /api/config` 中的记录，默认按下标和任务类型对应。请求省略记录也保留本地值。单条改参同样合并最新记录。响应返回这次实际提交的内容。
 - **复制、重排与导入**。[队列页](../../front/src/lib/api/tasks.svelte.ts)在插入、删除或重排时额外提交 `source_indices`，与新队列等长。原条目给出保存前的下标，必须互异、未越界且类型一致。新增和复制项填 `null`，清空记录。非法映射返回 `400 invalid_task_queue`，运行中提交映射返回 `409 task_structure_locked`。该字段不落盘。独立的 [`ConfigUpdate::apply_import`](../../webui/src/tasks/queue_control.cpp) 对导入配置执行相同校验，清空外部和本地记录。配置导入页面仍归 [018](018-global-settings-parity.md)。
-- **写回**。[ConfigStore::apply_task_records](../../webui/src/config/config_store.cpp) 按下标和记录名部分合并，校验任务类型、记录形态和当前客户端，持锁调用 `write_atomic_json(make_bak=true)`，成功才更新内存。[M5.2 第三项](002-mvp.md)待接入 `tasks/record_writer`，drain 线程只入槽，独立 `jthread` 写盘。仅非 tool 轮次写回，用 `TaskRunTracker` 的 `task_id → index` 映射定位，跨轮迟到事件由 tracker 拒绝。停机序要求 `record_writer.reset()` 在 `event_bus->request_stop_and_drain()` 之后。
+- **写回**。[RecordWriter](../../webui/src/tasks/record_writer.cpp) 在总线启动前独立于 libcurl 注册。drain 线程按 `task_id` 和链名向 [TaskRunTracker](../../webui/src/tasks/task_run_tracker.cpp) 查询当前非工具轮次的运行中条目，只入槽，不读配置或持有 `runtime_mutex`。独立 `jthread` 取走批次并释放槽锁，按事件 `ts` 和本轮客户端生成游戏历键，同一条目的不同记录合并提交。Mall 实际完成就记录，每日一次开关只影响门控。
+- **迟到事件**。启动快照包含进程内的条目标识和绿票、黄票购买目标版本。标识随 `source_indices` 转移，复制、新建和导入重新分配，均不写入 JSON。运行中允许修改下轮商店偏好，修改购买子项只清除对应商店的记录并递增其版本。单独切换总开关保留记录。[ConfigStore::apply_task_records](../../webui/src/config/config_store.cpp) 在配置锁内定位原条目，排除已删除条目、旧目标和不匹配的客户端，按记录名部分合并，原子写盘并滚动备份，成功才更新内存。
+- **启动与停机**。预览和启动在读取配置快照前调用 `flush()`，等候调用时已接收的批次完成。失败写入记日志并唤醒等待者，后续批次继续处理。自动连接沿用本轮决策和标识。停机先排空事件总线，再销毁写回器并等待已接收的请求处理完毕，最后重置跟踪器。Stub 与 Native 共用同一配置下的记录，测试使用独立 `--config`。
 - **预览**：`GET /api/schedule/preview` 与启动共用同一 evaluate，只读、不写配置、不触发 core。`next_due_at` 语义：周排班为下一命中游戏日 04:00，Mall 为下一游戏日 04:00，Award 为下一游戏月首日 04:00。自动选班的 `note` 给出计划名和命中时段，回落时只给首项名称。`next_change_at` 为严格晚于当前时刻的下一时段起点（Unix 毫秒），没有时段时为 `null`。
 - **配置**：`gui.infrast` / `gui.mall` / `gui.award` 全部可选，`version` 保持 1（D27d）；`validate_task_entry` 的 gui 分支新增三类归一化，`gui` 未知键继续透传。
 - **不在本轮**：定时触发器与强制启动（[011](011-taskqueue-parity.md) P3.2）、`UserDataUpdate` / `DepotMaintain`、运行时长限制（[018](018-global-settings-parity.md) G2）、Infrast 完成后自动轮换。

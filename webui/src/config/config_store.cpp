@@ -482,6 +482,8 @@ struct ConfigStore::Impl {
     nlohmann::json doc;
     mutable std::mutex mutex;
     std::atomic<bool> txwy { false };
+    std::vector<schedule::RecordIds> record_ids;
+    std::uint64_t next_entry = 1;
 
     void replace_document(nlohmann::json next)
     {
@@ -494,6 +496,20 @@ struct ConfigStore::Impl {
         static const auto empty = nlohmann::json::array();
         const auto it = doc.find("task_queue");
         return it != doc.end() && it->is_array() ? *it : empty;
+    }
+
+    // 装载、导入或成功保存队列后才发布标识，写盘失败不影响在途写回。
+    void install_record_ids(std::vector<schedule::RecordIds> ids = { })
+    {
+        const auto& entries = queue();
+        ids.resize(entries.size());
+        for (std::size_t i = 0; i < entries.size(); ++i) {
+            const auto& entry = entries.at(i);
+            if (!ids[i].entry && entry.contains("type")
+                && (entry.at("type") == "Mall" || entry.at("type") == "Award"))
+                ids[i].entry = next_entry++;
+        }
+        record_ids = std::move(ids);
     }
 
     // 调用方持锁，记录合并、滚动备份与内存提交不可分割。
@@ -529,6 +545,7 @@ InitResult ConfigStore::load_and_init()
         // 首建完整骨架；token 无条件生成（与监听地址无关，
         // 保证"先回环跑、后切 0.0.0.0"零二次干预）
         impl_->replace_document(make_skeleton(generate_token()));
+        impl_->install_record_ids();
         std::string error;
         if (util::write_atomic_json(impl_->file, impl_->doc, /*make_bak=*/false, error)) {
             spdlog::info("配置文件不存在，已创建默认配置: {}", util::path_to_utf8(impl_->file));
@@ -541,6 +558,7 @@ InitResult ConfigStore::load_and_init()
     }
 
     impl_->replace_document(std::move(loaded.doc));
+    impl_->install_record_ids();
     bool disk_doc_ok = recovery.empty();
     if (disk_doc_ok) {
         spdlog::debug("已读取现有配置: {}", util::path_to_utf8(impl_->file));
@@ -584,6 +602,12 @@ nlohmann::json ConfigStore::document() const
 {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     return impl_->doc;
+}
+
+ConfigStore::StartSnapshot ConfigStore::snapshot_for_start() const
+{
+    std::lock_guard lock(impl_->mutex);
+    return { impl_->doc, impl_->record_ids };
 }
 
 nlohmann::json ConfigStore::snapshot_for_update(bool include_queue) const
@@ -630,14 +654,35 @@ bool ConfigStore::update_third_party_id_if_empty(std::string_view key, std::stri
     return true;
 }
 
-bool ConfigStore::apply_task_records(std::size_t index, const nlohmann::json& patch)
+bool ConfigStore::apply_task_records(std::size_t index, nlohmann::json patch,
+    std::optional<schedule::RecordIds> expected)
 {
     std::lock_guard lock(impl_->mutex);
+    if (expected) {
+        if (!expected->entry || !patch.is_object())
+            return false;
+        const auto& ids = impl_->record_ids;
+        if (index >= ids.size() || ids[index].entry != expected->entry) {
+            const auto it = std::ranges::find(ids, expected->entry, &schedule::RecordIds::entry);
+            if (it == ids.end())
+                return false;
+            index = static_cast<std::size_t>(it - ids.begin());
+        }
+        if (ids[index].green != expected->green)
+            patch.erase("green");
+        if (ids[index].yellow != expected->yellow)
+            patch.erase("yellow");
+        if (patch.empty())
+            return false;
+    }
     if (index >= impl_->queue().size())
         return false;
     auto next = impl_->doc;
-    if (!schedule::patch_task_records(next.at("task_queue").at(index), patch, doc_client_type(next)))
+    auto& entry = next.at("task_queue").at(index);
+    if (!schedule::patch_task_records(entry, patch, doc_client_type(next)))
         return false;
+    if (entry == impl_->queue().at(index))
+        return true;
     const auto result = impl_->commit(std::move(next));
     if (!result.ok)
         spdlog::error("任务执行记录写入失败: index={} {}", index, result.error);
@@ -648,11 +693,16 @@ ApplyResult ConfigStore::replace_document(nlohmann::json validated, bool importi
 {
     std::lock_guard lock(impl_->mutex);
     // ConfigUpdate 已去掉外部记录。导入时也不继承本地同下标的记录。
-    if (!importing && validated.contains("task_queue"))
-        schedule::merge_task_records(validated.at("task_queue"), impl_->queue());
+    std::vector<schedule::RecordIds> ids;
+    if (!importing && validated.contains("task_queue")) {
+        ids = impl_->record_ids;
+        schedule::merge_task_records(validated.at("task_queue"), impl_->queue(), ids);
+    }
     auto result = impl_->commit(std::move(validated));
-    if (result.ok)
+    if (result.ok) {
+        impl_->install_record_ids(std::move(ids));
         result.saved = impl_->doc;
+    }
     return result;
 }
 
@@ -664,14 +714,17 @@ ApplyResult ConfigStore::apply_task_queue(nlohmann::json queue, const nlohmann::
             "task_queue 必须为 JSON 数组");
     }
 
-    if (!schedule::merge_task_records(queue, impl_->queue(), source_indices))
+    auto ids = impl_->record_ids;
+    if (!schedule::merge_task_records(queue, impl_->queue(), ids, source_indices))
         return make_apply_error(400, "invalid_task_queue", nlohmann::json::object(),
             "source_indices 必须对应同类型的原条目，且不可重复");
     auto next = impl_->doc;
     next["task_queue"] = std::move(queue);
     auto result = impl_->commit(std::move(next));
-    if (result.ok)
+    if (result.ok) {
+        impl_->install_record_ids(std::move(ids));
         result.saved = impl_->queue();
+    }
     return result;
 }
 

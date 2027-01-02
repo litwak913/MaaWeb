@@ -12,6 +12,16 @@ namespace maaweb::webui::core {
 // 契约测试注 1ms 快速跑完。
 struct StubConfig {
     std::chrono::milliseconds step_interval { 150 };
+
+    // 仅测试注入。余额识别是黄票商店独有的步骤。
+    enum class Exchange {
+        Completed,
+        Underfunded,
+    };
+    Exchange green = Exchange::Completed;
+    Exchange yellow = Exchange::Completed;
+    Exchange red = Exchange::Completed;
+    bool yellow_balance_unrecognized = false;
 };
 
 // MaaCoreAdapter 的全功能假体（D9）：无 core 环境下的连接 / 任务回放，

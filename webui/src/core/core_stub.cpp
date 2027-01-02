@@ -1,5 +1,6 @@
 #include "core/core_stub.h"
 #include "core/task_contract.h"
+#include "schedule/records.h"
 
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
@@ -284,13 +285,32 @@ struct CoreStub::Impl {
             script.push_back({ AsstMsg::SubTaskCompleted, start_button });
         } else if (task.type == "Award") {
             add_subtask("AwardBegin");
+            // 对齐 AwardTask::set_params，每家商店只需一个购买项开启。
+            const auto enabled = [&](const char* key) {
+                return task.params.contains(key) && task.params.at(key) == true;
+            };
+            using enum StubConfig::Exchange;
+            if (std::ranges::any_of(schedule::kGreenTicketTargets, enabled))
+                add_subtask(config.green == Completed ? "MonthlyGreenTicketCompleted"
+                                                      : "MonthlyGreenTicketUnderfunded");
+            if (std::ranges::any_of(schedule::kYellowTicketTargets, enabled)) {
+                if (config.yellow_balance_unrecognized)
+                    add_subtask("MonthlyYellowTicketBalanceUnrecognized");
+                else
+                    add_subtask(config.yellow == Completed ? "MonthlyYellowTicketCompleted"
+                                                           : "MonthlyYellowTicketUnderfunded");
+            }
+            if (enabled("red_ticket_module_data_block"))
+                add_subtask(config.red == Completed ? "MonthlyRedTicketCompleted"
+                                                    : "MonthlyRedTicketUnderfunded");
         } else if (task.type == "Mall") {
-            const auto visit = process_task_info(task, "VisitLimited", 1);
-            script.push_back({ AsstMsg::SubTaskStart, visit });
+            if (!task.params.contains("visit_friends") || task.params.at("visit_friends") == true)
+                add_subtask("VisitLimited");
+            if (task.params.contains("credit_fight") && task.params.at("credit_fight") == true)
+                add_subtask("StageDrops-Stars-3");
             script.push_back({ AsstMsg::SubTaskExtraInfo,
                 extra_info(task, "CreditShoppingTask", "CreditFullOnlyBuyDiscount",
                     { { "credit", 300 } }) });
-            script.push_back({ AsstMsg::SubTaskCompleted, visit });
         } else if (task.type == "Infrast") {
             const auto infrast = process_task_info(task, "UnlockClues", 1);
             script.push_back({ AsstMsg::SubTaskStart, infrast });

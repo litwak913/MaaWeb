@@ -19,6 +19,7 @@
 #include "resources/operator_catalog.h"
 #include "resources/recruit_tag_catalog.h"
 #include "resources/stage_catalog.h"
+#include "tasks/record_writer.h"
 #include "tasks/report_handler.h"
 #include "tasks/start_coordinator.h"
 #include "tasks/task_run_tracker.h"
@@ -71,6 +72,7 @@ struct DaemonApp::Impl {
     std::unique_ptr<resources::InfrastPlanStore> infrast_plan_store;
     std::unique_ptr<http::HttpServer> http_server;
     std::unique_ptr<tasks::TaskRunTracker> task_tracker;
+    std::unique_ptr<tasks::RecordWriter> record_writer;
     std::unique_ptr<tasks::StartCoordinator> start_coordinator;
     std::unique_ptr<bus::EventBus> event_bus;
     std::unique_ptr<tasks::ReportHandler> report_handler;
@@ -161,6 +163,7 @@ struct DaemonApp::Impl {
 
         // 运行跟踪与事件归一化（drain 线程更新 tracker；status 只读当前链）
         task_tracker = std::make_unique<tasks::TaskRunTracker>();
+        record_writer = std::make_unique<tasks::RecordWriter>(*config_store, *task_tracker);
         start_coordinator = std::make_unique<tasks::StartCoordinator>(
             *config_store, core_adapter, *task_tracker, runtime_mutex, infrast_resolver);
 
@@ -176,6 +179,7 @@ struct DaemonApp::Impl {
             data_dir,
             [this](const nlohmann::json& payload) { event_bus->publish("subtask", payload); },
             infrast_resolver,
+            std::bind_front(&tasks::RecordWriter::flush, record_writer.get()),
         };
         http::bind_config_api(http_config, context, options);
         http::bind_tasks_api(http_config, context);
@@ -203,6 +207,7 @@ struct DaemonApp::Impl {
                 std::bind_front(&tasks::TaskRunTracker::observe, task_tracker.get()) });
         // 监听者在 bus.start() 前注册；网络和落盘由各自的后台线程完成。
         bus::EventBus* const bus_ptr = event_bus.get();
+        event_bus->add_listener(std::bind_front(&tasks::RecordWriter::on_event, record_writer.get()));
         if (curl_available) {
             http_queue = std::make_unique<net::HttpQueue>(http_client);
             report_handler = std::make_unique<tasks::ReportHandler>(*config_store, *http_queue,
@@ -327,6 +332,7 @@ struct DaemonApp::Impl {
             recognition_store.reset();
             spdlog::info("事件总线已停止");
         }
+        record_writer.reset(); // 总线已停止投递，完成剩余执行记录写回并 join
         if (task_tracker) {
             task_tracker->reset();
         }

@@ -392,6 +392,14 @@ export const enUs = {
 	'TaskQueue.Fight.Series': 'Series',
 	'TaskQueue.Fight.DrGrandet': 'Dr. Grandet Mode',
 	'TaskQueue.Fight.AssignedMaterial': 'Material',
+	'TaskQueue.Award.MonthlyExchange.BalanceUnrecognized':
+		'{0}: could not read the certificate count, nothing was exchanged this time',
+	'TaskQueue.Award.MonthlyExchange.Completed': '{0}: monthly exchange complete',
+	'TaskQueue.Award.MonthlyExchange.GreenTicketStore': 'Green Ticket Store',
+	'TaskQueue.Award.MonthlyExchange.RedTicketStore': 'Red Ticket Store',
+	'TaskQueue.Award.MonthlyExchange.Underfunded':
+		'{0}: not enough certificates, the next run will continue the exchange',
+	'TaskQueue.Award.MonthlyExchange.YellowTicketStore': 'Yellow Ticket Store',
 	'TaskQueue.Award.ReceiveDailyAndWeeklyAward': 'Collect daily/weekly mission rewards',
 	'TaskQueue.Award.ReceiveMail': 'Collect all mail rewards',
 	'TaskQueue.Award.ReceiveOrundum': 'Collect daily Orundum reward from the Lucky Strips',

@@ -739,3 +739,61 @@ TEST_CASE("Native 契约（安全子集）：装载/版本/选项值域/任务�
     CHECK(failed->at("details").at("ret") == false);
     CHECK_FALSE(native.connected());
 }
+
+TEST_CASE("Stub：Mall 和 Award 按实际参数回放，各商店结果可独立指定")
+{
+    using Json = nlohmann::json;
+    auto config = fast_stub();
+    using enum core::StubConfig::Exchange;
+    const char* green = "MonthlyGreenTicketCompleted";
+    const char* yellow = "MonthlyYellowTicketCompleted";
+    const char* red = "MonthlyRedTicketCompleted";
+    SUBCASE("正常回放") { }
+    SUBCASE("凭证不足")
+    {
+        config.green = config.yellow = config.red = Underfunded;
+        green = "MonthlyGreenTicketUnderfunded";
+        yellow = "MonthlyYellowTicketUnderfunded";
+        red = "MonthlyRedTicketUnderfunded";
+    }
+    SUBCASE("绿票不足，黄票余额识别失败，红票成功")
+    {
+        config.green = Underfunded;
+        config.yellow_balance_unrecognized = true;
+        green = "MonthlyGreenTicketUnderfunded";
+        yellow = "MonthlyYellowTicketBalanceUnrecognized";
+    }
+
+    Collector collector;
+    core::CoreStub stub(collector.callbacks(), config);
+    REQUIRE(stub.load({ }).ok);
+    connect_stub(stub, collector);
+    std::vector<std::string> expected;
+    const auto append = [&](const char* type, const Json& params, const char* node) {
+        REQUIRE(stub.append_task(type, params) > 0);
+        if (node)
+            expected.emplace_back(node);
+    };
+    append("Mall", Json::object(), "VisitLimited");
+    append("Mall", { { "visit_friends", false } }, nullptr);
+    append("Mall", { { "visit_friends", false }, { "credit_fight", true } }, "StageDrops-Stars-3");
+    append("Award", Json::object(), nullptr);
+    for (const auto* key : { "green_ticket_floor1", "green_ticket_floor2_headhunting_permit",
+             "green_ticket_floor2_recruitment_permit" })
+        append("Award", { { key, true } }, green);
+    for (const auto* key : { "yellow_ticket_headhunting_permit", "yellow_ticket_module_data_block" })
+        append("Award", { { key, true } }, yellow);
+    append("Award", { { "red_ticket_module_data_block", true } }, red);
+    REQUIRE(stub.start());
+    REQUIRE(collector.wait_for_msg(AsstMsg::AllTasksCompleted));
+    std::vector<std::string> actual;
+    for (const auto& entry : collector.entries()) {
+        if (entry.msg != static_cast<AsstMsgId>(AsstMsg::SubTaskCompleted))
+            continue;
+        CHECK(entry.details.at("subtask") == "ProcessTask");
+        const auto& task = entry.details.at("details").at("task");
+        if (task != "AwardBegin")
+            actual.push_back(task.get<std::string>());
+    }
+    CHECK(actual == expected);
+}

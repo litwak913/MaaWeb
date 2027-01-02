@@ -22,6 +22,16 @@ struct ActiveTaskInfo {
     std::string status = "pending";
     std::optional<EntryDecision> decision;
     bool expedite_once = false; // 本轮一次性启用加急许可（Recruit）
+    schedule::RecordIds record_ids;
+};
+
+struct RecordTarget {
+    std::size_t index;
+    std::string type;
+    std::string client_type;
+    schedule::RecordIds ids;
+
+    auto operator<=>(const RecordTarget&) const = default;
 };
 
 // 运行跟踪者：在 drain 线程串行消费归一化事件，维护当前链、各链起止时间/
@@ -50,6 +60,9 @@ public:
     // 仅返回本轮队列中 pending/running 的映射，工具轮次返回 nullopt。
     // 热更新一次加锁取得同一活动任务的 ID、本轮决策与一次性开关。
     std::optional<ActiveTaskInfo> active_task(std::size_t index) const;
+
+    // 仅匹配本轮正在执行的非工具链。无需复制本轮决策或访问配置。
+    std::optional<RecordTarget> record_target(std::int64_t task_id, std::string_view chain) const;
 
     // 取 active_task(index) 的 ID。once 选中的禁用项也有映射，仍受本轮参数锁定约束。
     std::optional<std::int64_t> active_task_id(std::size_t index) const;

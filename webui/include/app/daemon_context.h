@@ -31,6 +31,8 @@ struct DaemonContext {
     std::function<void(const nlohmann::json&)> publish_skip;
     // 自定义基建方案逻辑 ID → 受控目录内绝对路径与时段快照。
     tasks::InfrastPlanResolver infrast_resolver;
+    // 读取决策快照前等待已经入槽的执行记录处理完毕。
+    std::function<void()> flush_task_records;
 };
 
 } // namespace maaweb::webui::app

@@ -50,6 +50,7 @@ add_library(
     src/tasks/infrast.cpp
     src/tasks/queue_control.cpp
     src/tasks/record_gates.cpp
+    src/tasks/record_writer.cpp
     src/tasks/report_handler.cpp
     src/tasks/start_coordinator.cpp
     src/tasks/task_executor.cpp

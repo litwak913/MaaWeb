@@ -112,7 +112,7 @@ namespace {
     }
 
     // 对齐 WPF 修改购买目标时清除对应商店的完成记录。总开关不影响目标，子项缺省为开启。
-    void clear_changed_targets(Json& records, const Json& before, const Json& after)
+    void clear_changed_targets(Json& records, RecordIds& ids, const Json& before, const Json& after)
     {
         const auto changed = [&](const char* key) {
             const auto enabled = [key](const Json& prefs) {
@@ -120,10 +120,14 @@ namespace {
             };
             return enabled(before) != enabled(after);
         };
-        if (std::ranges::any_of(kGreenTicketTargets, changed))
+        if (std::ranges::any_of(kGreenTicketTargets, changed)) {
             records.erase("green");
-        if (std::ranges::any_of(kYellowTicketTargets, changed))
+            ++ids.green;
+        }
+        if (std::ranges::any_of(kYellowTicketTargets, changed)) {
             records.erase("yellow");
+            ++ids.yellow;
+        }
     }
 
 } // namespace
@@ -183,11 +187,12 @@ void clear_task_records(Json& queue)
     }
 }
 
-bool merge_task_records(Json& queue, const Json& stored, const Json* source_indices)
+bool merge_task_records(Json& queue, const Json& stored, std::vector<RecordIds>& ids, const Json* source_indices)
 {
     if (source_indices && (!source_indices->is_array() || source_indices->size() != queue.size()))
         return false;
     std::vector<bool> used(source_indices ? stored.size() : 0);
+    std::vector<RecordIds> next(queue.size());
     for (std::size_t i = 0; i < queue.size(); ++i) {
         auto& entry = queue.at(i);
         const auto name = section(entry);
@@ -213,13 +218,15 @@ bool merge_task_records(Json& queue, const Json& stored, const Json* source_indi
         }
         if (name.empty())
             continue;
+        next[i] = ids.at(source);
         const auto& old = stored.at(source);
         auto records = task_records(old);
         if (name == "award")
-            clear_changed_targets(records, preferences(old, name), preferences(entry, name));
+            clear_changed_targets(records, next[i], preferences(old, name), preferences(entry, name));
         if (!records.empty())
             entry["gui"][name]["records"] = std::move(records);
     }
+    ids = std::move(next);
     return true;
 }
 

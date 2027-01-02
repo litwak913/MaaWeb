@@ -4,7 +4,7 @@
 > 现状：MaaWeb `front/src/lib/components/tasks/*`、`front/src/lib/tasks/*`、`front/src/lib/api/tasks.svelte.ts`、`webui/src/tasks/task_registry.cpp`、`webui/src/tasks/task_queue.cpp`、`webui/src/tasks/task_executor.cpp`。
 > 关联：[一键长草页对齐计划](011-taskqueue-parity.md)、[任务配置与设置联动](013-task-settings-linkage.md)、[全局设置](018-global-settings-parity.md)、[资源接口（二）](023-resource-data-api-parity.md)、[日志展示](012-subtask-log-parity.md)、[工具箱](017-toolbox-parity.md)、[架构说明](001-architecture.md)、[统一日程内核](027-schedule-kernel.md)。
 > 本文是 2026 年底至 2027-01-02 实现的逐表单对照审计快照，不改变 [011](011-taskqueue-parity.md) 的优先级裁决；[011](011-taskqueue-parity.md) 已记录为有意取舍的项在此标注「取舍」，其余均为当前代码真实缺口。本文只记录现状与建议排序，落地前仍按 [002](002-mvp.md) 流程移入里程碑并补验收标准。
-> **覆盖说明（2027-01-02）** P1.1 和 P1.2（基建周排班与方案时段）、P1.3（Recruit 加急许可）、P1.4（StartUp 客户端/PC 门控）与 P1.7（未知任务类型）均已修复，详见[已关闭问题与对齐摘要](archive/026-task-form-gap-audit-closed.md)。P1.6 的 Mall 每日与 Award 月度执行记录由 [027](027-schedule-kernel.md) 跟踪。
+> **覆盖说明（2027-01-02）** P1.1 和 P1.2（基建周排班与方案时段）、P1.3（Recruit 加急许可）、P1.4（StartUp 客户端/PC 门控）、P1.6（Mall 每日与 Award 月度记录）与 P1.7（未知任务类型）均已修复，详见[已关闭问题与对齐摘要](archive/026-task-form-gap-audit-closed.md)。
 
 ## 总览
 
@@ -13,8 +13,8 @@
 | Fight 理智作战 | 主体完整 | 第三方上报全局化、运行中锁定矩阵、目标库存同轮更新、部分联动/默认值/文案 | P2 |
 | Recruit 自动公招 | 主体完整（加急许可已一次性化） | 上报全局化、`expedite_times` 序列化、范围校验 | P2 |
 | Infrast 基建换班 | 周排班与方案时段已生效 | 完成后自动轮换、菲亚梅塔槽位左移 | P2 |
-| Mall 信用交易所 | 基础字段、每日门控 | 「仅一次/天」表单与完成事件写回、优先/黑名单默认值、编队 0–4 下拉、客户端默认黑名单、跨 Fight 联动 | P1/P2 |
-| Award 领取奖励 | 基础 7 项、商店偏好和 6 个兑换参数门控 | 月度兑换表单、`recruit` 标签错误、危险选项确认、月度记录回写 | P2 |
+| Mall 信用交易所 | 基础字段、每日门控与完成记录 | 「仅一次/天」表单、优先/黑名单默认值、编队 0–4 下拉、客户端默认黑名单、跨 Fight 联动 | P2 |
+| Award 领取奖励 | 基础 7 项、商店偏好、月度门控、完成记录和告警日志 | 月度兑换表单、`recruit` 标签错误、危险选项确认、月度跳过日志 | P2 |
 | Roguelike 肉鸽 | 仅 descriptor 级 | 开局干员 1/2/3 号位、分队/职业组/收藏品/密文板/黑流结构化表单、条件序列化与默认值 | P1/P2 |
 | StartUp 开始唤醒 | 表单/门控完整 | 手动「立即切换」入口、运行中编辑性与上游差异 | P2 |
 | CloseDown 关闭游戏 | 已注册、仅原始 JSON | 无字段却展示原始 JSON；应由后处理/定时触发 | P3 |
@@ -33,16 +33,6 @@
 - 上游：`RoguelikeTaskUserControl.xaml:118-245`、`RoguelikeTaskUserControlModel.cs:521-578,776-780,1699-1737`、`AsstRoguelikeTask.cs:346-356`、`RoguelikeStartingOpersConverter.cs:22-73`、`RoguelikeTask.cs:79-84`。
 - MaaWeb 依据：`webui/src/tasks/task_registry.cpp:184-186`、`front/src/lib/components/tasks/param-json-field.svelte:87-96`、`front/src/lib/api/types.ts:288-295`。
 - 关联：干员候选依赖 [023](023-resource-data-api-parity.md) 的肉鸽主题/开局候选聚合接口。
-
-### P1.6 Mall / Award 任务级每日/月度执行记录缺失
-
-- 现状：[M5.2](002-mvp.md) 已实现记录存储、按游戏日和游戏月门控、复制与导入清空。剩余完成事件自动写回。
-- 上游：
-  - Mall：`MallTask.cs:50,70,100-134`、`MallTaskUserControlModel.cs:240-242`、`AsstProxy.cs:2357-2382`。
-  - Award：`AwardTask.cs:63-133`、`AwardTaskUserControlModel.cs:137-159,194-229,239-334`、`AsstAwardTask.cs:73-104`。
-- MaaWeb 依据：[任务类型](../../front/src/lib/api/types.ts)、[队列校验](../../webui/src/tasks/task_queue.cpp)、[事件归一化](../../webui/src/bus/event_normalizer.cpp)、[队列编辑](../../front/src/lib/api/tasks.svelte.ts)。
-- 影响：已有完成记录会影响启动与预览。完成事件尚未自动产生记录，重复启动仍可能再次执行同一子项。
-- **处置（2027-01-02）**：由 [027](027-schedule-kernel.md) P2 覆盖——记录存游戏历键 + `client_type`、daemon 独占写、复制/导入清空、事件写回（Mall 复用已有 `credit_fight_completed` / `visit_completed`，Award 需新增 `Monthly*Completed` 归一化）；与上游的差异是上游 Mall 无 `ClearTaskData`（复制继承「今天已完成」）而本项目复制即清空。落地后本条关闭。
 
 ## P2 · 各任务表单功能缺口
 
@@ -101,7 +91,7 @@
 
 | 缺口 | 说明 | 上游依据 | MaaWeb 依据 |
 | --- | --- | --- | --- |
-| 缺「仅一次/天」表单与事件写回 | `gui.mall` 已支持信用作战（默认开启）和访好友（默认关闭）两项每日偏好。待接入表单和完成事件写回 | `MallTaskUserControl.xaml:24-38,54-68`、`MallTask.cs:50-70,100-134`、`MallTaskUserControlModel.cs:62-66,107-111,240-242`、`AsstProxy.cs:2357-2382` | [偏好校验](../../webui/src/tasks/task_queue.cpp)、[字段联动](../../front/src/lib/tasks/param-layout.ts) |
+| 缺「仅一次/天」表单 | `gui.mall` 已支持信用作战（默认开启）和访好友（默认关闭）两项每日偏好。完成事件已自动记录，待接入开关表单 | `MallTaskUserControl.xaml:24-38,54-68`、`MallTask.cs:50-70,100-134`、`MallTaskUserControlModel.cs:62-66,107-111,240-242`、`AsstProxy.cs:2357-2382` | [偏好校验](../../webui/src/tasks/task_queue.cpp)、[字段联动](../../front/src/lib/tasks/param-layout.ts) |
 | 优先/黑名单默认值缺失 | WPF 默认 `招聘许可` 与 `碳;家具;加急许可`，新任务会携带；MaaWeb descriptor 默认空数组、新建写 `{}`，不填就发送空参数 | `MallTask.cs:75,80`、`AsstMallTask.cs:56-63`、`Res/zh-cn.xaml:1467,1477` | `task_registry.cpp:118-119,217-221,303-305`、`tasks.svelte.ts:340`、`param-field.svelte:161-173` |
 | `formation_index` 仍为裸数字 | 应为 0（当前编队）+ 1–4 下拉，`credit_fight` 关闭时隐藏；MaaWeb 无 min/max，可保存任意整数，仅禁用不禁隐藏 | `MallTaskUserControl.xaml:69-85`、`MallTaskUserControlModel.cs:80-87` | `task_registry.cpp:124`、`param-schema.ts:46`、`param-layout.ts:179`、`param-field.svelte:282-291` |
 | 缺客户端默认黑名单 | 按客户端类型并入 3 名干员（Official/Bilibili 讯使/嘉维尔/坚雷等）；MaaWeb 无派生 | `MallTaskUserControlModel.cs:43-51,245` | `task_registry.cpp:232-253,378-396` |
@@ -120,7 +110,6 @@
 | `recruit` 标签错误且缺 Tooltip | 实际是「每日免费单抽」（`Gacha.ReceiveFreeGacha`），MaaWeb 标成「领取公开招募奖励」 | `AwardTaskUserControl.xaml:25-30`、`Res/zh-cn.xaml:1289-1290` | `param-schema.ts:31`、`zh-cn.ts:680`、`en-us.ts:742`、`param-layout.ts:374-376` |
 | 缺危险选项二次确认 | 开启免费单抽弹 `Gacha.Warning`，开启黄票商店弹 `YellowTicketStore.Warning`，取消需回退开关 | `AwardTaskUserControlModel.cs:64-87,164-189`、`Res/zh-cn.xaml:1309,2119` | `param-field.svelte:233-245` |
 | 月度跳过日志缺失 | 已实现六个参数的月度门控，修改绿票或黄票子项清空对应记录。待补 `MonthlyExchange.Skipped` 日志 | `AwardTaskUserControlModel.cs:137-159,194-229,297-334`、`AwardTask.cs:120-134` | [参数门控](../../webui/src/tasks/record_gates.cpp)通过预览 `note` 说明已完成的商店 |
-| 月度子任务事件未接入 | `MonthlyGreen/Yellow/RedTicketCompleted` 回写 LastDate；`*Underfunded`、`YellowTicketBalanceUnrecognized` 日志；当前全部落入 `Filtered` | `AwardTaskUserControlModel.cs:239-279`、`Res/zh-cn.xaml:2097-2107` | `event_normalizer.cpp:222-274,479-522` |
 
 其他细节：
 - [描述符](../../webui/src/tasks/task_registry.cpp)已将六个 core 购买参数标为 `runtime_editable=false`（core `AwardTask.cpp:57-102`）。原始 JSON 和导入配置按布尔值校验，通用表单隐藏底层参数。
@@ -201,6 +190,6 @@
 
 ## 建议实施顺序
 
-1. **P1 行为修正**见 [M5.2](002-mvp.md) 的 Mall 每日与 Award 月度记录（P1.6）。
-2. **P2 数据正确性**：Mall 默认优先/黑名单与编队下拉、仅一次/天；Award 标签修正 + 月度兑换全套（含记录）；Infrast 菲亚梅塔槽位与阈值校验；Roguelike 默认值/条件序列化与开局干员表单；Fight/Recruit 第三方上报全局化（[013 S3](013-task-settings-linkage.md)）。
-3. **P2/P3 大块能力**：Roguelike 完整表单、OperProgress/UserDataUpdate/DepotMaintain、PostAction、ClearTaskData/执行记录回写、Roguelike Wait & Stop。
+1. **P1 开局干员表单** 见 P1.5，依赖 [023](023-resource-data-api-parity.md) 的候选聚合接口。
+2. **P2 数据正确性**：Mall 默认优先/黑名单与编队下拉、仅一次/天；Award 标签修正、月度兑换表单、危险选项确认与跳过日志；Infrast 菲亚梅塔槽位与阈值校验；Roguelike 默认值/条件序列化与开局干员表单；Fight/Recruit 第三方上报全局化（[013 S3](013-task-settings-linkage.md)）。
+3. **P2/P3 大块能力**：Roguelike 完整表单、OperProgress/UserDataUpdate/DepotMaintain、PostAction、其他任务的 ClearTaskData/执行记录回写、Roguelike Wait & Stop。
