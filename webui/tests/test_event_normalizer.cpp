@@ -181,21 +181,35 @@ TEST_CASE("SubTaskExtraInfo 精选 kind：params 结构化、source 诊断、不
     CHECK(out.event.payload.at("params").at("credit") == 300);
 }
 
-TEST_CASE("未知 SubTaskExtraInfo 走 core_event 兜底并保留原始 details")
+TEST_CASE("SubTaskError 和 SubTaskExtraInfo 兜底仅收录非空字符串，单独保留原始 details")
 {
     Harness h;
-    const auto raw = subtask_details("Custom", 7, "FutureTask", "FutureEvent",
-        { { "answer", 42 } });
-    const auto out = h.raw(AsstMsg::SubTaskExtraInfo, raw);
-    REQUIRE(out.kind == bus::NormalizeKind::Event);
-    CHECK(out.event.payload.at("kind") == "core_event");
-    CHECK(out.event.payload.at("level") == "info");
-    CHECK(out.event.payload.at("params").at("subtask") == "FutureTask");
-    CHECK(out.event.payload.at("params").at("what") == "FutureEvent");
-    CHECK(out.event.payload.at("details").at("answer") == 42);
+    auto raw = subtask_details("Custom", 7, "FutureTask", "FutureEvent",
+        { { "why", "inner" }, { "items", { 1, 2 } } });
+    raw["why"] = "outer";
+    for (const auto msg : { AsstMsg::SubTaskError, AsstMsg::SubTaskExtraInfo }) {
+        CAPTURE(core::asst_msg_name(msg));
+        const bool error = msg == AsstMsg::SubTaskError;
+        const auto out = h.raw(msg, raw);
+        REQUIRE(out.kind == bus::NormalizeKind::Event);
+        CHECK(out.event.type == "subtask");
+        CHECK(out.event.payload.at("kind") == (error ? "subtask_error" : "core_event"));
+        CHECK(out.event.payload.at("level") == (error ? "error" : "info"));
+        CHECK(out.event.payload.at("params") == nlohmann::json {
+            { "subtask", "FutureTask" }, { "what", "FutureEvent" }, { "why", "outer" } });
+        CHECK(out.event.payload.at("details") == raw.at("details"));
+
+        const auto empty = h.raw(msg, { { "subtask", "" }, { "what", "" }, { "why", "" } });
+        CHECK(empty.event.payload.at("params") == nlohmann::json::object());
+        CHECK(empty.event.payload.at("details") == nlohmann::json::object());
+
+        const auto sparse = h.raw(msg, { { "subtask", "MysteryTask" }, { "why", 9 }, { "details", nullptr } });
+        CHECK(sparse.event.payload.at("params") == nlohmann::json { { "subtask", "MysteryTask" } });
+        CHECK(sparse.event.payload.at("details") == nlohmann::json::object());
+    }
 }
 
-TEST_CASE("SubTaskError：精选错误与 subtask_error 通用兜底")
+TEST_CASE("SubTaskError：精选错误保留结构化参数与原因")
 {
     Harness h;
 
@@ -217,11 +231,11 @@ TEST_CASE("SubTaskError：精选错误与 subtask_error 通用兜底")
     CHECK(out.event.payload.at("params").at("tasks").at(0) == "Foo@Bar");
 
     out = h.raw(AsstMsg::SubTaskError,
-        subtask_details("Custom", 2, "MysteryTask", nullptr, { { "code", 9 } }));
-    CHECK(out.event.payload.at("kind") == "subtask_error");
-    CHECK(out.event.payload.at("level") == "error");
-    CHECK(out.event.payload.at("params").at("subtask") == "MysteryTask");
-    CHECK(out.event.payload.at("details").at("code") == 9);
+        subtask_details("Fight", 2, "ReportToPenguinStats", nullptr, { { "code", 9 } }));
+    CHECK(out.event.payload.at("kind") == "penguin_upload_skipped");
+    CHECK(out.event.payload.at("level") == "warning");
+    CHECK(out.event.payload.at("params") == nlohmann::json { { "code", 9 } });
+    CHECK_FALSE(out.event.payload.contains("details"));
 }
 
 TEST_CASE("SubTaskError：ProcessTask 非 UnknownTask 探测失败过滤，Mall VisitBegin 例外告警")
@@ -668,6 +682,8 @@ TEST_CASE("OperBoxInfo：仅内部传递拥有列表，不广播全量干员或�
     progress["done"] = false;
     const auto partial = h.raw(AsstMsg::SubTaskExtraInfo,
         subtask_details("OperBox", 9, "OperBoxRecognitionTask", "OperBoxInfo", progress));
+    REQUIRE(partial.kind == bus::NormalizeKind::Internal);
+    CHECK(partial.event.type == "operbox.info");
     CHECK(partial.event.payload.at("count") == 1);
     CHECK_FALSE(partial.event.payload.contains("own_opers"));
     CHECK_FALSE(out.event.payload.contains("all_opers"));

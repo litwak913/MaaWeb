@@ -114,6 +114,23 @@ namespace {
         };
     }
 
+    void fill_subtask_fallback(json& payload, const json& parsed,
+        const std::string& subtask, const std::string& what)
+    {
+        auto& params = payload["params"];
+        if (!subtask.empty()) {
+            params["subtask"] = subtask;
+        }
+        if (!what.empty()) {
+            params["what"] = what;
+        }
+        const std::string why = string_field(parsed, "why");
+        if (!why.empty()) {
+            params["why"] = why;
+        }
+        payload["details"] = details_object(parsed);
+    }
+
     // ---- SubTaskExtraInfo 精选映射（MVP 六链；kind + level）----
     struct KindLevel {
         const char* kind;
@@ -409,19 +426,7 @@ NormalizeOutput EventNormalizer::operator()(const RawEvent& raw)
             }
             payload["params"] = std::move(params);
         } else {
-            json params = json::object();
-            if (!subtask.empty()) {
-                params["subtask"] = subtask;
-            }
-            if (!what.empty()) {
-                params["what"] = what;
-            }
-            const std::string why = string_field(parsed, "why");
-            if (!why.empty()) {
-                params["why"] = why;
-            }
-            payload["params"] = std::move(params);
-            payload["details"] = details_object(parsed);
+            fill_subtask_fallback(payload, parsed, subtask, what);
         }
         return make_event(Event { "subtask", std::move(payload) });
     }
@@ -448,21 +453,10 @@ NormalizeOutput EventNormalizer::operator()(const RawEvent& raw)
             return make_event(Event { "subtask", std::move(payload) });
         }
         // 未知 SubTaskExtraInfo：通用兜底（保留原始 details），避免新 core 事件不可见
-        json params = json::object();
         const std::string subtask = string_field(parsed, "subtask");
         spdlog::debug("未知 SubTaskExtraInfo，走 core_event 兜底: subtask={} what={}", subtask, what);
-        if (!subtask.empty()) {
-            params["subtask"] = subtask;
-        }
-        if (!what.empty()) {
-            params["what"] = what;
-        }
-        const std::string why = string_field(parsed, "why");
-        if (!why.empty()) {
-            params["why"] = why;
-        }
-        json payload = make_subtask_payload(raw, parsed, ts, "core_event", "info", std::move(params));
-        payload["details"] = details;
+        json payload = make_subtask_payload(raw, parsed, ts, "core_event", "info", json::object());
+        fill_subtask_fallback(payload, parsed, subtask, what);
         return make_event(Event { "subtask", std::move(payload) });
     }
 
