@@ -1,6 +1,17 @@
 import { t, type MessageKey } from '$lib/i18n/index.svelte.js';
 import type { TaskEntry, TaskTypeDescriptor } from '$lib/api/types.js';
 
+/** 用于复制或导入的深拷贝，保留偏好和未知字段，剥离本任务的执行记录。 */
+export function clearTaskRecords(entry: TaskEntry): void {
+	const key = entry.type === 'Mall' ? 'mall' : entry.type === 'Award' ? 'award' : undefined;
+	if (!key || !entry.gui) return;
+	const prefs = entry.gui[key];
+	if (!prefs || !('records' in prefs)) return;
+	delete prefs.records;
+	if (!Object.keys(prefs).length) delete entry.gui[key];
+	if (!Object.keys(entry.gui).length) delete entry.gui;
+}
+
 /** 类型标签（描述符缺席时回退原始 type） */
 export function taskTypeLabel(type: string, descriptor: TaskTypeDescriptor | undefined): string {
 	if (!descriptor) {

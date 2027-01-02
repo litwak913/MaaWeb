@@ -97,6 +97,14 @@ std::int64_t next_yj_day_ms(std::int64_t now_ms, std::string_view client_type)
     return duration_cast<milliseconds>(next.time_since_epoch()).count();
 }
 
+std::int64_t next_yj_month_ms(std::int64_t now_ms, std::string_view client_type)
+{
+    const year_month_day today { yj_day(now_ms, client_type) };
+    const auto first = today.year() / today.month() / 1 + months { 1 };
+    const auto next = sys_days { first } - yj_shift(client_type);
+    return duration_cast<milliseconds>(next.time_since_epoch()).count();
+}
+
 std::string local_date(std::int64_t now_ms)
 {
     return std::format("{:%F}", floor<days>(wall_time(now_ms)));

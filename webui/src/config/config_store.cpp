@@ -1,4 +1,5 @@
 #include "config/config_store.h"
+#include "schedule/records.h"
 #include "util/file_io.h"
 #include "util/path_encoding.h"
 
@@ -487,6 +488,24 @@ struct ConfigStore::Impl {
         doc = std::move(next);
         txwy.store(doc_client_type(doc) == "txwy");
     }
+
+    const nlohmann::json& queue() const
+    {
+        static const auto empty = nlohmann::json::array();
+        const auto it = doc.find("task_queue");
+        return it != doc.end() && it->is_array() ? *it : empty;
+    }
+
+    // 调用方持锁，记录合并、滚动备份与内存提交不可分割。
+    ApplyResult commit(nlohmann::json next)
+    {
+        std::string error;
+        if (!util::write_atomic_json(file, next, /*make_bak=*/true, error))
+            return make_apply_error(500, "config_write_failed", nlohmann::json::object(),
+                "配置写盘失败: " + error);
+        replace_document(std::move(next));
+        return { true, 200 };
+    }
 };
 
 ConfigStore::ConfigStore(std::filesystem::path file_path)
@@ -611,46 +630,48 @@ bool ConfigStore::update_third_party_id_if_empty(std::string_view key, std::stri
     return true;
 }
 
-ApplyResult ConfigStore::replace_document(const nlohmann::json& validated)
+bool ConfigStore::apply_task_records(std::size_t index, const nlohmann::json& patch)
 {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    ApplyResult result;
+    std::lock_guard lock(impl_->mutex);
+    if (index >= impl_->queue().size())
+        return false;
+    auto next = impl_->doc;
+    if (!schedule::patch_task_records(next.at("task_queue").at(index), patch, doc_client_type(next)))
+        return false;
+    const auto result = impl_->commit(std::move(next));
+    if (!result.ok)
+        spdlog::error("任务执行记录写入失败: index={} {}", index, result.error);
+    return result.ok;
+}
 
-    // ---- 落盘：.bak 滚动 → tmp+rename 原子写；失败则内存不变 ----
-    std::string write_error;
-    if (!util::write_atomic_json(impl_->file, validated, /*make_bak=*/true, write_error)) {
-        return make_apply_error(500, "config_write_failed", nlohmann::json::object(),
-            "配置写盘失败: " + write_error);
-    }
-
-    impl_->replace_document(validated); // 成功才更新内存：GET 与磁盘严格一致
-    result.ok = true;
-    result.status = 200;
+ApplyResult ConfigStore::replace_document(nlohmann::json validated, bool importing)
+{
+    std::lock_guard lock(impl_->mutex);
+    // ConfigUpdate 已去掉外部记录。导入时也不继承本地同下标的记录。
+    if (!importing && validated.contains("task_queue"))
+        schedule::merge_task_records(validated.at("task_queue"), impl_->queue());
+    auto result = impl_->commit(std::move(validated));
+    if (result.ok)
+        result.saved = impl_->doc;
     return result;
 }
 
-ApplyResult ConfigStore::apply_task_queue(const nlohmann::json& queue)
+ApplyResult ConfigStore::apply_task_queue(nlohmann::json queue, const nlohmann::json* source_indices)
 {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    ApplyResult result;
-
+    std::lock_guard lock(impl_->mutex);
     if (!queue.is_array()) {
         return make_apply_error(400, "invalid_task_queue", nlohmann::json::object(),
             "task_queue 必须为 JSON 数组");
     }
 
-    nlohmann::json next = impl_->doc.is_object() ? impl_->doc : nlohmann::json::object();
-    next["task_queue"] = queue;
-
-    std::string write_error;
-    if (!util::write_atomic_json(impl_->file, next, /*make_bak=*/true, write_error)) {
-        return make_apply_error(500, "config_write_failed", nlohmann::json::object(),
-            "配置写盘失败: " + write_error);
-    }
-
-    impl_->doc = std::move(next);
-    result.ok = true;
-    result.status = 200;
+    if (!schedule::merge_task_records(queue, impl_->queue(), source_indices))
+        return make_apply_error(400, "invalid_task_queue", nlohmann::json::object(),
+            "source_indices 必须对应同类型的原条目，且不可重复");
+    auto next = impl_->doc;
+    next["task_queue"] = std::move(queue);
+    auto result = impl_->commit(std::move(next));
+    if (result.ok)
+        result.saved = impl_->queue();
     return result;
 }
 

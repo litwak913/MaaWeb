@@ -18,7 +18,7 @@ namespace maaweb::webui::tasks {
 class TaskRunTracker;
 
 // 整份配置写入。先校验基础字段，再按新配置的上下文规范化队列和基建方案。
-// 通过校验后，比对、热更新、落盘和响应共用同一份只读文档。
+// 预检忽略外部执行记录，提交时由 ConfigStore 合并最新记录并返回实际保存的文档。
 class ConfigUpdate {
 public:
     explicit ConfigUpdate(nlohmann::json body, const InfrastPlanResolver& infrast = { });
@@ -33,6 +33,8 @@ public:
 
     // 直接调用也会返回校验错误，只有校验通过的文档才能写盘。
     config::ApplyResult apply(config::ConfigStore& store) const;
+    // 导入新配置时清空执行记录，普通 PUT 不走此入口。
+    config::ApplyResult apply_import(config::ConfigStore& store) const;
 
 private:
     nlohmann::json document_;

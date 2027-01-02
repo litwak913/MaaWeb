@@ -2,6 +2,7 @@
 
 #include "tasks/fight.h"
 #include "tasks/infrast.h"
+#include "tasks/record_gates.h"
 
 namespace maaweb::webui::tasks {
 using Json = nlohmann::json;
@@ -15,9 +16,12 @@ bool EntryDecision::accepts(const Json& entry) const
     if (const auto fields = locked.find("params"); fields != locked.end()) {
         const auto& params = entry.at("params");
         for (const auto& [key, value] : fields->items()) {
-            if (!params.contains(key) || params.at(key) != value)
+            if (params.value(key, Json(nullptr)) != value)
                 return false;
         }
+    } else if (entry.at("type") == "Award" && has_award_purchase_params(entry.at("params"))) {
+        // 启动时商店和购买参数均未配置，禁止热更新绕过商店开关。
+        return false;
     }
     return true;
 }
@@ -73,6 +77,10 @@ EntryDecisions evaluate_selection(const Json& queue, const StartSelection& selec
             decisions.emplace(i, run.decision(entry.at("params")));
         } else if (entry.at("type") == "Infrast") {
             decisions.emplace(i, resolve_infrast(entry, catalog));
+        } else if (entry.at("type") == "Mall") {
+            decisions.emplace(i, resolve_mall(entry, catalog));
+        } else if (entry.at("type") == "Award") {
+            decisions.emplace(i, resolve_award(entry, catalog));
         } else {
             decisions.try_emplace(i);
         }

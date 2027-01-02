@@ -47,7 +47,7 @@ webui/
 
 顶层 `common/` 同样是不依赖业务模块的叶子模块：`MaaWebCrash` 提供固定缓冲崩溃日志格式化与平台崩溃处理器，只使用系统接口，由 `entry` 与 `MaaWebUIInternal` 静态链接。它不依赖 spdlog、`std::filesystem` 或 webui；处理器内不分配内存、不加锁，安装入口接收平台原生路径。同一链接副本首次成功的非空路径固定落盘目标，后续安装只重新挂接系统处理器；entry 与 webui 各自持有副本，系统层面后安装者生效。
 
-依赖方向：`util` 是不依赖业务模块的底层叶子工具，供各模块共用（配置 `.bak` 恢复与 token 语义仍留在 `config`）。`schedule`（[027](027-schedule-kernel.md)）是只依赖 `util` 与 nlohmann 的叶子模块，供 `resources`、`tasks` 与 `http` 使用，自身不触碰 core、不落盘、不起线程。`resources/stage_catalog` 保留 `resources::yj_day_*` 兼容别名指向同一实现。`app` 是唯一装配点与运行时所有者，依赖并持有 `{ http, bus, tasks, core, config, resources, recognition }`（027 落地后追加持有 `tasks/record_writer` 写回线程）；启动装配拆在 `app/daemon_boot`（配置/监听解析、core 探测、静态资源来源）。`DaemonApp` 通过 `app/daemon_context` 的非拥有视图调用各 `http::bind_*_api`，只读目录通过 `bind_resources_api` 单独注入，不持有任务运行锁。
+依赖方向：`util` 是不依赖业务模块的底层叶子工具，供各模块共用（配置 `.bak` 恢复与 token 语义仍留在 `config`）。`schedule`（[027](027-schedule-kernel.md)）是只依赖 `util` 与 nlohmann 的叶子模块，供 `config`、`resources`、`tasks` 与 `http` 使用，自身不触碰 core、不落盘、不起线程。`resources/stage_catalog` 保留 `resources::yj_day_*` 兼容别名指向同一实现。`app` 是唯一装配点与运行时所有者，依赖并持有 `{ http, bus, tasks, core, config, resources, recognition }`（027 落地后追加持有 `tasks/record_writer` 写回线程）；启动装配拆在 `app/daemon_boot`（配置/监听解析、core 探测、静态资源来源）。`DaemonApp` 通过 `app/daemon_context` 的非拥有视图调用各 `http::bind_*_api`，只读目录通过 `bind_resources_api` 单独注入，不持有任务运行锁。
 
 `http/http_server` 不依赖业务模块，统一按 `ApiReply` 写入状态码、响应体和 Content-Type。停机请求由服务器返回 202，再由延时线程触发停机回调。`http/http_api_*` 负责请求解析、操作编排与稳定错误码映射，通过注入的 `runtime_mutex` 串行化运行态操作。`tasks/queue_control` 负责整份配置写入前的校验与规范化，也负责已存队列读取和热更新。前者通过 `config::ApplyResult` 报错，后两者使用 `QueueControlError`，均由 HTTP 层映射为错误体。
 
@@ -140,7 +140,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 | `POST /api/connect` | `{adb_path, address, touch_mode?, config?, extras?}` → `202 {call_id}` | 空闲可重连，按 `async_call_id` 关联 WS 结果。400 见连接参数；`409 task_running`、`502 connect_submit_failed` |
 | `POST /api/disconnect` | `{disconnected:true}` | 仅已连接且空闲时可断开。`409 task_running`、`409 not_connected`、`502 disconnect_failed` |
 | `GET /api/tasks` | `{queue:[{type, enabled, params, name?, gui?}], unknown_entries:[{index, type}]}` | 读取规范化的 `task_queue`，缺席按 `[]`；未在注册表登记的类型原样保留并列入 `unknown_entries` |
-| `PUT /api/tasks` | `{queue}` → `{queue, live_indices, unknown_entries}` | 整份替换，未登记类型原样保留（只有显式移除才消失）。`400 invalid_task_queue`、`409 task_structure_locked`；共用错误见下文 |
+| `PUT /api/tasks` | `{queue, source_indices?}` → `{queue, live_indices, unknown_entries}` | 整份替换，未登记类型原样保留（只有显式移除才消失）。`400 invalid_task_queue`、`409 task_structure_locked`；共用错误见下文 |
 | `PUT /api/tasks/{index}/params` | `{params:{…}}` → `{index, entry, live}` | 整份替换参数。`400 invalid_task_index`、`400 invalid_task_params`、`404 task_not_found`；共用错误见下文 |
 | `GET /api/tasks/types` | `{types:[{type, label_key, runtime_params_supported, fields:[{name, kind, default, required?, values?, min?, max?, runtime_editable}]}]}` | 不含全局派生字段；`fields:[]` 使用原始 JSON 对象编辑器 |
 | `POST /api/start` | 可选 `{mode?, index?, fight_stone_once?, recruit_expedite_once?}` → `202 {started:true, skipped_indices?, decisions?}` 或 `202 {started:false, connecting:true, call_id, skipped_indices?, decisions?}`（`decisions` 为 027 决策摘要 `{index, skip, level}`，见[日程内核](#日程内核决策协议与执行记录027)） | `400 invalid_start_request`、`404 task_not_found`、`409 task_running` / `no_enabled_tasks` / `no_runnable_tasks` / `task_structure_locked` / `not_connected` / `connection_not_configured` / `unknown_task_type {index,type}`、`502 connect_submit_failed` / `task_append_failed` / `start_failed` |
@@ -222,7 +222,8 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - Mall 的 `gui.mall` 与 Award 的 `gui.award` 均为可选对象。[队列校验](../../webui/src/tasks/task_queue.cpp)只检查本任务的已知开关，要求布尔值。空段省略，未知字段透传，读取偏好时才应用默认值。
   - Mall 的 `credit_fight_once_a_day` 默认 `true`，`visit_friends_once_a_day` 默认 `false`。
   - Award 的 `green_ticket_store`、`yellow_ticket_store`、`red_ticket_store` 默认关闭。绿票的 `green_ticket_floor1`、`green_ticket_floor2_headhunting_permit`、`green_ticket_floor2_recruitment_permit` 和黄票的 `yellow_ticket_headhunting_permit`、`yellow_ticket_module_data_block` 默认开启。关闭商店或第一层仍保留子项偏好。红票没有独立子项。
-  - [参数描述符](../../webui/src/tasks/task_registry.cpp)中的五个同名购买键与 `red_ticket_module_data_block` 均为可选布尔值，core 默认 `false`，`runtime_editable=false`。规范化会移除误填到 `params` 的 `gui`、`records`、每日开关、商店总开关和对应 WPF 时间字段。当前仅显式写入 `params` 的购买参数会传给 core，GUI 偏好不触发兑换。每日与月度门控、执行记录仍待 [M5.2](002-mvp.md) 后续实现。
+  - [参数描述符](../../webui/src/tasks/task_registry.cpp)中的五个同名购买键与 `red_ticket_module_data_block` 均为可选布尔值，core 默认 `false`，`runtime_editable=false`。规范化会移除误填到 `params` 的 `gui`、`records`、每日开关、商店总开关和对应 WPF 时间字段。[启动与预览](../../webui/src/tasks/record_gates.cpp)按 GUI 商店开关、购买偏好和本月完成记录派生六个购买参数。绿票第二层要求第一层开启，直接填写 `params` 不能开启商店。修改绿票或黄票的购买子项只清除对应商店记录，切换总开关保留记录。
+  - Mall 为启用每日限制且已完成的子项下发 `false`。两类任务的其它参数照常执行，`skip` 为空。`locked.params` 保存被门控的原始布尔值，`null` 表示缺省。运行中热更新与回滚沿用本轮门控，改动锁定参数或新增底层兑换参数返回 `409 task_params_rejected`。
 - `Recruit.select`、`confirm` 必填、允许空数字数组；`times` 为非负整数；`recruitment_time` 的 `"3"` 至 `"6"` 键如存在必须是整数分钟。新建任务的 WPF 初值由前端设置，旧条目不补写。误填到 Recruit `params` 的 `gui`、`PreferTagEnabled`、`PreserveTagEnabled`、`Level3RecruitmentPermitReserveEnabled` 在规范化时移除。`params.expedite` 仅本轮有效、不落盘，规范化时移除（旧配置持久化值不生效）；`POST /api/start` 可带 `recruit_expedite_once:[{index,entry}]`，仅接受本次选区内匹配已保存条目快照的 Recruit，追加时注入 `expedite:true`，自动连接沿用启动时的选区快照，运行中热更新与回滚继续携带本轮值，取消或失败后需重新勾选。序列化对账见 [011 P2.1](archive/011-taskqueue-parity-completed.md#p21-recruit-自动公招)。
 
 ### 理智作战（011 P2.3）
@@ -240,8 +241,10 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - **模块**：`webui/src/schedule/`（`game_calendar` / `rule` / `records` / `preview`）是只依赖 `util` 与 nlohmann 的叶子模块，`resources/stage_catalog` 保留 `resources::yj_day_*` 兼容别名；`tasks/entry_decision` 按 type 分派各任务策略，`tasks/record_writer` 负责事件写回。
 - **决策协议**：`{skip, level, overrides, locked, next_due_at, next_change_at, note}`，语义见[状态与启停](#状态与启停)。[评估函数](../../webui/src/tasks/entry_decision.cpp)按选区原下标生成决策。直接启动、自动连接后启动、运行中热更新和回滚复用同一轮的决策快照。
 - **各任务规则**：Fight 迁入（行为与 kind 不变）；Infrast 周排班整条 skip、方案时段按本机墙钟选 `plan_index`；Mall 每日一次与 Award 月度兑换是**参数门控**（`credit_fight` / `visit_friends` 与 6 个凭证商店 core 键），任务本身仍追加。
-- **执行记录**：`gui.<task>.records.<name> = {client_type, yj_day|yj_month|iso_week, at_ms}`；due 判定按游戏历键比较，记录缺失、形态非法或 `client_type` 不匹配一律视为未完成（fail-open）。**daemon 独占写**：`PUT /api/tasks` 与 `PUT /api/config` 中的 `records` 被 daemon 现有值覆盖；复制任务与导入配置清空（上游 Mall 无 `ClearTaskData`、复制继承「今天已完成」，此处为有意差异）。
-- **写回**：`tasks/record_writer` 在 drain 线程只入槽，独立 `jthread` 调 `ConfigStore` 新增的部分更新（仿 `update_third_party_id_if_empty`：持 ConfigStore 锁 → `write_atomic_json(make_bak=true)` → 成功才更新内存）。仅非 tool 轮次写回，用 `TaskRunTracker` 的 `task_id → index` 映射定位，跨轮迟到事件由 tracker 拒绝。停机序：`record_writer.reset()` 必须在 `event_bus->request_stop_and_drain()` 之后。
+- **执行记录**存于 `gui.<task>.records.<name>`。Mall 的 `credit_fight` / `visit_friends` 使用 `yj_day`，Award 的 `green` / `yellow` / `red` 使用 `yj_month`，周记录预留 `iso_week`。每条记录还有 `client_type` 和非负整数 `at_ms`（Unix 毫秒，仅供审计）。[到期判断](../../webui/src/schedule/records.cpp)比较游戏历键，记录缺失、非法或客户端不匹配均视为未完成。
+- **daemon 独占写**。[ConfigStore](../../webui/src/config/config_store.cpp) 在锁内用最新记录覆盖 `PUT /api/tasks` 与 `PUT /api/config` 中的记录，默认按下标和任务类型对应。请求省略记录也保留本地值。单条改参同样合并最新记录。响应返回这次实际提交的内容。
+- **复制、重排与导入**。[队列页](../../front/src/lib/api/tasks.svelte.ts)在插入、删除或重排时额外提交 `source_indices`，与新队列等长。原条目给出保存前的下标，必须互异、未越界且类型一致。新增和复制项填 `null`，清空记录。非法映射返回 `400 invalid_task_queue`，运行中提交映射返回 `409 task_structure_locked`。该字段不落盘。独立的 [`ConfigUpdate::apply_import`](../../webui/src/tasks/queue_control.cpp) 对导入配置执行相同校验，清空外部和本地记录。配置导入页面仍归 [018](018-global-settings-parity.md)。
+- **写回**。[ConfigStore::apply_task_records](../../webui/src/config/config_store.cpp) 按下标和记录名部分合并，校验任务类型、记录形态和当前客户端，持锁调用 `write_atomic_json(make_bak=true)`，成功才更新内存。[M5.2 第三项](002-mvp.md)待接入 `tasks/record_writer`，drain 线程只入槽，独立 `jthread` 写盘。仅非 tool 轮次写回，用 `TaskRunTracker` 的 `task_id → index` 映射定位，跨轮迟到事件由 tracker 拒绝。停机序要求 `record_writer.reset()` 在 `event_bus->request_stop_and_drain()` 之后。
 - **预览**：`GET /api/schedule/preview` 与启动共用同一 evaluate，只读、不写配置、不触发 core。`next_due_at` 语义：周排班为下一命中游戏日 04:00，Mall 为下一游戏日 04:00，Award 为下一游戏月首日 04:00。自动选班的 `note` 给出计划名和命中时段，回落时只给首项名称。`next_change_at` 为严格晚于当前时刻的下一时段起点（Unix 毫秒），没有时段时为 `null`。
 - **配置**：`gui.infrast` / `gui.mall` / `gui.award` 全部可选，`version` 保持 1（D27d）；`validate_task_entry` 的 gui 分支新增三类归一化，`gui` 未知键继续透传。
 - **不在本轮**：定时触发器与强制启动（[011](011-taskqueue-parity.md) P3.2）、`UserDataUpdate` / `DepotMaintain`、运行时长限制（[018](018-global-settings-parity.md) G2）、Infrast 完成后自动轮换。
@@ -351,7 +354,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 ```
 
 - `PUT /api/config` 由 [`tasks::ConfigUpdate`](../../webui/src/tasks/queue_control.cpp) 统一预检。先调用 [`config::validate_config_fields`](../../webui/src/config/config_store.cpp) 按顶层对象、`version`、`gui`、`listen`、`listen.token`、`game`、`connection`、`third_party` 的顺序校验。再按新配置的客户端和连接模式校验并规范化一次 `task_queue`，所有条目通过后才解析自定义基建方案。校验失败时不触发断连、改参或写盘。
-- 队列比对、热更新、整份提交和成功响应共用同一份规范化文档。`task_queue` 缺席时按空队列比对，保存时保留缺席，显式 `null` 返回 `400 invalid_task_queue`。仅在自动连接启动中或任务运行中读取并规范化旧队列，空闲时可整份替换损坏的旧队列。启动装载与壳只读探测均不执行 PUT 校验。
+- 队列比对、热更新、整份提交共用同一份规范化文档。自动连接期间比对时忽略执行记录，提交时再合并，响应与提交结果一致。`task_queue` 缺席时按空队列比对，保存时保留缺席，显式 `null` 返回 `400 invalid_task_queue`。仅在自动连接启动中或任务运行中读取并规范化旧队列，空闲时可整份替换损坏的旧队列。启动装载与壳只读探测均不执行 PUT 校验。
 - `PUT /api/config` 保存成功后，[`restart_hint`](../../webui/src/config/config_store.cpp) 将未受 CLI 覆盖的监听地址（host、port）和 token 与 daemon 启动时的生效值比较。任一不同即返回 `restart_required:true`，重复保存仍提示重启，全部改回运行值后返回 `false`。清空或省略 `listen.token` 时，下次启动会重新生成 token。
 - `--listen` 和 `--token` 分别覆盖监听地址和 token。被覆盖的字段只比较本次保存前后的值，有变化才返回 `warning`。一次保存可以同时触发重启提示和 CLI 覆盖警告。
 - `connection`：连接页显式提交成功后合并保存，保留未知字段。上述新增字段均可缺席，版本仍为 1。PUT 校验配置名为字符串、历史为最多 5 项的字符串数组、五个高级选项为布尔值。历史按最近成功地址优先去重。高级选项仅存储，实例选项与重连行为分别见 [004](004-connection-settings.md) C2/C3。自动连接时按上方连接参数规则解析。MaaFw 的 `control_unit` / wlr socket 等依赖 `extras`；前端清空 extras 时删除该键。
@@ -365,7 +368,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - 落盘：更新时滚动 `.bak`，同步写临时文件并原子替换（POSIX 0600），成功后才更新内存；未知字段原样透传。
 - 启动：已有主文件无法读成 JSON 对象时，尝试从 `.bak` 恢复并回写，备份不可用则拒启。主文件为合法对象但 `version` 不受支持时直接拒启，不采纳备份或自动迁移。
 - WPF 导入器（P1）：存在 `maaweb.json` 时不读旧文件；否则提示一次性导入 `gui.json` / `gui.new.json`（规划归 [018](018-global-settings-parity.md) 配置管理/导入导出）。
-- **规划中的 schema 扩展**（落地前先同步本文件与 `version`/迁移策略，不改变未知字段透传原则）：任务执行记录与 `ClearTaskData`（[027](027-schedule-kernel.md)，覆盖 [011](011-taskqueue-parity.md) P2.5）；`copilot`（[016](016-copilot-parity.md)）；工具箱 `tools.*`（[017](017-toolbox-parity.md)）；`startup`/`game.runtime`/`notifications`/`third_party` 扩展/`remote_control`/`gui.performance`/配置档案（[018](018-global-settings-parity.md)）；日报存储/配置（[019](019-daily-report.md)）；`update` 域与凭据加密（[020](020-update-parity.md)）。
+- **规划中的 schema 扩展**（落地前先同步本文件与 `version`/迁移策略，不改变未知字段透传原则）：`copilot`（[016](016-copilot-parity.md)）；工具箱 `tools.*`（[017](017-toolbox-parity.md)）；`startup`/`game.runtime`/`notifications`/`third_party` 扩展/`remote_control`/`gui.performance`/配置档案（[018](018-global-settings-parity.md)）；日报存储/配置（[019](019-daily-report.md)）；`update` 域与凭据加密（[020](020-update-parity.md)）。
 
 ## Windows x64 增量发布（D25）
 

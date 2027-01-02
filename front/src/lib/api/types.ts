@@ -142,9 +142,16 @@ export interface StartupGui {
 	account_switch_enabled?: boolean;
 }
 
+/** daemon 按完成事件写回，前端只读取游戏历键和 Unix 毫秒时间戳。 */
+export type TaskRecord<K extends 'yj_day' | 'yj_month' | 'iso_week'> = {
+	client_type: string;
+	at_ms: number;
+} & Record<K, string>;
+
 export interface MallGui {
 	credit_fight_once_a_day?: boolean;
 	visit_friends_once_a_day?: boolean;
+	records?: Partial<Record<'credit_fight' | 'visit_friends', TaskRecord<'yj_day'>>>;
 }
 
 /** 商店开关与购买偏好。红票商店只有模组数据块，由总开关控制。 */
@@ -157,6 +164,7 @@ export interface AwardGui {
 	yellow_ticket_headhunting_permit?: boolean;
 	yellow_ticket_module_data_block?: boolean;
 	red_ticket_store?: boolean;
+	records?: Partial<Record<'green' | 'yellow' | 'red', TaskRecord<'yj_month'>>>;
 }
 
 /** 基建房间表条目：完整 11 间（含未启用），顺序即自定义/轮换模式的执行顺序。 */

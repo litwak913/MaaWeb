@@ -16,7 +16,7 @@ struct EntryDecision {
     std::string skip; // 非空时不追加，值为稳定的日志 kind
     std::string level = "info";
     nlohmann::json overrides = nlohmann::json::object();
-    // locked.params 保存被门控参数的配置值，locked.fight / infrast 保存选关、排班等输入。
+    // locked.params 保存门控前的布尔值（null 表示缺省），locked.fight / infrast 保存选关、排班等输入。
     nlohmann::json locked = nlohmann::json::object();
     std::optional<std::int64_t> next_due_at; // Unix 毫秒
     std::optional<std::int64_t> next_change_at;

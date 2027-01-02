@@ -3,6 +3,7 @@
 #include "core/core_stub.h"
 #include "http/http_api.h"
 #include "resources/stage_catalog.h"
+#include "schedule/records.h"
 #include "tasks/fight.h"
 #include "tasks/queue_control.h"
 #include "tasks/task_queue.h"
@@ -1597,4 +1598,136 @@ TEST_CASE("Fight：候选、排班、库存快照、临期药和运行中派生�
     depot["available"] = false;
     CHECK(resolve().skip == "fight_inventory_unavailable");
     CHECK(run.drops.at("30013") == 64);
+}
+
+TEST_CASE("执行记录：PUT 拒绝伪造来源，插入同类型副本与重排时按来源下标保留原记录")
+{
+    using Json = nlohmann::json;
+    namespace schedule = maaweb::webui::schedule;
+    TempDir tmp;
+    cfg::ConfigStore store(tmp.path / "maaweb.json");
+    REQUIRE(store.load_and_init().ok);
+    std::unique_ptr<core::MaaCoreAdapter> adapter;
+    tasks::TaskRunTracker tracker;
+    TaskApiFixture fixture(tmp.path, store, adapter, tracker);
+    auto& api = fixture.api;
+    const auto day = schedule::make_record(schedule::RecordPeriod::Day, 1798853400000LL, "Official");
+    const Json first = { { "credit_fight", day } };
+    const Json second = { { "visit_friends", day } };
+    auto queue = Json::parse(R"([
+        {"type":"Mall","gui":{"mall":{"future":42}}},
+        {"type":"Mall"},
+        {"type":"Award"}
+    ])");
+    queue[1]["gui"]["mall"]["records"] = first;
+    const auto added = api.put_tasks(Json { { "queue", queue } }.dump());
+    REQUIRE(added.status == 200);
+    CHECK_FALSE(Json::parse(added.body).at("queue").at(1).contains("gui"));
+    REQUIRE(store.apply_task_records(0, first));
+    REQUIRE(store.apply_task_records(1, second));
+    const auto original = store.document();
+    const auto& old = original.at("task_queue");
+    queue = Json::array({ old[0], old[0], old[2], old[1] });
+    queue[1]["name"] = "Mall (2)";
+    const auto put = [&](const Json& indices) {
+        return api.put_tasks(Json { { "queue", queue }, { "source_indices", indices } }.dump());
+    };
+    for (const auto& invalid : Json::parse(R"([null,{},[0],[0,0,2,1],[0,null,1,2],
+             [0,null,2,3],[0,null,2,-1],[0,null,2,"1"],[0,null,2,true]])")) {
+        const auto reply = put(invalid);
+        CHECK(reply.status == 400);
+        CHECK(Json::parse(reply.body).at("error") == "invalid_task_queue");
+        CHECK(store.document() == original);
+    }
+    const auto copied = put({ 0, nullptr, 2, 1 });
+    REQUIRE(copied.status == 200);
+    const auto saved = Json::parse(copied.body).at("queue");
+    CHECK(saved[0] == old[0]);
+    CHECK(saved[1]["gui"]["mall"] == Json { { "future", 42 } });
+    CHECK(saved[3] == old[1]);
+    CHECK(saved == store.document().at("task_queue"));
+    queue = Json::array({ saved[3], saved[0] });
+    REQUIRE(put({ 3, 0 }).status == 200);
+    CHECK(store.document().at("task_queue") == queue);
+
+    auto doc = store.document();
+    doc["task_queue"][0] = { { "type", "Award" }, { "gui", { { "award", { { "records", first } } } } } };
+    doc["task_queue"][1].erase("gui");
+    const auto config = api.put_config(doc.dump());
+    REQUIRE(config.status == 200);
+    const auto result = Json::parse(config.body).at("config");
+    CHECK_FALSE(result.at("task_queue").at(0).contains("gui"));
+    CHECK(schedule::task_records(result.at("task_queue").at(1)) == first);
+    CHECK(result == store.document());
+}
+
+TEST_CASE("执行记录：运行中热更新与提交之间收到完成记录，三种 PUT 响应与持久化均保留新值")
+{
+    using Json = nlohmann::json;
+    namespace schedule = maaweb::webui::schedule;
+    struct Stub : core::CoreStub {
+        using CoreStub::CoreStub;
+        std::function<void(const Json&)> on_set;
+        bool running() const override { return true; }
+        bool set_task_params(core::TaskId, const Json& params) override
+        {
+            on_set(params);
+            return true;
+        }
+    };
+    TempDir tmp;
+    const auto file = tmp.path / "maaweb.json";
+    cfg::ConfigStore store(file);
+    REQUIRE(store.load_and_init().ok);
+    auto stub = std::make_unique<Stub>(core::CoreCallbacks { });
+    auto* recording = stub.get();
+    std::unique_ptr<core::MaaCoreAdapter> adapter = std::move(stub);
+    tasks::TaskRunTracker tracker;
+    TaskApiFixture fixture(tmp.path, store, adapter, tracker);
+    auto& api = fixture.api;
+    auto queue = Json::parse(R"([{"type":"Mall","enabled":true,"params":{"credit_fight":true}}])");
+    REQUIRE(store.apply_task_queue(queue).ok);
+    const auto day = schedule::make_record(schedule::RecordPeriod::Day, 1798853400000LL, "Official");
+    REQUIRE(store.apply_task_records(0, { { "credit_fight", day } }));
+    queue = store.document().at("task_queue");
+    const Json clock = { { "now", day.at("at_ms") }, { "client_type", "Official" } };
+    const auto decision = tasks::evaluate_selection(queue, { }, clock, { }).at(0);
+    tracker.register_active_tasks({ { 0, "Mall", 17, "running", decision } });
+    int calls = 0;
+    recording->on_set = [&](const Json& params) {
+        ++calls;
+        CHECK(params == Json { { "credit_fight", false }, { "shopping", false } });
+        REQUIRE(store.apply_task_records(0, { { "visit_friends", day } }));
+    };
+    CHECK(api.put_tasks(Json { { "queue", queue }, { "source_indices", { nullptr } } }.dump()).status == 409);
+    CHECK(api.put_task_params(0, R"({"params":{}})").status == 409);
+    CHECK(calls == 0);
+    queue[0]["params"]["shopping"] = false;
+    queue[0]["gui"]["mall"]["records"] = "ignored";
+    Json response;
+    SUBCASE("整队")
+    {
+        const auto reply = api.put_tasks(Json { { "queue", queue } }.dump());
+        REQUIRE(reply.status == 200);
+        response = Json::parse(reply.body).at("queue");
+    }
+    SUBCASE("整份配置")
+    {
+        auto doc = store.document();
+        doc["task_queue"] = queue;
+        const auto reply = api.put_config(doc.dump());
+        REQUIRE(reply.status == 200);
+        response = Json::parse(reply.body).at("config").at("task_queue");
+    }
+    SUBCASE("单条参数")
+    {
+        const auto reply = api.put_task_params(0, Json { { "params", queue[0]["params"] } }.dump());
+        REQUIRE(reply.status == 200);
+        response = Json::array({ Json::parse(reply.body).at("entry") });
+    }
+    CHECK(calls == 1);
+    queue[0]["gui"]["mall"]["records"] = { { "credit_fight", day }, { "visit_friends", day } };
+    CHECK(response == queue);
+    CHECK(store.document().at("task_queue") == queue);
+    CHECK(Json::parse(read_text(file)).at("task_queue") == queue);
 }

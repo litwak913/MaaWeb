@@ -19,6 +19,7 @@ std::string yj_date_key(std::int64_t now_ms, std::string_view client_type); // Y
 std::string yj_week_key(std::int64_t now_ms, std::string_view client_type); // ISO 周年与周序号 YYYY-Www
 std::string yj_month_key(std::int64_t now_ms, std::string_view client_type); // YYYY-MM
 std::int64_t next_yj_day_ms(std::int64_t now_ms, std::string_view client_type); // 严格晚于 now_ms
+std::int64_t next_yj_month_ms(std::int64_t now_ms, std::string_view client_type); // 下月首日 04:00
 
 // daemon 本机墙钟，采用给定时刻的本地时区规则（含夏令时），与客户端无关。
 std::string local_date(std::int64_t now_ms); // YYYY-MM-DD

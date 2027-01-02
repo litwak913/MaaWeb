@@ -2,6 +2,7 @@
 
 #include "main/options.h"
 
+#include <cstddef>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -87,6 +88,7 @@ struct ApplyResult {
     std::string code; // 稳定机器码（config_* / invalid_task_queue / config_write_failed）
     nlohmann::json params = nlohmann::json::object(); // 空对象 = 响应省略 params
     std::string error; // 人读详情（写入日志，不直接返回给客户端）
+    nlohmann::json saved; // PUT 成功时返回锁内合并记录后的配置或队列
 };
 
 // 仅校验整份 PUT 的基础字段。tasks::ConfigUpdate 继续校验队列与基建方案。
@@ -126,14 +128,17 @@ public:
     // 仅允许 penguin_id / yituliu_id；缺失或为空才写，成功落盘返回 true。
     bool update_third_party_id_if_empty(std::string_view key, std::string value);
 
+    // daemon 完成事件按记录名部分写回。下标、任务类型、客户端或记录非法时整批拒绝。
+    bool apply_task_records(std::size_t index, const nlohmann::json& patch);
+
     // PUT /api/tasks：只替换 task_queue 槽位，保留文档其余字段与未知字段；
     // .bak 滚动 + tmp/rename 原子写，成功才更新内存。
-    ApplyResult apply_task_queue(const nlohmann::json& queue);
+    ApplyResult apply_task_queue(nlohmann::json queue, const nlohmann::json* source_indices = nullptr);
 
 private:
     // 整份替换仅向完整校验的实现开放，写盘失败时 GET 仍返回旧配置。
     friend struct ConfigCommit;
-    ApplyResult replace_document(const nlohmann::json& validated);
+    ApplyResult replace_document(nlohmann::json validated, bool importing);
 
     struct Impl;
     std::unique_ptr<Impl> impl_;

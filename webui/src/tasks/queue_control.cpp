@@ -1,5 +1,6 @@
 #include "tasks/queue_control.h"
 
+#include "schedule/records.h"
 #include "tasks/task_queue.h"
 #include "tasks/task_registry.h"
 #include "tasks/task_run_tracker.h"
@@ -12,11 +13,11 @@ namespace maaweb::webui::config {
 
 // 仅在此处连接整份校验与存储，不向其他调用方提供原始 JSON 写入口。
 struct ConfigCommit {
-    static ApplyResult apply(ConfigStore& store, const tasks::ConfigUpdate& update)
+    static ApplyResult apply(ConfigStore& store, const tasks::ConfigUpdate& update, bool importing)
     {
         if (!update.validation().ok)
             return update.validation();
-        return store.replace_document(update.document());
+        return store.replace_document(update.document(), importing);
     }
 };
 
@@ -63,6 +64,7 @@ ConfigUpdate::ConfigUpdate(nlohmann::json body, const InfrastPlanResolver& infra
         validation_ = invalid_entry(failure->index, failure->failure.field, failure->failure.reason);
         return;
     }
+    schedule::clear_task_records(result.normalized);
     *queue = std::move(result.normalized);
 }
 
@@ -75,7 +77,12 @@ const nlohmann::json& ConfigUpdate::queue() const
 
 config::ApplyResult ConfigUpdate::apply(config::ConfigStore& store) const
 {
-    return config::ConfigCommit::apply(store, *this);
+    return config::ConfigCommit::apply(store, *this, /*importing=*/false);
+}
+
+config::ApplyResult ConfigUpdate::apply_import(config::ConfigStore& store) const
+{
+    return config::ConfigCommit::apply(store, *this, /*importing=*/true);
 }
 
 std::optional<QueueControlError> normalized_current_queue(const nlohmann::json& doc,

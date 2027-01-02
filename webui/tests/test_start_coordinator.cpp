@@ -8,6 +8,7 @@
 #include "main/paths.h"
 #include "resources/infrast_plan_store.h"
 #include "resources/stage_catalog.h"
+#include "schedule/records.h"
 #include "tasks/connect_request.h"
 #include "tasks/queue_control.h"
 #include "tasks/start_coordinator.h"
@@ -1693,4 +1694,73 @@ TEST_CASE("EntryDecision：锁外取快照，复核后按原下标发布库存�
               });
         CHECK(h.store.document() == before);
     }
+}
+
+TEST_CASE("执行记录：Mall 与 Award 预览、直接启动和自动连接共用本轮门控，不跳过其它任务")
+{
+    using Json = nlohmann::json;
+    namespace schedule = maaweb::webui::schedule;
+    Harness h;
+    h.set_connection(connection_doc("127.0.0.1:5555"));
+    // Fight 触发固定时刻的关卡快照，随后在同一游戏历上评估每日与月度记录。
+    REQUIRE(h.store.apply_task_queue(Json::parse(R"([
+        {"type":"Fight","params":{}},
+        {"type":"Mall","params":{"credit_fight":true,"shopping":true}},
+        {"type":"Award","params":{"mail":true},"gui":{"award":{"green_ticket_store":true,"red_ticket_store":true}}}
+    ])"))
+            .ok);
+    const auto now = h.now_ms();
+    REQUIRE(h.store.apply_task_records(1,
+        { { "credit_fight", schedule::make_record(schedule::RecordPeriod::Day, now, "Official") } }));
+    REQUIRE(h.store.apply_task_records(2,
+        { { "green", schedule::make_record(schedule::RecordPeriod::Month, now, "Official") } }));
+    http::HttpServerConfig api;
+    http::bind_control_api(api, h.context());
+    http::bind_config_api(api, h.context(), { });
+    bool connected = false;
+    SUBCASE("直接启动")
+    {
+        REQUIRE(h.stub->async_connect({ "adb", "127.0.0.1:5555" }) > 0);
+        REQUIRE(eventually_true([&] { return h.stub->connected(); }));
+        connected = true;
+    }
+    SUBCASE("自动连接") { h.coordinator->start(); }
+    SUBCASE("自动连接期间忽略 PUT 中的旧记录")
+    {
+        h.stub->fault = RecordingStub::Fault::PauseConnect;
+        REQUIRE(api.start("").status == 202);
+        REQUIRE(h.coordinator->pending());
+        auto incoming = h.store.document();
+        incoming["task_queue"][1].erase("gui");
+        incoming["task_queue"][2]["gui"]["award"]["records"] = false;
+        const auto reply = api.put_config(incoming.dump());
+        REQUIRE(reply.status == 200);
+        CHECK(Json::parse(reply.body).at("config") == h.store.document());
+        CHECK(schedule::task_records(h.store.document()["task_queue"][1]).contains("credit_fight"));
+        return;
+    }
+
+    const auto before = h.store.document();
+    const auto preview = api.get_schedule_preview("all", "");
+    REQUIRE(preview.status == 200);
+    const auto entries = Json::parse(preview.body).at("entries");
+    REQUIRE(entries.size() == 3);
+    CHECK(entries[1]["run"] == true);
+    CHECK(entries[1]["overrides"] == Json { { "credit_fight", false } });
+    CHECK(entries[2]["run"] == true);
+    CHECK(entries[2]["overrides"]["green_ticket_floor1"] == false);
+    CHECK(entries[2]["overrides"]["red_ticket_module_data_block"] == true);
+    CHECK(h.stub->appended_types().empty());
+    const auto start = api.start("");
+    REQUIRE(start.status == 202);
+    CHECK(Json::parse(start.body).at("started") == connected);
+    CHECK_FALSE(Json::parse(start.body).contains("skipped_indices"));
+    REQUIRE(eventually_true([&] { return h.stub->params_snapshot().size() == 3; }));
+    const auto appended = h.stub->params_snapshot();
+    for (const auto index : { 1, 2 }) {
+        auto expected = before["task_queue"][index]["params"];
+        expected.update(entries[index]["overrides"]);
+        CHECK(appended.at(index) == expected);
+    }
+    CHECK(h.store.document() == before);
 }

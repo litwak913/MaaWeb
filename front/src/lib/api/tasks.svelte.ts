@@ -17,7 +17,12 @@ import {
 } from '$lib/tasks/infrast-params.js';
 import { newRecruit, reconcileRecruitCache } from '$lib/tasks/recruit-params.js';
 import { getParamDraftError } from '$lib/tasks/param-form-status.svelte.js';
-import { nextCopyName, normalizeTaskName, taskEntryDisplayName } from '$lib/tasks/task-entry.js';
+import {
+	clearTaskRecords,
+	nextCopyName,
+	normalizeTaskName,
+	taskEntryDisplayName
+} from '$lib/tasks/task-entry.js';
 import type {
 	ActiveTaskStatus,
 	CompletedChainSummary,
@@ -211,6 +216,8 @@ class TasksSession {
 
 	/** 保存基线：dirty = 当前 queue 与基线任意结构/enabled/params 差异 */
 	#baseline = $state<TaskEntry[]>([]);
+	// 按队列对象跟踪原下标，重排时随条目移动。新建和复制条目没有来源。
+	#sourceIndices = new WeakMap<TaskEntry, number>();
 	#typesPromise: Promise<void> | null = null;
 	#queuePromise: Promise<boolean> | null = null;
 	#initialized = false;
@@ -232,9 +239,22 @@ class TasksSession {
 		ws.on('start_failed', (data) => this.#onStartFailed(data));
 	}
 
-	/** dirty：结构 / enabled / params 任一变更（响应式派生） */
+	#setBaseline(next: TaskEntry[]): void {
+		this.queue = next;
+		this.queue.forEach((entry, index) => this.#sourceIndices.set(entry, index));
+		this.#baseline = cloneQueue(next);
+	}
+
+	get #structureEdited(): boolean {
+		return (
+			this.queue.length !== this.#baseline.length ||
+			this.queue.some((entry, index) => this.#sourceIndices.get(entry) !== index)
+		);
+	}
+
+	/** 即使两个条目参数相同，重排或替换也会影响各自的执行记录。 */
 	get dirty(): boolean {
-		return !jsonEqual(this.queue, this.#baseline);
+		return this.#structureEdited || !jsonEqual(this.queue, this.#baseline);
 	}
 
 	/** 当前选中条目（无选中或队列为空返回 null） */
@@ -452,6 +472,7 @@ class TasksSession {
 			...cloneJson(source),
 			name: nextCopyName(sourceName, displayNames)
 		};
+		clearTaskRecords(copy);
 		const insertAt = index + 1;
 		this.queue.splice(insertAt, 0, copy);
 		if (this.entryStatuses.length > index) {
@@ -640,12 +661,7 @@ class TasksSession {
 			if (Number(params.stone) > 0) this.stoneOnce.delete(entry);
 			entry.params = params;
 		} else if (entry.type === 'Recruit') {
-			const next = reconcileRecruitCache({ ...entry, params });
-			if (this.expediteOnce.has(entry)) {
-				this.expediteOnce.delete(entry);
-				this.expediteOnce.add(next);
-			}
-			this.queue[index] = next;
+			this.setRecruitOptions(index, reconcileRecruitCache({ ...entry, params }));
 		} else if (entry.type === 'Infrast') {
 			// 原始 JSON 切换文件时不继承上一份方案的自动选班偏好。
 			if (entry.params.filename !== params.filename) updateInfrast(entry, { plan_auto: undefined });
@@ -764,8 +780,7 @@ class TasksSession {
 				this.#applyUnknownEntries(res?.unknown_entries);
 				this.stoneOnce.clear();
 				this.expediteOnce.clear();
-				this.queue = next;
-				this.#baseline = cloneQueue(next);
+				this.#setBaseline(next);
 				this.loaded = true;
 				if (this.running) {
 					if (this.entryStatuses.length > next.length) {
@@ -961,10 +976,13 @@ class TasksSession {
 		}
 		this.saving = true;
 		try {
+			const source_indices = this.#structureEdited
+				? this.queue.map((entry) => this.#sourceIndices.get(entry) ?? null)
+				: undefined;
 			const res = await apiFetch<PutTasksResponse>('/api/tasks', {
 				method: 'PUT',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ queue: this.queue })
+				body: JSON.stringify({ queue: this.queue, source_indices })
 			});
 			const next = Array.isArray(res?.queue) ? cloneQueue(res.queue) : cloneQueue(this.queue);
 			const previous = this.queue;
@@ -978,14 +996,13 @@ class TasksSession {
 			const expedite = previous.map((entry) => this.expediteOnce.has(entry));
 			this.stoneOnce.clear();
 			this.expediteOnce.clear();
-			this.queue = next;
+			this.#setBaseline(next);
 			this.#applyUnknownEntries(res?.unknown_entries);
 			if (sameStructure)
 				this.queue.forEach((entry, i) => {
 					if (once[i]) this.stoneOnce.add(entry);
 					if (expedite[i]) this.expediteOnce.add(entry);
 				});
-			this.#baseline = cloneQueue(next);
 			if (!this.running) {
 				if (!sameStructure) {
 					this.#clearEntryStatuses();

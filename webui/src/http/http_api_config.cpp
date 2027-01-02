@@ -2,6 +2,7 @@
 
 #include "config/config_store.h"
 #include "http/http_reply.h"
+#include "schedule/records.h"
 #include "tasks/queue_control.h"
 
 #include <spdlog/spdlog.h>
@@ -42,6 +43,7 @@ void bind_config_api(HttpServerConfig& config, app::DaemonContext ctx,
             nlohmann::json current_queue;
             if (const auto error = tasks::normalized_current_queue(before, current_queue))
                 return queue_error_reply(*error);
+            schedule::clear_task_records(current_queue);
             if (update.queue() != current_queue)
                 return error_reply(409, "task_running");
         }
@@ -80,9 +82,9 @@ void bind_config_api(HttpServerConfig& config, app::DaemonContext ctx,
             return error_reply(applied.status, applied.code, applied.params);
         }
         const auto live_indices = updates.commit();
-        const config::RestartHint hint = config::restart_hint(running, before, update.document());
+        const config::RestartHint hint = config::restart_hint(running, before, applied.saved);
         nlohmann::json response = {
-            { "config", update.document() },
+            { "config", applied.saved },
             { "restart_required", hint.restart_required },
             { "live_indices", live_indices },
         };

@@ -46,8 +46,8 @@
 | Fight 每周排班 | 整条跳过 | 游戏历星期 | `FightTaskUserControlModel.cs:1776-1780` | [已实现](../../webui/src/tasks/fight.cpp) |
 | Infrast 方案时段轮换（`PlanSelect == -1`） | 变体选择 | **本机墙钟** | `InfrastTaskUserControlModel.cs:765-789` | [daemon 按本机墙钟解析](../../webui/src/tasks/infrast.cpp) |
 | Infrast 完成后自动轮换 | 事件游标 | 非时间 | `InfrastTaskUserControlModel.cs:645-665`、`Main/AsstProxy.cs:1598-1605` | 未做 |
-| Mall 访好友 / 信用作战一天一次 | **参数门控** + 记录 | 游戏历 date vs `*LastTime` | `MallTask.cs:97-134`、`MallTaskUserControlModel.cs:201-264`、`AsstProxy.cs:2356-2385` | 未做；事件已归一化（`webui/src/bus/event_normalizer.cpp:263-269`） |
-| Award 凭证商店月度兑换 | **参数门控**（6 个 core 键）+ 记录 | 游戏历 year+month | `AwardTask.cs:120-134`、`AwardTaskUserControlModel.cs:239-340` | 未做；`Monthly*Completed` 落 `Filtered` |
+| Mall 访好友 / 信用作战一天一次 | **参数门控** + 记录 | 游戏历 date vs `*LastTime` | `MallTask.cs:97-134`、`MallTaskUserControlModel.cs:201-264`、`AsstProxy.cs:2356-2385` | [每日门控](../../webui/src/tasks/record_gates.cpp)已接入，待完成事件写回 |
+| Award 凭证商店月度兑换 | **参数门控**（6 个 core 键）+ 记录 | 游戏历 year+month | `AwardTask.cs:120-134`、`AwardTaskUserControlModel.cs:239-340` | [月度门控](../../webui/src/tasks/record_gates.cpp)已接入，`Monthly*Completed` 仍落 `Filtered` |
 | UserDataUpdate 触发间隔 | 整条跳过 + 子项分别 due | 游戏历 date / `ISOWeek` | `UserDataUpdateTaskUserControlModel.cs:83-183` | 类型未注册；记录可复用识别快照 `synced_at` |
 | Fight 选关（`open_days` + 活动窗口 + 资源收集） | 变体选择 | 游戏历星期 + 活动窗口 | `Models/StageInfo.cs:178-204`、`Services/StageManager.cs:907` | 已实现（`webui/src/resources/stage_catalog.cpp`） |
 | 临期药 / 活动 48h | 参数派生 | 活动窗口 + 游戏历星期 | `FightTaskUserControlModel.cs:1442-1454` | 已实现；`8 - iso_day` 与上游 `((7 - dow + 7) % 7) + 1` **等价**（已核对） |
@@ -64,14 +64,14 @@
 | --- | --- | --- |
 | 游戏历与本机墙钟 | [schedule/game_calendar.h](../../webui/include/schedule/game_calendar.h)、[实现](../../webui/src/schedule/game_calendar.cpp) | 传入 Unix 毫秒，游戏历另指定客户端 |
 | 活动窗口状态 / stale | `webui/src/resources/activity_source.cpp:177-186,351-360` | 纯函数 + 缓存新鲜度 |
-| 选区评估 | [tasks/entry_decision](../../webui/src/tasks/entry_decision.cpp)、[Fight 策略](../../webui/src/tasks/fight.cpp) | Fight 与 Infrast 共用[周排班判断](../../webui/include/schedule/rule.h)，其他选中条目默认执行 |
+| 选区评估 | [tasks/entry_decision](../../webui/src/tasks/entry_decision.cpp)、[Fight 策略](../../webui/src/tasks/fight.cpp) | Fight 与 Infrast 共用[周排班判断](../../webui/include/schedule/rule.h)，Mall 与 Award 共用[执行记录](../../webui/include/schedule/records.h) |
 | 追加与热更新 | [task_executor](../../webui/src/tasks/task_executor.cpp)、[queue_control](../../webui/src/tasks/queue_control.cpp) | 共享本轮决策，跳过项不进入运行映射 |
 | Infrast `gui` | [normalize_infrast_gui](../../webui/src/tasks/infrast.cpp) | 已校验开关、周排班和房间表，启用顺序与 `facility` 失配时清除旧表 |
-| 配置写回先例 | `webui/src/config/config_store.cpp:579-603`（`update_third_party_id_if_empty`）、`:628-651`（`apply_task_queue`） | 事件线程写回 / 部分更新范式 |
+| 配置写回 | [ConfigStore](../../webui/src/config/config_store.cpp) | `apply_task_records` 部分更新，整队与整份配置保存保留最新记录 |
 | 记录写回范式 | `webui/src/tasks/report_handler.cpp:66-136` | drain 只入槽 + 独立 `jthread` 写盘 |
 | 基建方案预览 | [schedule.svelte.ts](../../front/src/lib/api/schedule.svelte.ts)、[方案字段](../../front/src/lib/components/tasks/infrast-plan-field.svelte) | 每分钟读取一次 daemon 对已保存条目的决策 |
 
-M5.0 与 M5.1 已完成。Mall 和 Award 策略及执行记录见 M5.2。
+M5.0 与 M5.1 已完成。M5.2 已接入记录存储及 Mall 和 Award 门控，剩余完成事件写回。
 
 ### 2.3 上游陷阱（明确不照搬）
 
@@ -93,11 +93,10 @@ M5.0 与 M5.1 已完成。Mall 和 Award 策略及执行记录见 M5.2。
 ```
 webui/include/schedule/ + webui/src/schedule/
 ├── game_calendar   纯函数：client_utc_offset_hours、yj_day_index/of_week、
-│                   yj_date_key / yj_week_key / yj_month_key、next_yj_day_ms、
+│                   yj_date_key / yj_week_key / yj_month_key、next_yj_day_ms / next_yj_month_ms、
 │                   墙钟 local_date / local_minute / tz_offset_minutes / next_local_minute_ms
-├── rule            原语：weekly_gate(days, iso_day)、
-│                   record_due(record, calendar, policy)
-├── records         记录 JSON 形态、规范化、清除语义、客户端隔离
+├── rule            weekly_gate(days, calendar)
+├── records         make_record、record_due、部分更新、合并、清除和客户端隔离
 └── preview         聚合为 API 负载（注入 catalog / depot / plan 快照）
 ```
 
@@ -107,8 +106,7 @@ webui/include/schedule/ + webui/src/schedule/
 ├── entry_decision  EntryDecision 协议 + evaluate_selection()（按 type 分派）
 ├── fight.cpp       迁入决策协议（行为与 kind 不变）
 ├── infrast.cpp     新增周排班 gate + 方案时段 pick + normalize_infrast_gui
-├── mall.cpp        新增每日一次参数门控
-├── award.cpp       新增月度参数门控
+├── record_gates    Mall 每日与 Award 月度参数门控
 └── record_writer   bus 监听者（drain 只入槽）+ 独立 jthread 写盘
 ```
 
@@ -121,9 +119,9 @@ webui/include/schedule/ + webui/src/schedule/
 | 周排班、每日 / 每月 / 每周记录、关卡 `open_days` | 游戏历 | `client_utc_offset_hours`（Official/Bilibili/txwy=+8、YoStarJP/KR=+9、YoStarEN=−7、未知回落 +8）+ 04:00 换日 |
 | Infrast 方案时段 | **daemon 本机墙钟** | 本机 `local_minute`（含 DST），闭区间 `start <= now <= end` |
 | 活动窗口 / 资源收集 | 数据 | `StageActivitySource` 解析出的 epoch ms |
-| 预览 `next_due_at` | 游戏历换日时刻 | `next_yj_day_ms`（按客户端偏移换算） |
+| 预览 `next_due_at` | 游戏历换日或换月时刻 | `next_yj_day_ms` / `next_yj_month_ms`（按客户端偏移换算） |
 
-`next_due_at` 表示下一个命中的游戏日 04:00，Mall 每日与 Award 月度记录将分别使用下一游戏日和下一游戏月首日。`next_change_at` 表示严格晚于当前时刻的下一时段起点（Unix 毫秒）。按实际时间线查找，夏令时跳过的分钟不会命中，重复的分钟可以再次命中。没有时段时返回 `null`。
+`next_due_at` 表示下一个命中的游戏日 04:00，Mall 每日与 Award 月度记录分别使用下一游戏日和下一游戏月首日。`next_change_at` 表示严格晚于当前时刻的下一时段起点（Unix 毫秒）。按实际时间线查找，夏令时跳过的分钟不会命中，重复的分钟可以再次命中。没有时段时返回 `null`。
 
 ### 3.3 决策协议
 
@@ -133,7 +131,7 @@ webui/include/schedule/ + webui/src/schedule/
 - [`task_executor`](../../webui/src/tasks/task_executor.cpp) 跳过 `skip` 非空的条目，再应用参数覆盖、展开基建文件并追加任务。直接启动与自动连接使用同一份决策。
 - [`queue_control`](../../webui/src/tasks/queue_control.cpp) 从跟踪器同时取得任务 ID 和决策，先调用 `accepts(entry)` 复核，热更新与回滚都调用 `apply(params)`。Fight 冻结活动临期药下限，普通临期药天数仍可修改。
 
-后续 Mall / Award 的**参数门控**保留空 `skip`，用 `overrides` 改写下发值。`locked.params` 必须记录所有被门控参数的配置原值，供热更新复核。
+[Mall / Award 门控](../../webui/src/tasks/record_gates.cpp)保留空 `skip`，用 `overrides` 改写下发值。`locked.params` 记录原配置布尔值（缺省为 `null`），供热更新复核。启用任一商店或显式填写底层购买参数时，六个兑换键全部按 GUI 开关、子项和记录派生。未配置商店和购买参数时保持空决策，运行中也不能新增购买参数。
 
 ### 3.4 各任务策略
 
@@ -159,10 +157,12 @@ webui/include/schedule/ + webui/src/schedule/
 ```
 
 - 键：`yj_day` / `yj_month` / `iso_week`（游戏历）+ `client_type`（隔离）+ `at_ms`（展示/审计）。
-- **due 判定**：记录缺失、形态非法或 `client_type` 不匹配 → 视为未完成（fail-open，对齐上游）。`yj_day` / `yj_month` / `iso_week` 与当前游戏历键比较。
-- **daemon 独占写（D27b）**：`validate_task_entry` 允许 `gui.<task>.records` 存在但**忽略请求值**；[`ConfigStore::apply_task_queue` 与 `ConfigStore::replace_document`](../../webui/src/config/config_store.cpp)在合并时用 daemon 现有 records 覆盖请求中的 records（按 index + type 对应）。`same_queue_structure` 不比较 `gui`，写回不触发结构锁。
-- **清除语义**：前端复制任务 / 导入配置时剥离 `records`；daemon 不接受外部写入即天然清空。
-- **写回**：`tasks/record_writer` 监听 bus（drain 线程，非阻塞入槽），独立 `jthread` 调新增 `ConfigStore::apply_task_records(index, patch)`（仿 `update_third_party_id_if_empty`：持 ConfigStore 锁 → `write_atomic_json(make_bak=true)` → 成功才更新内存）。仅非 tool 轮次写回；用 `TaskRunTracker` 的 `task_id → index` 映射定位；跨轮迟到事件由 tracker 拒绝（`observe_` 返回 `false` → `Filtered`）。
+- [`record_due`](../../webui/src/schedule/records.cpp) 校验客户端、非负整数时间戳和一个游戏历键。按 `YYYY-MM-DD`、`YYYY-MM` 或 ISO 周年 `YYYY-Www` 比较，早于当前周期才到期。记录缺失、形态非法或客户端不匹配时视为未完成。
+- [`ConfigStore::apply_task_records(index, patch)`](../../webui/src/config/config_store.cpp) 接受按记录名组织的对象。整批校验通过后才按名称合并，持锁原子写入并滚动备份，成功才更新内存。
+- **daemon 独占写（D27b）**。整队、整份配置和单项参数保存时，在同一把配置锁内按下标和类型保留最新记录，忽略请求中的记录。绿票或黄票的有效购买子项变化时清空对应商店的记录。仅切换总开关不会清空记录。
+- [队列页](../../front/src/lib/api/tasks.svelte.ts)复制时剥离记录。结构编辑在 `PUT /api/tasks` 中带上与新队列等长的 `source_indices`。例如在两条 Mall 之间插入副本，发送 `[0, null, 1]`，两个原条目继续使用自己的记录，副本没有记录。校验和运行中限制见 [001](001-architecture.md#日程内核决策协议与执行记录027)。
+- 配置导入使用 [`ConfigUpdate::apply_import`](../../webui/src/tasks/queue_control.cpp) 清空记录。正常启动、备份恢复与普通配置 PUT 保留记录。
+- **待接入事件写回**。`tasks/record_writer` 监听 bus，drain 线程只入槽，独立 `jthread` 调用部分更新。仅非 tool 轮次写回，用 `TaskRunTracker` 的 `task_id → index` 映射定位，跨轮迟到事件由 tracker 拒绝。
 - **停机序**：`record_writer.reset()` 必须在 `event_bus->request_stop_and_drain()` 之后（`webui/src/app/daemon_app.cpp:325-330`）。
 
 ### 3.6 事件
@@ -209,7 +209,7 @@ Stub 需回放 Award 月度事件，否则 P2 无法在 Stub 下验收。
 | `gui.mall` | `credit_fight_once_a_day`(bool, 默认 true)、`visit_friends_once_a_day`(bool, 默认 false)、`records.{credit_fight,visit_friends}` |
 | `gui.award` | `{green,yellow,red}_ticket_store`（布尔，默认关闭）、`green_ticket_floor1`、`green_ticket_floor2_headhunting_permit`、`green_ticket_floor2_recruitment_permit`、`yellow_ticket_headhunting_permit`、`yellow_ticket_module_data_block`（五个布尔子项默认开启）、`records.{green,yellow,red}` |
 
-[`validate_task_entry`](../../webui/src/tasks/task_queue.cpp) 已接入 [Infrast、Mall 与 Award 偏好校验](001-architecture.md#任务级-gui-状态与自动公招)。`mall_gui_switches` 和 `award_gui_switches` 读取开关时补齐默认值，保存时保留未知字段与缺省状态。红票商店只有模组数据块，`red_ticket_module_data_block` 仅在 core 参数中出现。§3.5 的记录管理和 Mall、Award 的时间门控尚未接入。
+[`validate_task_entry`](../../webui/src/tasks/task_queue.cpp) 已接入 [Infrast、Mall 与 Award 偏好校验](001-architecture.md#任务级-gui-状态与自动公招)。`mall_gui_switches` 和 `award_gui_switches` 读取开关时补齐默认值，保存时保留未知字段与缺省状态。红票商店只有模组数据块，`red_ticket_module_data_block` 仅在 core 参数中出现。
 
 ## 4. 前端改动
 
@@ -228,10 +228,10 @@ Stub 需回放 Award 月度事件，否则 P2 无法在 Stub 下验收。
 | 文件 | 覆盖 |
 | --- | --- |
 | [test_game_calendar.cpp](../../webui/tests/test_game_calendar.cpp)（已实现） | 客户端区服与时区、04:00 换日、负日序号、闰日、跨年 ISO 周、下一换日时刻、墙钟日期与分钟、冬夏 UTC 偏移 |
-| [test_entry_decision.cpp](../../webui/tests/test_entry_decision.cpp) | 已覆盖选区、Fight 四种跳过原因、Infrast 周排班和换日、时段边界、重叠、空档与跨日起点、参数冻结及热更新与回滚。后续补 Mall / Award 策略 |
+| [test_entry_decision.cpp](../../webui/tests/test_entry_decision.cpp) | 已覆盖选区、Fight 四种跳过原因、Infrast 周排班和换日、时段边界、重叠、空档与跨日起点、参数冻结及热更新与回滚 |
 | [test_tasks.cpp](../../webui/tests/test_tasks.cpp)、[test_core_adapter.cpp](../../webui/tests/test_core_adapter.cpp) | Mall 与 Award 偏好默认值、类型校验、未知键透传、错误定位与拒绝写盘。Stub 和 Native 在未连接时验证 Award 六个购买参数的追加及改参 |
 | [test_start_coordinator.cpp](../../webui/tests/test_start_coordinator.cpp) | 已覆盖 Infrast 三种选区、跳过项缺失文件、预览与启动一致性、锁外读取后复核、三种写入口的自动选班锁定及回滚快照失效 |
-| `webui/tests/test_records.cpp`（新） | due 判定、客户端隔离、形态非法 fail-open、复制清空、PUT 覆盖保护 |
+| [test_records.cpp](../../webui/tests/test_records.cpp) | 游戏历键、客户端隔离、损坏记录、部分更新、导入清空与参数门控。另见 [PUT 与复制测试](../../webui/tests/test_tasks.cpp)及[预览与启动测试](../../webui/tests/test_start_coordinator.cpp) |
 | [test_http_server.cpp](../../webui/tests/test_http_server.cpp) | 预览路由、回环免 token、core 未就绪时的只读访问、`all_skipped` 及配置文件未改写 |
 | `webui/tests/test_event_normalizer.cpp`（补） | Award 月度 kind |
 

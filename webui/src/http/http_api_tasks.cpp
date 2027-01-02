@@ -89,25 +89,30 @@ void bind_tasks_api(HttpServerConfig& config, app::DaemonContext ctx)
             return invalid_entry_reply(400, failure->index, failure->failure.field,
                 failure->failure.reason);
         }
+        const auto sources = parsed.find("source_indices");
+        const auto* source_indices = sources == parsed.end() ? nullptr : &*sources;
         tasks::LiveParamUpdates updates;
         if (ctx.core_adapter && ctx.core_adapter->running()) {
+            // 来源映射只用于结构编辑。运行中不允许同类型条目借此交换或清除记录。
+            if (source_indices)
+                return error_reply(409, "task_structure_locked");
             if (const auto error = updates.apply_changes(*ctx.core_adapter, ctx.task_tracker,
                     doc, validation.normalized, task_context, ctx.infrast_resolver)) {
                 return queue_error_reply(*error);
             }
         }
         const config::ApplyResult applied
-            = ctx.config_store.apply_task_queue(validation.normalized);
+            = ctx.config_store.apply_task_queue(std::move(validation.normalized), source_indices);
         if (!applied.ok) {
             spdlog::warn("任务队列写入失败: {}", applied.error);
             return error_reply(applied.status, applied.code, applied.params);
         }
         const auto live_indices = updates.commit();
-        spdlog::info("任务队列已保存: {} 条，热更新 {} 条", validation.normalized.size(),
+        spdlog::info("任务队列已保存: {} 条，热更新 {} 条", applied.saved.size(),
             live_indices.size());
         return json_reply(200,
             nlohmann::json {
-                { "queue", validation.normalized },
+                { "queue", applied.saved },
                 { "live_indices", live_indices },
                 { "unknown_entries", unknown_entries_json(validation.unknown) },
             });
@@ -195,7 +200,7 @@ void bind_tasks_api(HttpServerConfig& config, app::DaemonContext ctx)
         return json_reply(200,
             nlohmann::json {
                 { "index", index },
-                { "entry", entry },
+                { "entry", applied.saved.at(index) },
                 { "live", live },
             });
     };
