@@ -6,8 +6,10 @@
 #include "main/version.h"
 #include "recognition/recognition_store.h"
 #include "tasks/connect_request.h"
+#include "tasks/entry_decision.h"
 #include "tasks/queue_control.h"
 #include "tasks/task_executor.h"
+#include "util/clock.h"
 
 #include <spdlog/spdlog.h>
 
@@ -17,7 +19,6 @@
 #include <optional>
 #include <string>
 #include <utility>
-#include <vector>
 
 namespace maaweb::webui::http {
 
@@ -44,7 +45,7 @@ void bind_recognition_api(HttpServerConfig& config, app::DaemonContext ctx,
 namespace {
 
     // 直接启动和等待连接共用一次预检。准备结果随选区传递，不写回已保存队列。
-    std::optional<ApiReply> prepare_fights(const app::DaemonContext& ctx, std::unique_lock<std::mutex>& lock,
+    std::optional<ApiReply> prepare_decisions(const app::DaemonContext& ctx, std::unique_lock<std::mutex>& lock,
         const nlohmann::json& doc, const nlohmann::json& queue, tasks::StartSelection& selection,
         const nlohmann::json& stone_once, nlohmann::json& skipped)
     {
@@ -63,59 +64,51 @@ namespace {
                 || !stones.emplace(index, item.at("count").get<int>()).second)
                 return error_reply(400, "invalid_start_request");
         }
-        std::vector<std::size_t> fights;
-        bool need_depot = false;
-        std::size_t selected = 0;
-        for (std::size_t i = 0; i < queue.size(); ++i) {
-            if (!tasks::in_start_selection(queue, selection, i))
-                continue;
-            ++selected;
-            const auto& entry = queue.at(i);
-            if (entry.at("type") != "Fight")
-                continue;
-            fights.push_back(i);
-            if (entry.contains("gui") && entry.at("gui").contains("fight")
-                && entry.at("gui").at("fight").contains("inventory_target"))
-                need_depot = true;
-        }
-        if (!fights.empty()) {
+        const auto needs = tasks::decision_needs(queue, selection);
+        auto catalog = nlohmann::json::object();
+        auto depot = nlohmann::json::object();
+        if (needs.catalog || needs.depot) {
             const std::string mode(ctx.core_adapter->mode());
             // 活动源冷启动可能等待网络。重新加锁后验证配置、客户端和启动互斥。
             lock.unlock();
-            const auto catalog = ctx.stage_catalog ? ctx.stage_catalog->snapshot()
-                                                   : resources::StageCatalog({ }, [client] { return client; }).snapshot();
-            const auto depot = need_depot ? recognition::read_snapshot(ctx.data_dir, client, mode)
-                                          : nlohmann::json::object();
+            if (needs.catalog) {
+                catalog = ctx.stage_catalog ? ctx.stage_catalog->snapshot()
+                                            : resources::StageCatalog({ }, [client] { return client; }).snapshot();
+            }
+            if (needs.depot)
+                depot = recognition::read_snapshot(ctx.data_dir, client, mode);
             lock.lock();
             if (!ctx.core_adapter)
                 return error_reply(503, "core_not_ready");
             if (ctx.core_adapter->running() || ctx.start_coordinator.pending())
                 return error_reply(409, "task_running");
             const auto current = ctx.config_store.document();
-            if (catalog.at("client_type") != client || config::doc_client_type(current) != client
+            if ((needs.catalog && catalog.at("client_type") != client)
+                || config::doc_client_type(current) != client
                 || current.value("task_queue", nlohmann::json()) != doc.value("task_queue", nlohmann::json())
                 || current.value("connection", nlohmann::json()) != doc.value("connection", nlohmann::json()))
                 return error_reply(409, "task_structure_locked");
-            for (const auto index : fights) {
-                auto run = tasks::resolve_fight(queue.at(index), catalog, depot, stones[index]);
-                if (!run.skip.empty()) {
-                    skipped.push_back(index);
-                    const auto ts = catalog.at("now");
-                    spdlog::info("跳过理智作战 index={} kind={}", index, run.skip);
-                    if (ctx.publish_skip)
-                        ctx.publish_skip({
-                            { "ts", ts },
-                            { "task_chain", "Fight" },
-                            { "task_id", 0 },
-                            { "kind", run.skip },
-                            { "level", run.skip == "fight_inventory_unavailable" ? "warning" : "info" },
-                            { "params", { { "index", index } } },
-                        });
-                }
-                selection.fights.emplace(index, std::move(run));
-            }
         }
-        if (skipped.size() == selected)
+
+        selection.decisions = tasks::evaluate_selection(queue, selection, catalog, depot, stones);
+        const auto ts = needs.catalog ? catalog.at("now").get<std::int64_t>() : util::system_now_ms();
+        for (const auto& [index, decision] : selection.decisions) {
+            if (decision.skip.empty())
+                continue;
+            skipped.push_back(index);
+            const auto& type = queue.at(index).at("type").get_ref<const std::string&>();
+            spdlog::info("跳过任务 type={} index={} kind={}", type, index, decision.skip);
+            if (ctx.publish_skip)
+                ctx.publish_skip({
+                    { "ts", ts },
+                    { "task_chain", type },
+                    { "task_id", 0 },
+                    { "kind", decision.skip },
+                    { "level", decision.level },
+                    { "params", { { "index", index } } },
+                });
+        }
+        if (skipped.size() == selection.decisions.size())
             return error_reply(409, "no_runnable_tasks");
         return std::nullopt;
     }
@@ -142,6 +135,7 @@ namespace {
             case StartQueueError::TaskRunning:
             case StartQueueError::NotConnected:
             case StartQueueError::NoEnabledTasks:
+            case StartQueueError::NoRunnableTasks:
                 spdlog::info("POST /api/start 拒绝：{}", code);
                 return error_reply(409, code);
             case StartQueueError::InfrastPlanUnavailable:
@@ -250,14 +244,14 @@ namespace {
         }
         const auto client = config::doc_client_type(doc);
         const tasks::TaskContext task_context { client, config::doc_is_pc_connection(doc) };
-        if (auto error = prepare_fights(ctx, lock, doc, queue, selection, stone_once, skipped))
+        if (auto error = prepare_decisions(ctx, lock, doc, queue, selection, stone_once, skipped))
             return *error;
         if (ctx.core_adapter->connected()) {
             return start_reply(tasks::start_task_queue(*ctx.core_adapter, queue, ctx.task_tracker,
                 selection, task_context, ctx.infrast_resolver));
         }
         core::AsyncCallId call_id = core::kInvalidAsyncCallId;
-        switch (ctx.start_coordinator.begin(queue, selection, call_id)) {
+        switch (ctx.start_coordinator.begin(queue, std::move(selection), call_id)) {
         case tasks::ConnectSubmitError::None:
             spdlog::info("POST /api/start：已用保存的 connection 配置提交自动连接 call_id={}", call_id);
             return accepted({ { "started", false }, { "connecting", true }, { "call_id", call_id } });
@@ -308,7 +302,7 @@ void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx)
                     { "task_id", task.task_id },
                     { "status", task.status },
                 });
-                if (task.fight && task.fight->stone_once > 0)
+                if (task.type == "Fight" && task.decision && task.decision->overrides.contains("stone"))
                     active_tasks.back()["stone_once"] = true;
                 if (task.expedite_once)
                     active_tasks.back()["expedite_once"] = true;

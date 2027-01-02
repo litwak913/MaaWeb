@@ -1202,3 +1202,62 @@ TEST_CASE("Infrast：写入规范化、启动预检、绝对路径下发与运�
         CHECK(h.stub->updated_snapshot().size() == 2);
     }
 }
+
+TEST_CASE("EntryDecision：锁外取快照，复核后按原下标发布库存告警")
+{
+    using Json = nlohmann::json;
+    Harness h;
+    REQUIRE(h.stub->async_connect({ "adb", "127.0.0.1:5555" }) > 0);
+    REQUIRE(eventually_true([&] { return h.stub->connected(); }));
+    const Json queue = Json::parse(R"([
+        {"type":"Award","enabled":true,"params":{}},
+        {"type":"Fight","enabled":true,"params":{},"gui":{"fight":{"inventory_target":{"id":"30013","count":5}}}}
+    ])");
+    REQUIRE(h.store.apply_task_queue(queue).ok);
+    const auto before = h.store.document();
+    bool change_queue = false;
+    constexpr std::int64_t now = 1798853400000;
+    maaweb::webui::resources::StageCatalog catalog({ }, [] { return "Official"; }, [&] {
+        // 模拟另一请求在读取目录期间保存队列。若仍持有 runtime_mutex，测试直接失败而不死锁。
+        if (change_queue) {
+            const auto saved = std::async(std::launch::async, [&] {
+                std::unique_lock lock(h.runtime_mutex, std::try_to_lock);
+                return lock.owns_lock() && h.store.apply_task_queue(Json::array()).ok;
+            }).get();
+            REQUIRE(saved);
+        }
+        return now;
+    });
+    Json logs = Json::array();
+    const std::function<void()> shutdown;
+    maaweb::webui::app::DaemonContext ctx {
+        h.runtime_mutex, h.store, h.adapter, h.tracker, *h.coordinator, shutdown, &catalog, h.dir.path
+    };
+    ctx.publish_skip = [&](const Json& payload) { logs.push_back(payload); };
+    http::HttpServerConfig api;
+    http::bind_control_api(api, ctx);
+
+    SUBCASE("队列变化时不发布旧决策，也不追加任务")
+    {
+        change_queue = true;
+        const auto reply = api.start("");
+        CHECK(reply.status == 409);
+        CHECK(Json::parse(reply.body).at("error") == "task_structure_locked");
+        CHECK(logs.empty());
+        CHECK(h.stub->appended_types().empty());
+    }
+    SUBCASE("部分跳过仍执行其他类型，库存不可用保留 warning 与快照时间")
+    {
+        const auto reply = api.start("");
+        REQUIRE(reply.status == 202);
+        CHECK(Json::parse(reply.body).at("skipped_indices") == Json::array({ 1 }));
+        CHECK(h.stub->appended_types() == std::vector<std::string> { "Award" });
+        REQUIRE(logs.size() == 1);
+        CHECK(logs[0] == Json {
+            { "task_chain", "Fight" }, { "task_id", 0 }, { "ts", now },
+            { "kind", "fight_inventory_unavailable" }, { "level", "warning" },
+            { "params", { { "index", 1 } } },
+        });
+        CHECK(h.store.document() == before);
+    }
+}

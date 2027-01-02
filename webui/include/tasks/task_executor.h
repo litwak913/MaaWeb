@@ -2,11 +2,10 @@
 
 #include "core/maa_core_adapter.h"
 
-#include "tasks/fight.h"
+#include "tasks/entry_decision.h"
 #include "tasks/infrast.h"
+#include "tasks/task_registry.h"
 #include <cstddef>
-#include <map>
-#include <set>
 #include <string>
 #include <string_view>
 
@@ -22,6 +21,7 @@ enum class StartQueueError {
     TaskRunning, // core.running()
     NotConnected, // !core.connected()
     NoEnabledTasks, // 队列为空或全部 enabled=false
+    NoRunnableTasks, // 选区内所有条目均被决策跳过
     AppendFailed, // 某条 append_task 返回 0（已回滚此前追加项）
     StartFailed, // 启动前清空失败或 start() 拒绝
     IndexOutOfRange, // Once/FromHere 指定的队列下标越界
@@ -30,23 +30,6 @@ enum class StartQueueError {
 };
 
 const char* start_queue_error_code(StartQueueError error);
-
-// 本轮选取范围（对齐 WPF RunOnce / RunTasksFromHere）：
-// AllEnabled = 全部 enabled 条目；Once = 仅 index（忽略 enabled）；FromHere = index 起 enabled 条目
-enum class StartSelectionKind {
-    AllEnabled,
-    Once,
-    FromHere,
-};
-
-struct StartSelection {
-    StartSelectionKind kind = StartSelectionKind::AllEnabled;
-    std::size_t index = 0;
-    bool tool = false; // 仅内部工具入口设置；临时任务无配置队列下标
-    std::map<std::size_t, FightRun> fights;
-    // 本轮一次性启用加急许可的 Recruit 条目下标（不落盘，对齐上游 UseExpedited）。
-    std::set<std::size_t> recruit_expedite_once;
-};
 
 struct StartQueueResult {
     StartQueueError error = StartQueueError::None;
@@ -57,8 +40,6 @@ struct StartQueueResult {
     bool ok() const { return error == StartQueueError::None; }
     nlohmann::json error_params() const;
 };
-
-bool in_start_selection(const nlohmann::json& queue, const StartSelection& selection, std::size_t index);
 
 // 选区校验（不触碰 core）：队列须已经 validate_task_queue 规范化。
 // 返回 None / NoEnabledTasks / IndexOutOfRange / UnknownTaskType（其余错误不会出现）。

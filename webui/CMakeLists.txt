@@ -42,6 +42,7 @@ add_library(
     src/resources/stage_catalog.cpp
     src/schedule/game_calendar.cpp
     src/tasks/connect_request.cpp
+    src/tasks/entry_decision.cpp
     src/tasks/fight.cpp
     src/tasks/infrast.cpp
     src/tasks/queue_control.cpp

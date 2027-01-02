@@ -2,6 +2,7 @@
 #include "config/config_store.h"
 #include "core/core_stub.h"
 #include "http/http_api.h"
+#include "tasks/fight.h"
 #include "tasks/queue_control.h"
 #include "tasks/task_queue.h"
 #include "tasks/task_registry.h"
@@ -917,7 +918,7 @@ TEST_CASE("队列热更新：下发被拒或写盘失败时补偿已受理的改
         entry["params"]["medicine"] = 5;
         const auto catalog = json::parse(R"({"day_of_week":1,"stages":[{"value":"CE","status":"closed_today"}],"activities":[]})");
         const auto run = tasks::resolve_fight(entry, catalog, json::object(), 2);
-        tracker.register_active_tasks({ { 1, "Fight", 17, "running", run } });
+        tracker.register_active_tasks({ { 1, "Fight", 17, "running", run.decision(entry.at("params")) } });
         REQUIRE(store.apply_task_queue(current).ok);
         auto changed = entry.at("params");
         changed["times"] = 3;
@@ -1025,7 +1026,7 @@ TEST_CASE("禁用项单次运行：三条改参路径共用锁定检查，普通
     tasks::FightRun run;
     run.stage = "1-7";
     run.locked = { { "stage", "1-7" }, { "weekly_schedule", { 1 } } };
-    tracker.register_active_tasks({ { 0, "Fight", 17, "running", run } });
+    tracker.register_active_tasks({ { 0, "Fight", 17, "running", run.decision(stored_queue[0].at("params")) } });
     tasks::StartCoordinator coordinator(store, adapter, tracker, mutex);
     const std::function<void()> shutdown;
     const maaweb::webui::app::DaemonContext ctx { mutex, store, adapter, tracker, coordinator, shutdown };

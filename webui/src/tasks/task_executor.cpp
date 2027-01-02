@@ -12,16 +12,6 @@
 
 namespace maaweb::webui::tasks {
 
-bool in_start_selection(const nlohmann::json& queue, const StartSelection& selection, std::size_t index)
-{
-    if (index >= queue.size())
-        return false;
-    if (selection.kind == StartSelectionKind::Once)
-        return index == selection.index;
-    return (selection.kind == StartSelectionKind::AllEnabled || index >= selection.index)
-        && queue.at(index).at("enabled").get<bool>();
-}
-
 namespace {
 
     // 调用前已检查下标。按需遍历原下标，预检只需找到第一条。
@@ -48,6 +38,8 @@ const char* start_queue_error_code(StartQueueError error)
         return "not_connected";
     case StartQueueError::NoEnabledTasks:
         return "no_enabled_tasks";
+    case StartQueueError::NoRunnableTasks:
+        return "no_runnable_tasks";
     case StartQueueError::AppendFailed:
         return "task_append_failed";
     case StartQueueError::StartFailed:
@@ -109,21 +101,34 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
         return check;
     }
 
-    // 预检与追加之间文件可能已变化：追加前把逻辑 ID 展开为绝对路径并复核。
-    std::map<std::size_t, nlohmann::json> infrast_params;
+    // 先应用本轮决策，再复核基建方案。跳过项无需解析文件，失败时尚未触碰 core 队列。
+    struct PreparedTask {
+        std::size_t index;
+        const EntryDecision* decision;
+        nlohmann::json params;
+    };
+    std::vector<PreparedTask> ready;
     for (const auto index : selected_indices(normalized_queue, selection)) {
-        const auto& entry = normalized_queue.at(index);
-        if (entry.at("type") != "Infrast") {
+        const auto it = selection.decisions.find(index);
+        const auto* decision = it == selection.decisions.end() ? nullptr : &it->second;
+        if (decision && !decision->skip.empty())
             continue;
-        }
+
+        const auto& entry = normalized_queue.at(index);
         auto params = entry.at("params");
-        if (const auto failure = expand_infrast_params(params, infrast)) {
-            spdlog::warn("基建方案解析失败，拒绝启动: index={} field={} reason={}", index,
-                failure->field, failure->reason);
-            return { StartQueueError::InfrastPlanUnavailable, index, "Infrast" };
+        if (decision)
+            decision->apply(params);
+        if (entry.at("type") == "Infrast") {
+            if (const auto failure = expand_infrast_params(params, infrast)) {
+                spdlog::warn("基建方案解析失败，拒绝启动: index={} field={} reason={}", index,
+                    failure->field, failure->reason);
+                return { StartQueueError::InfrastPlanUnavailable, index, "Infrast" };
+            }
         }
-        infrast_params.emplace(index, std::move(params));
+        ready.push_back({ index, decision, std::move(params) });
     }
+    if (ready.empty())
+        return { StartQueueError::NoRunnableTasks };
 
     // 防御性清空：正常情况下空闲态队列已空；若上次异常留下残留，
     // 在追加本轮队列前先清掉，保证本轮只执行配置里的条目。
@@ -133,18 +138,11 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
     }
 
     std::vector<ActiveTaskInfo> active;
+    active.reserve(ready.size());
     std::string ids;
-    for (const auto index : selected_indices(normalized_queue, selection)) {
-        const auto fight = selection.fights.find(index);
-        if (fight != selection.fights.end() && !fight->second.skip.empty())
-            continue;
+    for (auto& [index, decision, params] : ready) {
         const auto& entry = normalized_queue.at(index);
         const auto& type = entry.at("type").get_ref<const std::string&>();
-        auto params = entry.at("params");
-        if (const auto resolved = infrast_params.find(index); resolved != infrast_params.end())
-            params = resolved->second;
-        if (fight != selection.fights.end())
-            fight->second.apply(params);
         // 加急许可只在本次启动注入：不写回已保存队列，也不进入下一轮。
         const bool expedite_once
             = type == "Recruit" && selection.recruit_expedite_once.contains(index);
@@ -161,8 +159,8 @@ StartQueueResult start_task_queue(core::MaaCoreAdapter& core_adapter,
         spdlog::debug("任务已加入 core 待跑队列: index={} type={} task_id={}", index, type,
             task_id);
         active.push_back({ index, type, task_id });
-        if (fight != selection.fights.end())
-            active.back().fight = fight->second;
+        if (decision)
+            active.back().decision = *decision;
         if (expedite_once)
             active.back().expedite_once = true;
         if (!ids.empty()) {

@@ -1,0 +1,76 @@
+#include "tasks/entry_decision.h"
+
+#include "tasks/fight.h"
+
+namespace maaweb::webui::tasks {
+using Json = nlohmann::json;
+
+bool EntryDecision::accepts(const Json& entry) const
+{
+    if (const auto fight = locked.find("fight"); fight != locked.end() && !accepts_fight(*fight, entry))
+        return false;
+    if (const auto fields = locked.find("params"); fields != locked.end()) {
+        const auto& params = entry.at("params");
+        for (const auto& [key, value] : fields->items()) {
+            if (!params.contains(key) || params.at(key) != value)
+                return false;
+        }
+    }
+    return true;
+}
+
+void EntryDecision::apply(Json& params) const
+{
+    if (locked.contains("fight"))
+        apply_fight_decision(*this, params);
+    else
+        params.update(overrides);
+}
+
+bool in_start_selection(const Json& queue, const StartSelection& selection, std::size_t index)
+{
+    if (index >= queue.size())
+        return false;
+    if (selection.kind == StartSelectionKind::Once)
+        return index == selection.index;
+    return (selection.kind == StartSelectionKind::AllEnabled || index >= selection.index)
+        && queue.at(index).at("enabled").get<bool>();
+}
+
+DecisionNeeds decision_needs(const Json& queue, const StartSelection& selection)
+{
+    DecisionNeeds needs;
+    for (std::size_t i = 0; i < queue.size(); ++i) {
+        const auto& entry = queue.at(i);
+        if (!in_start_selection(queue, selection, i) || entry.at("type") != "Fight")
+            continue;
+        needs.catalog = true;
+        if (entry.contains("gui") && entry.at("gui").contains("fight")
+            && entry.at("gui").at("fight").contains("inventory_target")) {
+            needs.depot = true;
+            break;
+        }
+    }
+    return needs;
+}
+
+EntryDecisions evaluate_selection(const Json& queue, const StartSelection& selection,
+    const Json& catalog, const Json& depot, const std::map<std::size_t, int>& stone_once)
+{
+    EntryDecisions decisions;
+    for (std::size_t i = 0; i < queue.size(); ++i) {
+        if (!in_start_selection(queue, selection, i))
+            continue;
+        const auto& entry = queue.at(i);
+        if (entry.at("type") == "Fight") {
+            const auto stone = stone_once.find(i);
+            const auto run = resolve_fight(entry, catalog, depot, stone == stone_once.end() ? 0 : stone->second);
+            decisions.emplace(i, run.decision(entry.at("params")));
+        } else {
+            decisions.try_emplace(i);
+        }
+    }
+    return decisions;
+}
+
+} // namespace maaweb::webui::tasks

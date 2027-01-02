@@ -1,5 +1,6 @@
 #pragma once
 
+#include "tasks/entry_decision.h"
 #include "tasks/task_registry.h"
 
 namespace maaweb::webui::tasks {
@@ -12,11 +13,16 @@ struct FightRun {
     std::string stage;
     int activity_days = 0;
     int stone_once = 0;
+    std::optional<std::int64_t> next_due_at;
     nlohmann::json drops;
     nlohmann::json locked;
+    EntryDecision decision(const nlohmann::json& params) const;
     bool accepts(const nlohmann::json& entry) const;
     void apply(nlohmann::json& params) const;
 };
+
+bool accepts_fight(const nlohmann::json& locked, const nlohmann::json& entry);
+void apply_fight_decision(const EntryDecision& decision, nlohmann::json& params);
 
 FightRun resolve_fight(const nlohmann::json& entry, const nlohmann::json& catalog,
     const nlohmann::json& depot, int stone_once = 0);

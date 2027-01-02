@@ -1,7 +1,6 @@
 #pragma once
 
 #include "core/maa_core_adapter.h"
-#include "tasks/fight.h"
 #include "tasks/infrast.h"
 #include "tasks/task_queue.h"
 
@@ -71,23 +70,16 @@ public:
     std::vector<std::size_t> commit();
 
 private:
-    struct Target {
-        bool live = false;
-        core::TaskId task_id = core::kInvalidTaskId;
-        std::optional<FightRun> fight;
-        bool expedite_once = false;
-    };
     struct Snapshot {
         core::MaaCoreAdapter& adapter;
         std::size_t index;
         core::TaskId task_id;
         nlohmann::json params;
     };
-    static std::optional<QueueControlError> resolve_target(const TaskRunTracker& tracker,
-        std::size_t index, const nlohmann::json& entry, Target& target);
-    std::optional<QueueControlError> dispatch(core::MaaCoreAdapter& adapter, std::size_t index,
-        const nlohmann::json& entry, nlohmann::json old_params, const TaskContext& context,
-        Target target, const InfrastPlanResolver& infrast, const nlohmann::json* old_gui);
+    std::optional<QueueControlError> dispatch(core::MaaCoreAdapter& adapter,
+        const TaskRunTracker& tracker, std::size_t index, const nlohmann::json& entry,
+        nlohmann::json old_params, const TaskContext& context, const InfrastPlanResolver& infrast,
+        const nlohmann::json* old_gui, bool only_if_changed);
     std::vector<Snapshot> snapshots_;
 };
 

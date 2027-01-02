@@ -92,30 +92,23 @@ void TaskRunTracker::clear_active_tasks()
     spdlog::debug("运行跟踪器清空活动任务");
 }
 
-std::optional<std::int64_t> TaskRunTracker::active_task_id(std::size_t index) const
+std::optional<ActiveTaskInfo> TaskRunTracker::active_task(std::size_t index) const
 {
     std::lock_guard lock(mutex_);
     if (tool_)
         return std::nullopt;
-    for (const ActiveTaskInfo& task : active_tasks_) {
-        if (task.index == index) {
-            if (task.status == "pending" || task.status == "running") {
-                return task.task_id;
-            }
-            return std::nullopt;
-        }
+    for (const auto& task : active_tasks_) {
+        if (task.index == index && (task.status == "pending" || task.status == "running"))
+            return task;
     }
     return std::nullopt;
 }
 
-std::optional<FightRun> TaskRunTracker::fight_run(std::int64_t id) const
+std::optional<std::int64_t> TaskRunTracker::active_task_id(std::size_t index) const
 {
-    std::lock_guard lock(mutex_);
-    for (const auto& task : active_tasks_) {
-        if (task.task_id == id)
-            return task.fight;
-    }
-    return { };
+    if (const auto task = active_task(index))
+        return task->task_id;
+    return std::nullopt;
 }
 
 bool TaskRunTracker::expedite_once(std::int64_t id) const

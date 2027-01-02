@@ -1,8 +1,10 @@
 #include "tasks/fight.h"
 
 #include "resources/stage_catalog.h"
+#include "schedule/game_calendar.h"
 
 #include <algorithm>
+#include <chrono>
 #include <climits>
 #include <regex>
 
@@ -49,6 +51,22 @@ namespace {
             result["allow_use_stone_save"] = gui.value("allow_use_stone_save", false);
         }
         return result;
+    }
+
+    // 从明天开始计算，若仅勾选今天，则下一次命中是下周同一天。
+    std::optional<std::int64_t> next_weekly_day(const Json& weekdays, int today, const Json& catalog)
+    {
+        using namespace std::chrono;
+        if (weekdays.empty() || !catalog.contains("now"))
+            return std::nullopt;
+        const auto tomorrow = schedule::next_yj_day_ms(
+            catalog.at("now").get<std::int64_t>(), catalog.value("client_type", "Official"));
+        for (int offset = 0; offset < 7; ++offset) {
+            const int day = (today + offset) % 7 + 1;
+            if (std::find(weekdays.begin(), weekdays.end(), day) != weekdays.end())
+                return tomorrow + duration_cast<milliseconds>(days { offset }).count();
+        }
+        return std::nullopt;
     }
 
     std::string upper(std::string s)
@@ -201,6 +219,7 @@ FightRun resolve_fight(const Json& entry, const Json& catalog, const Json& depot
     const int day = catalog.at("day_of_week");
     if (gui.value("use_weekly_schedule", false) && gui.contains("weekly_schedule")) {
         const auto& days = gui.at("weekly_schedule");
+        run.next_due_at = next_weekly_day(days, day, catalog);
         if (std::find(days.begin(), days.end(), day) == days.end()) {
             run.skip = "fight_skipped_weekly_schedule";
             return run;
@@ -234,7 +253,7 @@ FightRun resolve_fight(const Json& entry, const Json& catalog, const Json& depot
     if (gui.contains("inventory_target")) {
         const auto& target = gui.at("inventory_target");
         const auto id = target.at("id").get<std::string>();
-        if (!depot.value("available", false))
+        if (!depot.is_object() || !depot.value("available", false))
             run.skip = "fight_inventory_unavailable";
         else {
             const int quantity = target.at("count").get<int>() - depot.at("items").value(id, 0);
@@ -247,23 +266,57 @@ FightRun resolve_fight(const Json& entry, const Json& catalog, const Json& depot
     return run;
 }
 
+bool accepts_fight(const Json& locked, const Json& entry)
+{
+    return locked == locked_fields(entry, locked.contains("stone"));
+}
+
 bool FightRun::accepts(const Json& entry) const
 {
-    return locked == locked_fields(entry, stone_once > 0);
+    return accepts_fight(locked, entry);
+}
+
+EntryDecision FightRun::decision(const Json& params) const
+{
+    EntryDecision result;
+    result.skip = skip;
+    result.next_due_at = next_due_at;
+    if (skip == "fight_inventory_unavailable")
+        result.level = "warning";
+    if (!skip.empty())
+        return result;
+
+    result.locked["fight"] = locked;
+    auto& overrides = result.overrides;
+    // 空串只在需要清掉原主关时覆盖，保持缺席与显式空串在热更新时可互换。
+    if (!stage.empty() || !params.value("stage", "").empty())
+        overrides["stage"] = stage;
+    if (!drops.is_null())
+        overrides["drops"] = drops;
+    if (stone_once > 0) {
+        overrides["stone"] = stone_once;
+        overrides["medicine"] = 999;
+    }
+    if (activity_days > 0) {
+        result.locked["activity_days"] = activity_days;
+        overrides["medicine_expire_days"] = std::max(activity_days, params.value("medicine_expire_days", 0));
+    }
+    return result;
+}
+
+void apply_fight_decision(const EntryDecision& decision, Json& params)
+{
+    // 普通临期药天数仍可热更新。活动下限来自启动时的快照，不能用首次下发的较大值代替。
+    const int days = decision.locked.value("activity_days", 0);
+    const int expiry = days > 0 ? std::max(days, params.value("medicine_expire_days", 0)) : 0;
+    params.update(decision.overrides);
+    if (days > 0)
+        params["medicine_expire_days"] = expiry;
 }
 
 void FightRun::apply(Json& params) const
 {
-    if (!stage.empty() || params.contains("stage"))
-        params["stage"] = stage;
-    if (!drops.is_null())
-        params["drops"] = drops;
-    if (stone_once > 0) {
-        params["stone"] = stone_once;
-        params["medicine"] = 999;
-    }
-    if (activity_days > 0)
-        params["medicine_expire_days"] = std::max(activity_days, params.value("medicine_expire_days", 0));
+    decision(params).apply(params);
 }
 
 } // namespace maaweb::webui::tasks

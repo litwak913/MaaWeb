@@ -1,6 +1,6 @@
 #pragma once
 
-#include "tasks/fight.h"
+#include "tasks/entry_decision.h"
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -20,7 +20,7 @@ struct ActiveTaskInfo {
     std::string type;
     std::int64_t task_id = 0;
     std::string status = "pending";
-    std::optional<FightRun> fight;
+    std::optional<EntryDecision> decision;
     bool expedite_once = false; // 本轮一次性启用加急许可（Recruit）
 };
 
@@ -47,11 +47,10 @@ public:
     // 清空活动映射（start 失败回滚 / stop / 运行结束）
     void clear_active_tasks();
 
-    // 运行中可热更新的条目：仅 pending/running 返回 task_id；disabled/已完成/
-    // 无映射返回 nullopt（改参仅落盘，不触达 core）。
+    // 仅返回队列中 pending/running 的映射（含 Once 选中的禁用项）。
+    // 热更新一次加锁取得同一活动任务的 ID、本轮决策与一次性开关。
+    std::optional<ActiveTaskInfo> active_task(std::size_t index) const;
     std::optional<std::int64_t> active_task_id(std::size_t index) const;
-
-    std::optional<FightRun> fight_run(std::int64_t id) const;
 
     // 本轮是否对该任务一次性启用了加急许可；非本轮任务返回 false。
     bool expedite_once(std::int64_t id) const;

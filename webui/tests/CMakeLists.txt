@@ -25,6 +25,7 @@ add_executable(
     test_depot.cpp
     test_recruit_tags.cpp
     test_tasks.cpp
+    test_entry_decision.cpp
     test_task_executor.cpp
     test_start_coordinator.cpp
     test_shell_target.cpp

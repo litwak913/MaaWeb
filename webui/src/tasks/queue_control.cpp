@@ -74,45 +74,30 @@ std::vector<std::size_t> LiveParamUpdates::commit()
     return indices;
 }
 
-std::optional<QueueControlError> LiveParamUpdates::resolve_target(const TaskRunTracker& tracker,
-    std::size_t index, const nlohmann::json& entry, Target& target)
-{
-    target = { };
-    const auto task_id = tracker.active_task_id(index);
-    if (!task_id)
-        return std::nullopt;
-    const auto& type = entry.at("type").get_ref<const std::string&>();
-    if (type == "Fight") {
-        target.fight = tracker.fight_run(*task_id);
-        if (target.fight && !target.fight->accepts(entry))
-            return QueueControlError {
-                QueueControlError::Kind::TaskParamsRejected, index, { }, { }, type
-            };
-    }
-    if (type == "Recruit") {
-        target.expedite_once = tracker.expedite_once(*task_id);
-    }
-    if (!entry.at("enabled").get<bool>())
-        return std::nullopt;
-    target.live = true;
-    target.task_id = static_cast<core::TaskId>(*task_id);
-    return std::nullopt;
-}
-
 std::optional<QueueControlError> LiveParamUpdates::dispatch(core::MaaCoreAdapter& adapter,
-    std::size_t index, const nlohmann::json& entry, nlohmann::json old_params,
-    const TaskContext& context, Target target, const InfrastPlanResolver& infrast,
-    const nlohmann::json* old_gui)
+    const TaskRunTracker& tracker, std::size_t index, const nlohmann::json& entry,
+    nlohmann::json old_params, const TaskContext& context, const InfrastPlanResolver& infrast,
+    const nlohmann::json* old_gui, bool only_if_changed)
 {
-    if (!target.live)
+    const auto task = tracker.active_task(index);
+    if (!task)
         return std::nullopt;
+    // Once 选中的禁用项和只改 gui 的批量请求也须先复核本轮锁定的输入。
     const auto& type = entry.at("type").get_ref<const std::string&>();
+    if (task->decision && !task->decision->accepts(entry))
+        return QueueControlError {
+            QueueControlError::Kind::TaskParamsRejected, index, { }, { }, type
+        };
+    if (!entry.at("enabled").get<bool>() || (only_if_changed && entry.at("params") == old_params))
+        return std::nullopt;
+
+    const auto task_id = static_cast<core::TaskId>(task->task_id);
     auto params = entry.at("params");
-    if (target.fight) {
-        target.fight->apply(params);
-        target.fight->apply(old_params);
+    if (task->decision) {
+        task->decision->apply(params);
+        task->decision->apply(old_params);
     }
-    if (target.expedite_once) {
+    if (task->expedite_once) {
         // 本轮一次性加急许可不落盘：热更新与回滚都必须继续带上，否则 core 会把它改回关闭。
         params["expedite"] = true;
         old_params["expedite"] = true;
@@ -134,17 +119,17 @@ std::optional<QueueControlError> LiveParamUpdates::dispatch(core::MaaCoreAdapter
     const nlohmann::json* gui = entry.contains("gui") ? &entry.at("gui") : nullptr;
     apply_derived_task_params(type, params, context, gui);
     apply_derived_task_params(type, old_params, context, old_gui);
-    snapshots_.push_back({ adapter, index, target.task_id, std::move(old_params) });
-    if (!adapter.set_task_params(target.task_id, params)) {
+    snapshots_.push_back({ adapter, index, task_id, std::move(old_params) });
+    if (!adapter.set_task_params(task_id, params)) {
         snapshots_.pop_back();
         spdlog::warn("任务参数热更新被 core 拒绝: index={} type={} task_id={}",
-            index, type, target.task_id);
+            index, type, task_id);
         return QueueControlError {
             QueueControlError::Kind::TaskParamsRejected, index, { }, { }, type
         };
     }
     spdlog::info("任务参数热更新已下发: index={} type={} task_id={}", index, type,
-        target.task_id);
+        task_id);
     return std::nullopt;
 }
 
@@ -153,11 +138,8 @@ std::optional<QueueControlError> LiveParamUpdates::apply_one(core::MaaCoreAdapte
     nlohmann::json old_params, const TaskContext& context, const InfrastPlanResolver& infrast,
     const nlohmann::json* old_gui)
 {
-    Target target;
-    if (auto error = resolve_target(tracker, index, entry, target))
-        return error;
-    return dispatch(adapter, index, entry, std::move(old_params), context, std::move(target),
-        infrast, old_gui);
+    return dispatch(adapter, tracker, index, entry, std::move(old_params), context,
+        infrast, old_gui, /*only_if_changed=*/false);
 }
 
 std::optional<QueueControlError> LiveParamUpdates::apply_one(core::MaaCoreAdapter& adapter,
@@ -188,16 +170,9 @@ std::optional<QueueControlError> LiveParamUpdates::apply_changes(core::MaaCoreAd
         if (incoming == current) {
             continue;
         }
-        Target target;
-        if (auto error = resolve_target(tracker, index, incoming, target)) {
-            return error;
-        }
-        if (incoming.at("params") == old_params) {
-            continue;
-        }
         const nlohmann::json* old_gui = current.contains("gui") ? &current.at("gui") : nullptr;
-        if (auto error = dispatch(adapter, index, incoming, std::move(old_params), context,
-                std::move(target), infrast, old_gui)) {
+        if (auto error = dispatch(adapter, tracker, index, incoming, std::move(old_params),
+                context, infrast, old_gui, /*only_if_changed=*/true)) {
             return error;
         }
     }

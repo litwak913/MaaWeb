@@ -222,11 +222,11 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 
 ### 日程内核、决策协议与执行记录（027）
 
-统一处理"按时间轮换"任务的薄内核，计划见 [027](027-schedule-kernel.md)，决策见 [000](000-overview.md) D27 / D27a–D27f。[游戏历与墙钟](../../webui/include/schedule/game_calendar.h)已实现，其余为目标契约。
+统一处理"按时间轮换"任务的薄内核，计划见 [027](027-schedule-kernel.md)，决策见 [000](000-overview.md) D27 / D27a–D27f。[游戏历与墙钟](../../webui/include/schedule/game_calendar.h)、[决策协议](../../webui/include/tasks/entry_decision.h)和 Fight 策略已实现。预览接口、启动响应中的 `decisions` 摘要及其他任务策略仍为目标契约。
 
 - **时间基准**：游戏历（客户端固定时区偏移 + 每日 04:00 换日）用于周排班、每日 / 每月 / 每周记录与关卡 `open_days`；**daemon 本机墙钟仅用于 Infrast 自定义方案时段**（含 DST，按分钟比较，不做时区归一）；活动窗口与资源收集是 `StageActivitySource` 解析出的 epoch ms，不是时钟。每次评估实时计算，不缓存星期（不照搬上游惰性 `CurDayOfWeek`）。
 - **模块**：`webui/src/schedule/`（`game_calendar` / `rule` / `records` / `preview`）是只依赖 `util` 与 nlohmann 的叶子模块，`resources/stage_catalog` 保留 `resources::yj_day_*` 兼容别名；`tasks/entry_decision` 按 type 分派各任务策略，`tasks/record_writer` 负责事件写回。
-- **决策协议**：`{skip, level, overrides, locked, next_due_at, next_change_at, note}`，语义见[状态与启停](#状态与启停)；三者共同决定"是否追加、追加什么参数、运行中允许改什么"。
+- **决策协议**：`{skip, level, overrides, locked, next_due_at, next_change_at, note}`，语义见[状态与启停](#状态与启停)。[评估函数](../../webui/src/tasks/entry_decision.cpp)按选区原下标生成决策。直接启动、自动连接后启动、运行中热更新和回滚复用同一轮的决策快照。
 - **各任务规则**：Fight 迁入（行为与 kind 不变）；Infrast 周排班整条 skip、方案时段按本机墙钟选 `plan_index`；Mall 每日一次与 Award 月度兑换是**参数门控**（`credit_fight` / `visit_friends` 与 6 个凭证商店 core 键），任务本身仍追加。
 - **执行记录**：`gui.<task>.records.<name> = {client_type, yj_day|yj_month|iso_week, at_ms}`；due 判定按游戏历键比较，记录缺失、形态非法或 `client_type` 不匹配一律视为未完成（fail-open）。**daemon 独占写**：`PUT /api/tasks` 与 `PUT /api/config` 中的 `records` 被 daemon 现有值覆盖；复制任务与导入配置清空（上游 Mall 无 `ClearTaskData`、复制继承「今天已完成」，此处为有意差异）。
 - **写回**：`tasks/record_writer` 在 drain 线程只入槽，独立 `jthread` 调 `ConfigStore` 新增的部分更新（仿 `update_third_party_id_if_empty`：持 ConfigStore 锁 → `write_atomic_json(make_bak=true)` → 成功才更新内存）。仅非 tool 轮次写回，用 `TaskRunTracker` 的 `task_id → index` 映射定位，跨轮迟到事件由 tracker 拒绝。停机序：`record_writer.reset()` 必须在 `event_bus->request_stop_and_drain()` 之后。
