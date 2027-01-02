@@ -4,7 +4,7 @@
 > 现状：MaaWeb `front/src/lib/components/tasks/*`、`front/src/lib/tasks/*`、`front/src/lib/api/tasks.svelte.ts`、`webui/src/tasks/task_registry.cpp`、`webui/src/tasks/task_queue.cpp`、`webui/src/tasks/task_executor.cpp`。
 > 关联：[一键长草页对齐计划](011-taskqueue-parity.md)、[任务配置与设置联动](013-task-settings-linkage.md)、[全局设置](018-global-settings-parity.md)、[资源接口（二）](023-resource-data-api-parity.md)、[日志展示](012-subtask-log-parity.md)、[工具箱](017-toolbox-parity.md)、[架构说明](001-architecture.md)、[统一日程内核](027-schedule-kernel.md)。
 > 本文是 2026 年底至 2027-01-02 实现的逐表单对照审计快照，不改变 [011](011-taskqueue-parity.md) 的优先级裁决；[011](011-taskqueue-parity.md) 已记录为有意取舍的项在此标注「取舍」，其余均为当前代码真实缺口。本文只记录现状与建议排序，落地前仍按 [002](002-mvp.md) 流程移入里程碑并补验收标准。
-> **覆盖说明（2027-01-02）**：P1.1 / P1.2 / P1.6 由 [027](027-schedule-kernel.md) 统一覆盖（基建周排班生效、方案时段改由 daemon 按本机墙钟解析、Mall 每日与 Award 月度执行记录），落地后这三条改为已关闭；P1.2 的「取舍说明」已随 [023](023-resource-data-api-parity.md) 契约重开而失效（见 [000](000-overview.md) D27）。P1.3（Recruit 加急许可语义）与 P1.4（StartUp 客户端/PC 门控）已于 2027-01-02 修复并关闭。
+> **覆盖说明（2027-01-02）**：P1.1 / P1.2 / P1.6 由 [027](027-schedule-kernel.md) 统一覆盖（基建周排班生效、方案时段改由 daemon 按本机墙钟解析、Mall 每日与 Award 月度执行记录），落地后这三条改为已关闭；P1.2 的「取舍说明」已随 [023](023-resource-data-api-parity.md) 契约重开而失效（见 [000](000-overview.md) D27）。P1.3（Recruit 加急许可语义）、P1.4（StartUp 客户端/PC 门控）与 P1.7（未知任务类型加载降级）已于 2027-01-02 修复并关闭。
 
 ## 总览
 
@@ -21,8 +21,8 @@
 | SwitchTheme 更换主题 | 对齐 | 无实质字段缺口 | — |
 | Custom 自定任务 | 已注册、仅原始 JSON | 无 debug 入口与专用表单、`task_names`/`sequential`/`params` 无校验 | P3（工具箱前置 P2） |
 | OperProgress 干员培养 | 已注册、仅原始 JSON | 已在添加菜单暴露但无表单/schema/校验/完成回写/文案 | P2（最小校验）/P3（完整编辑器） |
-| UserDataUpdate 更新数据 | **未注册** | 完全不可用；配置含此类条目会导致队列页加载失败 | P3（兼容修复 P2） |
-| DepotMaintain 仓库补给 | **未注册** | 完全不可用；需一条目展开多条 core 任务 | P3（兼容修复 P2） |
+| UserDataUpdate 更新数据 | **未注册**（原样保留、只读展示） | 完全不可用；队列页可降级展示并移除（P1.7 已关闭） | P3（兼容修复已完成） |
+| DepotMaintain 仓库补给 | **未注册**（原样保留、只读展示） | 完全不可用；需一条目展开多条 core 任务；队列页可降级展示并移除（P1.7 已关闭） | P3（兼容修复已完成） |
 | PostAction 后处理 | **整套缺失** | 配置、面板、执行链全无；注意实际持久化为 `Gui.PostActions` 位标志 | P3 |
 
 ## P1 · 行为正确性与不可用问题
@@ -84,6 +84,11 @@
 - 上游：这些类型是 WPF 正常任务，配置文件中必然出现。
 - MaaWeb 依据：`webui/src/tasks/task_queue.cpp:99-103`、`front/src/lib/api/tasks.svelte.ts:639-661`、`front/src/lib/components/tasks/queue-list.svelte:217-218`。
 - 验收方向：至少提供可恢复提示（展示/移除未知条目）而非整页不可用；与 WPF 配置导入/迁移策略一并确定。
+- **处置（2027-01-02，已关闭）**：导入/迁移策略定为「原样保留、只读展示、显式移除」，daemon 不再因未知类型拒绝整份队列。
+  - 后端：`validate_task_entry` / `validate_task_queue` 新增 `UnknownTaskType{Reject, Preserve}`（默认 `Reject`）；`Preserve` 下未知类型只做条目结构校验（`type` 非空字符串、`enabled` 布尔、`params` 对象、`name` 字符串、`gui` 对象、未知条目键仍拒），不做类型级参数校验、不补默认值、`name` 不 trim，结果原样保留并按 `unknown_entries` 上报。`normalized_current_queue`（`GET /api/tasks`、`POST /api/start`、运行中改参读已存队列）与 `PUT /api/tasks`、`PUT /api/config` 全部改走 `Preserve`，响应新增 `unknown_entries:[{index,type}]`；单项 `PUT /api/tasks/{index}/params` 保持 `Reject`（`400 invalid_task_entry {field:type, reason:unknown_type}`）。
+  - 运行：`validate_start_selection` 选区内含未知类型即拒绝启动，新增 `StartQueueError::UnknownTaskType` → `409 unknown_task_type {index,type}`（不触碰 core 队列，自动连接前即拒）；未选中或已禁用的未知条目不阻塞。
+  - 前端：`tasksSession.unsupportedTypes` 取自 `unknown_entries`（不靠描述符缺席猜测）；队列页顶部 Alert + 「移除全部」，条目行「不支持」徽标并禁用单次/从此处运行与复制，参数面板改为只读说明 + 原始参数预览 + 「移除该条目」；开始前本地拦截并 toast；仍可勾选/取消勾选、排序、重命名与保存（未知条目随之原样回传）。
+  - 契约与测试：[001](001-architecture.md) 已补 `unknown_entries` / `unknown_task_type` 与未登记类型条款；`test_tasks.cpp`（Reject/Preserve、幂等、GET 降级、整份保存保留、单项改参拒绝）、`test_task_executor.cpp`（选区拒绝与禁用不阻塞）、`test_config.cpp`（整份配置保留）已覆盖。
 
 ## P2 · 各任务表单功能缺口
 
@@ -214,10 +219,10 @@
 - 建议先补最小 `plans` 校验/提示避免误导，再按 [011 P3.4](011-taskqueue-parity.md) 做完整编辑器。
 
 **UserDataUpdate / DepotMaintain**
-- 均未注册，完全不可用；添加菜单无项，`PUT /api/tasks` / `PUT /api/config` 拒收，`GET /api/tasks` 遇配置内此类条目 500（见 P1.7）。
+- 均未注册：添加菜单无项、无表单、执行链缺失。兼容降级已随 P1.7 落地——`GET /api/tasks` 不再 500，`PUT /api/tasks` / `PUT /api/config` 原样保留并上报 `unknown_entries`，队列页只读展示并可移除，`POST /api/start` 选区内含此类条目拒绝启动。
 - UserDataUpdate：配置 `UpdateOperBox`/`UpdateDepot`/`TriggerInterval`（每次/每天/每周）；表单展示上次同步时间；执行器需支持一条目展开 `OperBox`/`Depot` 0~2 条 core 任务，以及一图流 OpenAPI 无 core 任务分支；按游戏日/ISO 周判断是否到期并跳过。（`UserDataUpdateTask.cs:28-34`、`UserDataUpdateTriggerInterval.cs:16-21`、`UserDataUpdateTaskUserControl.xaml:20-54`、`UserDataUpdateTaskUserControlModel.cs:48-220`）
 - DepotMaintain：配置 16 个字段 + `PlanList`；常规区计划摘要、工具栏、预设（芯片/CE/AP/CA/活动）、计划卡片（关卡/材料/数量/药剂/源石、手动关卡）；高级区行为开关、关卡与战斗、理智恢复与活动信息；执行器需展开 Depot 识别 + 多条 Fight，接库存/关卡/活动/第三方快照并支持跳过/排序/预检/实时重算。（`DepotMaintainTask.cs:28-93`、`DepotMaintainTaskUserControl.xaml:30-468`、`DepotMaintainTaskUserControlModel.cs:150-680,868-1040`）
-- 二者均属 [011 P3.4](011-taskqueue-parity.md) 大块能力；先做 P1.7 兼容修复。
+- 二者均属 [011 P3.4](011-taskqueue-parity.md) 大块能力；P1.7 兼容修复已完成，剩余为完整实现。
 
 ## P2.8 跨任务共性问题
 
@@ -246,7 +251,7 @@
 
 ## 建议实施顺序
 
-1. **P1 行为修正**：Infrast 周排班与方案时间轮换可靠性（027）；Recruit 加急许可语义（已完成）；StartUp 客户端/PC 门控与 `account_name` 清理（已完成）；未知任务类型加载降级。
+1. **P1 行为修正**：Infrast 周排班与方案时间轮换可靠性（027）；Recruit 加急许可语义（已完成）；StartUp 客户端/PC 门控与 `account_name` 清理（已完成）；未知任务类型加载降级（已完成）。
 2. **P2 数据正确性**：Mall 默认优先/黑名单与编队下拉、仅一次/天；Award 标签修正 + 月度兑换全套（含记录）；Infrast 菲亚梅塔槽位与阈值校验；Roguelike 默认值/条件序列化与开局干员表单；Fight/Recruit 第三方上报全局化（[013 S3](013-task-settings-linkage.md)）。
 3. **P2/P3 大块能力**：Roguelike 完整表单、OperProgress/UserDataUpdate/DepotMaintain、PostAction、ClearTaskData/执行记录回写、Roguelike Wait & Stop。
 4. **改由 [027](027-schedule-kernel.md) 统一覆盖**：Infrast 周排班与方案时段（P1.1 / P1.2）、Mall 每日与 Award 月度记录（P1.6）不再按单表单逐个实现，统一走日程内核的 M5.0–M5.2（见 [002](002-mvp.md)）；其余条目顺序不变。

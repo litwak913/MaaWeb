@@ -47,6 +47,7 @@ const ERROR_KEYS: Record<string, MessageKey> = {
 	no_runnable_tasks: 'Web.Fight.NoRunnable',
 	no_enabled_tasks: 'Web.Error.NoEnabledTasks',
 	task_append_failed: 'Web.Error.TaskAppendFailed',
+	unknown_task_type: 'Web.Error.UnknownTaskType',
 	start_failed: 'Web.Error.StartFailed',
 	stop_failed: 'Web.Error.StopFailed',
 	disconnect_failed: 'Web.Error.DisconnectFailed',

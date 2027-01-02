@@ -1,6 +1,7 @@
 <script lang="ts">
 	import * as Alert from '$lib/components/ui/alert/index.js';
 	import { Badge } from '$lib/components/ui/badge/index.js';
+	import { Button } from '$lib/components/ui/button/index.js';
 	import * as Card from '$lib/components/ui/card/index.js';
 	import * as Collapsible from '$lib/components/ui/collapsible/index.js';
 	import * as Empty from '$lib/components/ui/empty/index.js';
@@ -9,6 +10,7 @@
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import LockIcon from '@lucide/svelte/icons/lock';
+	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import type { FieldDescriptor, TaskEntry } from '$lib/api/types.js';
 	import { infrastPlans } from '$lib/api/infrast-plans.svelte.js';
 	import { tasksSession } from '$lib/api/tasks.svelte.js';
@@ -43,6 +45,11 @@
 	);
 
 	const isRawJson = $derived(descriptor ? descriptor.fields.length === 0 : entry !== null);
+	/** 未在 daemon 注册的类型：只读展示 + 移除入口，不提供参数编辑。 */
+	const unsupported = $derived(tasksSession.isUnsupportedEntry(entry));
+	const unsupportedParams = $derived(
+		unsupported && entry ? (JSON.stringify(entry.params, null, 2) ?? '{}') : ''
+	);
 	const runtimeLocked = $derived(
 		tasksSession.running && (!descriptor || !descriptor.runtime_params_supported)
 	);
@@ -218,6 +225,14 @@
 		tasksSession.setParams(index, params);
 	}
 
+	function removeSelected(): void {
+		const index = tasksSession.selectedIndex;
+		if (index === null) {
+			return;
+		}
+		tasksSession.removeTask(index);
+	}
+
 	const firstDraftError = $derived(Object.values(draftErrors)[0] ?? null);
 
 	$effect(() => {
@@ -298,7 +313,9 @@
 		{#if entry}
 			<Card.Description>
 				<span class="font-mono">{entry.type}</span>
-				{#if descriptor && descriptor.fields.length === 0}
+				{#if unsupported}
+					<Badge variant="outline" class="ml-2">{t('Web.Tasks.UnsupportedBadge')}</Badge>
+				{:else if descriptor && descriptor.fields.length === 0}
 					<Badge variant="outline" class="ml-2">{t('Web.Tasks.JsonAdvanced')}</Badge>
 				{/if}
 			</Card.Description>
@@ -316,7 +333,7 @@
 			</Empty.Root>
 		{:else}
 			<div class="flex flex-col gap-4">
-				{#if runtimeLocked}
+				{#if !unsupported && runtimeLocked}
 					<Alert.Root>
 						<LockIcon />
 						<Alert.Title>{t('Web.Tasks.RuntimeLockedTitle')}</Alert.Title>
@@ -324,7 +341,7 @@
 							{t('Web.Tasks.RuntimeUnsupportedHint')}
 						</Alert.Description>
 					</Alert.Root>
-				{:else if runtimeEditableHint}
+				{:else if !unsupported && runtimeEditableHint}
 					<p class="text-xs text-muted-foreground">
 						{t('Web.Tasks.RuntimeEditableHint')}
 					</p>
@@ -335,7 +352,27 @@
 							{issueFieldLabel(entry.type, issue.field)} · {t(issue.reason)}
 						</Field.FieldError>{/each}
 				{/if}
-				{#if isRawJson}
+				{#if unsupported}
+					<Alert.Root>
+						<TriangleAlertIcon />
+						<Alert.Title>{t('Web.Tasks.UnsupportedEntryTitle')}</Alert.Title>
+						<Alert.Description>
+							{t('Web.Tasks.UnsupportedEntryDescription', { type: entry.type })}
+						</Alert.Description>
+						<Alert.Action>
+							<Button
+								variant="outline"
+								size="sm"
+								disabled={tasksSession.running}
+								onclick={removeSelected}
+							>
+								{t('Web.Tasks.UnsupportedRemove')}
+							</Button>
+						</Alert.Action>
+					</Alert.Root>
+					<pre
+						class="max-h-64 overflow-auto rounded-md border bg-muted/40 p-2 font-mono text-xs break-all whitespace-pre-wrap">{unsupportedParams}</pre>
+				{:else if isRawJson}
 					{#key contextKey}
 						<RawParamsEditor
 							entryType={entry.type}

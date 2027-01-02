@@ -557,25 +557,186 @@ TEST_CASE("same_queue_structure：比较长度/type/enabled/name，不比较 par
     CHECK_FALSE(tasks::same_queue_structure(a, nlohmann::json::object()));
 }
 
-TEST_CASE("normalized_current_queue：兼容旧配置，区分队列损坏和条目错误")
+TEST_CASE("normalized_current_queue：兼容旧配置，区分队列损坏、未知类型与条目错误")
 {
     nlohmann::json queue;
     nlohmann::json doc = { { "task_queue", nullptr } };
-    REQUIRE_FALSE(tasks::normalized_current_queue(doc, queue));
+    std::vector<tasks::UnknownTaskEntry> unknown;
+    REQUIRE_FALSE(tasks::normalized_current_queue(doc, queue, &unknown));
     CHECK(queue == nlohmann::json::array());
+    CHECK(unknown.empty());
 
     doc["task_queue"] = "bad";
     auto error = tasks::normalized_current_queue(doc, queue);
     REQUIRE(error);
     CHECK(error->kind == tasks::QueueControlError::Kind::InvalidQueue);
 
+    // 未登记类型不算队列损坏：原样保留并上报（否则整页队列不可用）。
     doc["task_queue"] = nlohmann::json::array({ { { "type", "Award" } }, { { "type", "Bad" } } });
+    REQUIRE_FALSE(tasks::normalized_current_queue(doc, queue, &unknown));
+    REQUIRE(unknown.size() == 1);
+    CHECK(unknown[0].index == 1);
+    CHECK(unknown[0].type == "Bad");
+    CHECK(queue.at(1)
+        == nlohmann::json { { "type", "Bad" }, { "enabled", true },
+            { "params", nlohmann::json::object() } });
+
+    // 结构错误仍然报错（未知类型同样受结构校验约束）。
+    doc["task_queue"] = nlohmann::json::array(
+        { { { "type", "Award" } }, { { "type", "Bad" }, { "params", "x" } } });
     error = tasks::normalized_current_queue(doc, queue);
     REQUIRE(error);
     CHECK(error->kind == tasks::QueueControlError::Kind::InvalidEntry);
     CHECK(error->index == 1);
-    CHECK(error->field == "type");
-    CHECK(error->reason == "unknown_type");
+    CHECK(error->field == "params");
+    CHECK(error->reason == "invalid_params_type");
+}
+
+TEST_CASE("未登记任务类型：Reject 拒绝、Preserve 原样保留且幂等")
+{
+    using nlohmann::json;
+
+    // 默认 Reject：写入请求与单项改参直接拒绝。
+    const auto rejected = tasks::validate_task_entry(json { { "type", "UserDataUpdate" } });
+    CHECK_FALSE(rejected.ok);
+    CHECK(rejected.field == "type");
+    CHECK(rejected.reason == "unknown_type");
+    CHECK_FALSE(rejected.unknown_type);
+
+    // Preserve：结构校验后原样保留，不做类型级参数校验与默认值补齐。
+    const json raw = json {
+        { "type", "UserDataUpdate" },
+        { "name", "  更新数据  " },
+        { "enabled", false },
+        { "params",
+            { { "UpdateOperBox", true }, { "TriggerInterval", 2 },
+                { "future", { { "k", 1 } } } } },
+        { "gui", { { "custom", 1 } } },
+    };
+    const auto preserved = tasks::validate_task_entry(
+        raw, tasks::TaskContext { }, tasks::UnknownTaskType::Preserve);
+    REQUIRE(preserved.ok);
+    CHECK(preserved.unknown_type);
+    CHECK(preserved.normalized == raw);
+
+    // 规范化幂等：保留值再校验不变。
+    const auto again = tasks::validate_task_entry(
+        preserved.normalized, tasks::TaskContext { }, tasks::UnknownTaskType::Preserve);
+    REQUIRE(again.ok);
+    CHECK(again.normalized == preserved.normalized);
+
+    // 缺省 enabled / params 时补结构默认，其余字段不动。
+    const auto minimal = tasks::validate_task_entry(
+        json { { "type", "DepotMaintain" } }, tasks::TaskContext { },
+        tasks::UnknownTaskType::Preserve);
+    REQUIRE(minimal.ok);
+    CHECK(minimal.normalized
+        == json { { "type", "DepotMaintain" }, { "enabled", true },
+            { "params", json::object() } });
+
+    // 结构错误在 Preserve 下仍然拒绝。
+    for (const auto& bad : { json::array(),
+             json { { "type", "UserDataUpdate" }, { "extra", 1 } },
+             json { { "type", "UserDataUpdate" }, { "enabled", "yes" } },
+             json { { "type", "UserDataUpdate" }, { "params", json::array() } },
+             json { { "type", "UserDataUpdate" }, { "name", 1 } },
+             json { { "type", "UserDataUpdate" }, { "gui", false } } }) {
+        CAPTURE(bad);
+        const auto result = tasks::validate_task_entry(
+            bad, tasks::TaskContext { }, tasks::UnknownTaskType::Preserve);
+        CHECK_FALSE(result.ok);
+    }
+
+    // 队列级：Preserve 上报未知条目并保持下标。
+    const auto queue_result = tasks::validate_task_queue(
+        json::array({ { { "type", "StartUp" } }, raw, { { "type", "Award" } } }),
+        tasks::TaskContext { }, tasks::UnknownTaskType::Preserve);
+    REQUIRE(queue_result.ok);
+    REQUIRE(queue_result.unknown.size() == 1);
+    CHECK(queue_result.unknown[0].index == 1);
+    CHECK(queue_result.unknown[0].type == "UserDataUpdate");
+    CHECK(queue_result.normalized.at(1) == raw);
+    CHECK(tasks::validate_task_queue(
+              json::array({ raw }), tasks::TaskContext { })
+              .reason
+        == "unknown_type");
+}
+
+TEST_CASE("未登记任务类型：GET 降级上报、整份保存保留、单项改参拒绝")
+{
+    using nlohmann::json;
+    TempDir tmp;
+    const auto file = tmp.path / "maaweb.json";
+    cfg::ConfigStore store { file };
+    REQUIRE(store.load_and_init().ok);
+    std::unique_ptr<core::MaaCoreAdapter> adapter
+        = std::make_unique<core::CoreStub>(core::CoreCallbacks { });
+    std::mutex mutex;
+    tasks::TaskRunTracker tracker;
+    tasks::StartCoordinator coordinator(store, adapter, tracker, mutex);
+    const std::function<void()> shutdown;
+    const maaweb::webui::app::DaemonContext ctx { mutex, store, adapter, tracker, coordinator,
+        shutdown };
+    http::HttpServerConfig api;
+    http::bind_tasks_api(api, ctx);
+    http::bind_config_api(api, ctx, { });
+
+    const json unknown_entry = json {
+        { "type", "UserDataUpdate" },
+        { "enabled", true },
+        { "name", "更新数据" },
+        { "params", { { "UpdateOperBox", true }, { "TriggerInterval", 2 } } },
+    };
+    const json queue = json::array({
+        { { "type", "StartUp" } },
+        unknown_entry,
+        { { "type", "Fight" }, { "params", { { "stage", "1-7" } } } },
+    });
+    REQUIRE(store.apply_task_queue(queue).ok);
+
+    // GET /api/tasks 不再 500：未知条目原样返回并单独上报。
+    const auto read = api.get_tasks();
+    REQUIRE(read.status == 200);
+    const json body = json::parse(read.body);
+    CHECK(body.at("unknown_entries")
+        == json::array({ json { { "index", 1 }, { "type", "UserDataUpdate" } } }));
+    CHECK(body.at("queue").at(1) == unknown_entry);
+
+    // 整份保存：未知条目保留，已知条目照常规范化。
+    json edited = body.at("queue");
+    edited[2]["params"]["times"] = 3;
+    const auto saved = api.put_tasks(json { { "queue", edited } }.dump());
+    REQUIRE(saved.status == 200);
+    const json saved_body = json::parse(saved.body);
+    CHECK(saved_body.at("unknown_entries") == body.at("unknown_entries"));
+    CHECK(saved_body.at("queue").at(1) == unknown_entry);
+    const json on_disk = json::parse(read_text(file)).at("task_queue");
+    CHECK(on_disk.at(1) == unknown_entry);
+    CHECK(on_disk.at(2).at("params").at("times") == 3);
+
+    // 单项改参：未知类型没有字段表可校验，直接拒绝且不落盘。
+    const auto single = api.put_task_params(1, R"({"params":{"UpdateDepot":true}})");
+    CHECK(single.status == 400);
+    const json single_body = json::parse(single.body);
+    CHECK(single_body.at("error") == "invalid_task_entry");
+    CHECK(single_body.at("params").at("index") == 1);
+    CHECK(single_body.at("params").at("field") == "type");
+    CHECK(single_body.at("params").at("reason") == "unknown_type");
+    CHECK(json::parse(read_text(file)).at("task_queue").at(1) == unknown_entry);
+
+    // 整份配置同样保留未知条目（导入 WPF 队列不被整份拒绝）。
+    auto doc = store.document();
+    doc["task_queue"] = queue;
+    REQUIRE(api.put_config(doc.dump()).status == 200);
+    CHECK(store.document().at("task_queue").at(1) == unknown_entry);
+
+    // 显式移除后不再上报。
+    json removed = queue;
+    removed.erase(1);
+    const auto cleaned = api.put_tasks(json { { "queue", removed } }.dump());
+    REQUIRE(cleaned.status == 200);
+    CHECK(json::parse(cleaned.body).at("unknown_entries") == json::array());
+    CHECK(json::parse(api.get_tasks().body).at("queue").size() == 2);
 }
 
 TEST_CASE("Recruit：队列和配置保存 GUI，单项热更新仅下发参数并清除冲突缓存")

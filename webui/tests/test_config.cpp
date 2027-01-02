@@ -403,7 +403,13 @@ TEST_CASE("validate_config：完整纯校验与 apply 一致，覆盖 task_queue
 
     nlohmann::json bad_entry_queue = before;
     bad_entry_queue["task_queue"] = nlohmann::json::array(
-        { nlohmann::json { { "type", "NoSuchTaskType" } } });
+        { nlohmann::json { { "type", "Fight" }, { "params", "bad" } } });
+
+    // 未登记的任务类型原样保留，不整份拒绝（导入 WPF 队列的兼容路径）。
+    nlohmann::json unknown_type_queue = before;
+    unknown_type_queue["task_queue"] = nlohmann::json::array(
+        { nlohmann::json { { "type", "NoSuchTaskType" }, { "params", { { "x", 1 } } } } });
+    CHECK(cfg::validate_config(unknown_type_queue).ok);
 
     nlohmann::json bad_game = before;
     bad_game["game"] = nlohmann::json::array();
@@ -440,8 +446,8 @@ TEST_CASE("validate_config：完整纯校验与 apply 一致，覆盖 task_queue
 
     const auto entry_err = cfg::validate_config(bad_entry_queue);
     CHECK(entry_err.params.at("index") == 0);
-    CHECK(entry_err.params.at("field") == "type");
-    CHECK(entry_err.params.at("reason") == "unknown_type");
+    CHECK(entry_err.params.at("field") == "params");
+    CHECK(entry_err.params.at("reason") == "invalid_params_type");
 
     // 多个错误并存时按固定顺序返回首个错误码
     nlohmann::json multi = bad_game;

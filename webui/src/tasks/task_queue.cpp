@@ -100,7 +100,8 @@ namespace {
 
 } // namespace
 
-EntryValidation validate_task_entry(const nlohmann::json& entry, const TaskContext& context)
+EntryValidation validate_task_entry(const nlohmann::json& entry, const TaskContext& context,
+    UnknownTaskType unknown)
 {
     if (!entry.is_object()) {
         return { false, "", "invalid_type", nlohmann::json() };
@@ -122,7 +123,7 @@ EntryValidation validate_task_entry(const nlohmann::json& entry, const TaskConte
     }
     const std::string& type = type_it->get_ref<const std::string&>();
     const TaskTypeSpec* spec = find_task_type(type);
-    if (spec == nullptr) {
+    if (spec == nullptr && unknown == UnknownTaskType::Reject) {
         return { false, "type", "unknown_type", nlohmann::json() };
     }
 
@@ -142,16 +143,39 @@ EntryValidation validate_task_entry(const nlohmann::json& entry, const TaskConte
         params = *params_it;
     }
 
+    const auto name_it = entry.find("name");
+    if (name_it != entry.end() && !name_it->is_string()) {
+        return { false, "name", "invalid_type", nlohmann::json() };
+    }
+    const auto gui_it = entry.find("gui");
+
+    if (spec == nullptr) {
+        // 未登记类型：只做结构校验，params / name / gui 原样保留。
+        // 不做类型级规范化，也不补默认值——daemon 不知道这些字段的含义。
+        nlohmann::json preserved {
+            { "type", type },
+            { "enabled", enabled },
+            { "params", std::move(params) },
+        };
+        if (name_it != entry.end()) {
+            preserved["name"] = *name_it;
+        }
+        if (gui_it != entry.end()) {
+            if (!gui_it->is_object()) {
+                return { false, "gui", "invalid_type", nlohmann::json() };
+            }
+            preserved["gui"] = *gui_it;
+        }
+        return { true, "", "", std::move(preserved), true };
+    }
+
     const ParamFailure failure = normalize_task_params(*spec, params, context);
     if (!failure.ok) {
         return { false, failure.field, failure.reason, nlohmann::json() };
     }
 
     std::string name;
-    if (const auto name_it = entry.find("name"); name_it != entry.end()) {
-        if (!name_it->is_string()) {
-            return { false, "name", "invalid_type", nlohmann::json() };
-        }
+    if (name_it != entry.end()) {
         name = normalize_task_name(name_it->get_ref<const std::string&>());
     }
 
@@ -192,23 +216,29 @@ EntryValidation validate_task_entry(const nlohmann::json& entry, const TaskConte
     return { true, "", "", std::move(normalized) };
 }
 
-QueueValidation validate_task_queue(const nlohmann::json& queue, const TaskContext& context)
+QueueValidation validate_task_queue(const nlohmann::json& queue, const TaskContext& context,
+    UnknownTaskType unknown)
 {
     if (!queue.is_array()) {
         return { false, 0, "queue", "invalid_type", nlohmann::json::array() };
     }
 
     nlohmann::json normalized = nlohmann::json::array();
+    std::vector<UnknownTaskEntry> unknown_entries;
     for (std::size_t index = 0; index < queue.size(); ++index) {
-        EntryValidation entry = validate_task_entry(queue.at(index), context);
+        EntryValidation entry = validate_task_entry(queue.at(index), context, unknown);
         if (!entry.ok) {
             return { false, index, std::move(entry.field), std::move(entry.reason),
                 nlohmann::json::array() };
         }
+        if (entry.unknown_type) {
+            unknown_entries.push_back(
+                { index, queue.at(index).at("type").get<std::string>() });
+        }
         normalized.push_back(std::move(entry.normalized));
     }
 
-    return { true, 0, "", "", std::move(normalized) };
+    return { true, 0, "", "", std::move(normalized), std::move(unknown_entries) };
 }
 
 bool same_queue_structure(const nlohmann::json& lhs, const nlohmann::json& rhs)

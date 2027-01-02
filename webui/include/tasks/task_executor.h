@@ -26,6 +26,7 @@ enum class StartQueueError {
     StartFailed, // 启动前清空失败或 start() 拒绝
     IndexOutOfRange, // Once/FromHere 指定的队列下标越界
     InfrastPlanUnavailable, // 自定义基建方案在追加前无法解析为受控目录内的绝对路径
+    UnknownTaskType, // 选区内含未在注册表登记的任务类型（不能追加到 core）
 };
 
 const char* start_queue_error_code(StartQueueError error);
@@ -49,7 +50,7 @@ struct StartSelection {
 
 struct StartQueueResult {
     StartQueueError error = StartQueueError::None;
-    // 越界时返回请求下标，追加失败时返回原队列下标与类型。
+    // 越界时返回请求下标，追加失败与未知类型时返回原队列下标与类型。
     std::size_t index = 0;
     std::string type;
 
@@ -60,7 +61,7 @@ struct StartQueueResult {
 bool in_start_selection(const nlohmann::json& queue, const StartSelection& selection, std::size_t index);
 
 // 选区校验（不触碰 core）：队列须已经 validate_task_queue 规范化。
-// 返回 None / NoEnabledTasks / IndexOutOfRange（其余错误不会出现）。
+// 返回 None / NoEnabledTasks / IndexOutOfRange / UnknownTaskType（其余错误不会出现）。
 // /api/start 先校验选区再决定是否自动连接，避免无任务时白连设备。
 StartQueueResult validate_start_selection(const nlohmann::json& normalized_queue,
     const StartSelection& selection);

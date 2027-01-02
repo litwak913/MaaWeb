@@ -584,6 +584,8 @@ export const zhCn = {
 	'Web.Error.NotRunning': '当前没有正在运行的任务',
 	'Web.Error.NoEnabledTasks': '没有已启用的任务',
 	'Web.Error.TaskAppendFailed': '添加任务失败（#{index} {type}）',
+	'Web.Error.UnknownTaskType':
+		'队列含不支持的任务类型（#{index} {type}），请先移除或取消勾选该条目',
 	'Web.Error.StartFailed': '启动任务失败',
 	'Web.Error.StopFailed': '停止任务失败',
 	'Web.Error.DisconnectFailed': '断开连接失败',
@@ -665,6 +667,17 @@ export const zhCn = {
 	'Web.Tasks.Toast.LiveUpdated': '已热更新生效（{count} 项）',
 	'Web.Tasks.JsonAdvanced': 'JSON 高级',
 	'Web.Tasks.RawJsonAdvanced': '高级：编辑原始 JSON',
+	'Web.Tasks.UnsupportedBadge': '不支持',
+	'Web.Tasks.UnsupportedAlertTitle': '队列中有 {count} 个不支持的任务类型',
+	'Web.Tasks.UnsupportedAlertDescription':
+		'{types} 未在 MaaWeb 注册：原样保留但不会执行。可移除后保存，或取消勾选以跳过它们。',
+	'Web.Tasks.UnsupportedRemoveAll': '移除全部',
+	'Web.Tasks.UnsupportedEntryTitle': '不支持的任务类型',
+	'Web.Tasks.UnsupportedEntryDescription':
+		'「{type}」未在 MaaWeb 注册：参数原样保留、不参与执行，也无法在此编辑。可移除该条目，或保留并取消勾选。',
+	'Web.Tasks.UnsupportedRemove': '移除该条目',
+	'Web.Tasks.UnsupportedRunBlocked':
+		'任务 #{index}（{type}）类型不受支持，请先移除或取消勾选后再开始',
 	'Web.Tasks.QueueLockedHint': '任务运行中，队列结构已锁定；仅可修改参数。',
 	'Web.Tasks.QueueEmptyHint': '点击下方「添加新任务」开始编排。',
 	'Web.Tasks.SelectTask': '选择左侧任务查看参数',

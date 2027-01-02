@@ -307,15 +307,24 @@ export interface TaskEntry {
 	};
 }
 
+/** 未在 daemon 注册表登记的队列条目（按队列下标上报；原样保留、不参与执行） */
+export interface UnknownTaskEntry {
+	index: number;
+	type: string;
+}
+
 /** GET /api/tasks 响应 */
 export interface TasksResponse {
 	queue: TaskEntry[];
+	/** 未登记类型（如 WPF 侧的 UserDataUpdate / DepotMaintain）；旧 daemon 可缺席 */
+	unknown_entries?: UnknownTaskEntry[];
 }
 
 /** PUT /api/tasks 响应（live_indices = 已热更新的活动条目下标） */
 export interface PutTasksResponse {
 	queue: TaskEntry[];
 	live_indices: number[];
+	unknown_entries?: UnknownTaskEntry[];
 }
 
 export type CopilotTaskType = 'Copilot' | 'SSSCopilot' | 'ParadoxCopilot';

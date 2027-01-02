@@ -366,7 +366,10 @@ ApplyResult validate_config(const nlohmann::json& body)
                 "task_queue 必须为 JSON 数组");
         }
         const tasks::TaskContext context { doc_client_type(body), doc_is_pc_connection(body) };
-        const tasks::QueueValidation validation = tasks::validate_task_queue(*task_queue, context);
+        // 未登记的任务类型原样保留（结构校验照旧），导入含 UserDataUpdate /
+        // DepotMaintain 的队列不应整份被拒。
+        const tasks::QueueValidation validation = tasks::validate_task_queue(
+            *task_queue, context, tasks::UnknownTaskType::Preserve);
         if (!validation.ok) {
             return make_apply_error(400, "invalid_task_entry",
                 nlohmann::json {

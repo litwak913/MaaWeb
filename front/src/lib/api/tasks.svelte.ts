@@ -35,7 +35,8 @@ import type {
 	TaskEntry,
 	TaskTypeDescriptor,
 	TaskTypesResponse,
-	TasksResponse
+	TasksResponse,
+	UnknownTaskEntry
 } from './types.js';
 
 /** 链级进度状态（task_chain 帧推导；completed 汇总回填最终值） */
@@ -168,6 +169,11 @@ class TasksSession {
 	/** 加急许可仅本轮生效：会话级一次性开关，不写入 params（对齐上游 UseExpedited）。 */
 	expediteOnce = new SvelteSet<TaskEntry>();
 	loaded = $state(false);
+	/**
+	 * daemon 未登记的任务类型（GET/PUT /api/tasks 的 unknown_entries 去重）。
+	 * 此类条目原样保留、可展示与移除，但不可编辑参数、不可执行。
+	 */
+	unsupportedTypes = $state<string[]>([]);
 	/** 当前选中条目下标（master-detail 选择源；模块单例保证切路由不丢） */
 	selectedIndex = $state<number | null>(null);
 
@@ -243,6 +249,45 @@ class TasksSession {
 	/** 已有开始唤醒条目（StartUp 至多一个，前端编排约束） */
 	get hasStartUp(): boolean {
 		return this.queue.some((entry) => entry.type === 'StartUp');
+	}
+
+	/**
+	 * 类型是否未在 daemon 注册表登记。
+	 * 只依据服务端 unknown_entries，不靠「描述符缺席」猜测（描述符加载失败时全部缺席）。
+	 */
+	isUnsupportedType(type: string): boolean {
+		return this.unsupportedTypes.includes(type);
+	}
+
+	isUnsupportedEntry(entry: TaskEntry | null | undefined): boolean {
+		return entry != null && this.isUnsupportedType(entry.type);
+	}
+
+	/** 队列中未登记类型条目的下标（升序；空数组表示没有） */
+	get unsupportedIndices(): number[] {
+		const indices: number[] = [];
+		for (let index = 0; index < this.queue.length; index += 1) {
+			if (this.isUnsupportedType(this.queue[index].type)) {
+				indices.push(index);
+			}
+		}
+		return indices;
+	}
+
+	/** 以服务端上报覆盖未登记类型集合（缺席视为没有） */
+	#applyUnknownEntries(entries: UnknownTaskEntry[] | undefined): void {
+		const types: string[] = [];
+		for (const item of Array.isArray(entries) ? entries : []) {
+			if (
+				item &&
+				typeof item.type === 'string' &&
+				item.type.length > 0 &&
+				!types.includes(item.type)
+			) {
+				types.push(item.type);
+			}
+		}
+		this.unsupportedTypes = types;
 	}
 
 	/** 条目运行状态；未参与/未开始返回 idle */
@@ -328,7 +373,7 @@ class TasksSession {
 
 	/** 添加任务并选中之（运行中结构锁定） */
 	addTask(type: string): boolean {
-		if (this.running) {
+		if (this.running || this.isUnsupportedType(type)) {
 			return false;
 		}
 		if (type === 'StartUp' && this.hasStartUp) {
@@ -372,13 +417,13 @@ class TasksSession {
 		return true;
 	}
 
-	/** 复制条目：深拷贝参数及界面偏好，插入原条目后并选中；StartUp 不允许复制 */
+	/** 复制条目：深拷贝参数及界面偏好，插入原条目后并选中；StartUp 与未登记类型不允许复制 */
 	copyTask(index: number): boolean {
 		if (this.running) {
 			return false;
 		}
 		const source = this.queue[index];
-		if (!source || source.type === 'StartUp') {
+		if (!source || source.type === 'StartUp' || this.isUnsupportedType(source.type)) {
 			return false;
 		}
 		const displayNames = this.queue.map((entry) =>
@@ -425,6 +470,33 @@ class TasksSession {
 
 	moveTask(index: number, delta: -1 | 1): boolean {
 		return this.reorderTask(index, index + delta);
+	}
+
+	/**
+	 * 移除全部未登记类型的条目（运行中结构锁定）。
+	 * 只改本地草稿，需保存后才会从配置中消失；返回是否有条目被移除。
+	 */
+	removeUnsupported(): boolean {
+		if (this.running) {
+			return false;
+		}
+		const indices = this.unsupportedIndices;
+		if (indices.length === 0) {
+			return false;
+		}
+		for (let i = indices.length - 1; i >= 0; i -= 1) {
+			const index = indices[i];
+			const entry = this.queue[index];
+			this.stoneOnce.delete(entry);
+			this.expediteOnce.delete(entry);
+			this.queue.splice(index, 1);
+			if (this.entryStatuses.length > index) {
+				this.entryStatuses.splice(index, 1);
+			}
+		}
+		this.#taskIdToIndex.clear();
+		this.#normalizeSelection();
+		return true;
 	}
 
 	/** 拖拽/菜单重排：把 fromIndex 条目移动到 toIndex（运行中锁定） */
@@ -669,6 +741,7 @@ class TasksSession {
 				const res = await apiFetch<TasksResponse>('/api/tasks');
 				const next = Array.isArray(res?.queue) ? cloneQueue(res.queue) : [];
 				for (const entry of next) ensureInfrastDefaults(entry);
+				this.#applyUnknownEntries(res?.unknown_entries);
 				this.stoneOnce.clear();
 				this.expediteOnce.clear();
 				this.queue = next;
@@ -891,6 +964,7 @@ class TasksSession {
 			this.stoneOnce.clear();
 			this.expediteOnce.clear();
 			this.queue = next;
+			this.#applyUnknownEntries(res?.unknown_entries);
 			if (sameStructure)
 				this.queue.forEach((entry, i) => {
 					if (once[i]) this.stoneOnce.add(entry);
@@ -971,8 +1045,35 @@ class TasksSession {
 		return selected;
 	}
 
+	/**
+	 * 本轮选区内第一个未登记类型的下标（无则 null）。
+	 * daemon 同样拒绝（409 unknown_task_type）；此处先拦下以免白跑一次保存/连接。
+	 */
+	#blockedUnsupportedIndex(mode: 'all' | 'once' | 'from_here', index?: number): number | null {
+		const selected = this.#selectionFor(mode, index);
+		const indices = selected
+			? [...selected]
+			: this.queue.flatMap((entry, i) => (entry.enabled ? [i] : []));
+		for (const i of indices) {
+			if (this.isUnsupportedType(this.queue[i]?.type ?? '')) {
+				return i;
+			}
+		}
+		return null;
+	}
+
 	async #startWith(mode: 'all' | 'once' | 'from_here', index?: number): Promise<boolean> {
 		if (this.starting || this.stopping || this.linking) {
+			return false;
+		}
+		const blocked = this.#blockedUnsupportedIndex(mode, index);
+		if (blocked !== null) {
+			toast.error(
+				t('Web.Tasks.UnsupportedRunBlocked', {
+					index: blocked,
+					type: this.queue[blocked]?.type ?? ''
+				})
+			);
 			return false;
 		}
 		this.starting = true;

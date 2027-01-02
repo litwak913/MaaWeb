@@ -3,6 +3,7 @@
 #include "core/maa_core_adapter.h"
 #include "tasks/fight.h"
 #include "tasks/infrast.h"
+#include "tasks/task_queue.h"
 
 #include <cstddef>
 #include <optional>
@@ -34,8 +35,10 @@ struct QueueControlError {
 };
 
 // 从配置快照读取并规范化 task_queue；缺席或 null 视为空队列。
-std::optional<QueueControlError> normalized_current_queue(
-    const nlohmann::json& doc, nlohmann::json& out);
+// 未在注册表登记的任务类型原样保留（不算队列损坏），经 unknown 上报；
+// unknown 为空指针表示调用方不关心。
+std::optional<QueueControlError> normalized_current_queue(const nlohmann::json& doc,
+    nlohmann::json& out, std::vector<UnknownTaskEntry>* unknown = nullptr);
 
 // 单次请求内持有 runtime_mutex。仅在落盘成功后 commit，提前退出时逆序恢复已下发项。
 class LiveParamUpdates {

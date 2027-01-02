@@ -12,12 +12,15 @@
 
 namespace maaweb::webui::tasks {
 
-std::optional<QueueControlError> normalized_current_queue(
-    const nlohmann::json& doc, nlohmann::json& out)
+std::optional<QueueControlError> normalized_current_queue(const nlohmann::json& doc,
+    nlohmann::json& out, std::vector<UnknownTaskEntry>* unknown)
 {
     const auto queue = doc.find("task_queue");
     if (queue == doc.end() || queue->is_null()) {
         out = nlohmann::json::array();
+        if (unknown != nullptr) {
+            unknown->clear();
+        }
         return std::nullopt;
     }
     if (!queue->is_array()) {
@@ -25,12 +28,22 @@ std::optional<QueueControlError> normalized_current_queue(
         return QueueControlError { QueueControlError::Kind::InvalidQueue };
     }
     const TaskContext context { config::doc_client_type(doc), config::doc_is_pc_connection(doc) };
-    QueueValidation validation = validate_task_queue(*queue, context);
+    // 已存队列按 Preserve 读取：未登记类型（UserDataUpdate / DepotMaintain 等）原样保留，
+    // 否则整页队列会因一条未知条目不可用。
+    QueueValidation validation
+        = validate_task_queue(*queue, context, UnknownTaskType::Preserve);
     if (!validation.ok) {
         spdlog::warn("当前配置任务队列无效: index={} field={} reason={}",
             validation.index, validation.field, validation.reason);
         return QueueControlError { QueueControlError::Kind::InvalidEntry,
             validation.index, std::move(validation.field), std::move(validation.reason) };
+    }
+    for (const UnknownTaskEntry& entry : validation.unknown) {
+        spdlog::warn("当前配置含未注册任务类型: index={} type={}（原样保留，不参与执行）",
+            entry.index, entry.type);
+    }
+    if (unknown != nullptr) {
+        *unknown = std::move(validation.unknown);
     }
     out = std::move(validation.normalized);
     return std::nullopt;

@@ -56,13 +56,15 @@ const char* start_queue_error_code(StartQueueError error)
         return "task_not_found";
     case StartQueueError::InfrastPlanUnavailable:
         return "infrast_plan_unavailable";
+    case StartQueueError::UnknownTaskType:
+        return "unknown_task_type";
     }
     return "internal";
 }
 
 nlohmann::json StartQueueResult::error_params() const
 {
-    if (error == StartQueueError::AppendFailed) {
+    if (error == StartQueueError::AppendFailed || error == StartQueueError::UnknownTaskType) {
         return { { "index", index }, { "type", type } };
     }
     if (error == StartQueueError::IndexOutOfRange || error == StartQueueError::InfrastPlanUnavailable) {
@@ -77,8 +79,16 @@ StartQueueResult validate_start_selection(const nlohmann::json& normalized_queue
     if (selection.kind != StartSelectionKind::AllEnabled && selection.index >= normalized_queue.size()) {
         return { StartQueueError::IndexOutOfRange, selection.index };
     }
-    if (selected_indices(normalized_queue, selection).empty()) {
+    auto selected = selected_indices(normalized_queue, selection);
+    if (selected.empty()) {
         return { StartQueueError::NoEnabledTasks };
+    }
+    // 未登记类型不能追加到 core：选区内出现即拒绝启动（未选中或已禁用的未知条目不阻塞）。
+    for (const auto index : selected) {
+        const auto& type = normalized_queue.at(index).at("type").get_ref<const std::string&>();
+        if (find_task_type(type) == nullptr) {
+            return { StartQueueError::UnknownTaskType, index, type };
+        }
     }
     return { };
 }

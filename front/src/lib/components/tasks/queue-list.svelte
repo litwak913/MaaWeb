@@ -77,6 +77,19 @@
 		)
 	);
 
+	/** 未登记类型的条目：只展示与移除，不参与执行（后端同样拒绝启动）。 */
+	const unsupportedIndices = $derived(tasksSession.unsupportedIndices);
+	const unsupportedTypesLabel = $derived.by(() => {
+		const types: string[] = [];
+		for (const index of unsupportedIndices) {
+			const type = tasksSession.queue[index]?.type ?? '';
+			if (type.length > 0 && !types.includes(type)) {
+				types.push(type);
+			}
+		}
+		return types.join(', ');
+	});
+
 	function labelFor(entry: TaskEntry, descriptor: TaskTypeDescriptor | undefined): string {
 		return taskEntryDisplayName(entry, descriptor);
 	}
@@ -213,6 +226,28 @@
 			<p class="text-xs text-muted-foreground">{t('Web.Tasks.QueueLockedHint')}</p>
 		{/if}
 
+		{#if unsupportedIndices.length > 0}
+			<Alert.Root>
+				<TriangleAlertIcon />
+				<Alert.Title>
+					{t('Web.Tasks.UnsupportedAlertTitle', { count: unsupportedIndices.length })}
+				</Alert.Title>
+				<Alert.Description>
+					{t('Web.Tasks.UnsupportedAlertDescription', { types: unsupportedTypesLabel })}
+				</Alert.Description>
+				<Alert.Action>
+					<Button
+						variant="outline"
+						size="sm"
+						disabled={locked}
+						onclick={() => tasksSession.removeUnsupported()}
+					>
+						{t('Web.Tasks.UnsupportedRemoveAll')}
+					</Button>
+				</Alert.Action>
+			</Alert.Root>
+		{/if}
+
 		<div class="min-h-0 flex-1 overflow-y-auto">
 			{#if !tasksSession.loaded}
 				<p class="p-2 text-sm text-muted-foreground">{t('Web.Tasks.Loading')}</p>
@@ -250,8 +285,9 @@
 								total={tasksSession.queue.length}
 								selected={tasksSession.selectedIndex === index}
 								{locked}
-								{canRun}
-								canCopy={!locked && entry.type !== 'StartUp'}
+								canRun={canRun && !tasksSession.isUnsupportedType(entry.type)}
+								canCopy={!locked && entry.type !== 'StartUp' && !unsupportedIndices.includes(index)}
+								unsupported={unsupportedIndices.includes(index)}
 								status={tasksSession.entryStatus(index)}
 								isCurrent={tasksSession.currentEntryIndex === index}
 								label={labelFor(entry, tasksSession.descriptorFor(entry.type))}

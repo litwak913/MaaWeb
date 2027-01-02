@@ -637,6 +637,8 @@ export const enUs = {
 	'Web.Error.NotRunning': 'No task is currently running',
 	'Web.Error.NoEnabledTasks': 'No enabled tasks in the queue',
 	'Web.Error.TaskAppendFailed': 'Failed to add task (#{index} {type})',
+	'Web.Error.UnknownTaskType':
+		'The queue contains an unsupported task type (#{index} {type}); remove or uncheck it first',
 	'Web.Error.StartFailed': 'Failed to start tasks',
 	'Web.Error.StopFailed': 'Failed to stop tasks',
 	'Web.Error.DisconnectFailed': 'Failed to disconnect',
@@ -728,6 +730,17 @@ export const enUs = {
 	'Web.Tasks.Toast.LiveUpdated': 'Live-updated {count} item(s)',
 	'Web.Tasks.JsonAdvanced': 'JSON advanced',
 	'Web.Tasks.RawJsonAdvanced': 'Advanced: edit raw JSON',
+	'Web.Tasks.UnsupportedBadge': 'Unsupported',
+	'Web.Tasks.UnsupportedAlertTitle': '{count} unsupported task type(s) in the queue',
+	'Web.Tasks.UnsupportedAlertDescription':
+		'{types} is not registered in MaaWeb: kept as-is but never executed. Remove them and save, or uncheck them to skip.',
+	'Web.Tasks.UnsupportedRemoveAll': 'Remove all',
+	'Web.Tasks.UnsupportedEntryTitle': 'Unsupported task type',
+	'Web.Tasks.UnsupportedEntryDescription':
+		'"{type}" is not registered in MaaWeb: its parameters are kept as-is, never executed and cannot be edited here. Remove the entry, or keep it unchecked.',
+	'Web.Tasks.UnsupportedRemove': 'Remove this entry',
+	'Web.Tasks.UnsupportedRunBlocked':
+		'Task #{index} ({type}) has an unsupported type; remove or uncheck it before starting',
 	'Web.Tasks.QueueLockedHint':
 		'Queue structure is locked while running; only parameters can be changed.',
 	'Web.Tasks.QueueEmptyHint': 'Use "Add New Task" below to build your queue.',

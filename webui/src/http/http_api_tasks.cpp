@@ -10,8 +10,22 @@
 
 #include <mutex>
 #include <utility>
+#include <vector>
 
 namespace maaweb::webui::http {
+
+namespace {
+
+    nlohmann::json unknown_entries_json(const std::vector<tasks::UnknownTaskEntry>& unknown)
+    {
+        nlohmann::json entries = nlohmann::json::array();
+        for (const tasks::UnknownTaskEntry& item : unknown) {
+            entries.push_back({ { "index", item.index }, { "type", item.type } });
+        }
+        return entries;
+    }
+
+} // namespace
 
 void bind_tasks_api(HttpServerConfig& config, app::DaemonContext ctx)
 {
@@ -20,10 +34,14 @@ void bind_tasks_api(HttpServerConfig& config, app::DaemonContext ctx)
     };
     config.get_tasks = [ctx]() -> ApiReply {
         nlohmann::json queue;
-        if (const auto error = tasks::normalized_current_queue(ctx.config_store.document(), queue)) {
+        std::vector<tasks::UnknownTaskEntry> unknown;
+        if (const auto error
+            = tasks::normalized_current_queue(ctx.config_store.document(), queue, &unknown)) {
             return queue_error_reply(*error);
         }
-        return json_reply(200, nlohmann::json { { "queue", queue } });
+        return json_reply(200,
+            nlohmann::json { { "queue", queue },
+                { "unknown_entries", unknown_entries_json(unknown) } });
     };
     config.put_tasks = [ctx](const std::string& body) -> ApiReply {
         std::lock_guard lock(ctx.runtime_mutex);
@@ -49,12 +67,19 @@ void bind_tasks_api(HttpServerConfig& config, app::DaemonContext ctx)
         const auto doc = ctx.config_store.document();
         const tasks::TaskContext task_context { config::doc_client_type(doc),
             config::doc_is_pc_connection(doc) };
-        tasks::QueueValidation validation = tasks::validate_task_queue(*queue_it, task_context);
+        // 整份保存按 Preserve：客户端回传队列时未登记类型原样保留，
+        // 只有显式移除才会消失（前端提供「移除未知条目」入口）。
+        tasks::QueueValidation validation = tasks::validate_task_queue(
+            *queue_it, task_context, tasks::UnknownTaskType::Preserve);
         if (!validation.ok) {
             spdlog::warn("PUT /api/tasks 队列条目无效: index={} field={} reason={}",
                 validation.index, validation.field, validation.reason);
             return invalid_entry_reply(400, validation.index, validation.field,
                 validation.reason);
+        }
+        for (const tasks::UnknownTaskEntry& item : validation.unknown) {
+            spdlog::warn("PUT /api/tasks 保留未注册任务类型: index={} type={}", item.index,
+                item.type);
         }
         // 自定义基建方案：旧绝对路径在此改写为逻辑 ID，越界或越权路径拒绝落盘。
         if (const auto failure
@@ -84,6 +109,7 @@ void bind_tasks_api(HttpServerConfig& config, app::DaemonContext ctx)
             nlohmann::json {
                 { "queue", validation.normalized },
                 { "live_indices", live_indices },
+                { "unknown_entries", unknown_entries_json(validation.unknown) },
             });
     };
     // 运行中单条目改参（PUT /api/tasks/{index}/params）：整份替换 params；
@@ -133,6 +159,7 @@ void bind_tasks_api(HttpServerConfig& config, app::DaemonContext ctx)
             entry["gui"]["fight"]["stage_plan"][0] = "";
         const tasks::TaskContext task_context { config::doc_client_type(doc),
             config::doc_is_pc_connection(doc) };
+        // 单项改参保持严格：未登记类型没有字段表可校验，一律拒绝（unknown_type）。
         tasks::EntryValidation validation = tasks::validate_task_entry(entry, task_context);
         if (!validation.ok) {
             spdlog::warn("PUT /api/tasks/{}/params 参数无效: field={} reason={}", index,

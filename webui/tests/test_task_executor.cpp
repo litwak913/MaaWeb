@@ -439,6 +439,53 @@ TEST_CASE("validate_start_selection：不依赖连接状态即可拒绝空队列
     CHECK(from_here_none.error == tasks::StartQueueError::NoEnabledTasks);
 }
 
+TEST_CASE("start_task_queue 未登记任务类型：选区内拒绝，未选中/禁用不阻塞")
+{
+    Collector collector;
+    RecordingStub stub(collector.callbacks(), fast_stub());
+    load_and_connect(stub, collector);
+
+    nlohmann::json queue = nlohmann::json::array({
+        enabled_entry("StartUp"),
+        enabled_entry("UserDataUpdate", { { "UpdateOperBox", true } }),
+        { { "type", "DepotMaintain" }, { "enabled", false },
+            { "params", nlohmann::json::object() } },
+        enabled_entry("Award"),
+    });
+
+    tasks::TaskRunTracker tracker;
+    const auto all = tasks::start_task_queue(stub, queue, tracker, { }, "Official");
+    CHECK(all.error == tasks::StartQueueError::UnknownTaskType);
+    CHECK(all.index == 1);
+    CHECK(all.type == "UserDataUpdate");
+    CHECK(std::string(tasks::start_queue_error_code(all.error)) == "unknown_task_type");
+    CHECK(all.error_params()
+        == nlohmann::json { { "index", 1 }, { "type", "UserDataUpdate" } });
+    CHECK_FALSE(stub.clear_requested); // 拒绝发生在清空/追加之前
+    CHECK(stub.appended.empty());
+    CHECK(tracker.active_tasks().empty());
+
+    // 单次运行未知条目同样拒绝。
+    const auto once = tasks::start_task_queue(
+        stub, queue, tracker, { tasks::StartSelectionKind::Once, 1 }, "Official");
+    CHECK(once.error == tasks::StartQueueError::UnknownTaskType);
+    CHECK(stub.appended.empty());
+
+    // 选区只校验不依赖连接状态。
+    CHECK(tasks::validate_start_selection(queue, { }).error
+        == tasks::StartQueueError::UnknownTaskType);
+
+    // 未知条目禁用后不参与选区：其余任务照常执行。
+    queue[1]["enabled"] = false;
+    CHECK(tasks::validate_start_selection(queue, { }).error == tasks::StartQueueError::None);
+    REQUIRE(tasks::start_task_queue(stub, queue, tracker, { }, "Official").ok());
+    REQUIRE(stub.appended.size() == 2);
+    CHECK(stub.appended[0].type == "StartUp");
+    CHECK(stub.appended[1].type == "Award");
+    REQUIRE(collector.wait_for_msg(AsstMsg::AllTasksCompleted));
+    CHECK(eventually_true([&] { return !stub.running(); }));
+}
+
 TEST_CASE("start_task_queue Once/FromHere 边界：越界与无启用项拒绝且不触碰 core")
 {
     Collector collector;

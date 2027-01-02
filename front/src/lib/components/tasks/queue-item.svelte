@@ -51,6 +51,7 @@
 		locked,
 		canRun,
 		canCopy,
+		unsupported = false,
 		label,
 		status,
 		isCurrent,
@@ -70,6 +71,8 @@
 		locked: boolean;
 		canRun: boolean;
 		canCopy: boolean;
+		/** 未在 daemon 注册的类型：仅展示与移除，不参与执行 */
+		unsupported?: boolean;
 		label: string;
 		status: EntryRunStatus;
 		isCurrent: boolean;
@@ -132,6 +135,14 @@
 						class="shrink-0 rounded border border-dashed px-1 text-[10px] leading-4 text-muted-foreground"
 					>
 						{t('Web.Tasks.Disabled')}
+					</span>
+				{/if}
+				{#if unsupported}
+					<span
+						title={t('Web.Tasks.UnsupportedEntryTitle')}
+						class="shrink-0 rounded border border-dashed border-amber-500/60 px-1 text-[10px] leading-4 text-amber-700 dark:text-amber-300"
+					>
+						{t('Web.Tasks.UnsupportedBadge')}
 					</span>
 				{/if}
 				{#if status !== 'idle' && statusLabel}

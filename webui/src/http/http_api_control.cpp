@@ -147,6 +147,10 @@ namespace {
             case StartQueueError::InfrastPlanUnavailable:
                 spdlog::warn("POST /api/start 拒绝：基建方案不可用 index={}", result.index);
                 return error_reply(409, code, result.error_params());
+            case StartQueueError::UnknownTaskType:
+                spdlog::warn("POST /api/start 拒绝：选区含未注册任务类型 index={} type={}",
+                    result.index, result.type);
+                return error_reply(409, code, result.error_params());
             case StartQueueError::AppendFailed:
             case StartQueueError::StartFailed:
                 return error_reply(502, code, result.error_params());
