@@ -8,7 +8,7 @@ Windows、Linux 已接入。默认关窗退出，系统最小化行为不变。�
 
 | 阶段 | 实现 | 验收 |
 | --- | --- | --- |
-| T1 | vcpkg 固定 SDL 3.4.22，关闭默认 features，Linux 保留 dbus。CMakeRC 嵌入由 favicon.svg 转换的透明 64×64 PNG。WebView 主循环每 50 ms 防重入地泵送 SDL 事件 | Linux、Windows 均已验证仅初始化 events |
+| T1 | vcpkg 固定 SDL 3.4.22，关闭默认 features，Linux 保留 dbus 并在顶层声明 `default-features: false` 关闭 dbus 默认 `systemd` feature。CMakeRC 嵌入由 favicon.svg 转换的透明 64×64 PNG。WebView 主循环每 50 ms 防重入地泵送 SDL 事件 | Linux、Windows 均已验证仅初始化 events |
 | T2 | entry 单工作线程通过 CurlHttpClient 直连，首次立即查询，每 2 秒刷新；无正文启停，控制优先、禁止重复、不重试，完成后刷新。主线程更新菜单，失败原因记录 stderr 并显示 10 秒 | 回环测试及 Stub 通过 |
 | T3 | Windows 子类化处理 WM_CLOSE 和会话结束；Linux 使用 GTK3 delete-event、destroy、hide 和 present。托盘不可用时禁止隐藏 | Linux、Windows 实测见下 |
 | T4 | 200/503 状态头 X-MaaWeb-Pid 与子进程 PID 匹配才拥有 daemon，含 15 秒兜底。退出取消请求并回收工作线程，存活子进程按 X-MaaWeb-Expected-Pid 条件停机，错配返回 409 | 回环测试覆盖装载中、已就绪、缺失及错误 PID。真实慢装载超过 15 秒待复测 |

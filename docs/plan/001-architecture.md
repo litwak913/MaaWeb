@@ -369,7 +369,7 @@ Windows 和 Linux 托盘验收见 [024](024-sdl3-tray.md)。WebView 依赖由仓
 
 ### 依赖与链接（D24）
 
-- 托盘使用 vcpkg `sdl3`，在 `vcpkg.json` 以 `overrides` 显式 pin `3.4.22`（当前 baseline `ab416f89` 即该版本），声明 `default-features: false` + Linux `features: [{ name: "dbus", platform: "linux" }]`，不引入 alsa/pulseaudio/pipewire/wayland/x11 等默认依赖。Linux 托盘使用 GTK3 AppIndicator， 不需要 X11/Wayland 窗口后端，portfile 关于未启用窗口后端的提示可忽略。禁止用本地 SDL 源码 `add_subdirectory` 或 FetchContent，也不用 `overlay-ports` 切 preview 版。
+- 托盘使用 vcpkg `sdl3`，在 `vcpkg.json` 以 `overrides` 显式 pin `3.4.22`（当前 baseline `ab416f89` 即该版本），声明 `default-features: false` + Linux `features: [{ name: "dbus", platform: "linux" }]`，不引入 alsa/pulseaudio/pipewire/wayland/x11 等默认依赖；另在顶层显式声明 `{ "name": "dbus", "default-features": false, "platform": "linux" }` 关闭 dbus 的默认 `systemd` feature（避免拉入 libsystemd 及其依赖链，SDL 仅需客户端 libdbus）。Linux 托盘使用 GTK3 AppIndicator， 不需要 X11/Wayland 窗口后端，portfile 关于未启用窗口后端的提示可忽略。禁止用本地 SDL 源码 `add_subdirectory` 或 FetchContent，也不用 `overlay-ports` 切 preview 版。
 - `desktop` 私有链接 `SDL3::SDL3`，公开头不暴露 SDL 类型。D25/D26 发布预设静态链接第三方依赖。开发时如使用动态 SDL，`--no-gui` 也需能加载该库，但不初始化 SDL。
 - 仅在包含 SDL 头的 `.cpp` 中、包含前定义 `SDL_MAIN_HANDLED`（不放进公开头文件，不影响 `entry` 的 `wmain`）；主线程首次初始化前调 `SDL_SetMainReady()`，再 `SDL_Init(SDL_INIT_EVENTS)`，**不启用 `SDL_INIT_VIDEO`**（避免 SDL 触碰 Cocoa `NSApp` delegate / 视频窗口后端）。所有托盘 API 与 `SDL_PumpEvents()` 都在主线程执行。
 
