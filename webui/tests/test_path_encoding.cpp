@@ -3,6 +3,7 @@
 #include "core/core_paths.h"
 #include "http/http_server.h"
 #include "main/logging.h"
+#include "tasks/queue_control.h"
 #include "test_util.h"
 #include "util/file_io.h"
 #include "util/path_encoding.h"
@@ -22,6 +23,7 @@ namespace {
 
 namespace app = maaweb::webui::app;
 namespace cfg = maaweb::webui::config;
+namespace tasks = maaweb::webui::tasks;
 namespace core = maaweb::webui::core;
 namespace http = maaweb::webui::http;
 namespace util = maaweb::webui::util;
@@ -127,7 +129,7 @@ TEST_CASE("非 ASCII 路径：原子写 .bak、ConfigStore 读写恢复与 probe
 
     auto next = store.document();
     next["listen"]["port"] = 19527;
-    const auto applied = store.apply(next);
+    const auto applied = tasks::ConfigUpdate(next).apply(store);
     REQUIRE_MESSAGE(applied.ok, applied.error);
 
     auto backup = file;

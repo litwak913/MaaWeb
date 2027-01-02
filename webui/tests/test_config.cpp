@@ -3,6 +3,7 @@
 
 #include "http/http_api.h"
 #include "main/options.h"
+#include "tasks/queue_control.h"
 #include "test_util.h"
 
 #include <doctest/doctest.h>
@@ -20,6 +21,7 @@
 namespace {
 
 namespace cfg = maaweb::webui::config;
+namespace tasks = maaweb::webui::tasks;
 using maaweb::test::make_doc;
 using maaweb::test::read_text;
 using maaweb::test::TempDir;
@@ -73,15 +75,15 @@ TEST_CASE("connection：新字段可选，校验类型与历史上限，允许�
     auto doc = make_doc("127.0.0.1", 9527, "token");
     auto& conn = doc["connection"];
     conn = { { "future", 1 }, { "config", "Custom" }, { "address_history", { "1", "2", "3", "4", "5" } } };
-    CHECK(cfg::validate_config(doc).ok);
+    CHECK(cfg::validate_config_fields(doc).ok);
     conn["address_history"].push_back("6");
-    CHECK_FALSE(cfg::validate_config(doc).ok);
+    CHECK_FALSE(cfg::validate_config_fields(doc).ok);
     conn["address_history"] = { 1 };
-    CHECK_FALSE(cfg::validate_config(doc).ok);
+    CHECK_FALSE(cfg::validate_config_fields(doc).ok);
     conn = { { "adb_lite", "true" } };
-    CHECK_FALSE(cfg::validate_config(doc).ok);
+    CHECK_FALSE(cfg::validate_config_fields(doc).ok);
     conn = { { "config", false } };
-    CHECK_FALSE(cfg::validate_config(doc).ok);
+    CHECK_FALSE(cfg::validate_config_fields(doc).ok);
 }
 
 TEST_CASE("third_party：旧配置不迁移，回写只改空 ID，整份 PUT 仍可覆盖")
@@ -109,7 +111,7 @@ TEST_CASE("third_party：旧配置不迁移，回写只改空 ID，整份 PUT �
 
     doc["game"]["client_type"] = "Official";
     doc["third_party"] = { { "report_to_penguin", false }, { "future", 9 }, { "penguin_id", "" } };
-    REQUIRE(store.apply(doc).ok);
+    REQUIRE(tasks::ConfigUpdate(doc).apply(store).ok);
     CHECK_FALSE(store.is_txwy());
     CHECK_FALSE(cfg::doc_third_party_bool(store.document(), "report_to_penguin", true));
     bool first = false, second = false;
@@ -137,7 +139,7 @@ TEST_CASE("third_party：PUT 拒绝类型错误，启动保留旧文件中的非
         write_text(file, doc.dump());
         cfg::ConfigStore store(file);
         REQUIRE(store.load_and_init().ok);
-        const auto result = store.apply(doc);
+        const auto result = tasks::ConfigUpdate(doc).apply(store);
         CHECK(result.status == 400);
         CHECK(result.code == "config_third_party_invalid");
         CHECK_FALSE(store.update_third_party_id_if_empty("penguin_id", "value"));
@@ -317,13 +319,23 @@ TEST_CASE("PUT 整份替换：未知字段透传且重启仍在")
     nlohmann::json body = store.document();
     body["future_field"] = nlohmann::json { { "nested", 7 } }; // 未知顶层字段
     body["listen"]["port"] = 9528;
-    REQUIRE(store.apply(body).ok);
+    body["task_queue"] = nlohmann::json::parse(R"([
+        {"type":"Fight","name":"  Test  "},
+        {"type":"NoSuchTaskType","enabled":false,"params":{"x":1},"name":"  Raw  "}
+    ])");
+    const tasks::ConfigUpdate update(body);
+    REQUIRE(update.validation().ok);
+    CHECK(update.queue().at(0).at("name") == "Test");
+    CHECK(update.queue().at(1) == body.at("task_queue").at(1));
+    REQUIRE(update.apply(store).ok);
+    CHECK(store.document() == update.document());
     CHECK(store.document()["listen"]["port"] == 9528);
     CHECK(store.document()["future_field"]["nested"] == 7);
 
     // "重启仍生效"：新 store 从磁盘重读
     cfg::ConfigStore reloaded { file };
     REQUIRE(reloaded.load_and_init().ok);
+    CHECK(reloaded.document() == update.document());
     CHECK(reloaded.document()["listen"]["port"] == 9528);
     CHECK(reloaded.document()["future_field"]["nested"] == 7);
 }
@@ -370,7 +382,7 @@ TEST_CASE("PUT 校验拒绝：400 且内存不变")
             "config_client_type_invalid" }, // 客户端类型非法
     };
     for (const auto& bad : bad_cases) {
-        const auto result = store.apply(bad.body);
+        const auto result = tasks::ConfigUpdate(bad.body).apply(store);
         CHECK_FALSE(result.ok);
         CHECK(result.status == 400);
         CHECK(result.code == bad.code);
@@ -387,7 +399,7 @@ TEST_CASE("PUT 校验拒绝：400 且内存不变")
     CHECK(store.document() == before); // 校验失败不落内存
 }
 
-TEST_CASE("validate_config：完整纯校验与 apply 一致，覆盖 task_queue（C9）")
+TEST_CASE("ConfigUpdate：基础字段和队列按顺序校验，直接提交也不能跳过校验")
 {
     TempDir tmp;
     const auto file = tmp.path / "maaweb.json";
@@ -395,25 +407,21 @@ TEST_CASE("validate_config：完整纯校验与 apply 一致，覆盖 task_queue
     REQUIRE(store.load_and_init().ok);
     const auto before = store.document();
 
-    nlohmann::json valid = before;
-    valid["game"] = { { "client_type", "Bilibili" } };
-    valid["task_queue"] = nlohmann::json::array(
-        { { { "type", "Fight" }, { "enabled", true }, { "params", nlohmann::json::object() } } });
-    CHECK(cfg::validate_config(valid).ok);
-    CHECK(cfg::validate_config(before).ok);
+    auto missing_queue = before;
+    missing_queue.erase("task_queue");
+    const tasks::ConfigUpdate missing(missing_queue);
+    REQUIRE(missing.validation().ok);
+    CHECK(missing.queue() == nlohmann::json::array());
+    CHECK(missing.document() == missing_queue);
 
     nlohmann::json non_array_queue = before;
     non_array_queue["task_queue"] = nlohmann::json::object();
+    nlohmann::json null_queue = before;
+    null_queue["task_queue"] = nullptr;
 
     nlohmann::json bad_entry_queue = before;
     bad_entry_queue["task_queue"] = nlohmann::json::array(
         { nlohmann::json { { "type", "Fight" }, { "params", "bad" } } });
-
-    // 未登记的任务类型原样保留，不整份拒绝（导入 WPF 队列的兼容路径）。
-    nlohmann::json unknown_type_queue = before;
-    unknown_type_queue["task_queue"] = nlohmann::json::array(
-        { nlohmann::json { { "type", "NoSuchTaskType" }, { "params", { { "x", 1 } } } } });
-    CHECK(cfg::validate_config(unknown_type_queue).ok);
 
     nlohmann::json bad_game = before;
     bad_game["game"] = nlohmann::json::array();
@@ -430,17 +438,19 @@ TEST_CASE("validate_config：完整纯校验与 apply 一致，覆盖 task_queue
               { "listen", { { "host", "h" }, { "port", 99999 } } } },
             "config_listen_invalid" },
         { non_array_queue, "invalid_task_queue" },
+        { null_queue, "invalid_task_queue" },
         { bad_entry_queue, "invalid_task_entry" },
         { bad_game, "config_game_invalid" },
     };
     for (const auto& bad : bad_cases) {
-        const auto checked = cfg::validate_config(bad.body);
+        const tasks::ConfigUpdate update(bad.body);
+        const auto& checked = update.validation();
         CHECK_FALSE(checked.ok);
         CHECK(checked.status == 400);
         CHECK(checked.code == bad.code);
         CHECK(checked.params.is_object());
 
-        const auto applied = store.apply(bad.body);
+        const auto applied = update.apply(store);
         CHECK_FALSE(applied.ok);
         CHECK(applied.status == checked.status);
         CHECK(applied.code == checked.code);
@@ -448,15 +458,37 @@ TEST_CASE("validate_config：完整纯校验与 apply 一致，覆盖 task_queue
         CHECK(store.document() == before);
     }
 
-    const auto entry_err = cfg::validate_config(bad_entry_queue);
+    CHECK_FALSE(std::filesystem::exists(file.string() + ".bak"));
+    CHECK(nlohmann::json::parse(read_text(file)) == before);
+    const auto entry_err = tasks::ConfigUpdate(bad_entry_queue).validation();
     CHECK(entry_err.params.at("index") == 0);
     CHECK(entry_err.params.at("field") == "params");
     CHECK(entry_err.params.at("reason") == "invalid_params_type");
 
     // 多个错误并存时按固定顺序返回首个错误码
-    nlohmann::json multi = bad_game;
+    auto multi = bad_entry_queue;
+    multi["third_party"] = false;
+    multi["connection"] = false;
+    multi["game"] = false;
+    multi["listen"]["token"] = false;
     multi["listen"]["port"] = 0;
-    CHECK(cfg::validate_config(multi).code == "config_listen_invalid");
+    multi["gui"] = false;
+    multi["version"] = 2;
+    CHECK(tasks::ConfigUpdate(multi).validation().code == "config_version_unsupported");
+    multi["version"] = 1;
+    CHECK(tasks::ConfigUpdate(multi).validation().code == "config_gui_invalid");
+    multi.erase("gui");
+    CHECK(tasks::ConfigUpdate(multi).validation().code == "config_listen_invalid");
+    multi["listen"]["port"] = 9527;
+    CHECK(tasks::ConfigUpdate(multi).validation().code == "config_token_invalid");
+    multi["listen"].erase("token");
+    CHECK(tasks::ConfigUpdate(multi).validation().code == "config_game_invalid");
+    multi.erase("game");
+    CHECK(tasks::ConfigUpdate(multi).validation().code == "config_connection_invalid");
+    multi.erase("connection");
+    CHECK(tasks::ConfigUpdate(multi).validation().code == "config_third_party_invalid");
+    multi.erase("third_party");
+    CHECK(tasks::ConfigUpdate(multi).validation().code == "invalid_task_entry");
 }
 
 TEST_CASE(".bak 每次落盘前滚动")
@@ -469,7 +501,7 @@ TEST_CASE(".bak 每次落盘前滚动")
 
     nlohmann::json second = first;
     second["listen"]["port"] = 9530;
-    REQUIRE(store.apply(second).ok);
+    REQUIRE(tasks::ConfigUpdate(second).apply(store).ok);
 
     // .bak 即上一版文档
     const auto bak = nlohmann::json::parse(read_text(file.string() + ".bak"));
@@ -489,7 +521,7 @@ TEST_CASE("写盘失败：启动不拒启、PUT 500 且内存不变")
     const auto before = store.document();
     CHECK(is_hex32(before["listen"]["token"].get<std::string>())); // token 留内存
 
-    const auto applied = store.apply(before);
+    const auto applied = tasks::ConfigUpdate(before).apply(store);
     CHECK_FALSE(applied.ok);
     CHECK(applied.status == 500);
     CHECK(applied.code == "config_write_failed");
@@ -599,9 +631,9 @@ TEST_CASE("gui.close_to_tray 只接受布尔值并允许未知字段")
 {
     auto doc = make_doc("127.0.0.1", 9527, "");
     doc["gui"] = { { "future", 3 }, { "close_to_tray", false } };
-    CHECK(cfg::validate_config(doc).ok);
+    CHECK(cfg::validate_config_fields(doc).ok);
     doc["gui"]["close_to_tray"] = "true";
-    CHECK_FALSE(cfg::validate_config(doc).ok);
+    CHECK_FALSE(cfg::validate_config_fields(doc).ok);
     doc["gui"] = nullptr;
-    CHECK_FALSE(cfg::validate_config(doc).ok);
+    CHECK_FALSE(cfg::validate_config_fields(doc).ok);
 }

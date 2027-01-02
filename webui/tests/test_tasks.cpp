@@ -480,7 +480,7 @@ TEST_CASE("apply_task_queue：只替换 task_queue 槽位、保留未知字段�
     auto doc = store.document();
     doc["custom_unknown"] = { { "keep", true } };
     doc["task_queue"] = nlohmann::json::array({ { { "type", "Fight" } } });
-    REQUIRE(store.apply(doc).ok);
+    REQUIRE(tasks::ConfigUpdate(doc).apply(store).ok);
 
     const nlohmann::json queue = nlohmann::json::array({
         { { "type", "StartUp" }, { "enabled", false }, { "params", { { "account_name", "x" } } } },
@@ -874,14 +874,15 @@ TEST_CASE("队列热更新：下发被拒或写盘失败时补偿已受理的改
     };
     TempDir tmp;
     const auto file = tmp.path / "maaweb.json";
-    cfg::ConfigStore store { file };
-    REQUIRE(store.load_and_init().ok);
-    auto before = store.document();
+    // 旧文件保留缺省 enabled 和旧关卡名，补偿使用规范化后的旧参数。
+    auto before = maaweb::test::make_doc("127.0.0.1", 9527, "token");
     before["game"]["client_type"] = "YoStarEN";
     auto& queue = before["task_queue"];
     queue = json(5, { { "type", "Fight" }, { "params", { { "stage", "LS-6" } } } });
     queue[2]["params"]["stage"] = "CE-6";
-    REQUIRE(store.apply(before).ok);
+    write_text(file, before.dump());
+    cfg::ConfigStore store { file };
+    REQUIRE(store.load_and_init().ok);
 
     std::unique_ptr<core::MaaCoreAdapter> adapter = std::make_unique<ParamStub>(core::CoreCallbacks { });
     auto& stub = static_cast<ParamStub&>(*adapter);
@@ -909,6 +910,27 @@ TEST_CASE("队列热更新：下发被拒或写盘失败时补偿已受理的改
         CHECK(store.document() == before);
         CHECK(json::parse(read_text(file)) == before);
     };
+    SUBCASE("整份配置末条校验失败时不下发前面的改动")
+    {
+        next.back()["params"] = false;
+        const auto reply = api.put_config(incoming.dump());
+        CHECK(reply.status == 400);
+        CHECK(json::parse(reply.body).at("params").at("index") == 4);
+        CHECK(stub.calls.empty());
+        check_unchanged();
+    }
+    SUBCASE("整份配置只下发变化项，派生字段不回写")
+    {
+        next[1]["params"]["server"] = "CN";
+        const auto reply = api.put_config(incoming.dump());
+        REQUIRE(reply.status == 200);
+        CHECK(stub.calls == Calls { { 17, new_params }, { 21, new_params } });
+        const auto saved = json::parse(reply.body);
+        CHECK(saved.at("live_indices") == json::array({ 1, 2 }));
+        CHECK(saved.at("config") == store.document());
+        CHECK(saved.at("config") == json::parse(read_text(file)));
+        CHECK_FALSE(saved.at("config").at("task_queue").at(1).at("params").contains("server"));
+    }
     SUBCASE("本轮选关和临时碎石在热更新与补偿中保持不变")
     {
         auto current = tasks::validate_task_queue(queue).normalized;
@@ -1211,6 +1233,17 @@ TEST_CASE("StartUp：任务队列 API 按全局连接模式与客户端清理账
     using nlohmann::json;
     TempDir tmp;
     const auto file = tmp.path / "maaweb.json";
+    const json startup = json::parse(R"({
+        "type":"StartUp","enabled":true,
+        "params":{"account_name":"  acc  ","start_game_enabled":true,
+          "AccountSwitchEnabled":true,"future_key":7},
+        "gui":{"startup":{"account_switch_enabled":true},"future":1}})");
+    const auto queue = json::array({ startup });
+
+    auto stale = maaweb::test::make_doc("127.0.0.1", 9527, "token");
+    stale["connection"]["config"] = "PC";
+    stale["task_queue"] = queue;
+    write_text(file, stale.dump());
     cfg::ConfigStore store { file };
     REQUIRE(store.load_and_init().ok);
     std::unique_ptr<core::MaaCoreAdapter> adapter = std::make_unique<core::CoreStub>(core::CoreCallbacks { });
@@ -1223,12 +1256,11 @@ TEST_CASE("StartUp：任务队列 API 按全局连接模式与客户端清理账
     http::bind_tasks_api(api, ctx);
     http::bind_config_api(api, ctx, { });
 
-    const json startup = json::parse(R"({
-        "type":"StartUp","enabled":true,
-        "params":{"account_name":"  acc  ","start_game_enabled":true,
-          "AccountSwitchEnabled":true,"future_key":7},
-        "gui":{"startup":{"account_switch_enabled":true},"future":1}})");
-    const auto queue = json::array({ startup });
+    // GET 按当前全局设置清理旧配置，不改写原文。
+    const auto read = json::parse(api.get_tasks().body).at("queue").at(0).at("params");
+    CHECK_FALSE(read.contains("account_name"));
+    CHECK(read.at("start_game_enabled") == false);
+    CHECK(store.document() == stale);
 
     // PC 连接：清空账号名、强制不启动客户端；params 内 GUI 键剥离。
     auto doc = store.document();
@@ -1265,20 +1297,7 @@ TEST_CASE("StartUp：任务队列 API 按全局连接模式与客户端清理账
     CHECK(official_entry.at("params").at("account_name") == "acc");
     CHECK(official_entry.at("params").at("start_game_enabled") == true);
 
-    // GET 读取旧配置时也按当前全局设置清理（不依赖前端）。
-    auto stale = store.document();
-    stale["connection"]["config"] = "PC";
-    stale["task_queue"] = queue;
-    REQUIRE(store.apply(stale).ok);
-    const auto read = json::parse(api.get_tasks().body).at("queue").at(0).at("params");
-    CHECK_FALSE(read.contains("account_name"));
-    CHECK(read.at("start_game_enabled") == false);
-
     // 单项改参同样按上下文规范化。
-    auto general = store.document();
-    general["connection"]["config"] = "General";
-    general["game"]["client_type"] = "Official";
-    REQUIRE(store.apply(general).ok);
     const auto single = api.put_task_params(0, json { { "params", { { "account_name", "  y  " }, { "start_game_enabled", true } } } }.dump());
     REQUIRE(single.status == 200);
     CHECK(json::parse(single.body).at("entry").at("params").at("account_name") == "y");

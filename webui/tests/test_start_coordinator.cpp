@@ -165,11 +165,16 @@ struct Harness {
     RecordingStub* stub = nullptr;
 
     explicit Harness(std::chrono::milliseconds step = std::chrono::milliseconds(20),
-        bool start_bus = true)
+        bool start_bus = true, const nlohmann::json& legacy_queue = nullptr)
         : store(dir.path / "maaweb.json")
     {
+        if (!legacy_queue.is_null()) {
+            auto doc = maaweb::test::make_doc("127.0.0.1", 9527, "token");
+            doc["connection"] = connection_doc("127.0.0.1:5555");
+            doc["task_queue"] = legacy_queue;
+            maaweb::test::write_text(dir.path / "maaweb.json", doc.dump());
+        }
         REQUIRE(store.load_and_init().ok);
-        REQUIRE(store.apply(store.document()).ok);
         event_bus = std::make_unique<bus::EventBus>(log.sink(), nullptr,
             bus::EventNormalizer { std::bind_front(&tasks::TaskRunTracker::observe, &tracker) });
         bus::EventBus* const bus_ptr = event_bus.get();
@@ -225,7 +230,7 @@ struct Harness {
     {
         nlohmann::json doc = store.document();
         doc["connection"] = conn;
-        REQUIRE(store.apply(doc).ok);
+        REQUIRE(tasks::ConfigUpdate(doc).apply(store).ok);
     }
 };
 
@@ -385,7 +390,7 @@ TEST_CASE("POST /api/start：自动连接预检与直接启动的错误响应一
     auto doc = h.store.document();
     doc["task_queue"] = enabled_queue();
     doc["task_queue"][1]["enabled"] = false;
-    REQUIRE(h.store.apply(doc).ok);
+    REQUIRE(tasks::ConfigUpdate(doc).apply(h.store).ok);
 
     const auto check = [&](const char* body, int status, const nlohmann::json& expected) {
         CAPTURE(body);
@@ -457,7 +462,7 @@ TEST_CASE("StartCoordinator：自动连接成功后按队列启动任务")
         harness.set_connection(connection_doc("127.0.0.1:5555"));
         auto doc = harness.store.document();
         doc["game"] = { { "client_type", "YoStarEN" } };
-        REQUIRE(harness.store.apply(doc).ok);
+        REQUIRE(tasks::ConfigUpdate(doc).apply(harness.store).ok);
 
         core::AsyncCallId call_id = 0;
         {
@@ -653,7 +658,7 @@ TEST_CASE("Copilot API：原始作业上传、类型选择、临时任务与自�
     http::bind_copilot_api(api, ctx, h.dir.path);
     auto doc = h.store.document();
     doc["task_queue"] = enabled_queue();
-    REQUIRE(h.store.apply(doc).ok);
+    REQUIRE(tasks::ConfigUpdate(doc).apply(h.store).ok);
     const Json upload = {
         { "filename", "测试.json" },
         { "content", R"({"stage_name":"main_01-07","actions":[]})" },
@@ -772,7 +777,7 @@ TEST_CASE("Fight：直接与自动连接启动遵守选区、周计划、一次�
     doc["task_queue"] = Json::parse(R"([
         {"type":"Fight","enabled":true,"params":{},"gui":{"fight":{"use_weekly_schedule":true,"weekly_schedule":[]}}},
         {"type":"Fight","enabled":true,"params":{"stage":"1-7","medicine":5}}])");
-    REQUIRE(h.store.apply(doc).ok);
+    REQUIRE(tasks::ConfigUpdate(doc).apply(h.store).ok);
     const Json once = { { "index", 1 }, { "count", 2 }, { "entry", doc.at("task_queue").at(1) } };
     Json body = { { "fight_stone_once", Json::array({ once }) } };
     SUBCASE("无可执行任务在连接前跳过")
@@ -826,8 +831,12 @@ TEST_CASE("Fight：直接与自动连接启动遵守选区、周计划、一次�
 TEST_CASE("Recruit：一次性加急许可按选区注入、校验快照且不落盘，自动连接沿用")
 {
     using Json = nlohmann::json;
-    Harness h(std::chrono::milliseconds(30));
-    h.set_connection(connection_doc("127.0.0.1:5555"));
+    const auto legacy_queue = Json::parse(R"([
+        {"type":"Recruit","enabled":true,"params":{"select":[4],"confirm":[3,4],"expedite":true}},
+        {"type":"Award","enabled":true,"params":{}},
+        {"type":"Recruit","enabled":true,"params":{"select":[4],"confirm":[4]}}
+    ])");
+    Harness h(std::chrono::milliseconds(30), true, legacy_queue);
     const std::function<void()> shutdown;
     http::HttpServerConfig api;
     const maaweb::webui::app::DaemonContext ctx {
@@ -835,13 +844,6 @@ TEST_CASE("Recruit：一次性加急许可按选区注入、校验快照且不�
     };
     http::bind_control_api(api, ctx);
     http::bind_tasks_api(api, ctx);
-    auto doc = h.store.document();
-    doc["task_queue"] = Json::parse(R"([
-        {"type":"Recruit","enabled":true,"params":{"select":[4],"confirm":[3,4],"expedite":true}},
-        {"type":"Award","enabled":true,"params":{}},
-        {"type":"Recruit","enabled":true,"params":{"select":[4],"confirm":[4]}}
-    ])");
-    REQUIRE(h.store.apply(doc).ok);
     const auto before = h.store.document();
     const auto listed = Json::parse(api.get_tasks().body).at("queue");
     REQUIRE(listed.size() == 3);
@@ -915,10 +917,54 @@ TEST_CASE("Recruit：一次性加急许可按选区注入、校验快照且不�
     CHECK_FALSE(h.log.by_type("completed").empty());
 }
 
+TEST_CASE("PUT /api/config：空闲时能修复损坏的旧队列，响应和落盘共用规范化结果")
+{
+    using Json = nlohmann::json;
+    Harness h(std::chrono::milliseconds(20), true, Json::object());
+    const auto file = h.dir.path / "maaweb.json";
+    const auto before = h.store.document();
+    REQUIRE(before.at("task_queue").is_object());
+    const auto probe = cfg::read_config_readonly(file);
+    REQUIRE(probe.ok);
+    CHECK(probe.doc == before);
+    CHECK_FALSE(h.store.snapshot_for_update(false).contains("task_queue"));
+
+    http::HttpServerConfig api;
+    const std::function<void()> shutdown;
+    int resolutions = 0;
+    const tasks::InfrastPlanResolver resolve = [&](std::string_view name, std::string&) {
+        ++resolutions;
+        CHECK(name == "/old/plan.json");
+        return tasks::InfrastPlanTarget { "builtin/plan.json", "/old/plan.json", 1 };
+    };
+    http::bind_config_api(api, { h.runtime_mutex, h.store, h.adapter, h.tracker, *h.coordinator,
+        shutdown, nullptr, h.dir.path, { }, resolve }, { });
+
+    auto request = before;
+    request["future"] = { { "key", 7 } };
+    request["task_queue"] = Json::parse(R"([
+        {"type":"Infrast","params":{"mode":10000,"facility":["Mfg"],"filename":"/old/plan.json"}},
+        {"type":"Fight","name":"  LS  ","params":{"stage":"LS-6","server":"US","future":3}}
+    ])");
+    auto expected = request;
+    expected["task_queue"] = Json::parse(R"([
+        {"type":"Infrast","enabled":true,"params":{"mode":10000,"facility":["Mfg"],"filename":"builtin/plan.json"}},
+        {"type":"Fight","enabled":true,"name":"LS","params":{"stage":"LS","future":3}}
+    ])");
+    const auto saved = api.put_config(request.dump());
+    REQUIRE(saved.status == 200);
+    CHECK(resolutions == 1);
+    CHECK(Json::parse(saved.body).at("config") == expected);
+    CHECK(h.store.document() == expected);
+    CHECK(Json::parse(maaweb::test::read_text(file)) == expected);
+    CHECK(Json::parse(maaweb::test::read_text(h.dir.path / "maaweb.json.bak")) == before);
+}
+
 TEST_CASE("配置保存：自动连接期间按规范化队列判断改动")
 {
     using Json = nlohmann::json;
-    Harness h;
+    const auto legacy_queue = Json::parse(R"([{"type":"Award"},{"type":"StartUp"}])");
+    Harness h(std::chrono::milliseconds(20), true, legacy_queue);
     http::HttpServerConfig api;
     const std::function<void()> shutdown;
     const maaweb::webui::app::DaemonContext ctx {
@@ -926,11 +972,8 @@ TEST_CASE("配置保存：自动连接期间按规范化队列判断改动")
     };
     http::bind_config_api(api, ctx, { });
     h.stub->fault = RecordingStub::Fault::PauseConnect;
-    h.set_connection(connection_doc("127.0.0.1:5555"));
-    auto doc = h.store.document();
-    doc["task_queue"] = Json::parse(R"([{"type":"Award"},{"type":"StartUp"}])");
-    REQUIRE(h.store.apply(doc).ok);
-    const auto validated = tasks::validate_task_queue(doc["task_queue"]);
+    REQUIRE(h.store.document().at("task_queue") == legacy_queue);
+    const auto validated = tasks::validate_task_queue(legacy_queue);
     REQUIRE(validated.ok);
     {
         std::lock_guard lock(h.runtime_mutex);
@@ -945,6 +988,8 @@ TEST_CASE("配置保存：自动连接期间按规范化队列判断改动")
     request["gui"] = { { "layout", "compact" } };
     auto reply = api.put_config(request.dump());
     REQUIRE(reply.status == 200);
+
+    CHECK(h.store.document().at("task_queue") == validated.normalized);
 
     // 显式默认值与当前规范化结果等价。
     request = h.store.document();
@@ -962,6 +1007,10 @@ TEST_CASE("配置保存：自动连接期间按规范化队列判断改动")
         CHECK(Json::parse(result.body).at("error") == error);
         CHECK(h.store.document() == saved);
     };
+    request = saved;
+    request.erase("task_queue");
+    rejected(request, 409, "task_running");
+
     request = saved;
     request["task_queue"][0]["params"]["award"] = false;
     rejected(request, 409, "task_running");
@@ -1138,9 +1187,20 @@ TEST_CASE("Infrast：写入规范化、启动预检、绝对路径下发与运�
                         0, Json { { "params", entry("/etc/passwd", 0).at("params") } }.dump()),
             "params.filename", "infrast_plan_out_of_scope");
         auto doc = before;
+        REQUIRE(h.stub->async_connect({ "adb", "127.0.0.1:5555" }) > 0);
+        REQUIRE(eventually_true([&] { return h.stub->connected(); }));
+        doc["game"]["client_type"] = "YoStarEN";
         doc["task_queue"] = Json::array({ entry("builtin/153_layout_3_times_a_day.json", 7) });
+        // 后续条目的结构错误优先于前面条目的方案错误，两者都不能触发切换客户端。
+        doc["task_queue"].push_back({ { "type", "Award" }, { "params", false } });
+        const auto invalid = api.put_config(doc.dump());
+        CHECK(invalid.status == 400);
+        CHECK(Json::parse(invalid.body).at("params") == Json {
+            { "index", 1 }, { "field", "params" }, { "reason", "invalid_params_type" } });
+        doc["task_queue"].erase(1);
         entry_error(api.put_config(doc.dump()), "params.plan_index",
             "infrast_plan_index_out_of_range");
+        CHECK(h.stub->connected());
         CHECK(h.store.document() == before);
     }
     SUBCASE("启动：预检通过后按绝对路径追加，配置仍保存逻辑 ID")

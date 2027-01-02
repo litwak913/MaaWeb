@@ -160,7 +160,7 @@ webui/include/schedule/ + webui/src/schedule/
 
 - 键：`yj_day` / `yj_month` / `iso_week`（游戏历）+ `client_type`（隔离）+ `at_ms`（展示/审计）。
 - **due 判定**：记录缺失、形态非法或 `client_type` 不匹配 → 视为未完成（fail-open，对齐上游）。`yj_day` / `yj_month` / `iso_week` 与当前游戏历键比较。
-- **daemon 独占写（D27b）**：`validate_task_entry` 允许 `gui.<task>.records` 存在但**忽略请求值**；`ConfigStore::apply_task_queue`（`config_store.cpp:628-651`）与 `apply`（`:605-626`）在合并时用 daemon 现有 records 覆盖请求中的 records（按 index + type 对应）。`same_queue_structure` 不比较 `gui`，写回不触发结构锁。
+- **daemon 独占写（D27b）**：`validate_task_entry` 允许 `gui.<task>.records` 存在但**忽略请求值**；[`ConfigStore::apply_task_queue` 与 `ConfigStore::replace_document`](../../webui/src/config/config_store.cpp)在合并时用 daemon 现有 records 覆盖请求中的 records（按 index + type 对应）。`same_queue_structure` 不比较 `gui`，写回不触发结构锁。
 - **清除语义**：前端复制任务 / 导入配置时剥离 `records`；daemon 不接受外部写入即天然清空。
 - **写回**：`tasks/record_writer` 监听 bus（drain 线程，非阻塞入槽），独立 `jthread` 调新增 `ConfigStore::apply_task_records(index, patch)`（仿 `update_third_party_id_if_empty`：持 ConfigStore 锁 → `write_atomic_json(make_bak=true)` → 成功才更新内存）。仅非 tool 轮次写回；用 `TaskRunTracker` 的 `task_id → index` 映射定位；跨轮迟到事件由 tracker 拒绝（`observe_` 返回 `false` → `Filtered`）。
 - **停机序**：`record_writer.reset()` 必须在 `event_bus->request_stop_and_drain()` 之后（`webui/src/app/daemon_app.cpp:325-330`）。
@@ -245,7 +245,7 @@ Stub 需回放 Award 月度事件，否则 P2 无法在 Stub 下验收。
 
 ## 8. 风险
 
-1. **记录写回 vs 整份 PUT**（最大风险）：`ConfigStore::apply` 整份替换、`apply_task_queue` 只换 `task_queue` 槽位；合并逻辑必须覆盖两条路径，且 `PUT /api/config` 与 `PUT /api/tasks` 都要测。
+1. **记录写回 vs 整份 PUT**（最大风险）：`ConfigStore::replace_document` 整份替换、`apply_task_queue` 只换 `task_queue` 槽位；合并逻辑必须覆盖两条路径，且 `PUT /api/config` 与 `PUT /api/tasks` 都要测。
 2. **Award 无事件信号**：需新增归一化规则并确认 Stub / Native 都会发 `Monthly*Completed`；否则只能退化到 `task_chain(completed)`（会把「凭证不足」误记为已完成）。
 3. **`skipped_indices` / 409 语义**：Mall / Award 是参数门控，不改变是否跳过；Infrast 周排班新增整条 skip，全部跳过仍 409（保持现状）。
 4. **`runtime_mutex` 不得在网络路径持有**：preview 与启动一样要在取 catalog / depot 时解锁。

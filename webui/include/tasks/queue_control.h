@@ -1,5 +1,6 @@
 #pragma once
 
+#include "config/config_store.h"
 #include "core/maa_core_adapter.h"
 #include "tasks/infrast.h"
 #include "tasks/task_queue.h"
@@ -15,6 +16,29 @@
 namespace maaweb::webui::tasks {
 
 class TaskRunTracker;
+
+// 整份配置写入。先校验基础字段，再按新配置的上下文规范化队列和基建方案。
+// 通过校验后，比对、热更新、落盘和响应共用同一份只读文档。
+class ConfigUpdate {
+public:
+    explicit ConfigUpdate(nlohmann::json body, const InfrastPlanResolver& infrast = { });
+    ConfigUpdate(const ConfigUpdate&) = delete;
+    ConfigUpdate& operator=(const ConfigUpdate&) = delete;
+
+    const config::ApplyResult& validation() const { return validation_; }
+    const nlohmann::json& document() const { return document_; }
+    const TaskContext& context() const { return context_; }
+    // 缺席时按空队列比对，不向文档补写字段。
+    const nlohmann::json& queue() const;
+
+    // 直接调用也会返回校验错误，只有校验通过的文档才能写盘。
+    config::ApplyResult apply(config::ConfigStore& store) const;
+
+private:
+    nlohmann::json document_;
+    TaskContext context_;
+    config::ApplyResult validation_;
+};
 
 // 已存队列读取和运行中改参的领域错误；由 HTTP 层映射为稳定错误码与状态码。
 struct QueueControlError {

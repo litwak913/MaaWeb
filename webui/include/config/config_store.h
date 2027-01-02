@@ -67,7 +67,7 @@ struct InitResult {
 };
 
 // ---- 只读配置探测（壳探测用）----
-// 与 load_and_init 同款解析/版本/备份采纳判定，但绝不写盘、不生成 token：
+// 与 load_and_init 同款解析/版本/备份采纳判定，不校验 listen，不写盘、不生成 token：
 // 缺失 ok=true + exists=false；主文件损坏时采纳有效 .bak；双坏/版本不支持 ok=false。
 struct ReadonlyConfig {
     bool ok = false;
@@ -88,10 +88,8 @@ struct ApplyResult {
     std::string error; // 人读详情（写入日志，不直接返回给客户端）
 };
 
-// PUT /api/config 完整纯校验（object/version/listen/token/game/third_party/task_queue），无副作用。
-// HTTP 在断连/热更新前调用，ConfigStore::apply 落盘前复用同一校验顺序。
-// 只校验不规范化：task_queue 规范化由 tasks::validate_task_queue 另行产出。
-ApplyResult validate_config(const nlohmann::json& body);
+// 仅校验整份 PUT 的基础字段。队列由写入方继续校验，启动与壳探测不走此路径。
+ApplyResult validate_config_fields(const nlohmann::json& body);
 
 // config/maaweb.json 读写。持有完整 JSON 文档——未知字段
 // 原样保留透传（向前兼容，避免旧版本写坏新版本配置）。
@@ -117,23 +115,24 @@ public:
     // GET /api/config：配置原文，含明文 token
     nlohmann::json document() const;
 
+    // 整份 PUT 比对用的旧 listen、game 和 connection。仅在需要比对队列时复制 task_queue。
+    nlohmann::json snapshot_for_update(bool include_queue) const;
+
     // 事件消费线程只读已提交的客户端快照，不等待配置落盘。
     bool is_txwy() const;
 
     // 仅允许 penguin_id / yituliu_id；缺失或为空才写，成功落盘返回 true。
     bool update_third_party_id_if_empty(std::string_view key, std::string value);
 
-    // PUT /api/config：严格 schema 校验 → .bak 滚动 → tmp+rename 原子写 →
-    // 成功才更新内存，写入失败时 GET 仍返回旧配置。
-    // listen.token 允许置空，下次启动时重新生成。
-    // POSIX 侧文件权限 0600（含 token 的秘密文件）。
-    ApplyResult apply(const nlohmann::json& body);
-
     // PUT /api/tasks：只替换 task_queue 槽位，保留文档其余字段与未知字段；
-    // 与 apply 同款 .bak 滚动 + tmp/rename 原子写，成功才更新内存。
+    // .bak 滚动 + tmp/rename 原子写，成功才更新内存。
     ApplyResult apply_task_queue(const nlohmann::json& queue);
 
 private:
+    // 整份替换仅向完整校验的实现开放，写盘失败时 GET 仍返回旧配置。
+    friend struct ConfigCommit;
+    ApplyResult replace_document(const nlohmann::json& validated);
+
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

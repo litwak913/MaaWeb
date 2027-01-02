@@ -49,7 +49,7 @@ webui/
 
 依赖方向：`util` 是不依赖业务模块的底层叶子工具，供各模块共用（配置 `.bak` 恢复与 token 语义仍留在 `config`）。`schedule`（[027](027-schedule-kernel.md)）是只依赖 `util` 与 nlohmann 的叶子模块，供 `resources`、`tasks` 与 `http` 使用，自身不触碰 core、不落盘、不起线程。`resources/stage_catalog` 保留 `resources::yj_day_*` 兼容别名指向同一实现。`app` 是唯一装配点与运行时所有者，依赖并持有 `{ http, bus, tasks, core, config, resources, recognition }`（027 落地后追加持有 `tasks/record_writer` 写回线程）；启动装配拆在 `app/daemon_boot`（配置/监听解析、core 探测、静态资源来源）。`DaemonApp` 通过 `app/daemon_context` 的非拥有视图调用各 `http::bind_*_api`，只读目录通过 `bind_resources_api` 单独注入，不持有任务运行锁。
 
-`http/http_server` 不依赖业务模块，统一按 `ApiReply` 写入状态码、响应体和 Content-Type。停机请求由服务器返回 202，再由延时线程触发停机回调。`http/http_api_*` 负责请求解析、操作编排与稳定错误码映射，通过注入的 `runtime_mutex` 串行化运行态操作。队列校验/热更新的共享策略在 `tasks/queue_control`，返回结构化 `QueueControlError`，不依赖 HTTP；HTTP 层负责将其映射为错误体。
+`http/http_server` 不依赖业务模块，统一按 `ApiReply` 写入状态码、响应体和 Content-Type。停机请求由服务器返回 202，再由延时线程触发停机回调。`http/http_api_*` 负责请求解析、操作编排与稳定错误码映射，通过注入的 `runtime_mutex` 串行化运行态操作。`tasks/queue_control` 负责整份配置写入前的校验与规范化，也负责已存队列读取和热更新。前者通过 `config::ApplyResult` 报错，后两者使用 `QueueControlError`，均由 HTTP 层映射为错误体。
 
 `net/http_client` 封装所有 C++ 生产代码的出站 HTTP（D23）。`MaaWebUIInternal` 私有链接 vcpkg 的 `CURL::libcurl`，仅 `net/` 使用 libcurl API。每次 `send` 同步执行一次请求，无重试；HTTP 状态与传输错误分开返回，消费完整响应体前须检查 `body_truncated`。默认验证 TLS 证书与主机名、读取环境代理、不跟随重定向。`main/shell_target` 的探测、控制与停机请求始终直连，避免经代理转发 Bearer 凭据。请求日志仅含方法、协议与主机、状态、错误码、耗时。cpp-httplib 用于入站服务和测试。
 
@@ -199,7 +199,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - **规范化**：条目只允许 `type`、`enabled`（默认 `true`）、`params`（默认 `{}`）、`name`（字符串，移除换行并去首尾空白，空名省略）、`gui`（可选对象，见下）。允许空队列与重复类型，顺序不变；仅前端限制 `StartUp` 至多一个。`SwitchTheme.themes` 缺省补 `[]`，空列表由 core 跳过并发 `SwitchThemeSkipped`。
 - **参数**：未知参数透传。校验时清除 `StartUp`、`CloseDown`、`Fight` 的 `client_type` 和 `Fight`、`Recruit` 的 `server`，追加或热更新前按全局客户端类型注入。队列校验与下发携带 `TaskContext{client_type, pc_connection}`（来自全局 `game.client_type` 与 `connection.config == "PC"`）：StartUp 的 `account_name` 去除首尾空白，PC 连接或客户端不属于 `Official/Bilibili/txwy/YoStarKR` 时清空，PC 连接强制 `start_game_enabled=false`；`params` 内的 `AccountSwitchEnabled`、`account_switch_enabled`、`gui` 在规范化时移除。
 - **校验错误**：队列或条目非法分别返回 `invalid_task_queue`、`invalid_task_entry`。请求数据有误为 400，读取已保存队列发现错误为 500。
-- **未登记的任务类型**（[026 P1.7](archive/026-task-form-gap-audit-closed.md#p17-未知任务类型导致整个队列页加载失败)）：`UserDataUpdate` / `DepotMaintain` 等 WPF 侧任务不在注册表内。读取已存队列（`GET /api/tasks`）、`PUT /api/tasks` 与 `PUT /api/config` 一律**原样保留**（仍做条目结构校验：`type` 非空字符串、`enabled` 布尔、`params` 对象、`name` 字符串、`gui` 对象；不做类型级参数校验、不补默认值、`name` 不规范化），并在响应 `unknown_entries:[{index,type}]` 中上报；只有客户端显式移除才会从配置消失。单项 `PUT /api/tasks/{index}/params` 保持严格（`400 invalid_task_entry {field:type, reason:unknown_type}`）。`POST /api/start` 选区内含未登记类型时拒绝启动（`409 unknown_task_type {index,type}`），未选中或已禁用的未知条目不阻塞。前端在队列页展示「不支持」徽标与提示，提供逐条/全部移除入口，不提供参数编辑。
+- **未登记的任务类型**（[026 P1.7](archive/026-task-form-gap-audit-closed.md#p17-未知任务类型导致整个队列页加载失败)）：`UserDataUpdate` / `DepotMaintain` 等 WPF 侧任务不在注册表内。读取已存队列（`GET /api/tasks`）、`PUT /api/tasks` 与 `PUT /api/config` 一律**原样保留**（仍做条目结构校验：`type` 非空字符串、`enabled` 布尔、`params` 对象、`name` 字符串、`gui` 对象；缺省 `enabled` 和 `params` 时分别补 `true` 和 `{}`，不做类型级参数校验，`name` 不规范化）。`GET /api/tasks` 和 `PUT /api/tasks` 在响应 `unknown_entries:[{index,type}]` 中上报；只有客户端显式移除才会从配置消失。单项 `PUT /api/tasks/{index}/params` 保持严格（`400 invalid_task_entry {field:type, reason:unknown_type}`）。`POST /api/start` 选区内含未登记类型时拒绝启动（`409 unknown_task_type {index,type}`），未选中或已禁用的未知条目不阻塞。前端在队列页展示「不支持」徽标与提示，提供逐条/全部移除入口，不提供参数编辑。
 - **热更新**：运行中整份替换队列或配置时，长度和各项 `type`、`enabled`、`name` 必须保持不变（缺席 `task_queue` 按空队列）。只下发参数有变化的条目；单项请求直接替换指定参数。仅启用且有 `pending` 或 `running` 映射的条目调用 `AsstSetTaskParams`，以 `live_indices` 或 `live:true` 标识，其余仅保存。
 - **失败处理**：写入队列、单项参数或整份配置时均先下发再保存。core 拒绝时停止下发且不写盘（`409 task_params_rejected`）；保存失败保留原配置（`500 config_write_failed`）。两种情况都按逆序用原任务 ID 和含派生字段的旧参数恢复已受理项。单项恢复失败只记日志，继续恢复其余项，保留原 HTTP 错误。
 - **基建方案参数**：`Infrast.filename` 保存逻辑 ID 而非绝对路径，写入、启动预检与下发时的解析规则见[基建方案目录与导入](#基建方案目录与导入)。
@@ -303,7 +303,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 - 通用 / HTTP：`invalid_json` / `invalid_start_request` / `unauthorized` / `not_found` / `payload_too_large` / `invalid_task_index` / `internal` / `core_not_ready`
 - Copilot 上传与执行见 [Copilot 单作业](#copilot-单作业)。
 - 连接：`missing_field` / `invalid_adb_path` / `invalid_touch_mode` / `invalid_config` / `invalid_extras` / `connect_submit_failed` / `connection_not_configured`；`task_running` 共用 409
-- 配置：`config_not_object` / `config_version_invalid {supported}` / `config_version_unsupported {version,supported}` / `config_listen_missing` / `config_listen_invalid` / `config_token_invalid` / `config_game_invalid` / `config_connection_invalid` / `config_client_type_invalid` / `config_third_party_invalid` / `config_write_failed` / `invalid_task_queue` / `invalid_task_entry {index,field,reason}`
+- 配置：`config_not_object` / `config_version_invalid {supported}` / `config_version_unsupported {version,supported}` / `config_gui_invalid` / `config_listen_missing` / `config_listen_invalid` / `config_token_invalid` / `config_game_invalid` / `config_connection_invalid` / `config_client_type_invalid` / `config_third_party_invalid` / `config_write_failed` / `invalid_task_queue` / `invalid_task_entry {index,field,reason}`
 - 任务队列 / 状态机：`not_connected` / `task_running` / `not_running` / `no_enabled_tasks` / `no_runnable_tasks` / `unknown_task_type {index,type}` / `task_append_failed {index,type}` / `start_failed` / `stop_failed` / `disconnect_failed` / `invalid_task_params` / `task_not_found {index}` / `task_structure_locked` / `task_params_rejected {index,type}` / `client_type_locked` / `screenshot_failed`
 - 基建方案：`invalid_infrast_request` / `invalid_infrast_filename` / `invalid_infrast_plan {field,reason}` / `infrast_plan_too_large` / `infrast_plan_write_failed` / `infrast_plan_unavailable {index}`；`invalid_task_entry.reason` 另含 `infrast_plan_not_found` / `infrast_plan_out_of_scope` / `invalid_infrast_plan` / `infrast_plan_index_out_of_range`
 
@@ -332,6 +332,8 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 }
 ```
 
+- `PUT /api/config` 由 [`tasks::ConfigUpdate`](../../webui/src/tasks/queue_control.cpp) 统一预检。先调用 [`config::validate_config_fields`](../../webui/src/config/config_store.cpp) 按顶层对象、`version`、`gui`、`listen`、`listen.token`、`game`、`connection`、`third_party` 的顺序校验。再按新配置的客户端和连接模式校验并规范化一次 `task_queue`，所有条目通过后才解析自定义基建方案。校验失败时不触发断连、改参或写盘。
+- 队列比对、热更新、整份提交和成功响应共用同一份规范化文档。`task_queue` 缺席时按空队列比对，保存时保留缺席，显式 `null` 返回 `400 invalid_task_queue`。仅在自动连接启动中或任务运行中读取并规范化旧队列，空闲时可整份替换损坏的旧队列。启动装载与壳只读探测均不执行 PUT 校验。
 - `PUT /api/config` 保存成功后，按当前 CLI 参数解析新配置。监听地址（host、port）或 token 与本次 daemon 启动时的生效值有任一差异，`restart_required` 就为 `true`。重复保存仍提示重启，全部改回运行值后返回 `false`。清空或省略 `listen.token` 时，下次启动会重新生成 token。
 - `--listen` 和 `--token` 各自覆盖对应字段。被覆盖的字段不影响 `restart_required`，只有本次保存改动了这些字段时才返回 `warning`。
 - `connection`：连接页显式提交成功后合并保存，保留未知字段。上述新增字段均可缺席，版本仍为 1。PUT 校验配置名为字符串、历史为最多 5 项的字符串数组、五个高级选项为布尔值。历史按最近成功地址优先去重。高级选项仅存储，实例选项与重连行为分别见 [004](004-connection-settings.md) C2/C3。自动连接时按上方连接参数规则解析。MaaFw 的 `control_unit` / wlr socket 等依赖 `extras`；前端清空 extras 时删除该键。

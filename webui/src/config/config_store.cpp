@@ -1,5 +1,4 @@
 #include "config/config_store.h"
-#include "tasks/task_queue.h"
 #include "util/file_io.h"
 #include "util/path_encoding.h"
 
@@ -293,10 +292,10 @@ bool doc_third_party_bool(const nlohmann::json& doc, std::string_view key, bool 
     return fallback;
 }
 
-ApplyResult validate_config(const nlohmann::json& body)
+ApplyResult validate_config_fields(const nlohmann::json& body)
 {
     // ---- 校验（严格校验已知字段，透传未知字段）----
-    // 校验顺序固定：object → version → listen → token → game → connection → third_party → task_queue。
+    // 校验顺序固定：object → version → gui → listen → token → game → connection → third_party。
     if (!body.is_object()) {
         return make_apply_error(400, "config_not_object", nlohmann::json::object(),
             "配置必须为 JSON object");
@@ -358,28 +357,6 @@ ApplyResult validate_config(const nlohmann::json& body)
         block != body.end() && !valid_third_party(*block)) {
         return make_apply_error(400, "config_third_party_invalid", nlohmann::json::object(),
             "third_party 必须是对象，上报开关须为布尔值，ID 须为字符串");
-    }
-
-    if (const auto task_queue = body.find("task_queue"); task_queue != body.end()) {
-        if (!task_queue->is_array()) {
-            return make_apply_error(400, "invalid_task_queue", nlohmann::json::object(),
-                "task_queue 必须为 JSON 数组");
-        }
-        const tasks::TaskContext context { doc_client_type(body), doc_is_pc_connection(body) };
-        // 未登记的任务类型原样保留（结构校验照旧），导入含 UserDataUpdate /
-        // DepotMaintain 的队列不应整份被拒。
-        const tasks::QueueValidation validation = tasks::validate_task_queue(
-            *task_queue, context, tasks::UnknownTaskType::Preserve);
-        if (!validation.ok) {
-            return make_apply_error(400, "invalid_task_entry",
-                nlohmann::json {
-                    { "index", validation.index },
-                    { "field", validation.field },
-                    { "reason", validation.reason },
-                },
-                "task_queue 条目无效: index=" + std::to_string(validation.index)
-                    + " field=" + validation.field + " reason=" + validation.reason);
-        }
     }
 
     ApplyResult ok;
@@ -590,6 +567,19 @@ nlohmann::json ConfigStore::document() const
     return impl_->doc;
 }
 
+nlohmann::json ConfigStore::snapshot_for_update(bool include_queue) const
+{
+    std::lock_guard lock(impl_->mutex);
+    auto before = nlohmann::json::object();
+    for (const auto& [key, value] : impl_->doc.items()) {
+        if (key == "listen" || key == "game" || key == "connection"
+            || (include_queue && key == "task_queue")) {
+            before[key] = value;
+        }
+    }
+    return before;
+}
+
 bool ConfigStore::is_txwy() const
 {
     return impl_->txwy.load();
@@ -621,24 +611,19 @@ bool ConfigStore::update_third_party_id_if_empty(std::string_view key, std::stri
     return true;
 }
 
-ApplyResult ConfigStore::apply(const nlohmann::json& body)
+ApplyResult ConfigStore::replace_document(const nlohmann::json& validated)
 {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     ApplyResult result;
 
-    // ---- 校验（与 HTTP 共用的纯校验，先于任何副作用）----
-    if (ApplyResult validation = validate_config(body); !validation.ok) {
-        return validation;
-    }
-
     // ---- 落盘：.bak 滚动 → tmp+rename 原子写；失败则内存不变 ----
     std::string write_error;
-    if (!util::write_atomic_json(impl_->file, body, /*make_bak=*/true, write_error)) {
+    if (!util::write_atomic_json(impl_->file, validated, /*make_bak=*/true, write_error)) {
         return make_apply_error(500, "config_write_failed", nlohmann::json::object(),
             "配置写盘失败: " + write_error);
     }
 
-    impl_->replace_document(body); // 成功才更新内存：GET 与磁盘严格一致
+    impl_->replace_document(validated); // 成功才更新内存：GET 与磁盘严格一致
     result.ok = true;
     result.status = 200;
     return result;

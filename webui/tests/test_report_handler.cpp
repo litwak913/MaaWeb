@@ -4,6 +4,7 @@
 #include "config/config_store.h"
 #include "loopback_server.h"
 #include "net/http_queue.h"
+#include "tasks/queue_control.h"
 #include "tasks/report_handler.h"
 #include "test_util.h"
 
@@ -115,7 +116,7 @@ TEST_CASE("ReportHandler：跳过未知、无效、PC 和 txwy 企鹅请求，tx
     h.pc = false;
     auto doc = h.store.document();
     doc["game"]["client_type"] = "txwy";
-    REQUIRE(h.store.apply(doc).ok);
+    REQUIRE(tasks::ConfigUpdate(doc).apply(h.store).ok);
     h.handler->on_event("report.request", report());
     auto yituliu = report("ReportToYituliu");
     yituliu["headers"]["AuTHoRizaTion"] = "  pENGUINid\tsecret-id";
@@ -211,7 +212,7 @@ TEST_CASE("ReportHandler：已有 ID、写盘失败、一图流均不改配置�
     {
         auto doc = h.store.document();
         doc["third_party"]["penguin_id"] = "secret-user";
-        REQUIRE(h.store.apply(doc).ok);
+        REQUIRE(tasks::ConfigUpdate(doc).apply(h.store).ok);
     }
     SUBCASE("无法创建备份")
     {

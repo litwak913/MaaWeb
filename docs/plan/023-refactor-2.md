@@ -10,13 +10,11 @@
 
 ### 高影响
 
-#### C11 · 整份配置保存重复遍历队列并反向依赖任务层（等价，风险中）
+#### C11 · 整份配置保存重复遍历队列并反向依赖任务层（已完成，等价，风险中）
 
-[HTTP 预检](../../webui/src/http/http_api_config.cpp) 调用 [validate_config](../../webui/src/config/config_store.cpp)，丢弃其中的规范化队列，再直接调用 `validate_task_queue`，最后 `ConfigStore::apply` 又校验一次。含队列的成功请求将新队列完整处理三遍。`config` 引入 `tasks/task_queue.h`，任务侧又依赖配置，与 001 的依赖方向不符。
+[`config`](../../webui/src/config/config_store.cpp) 只校验基础字段并负责持久化。[`tasks::ConfigUpdate`](../../webui/src/tasks/queue_control.cpp) 统一校验整份请求并规范化队列和基建方案，直接提交也会拒绝无效文档。[HTTP](../../webui/src/http/http_api_config.cpp) 比对、热更新、保存和响应共用同一份结果。空闲时不复制旧队列。
 
-先完成 C2、C6。将配置基础字段判定留在 `config`，由 `tasks/queue_control` 组合基础校验与队列规范化，返回可直接比对、下发和提交的同一份结果。收窄写入入口，避免公开可跳过校验的原始 JSON 提交函数。保留原先直接调用 `apply` 的校验保障，迁移调用点和测试时明确区分原文与规范化结果。
-
-验收时确认新队列只校验和规范化一次，旧队列按需读取。多字段错误仍按原顺序报告，校验失败不触发断连或改参，写盘失败保留原配置并逆序补偿已下发的参数，未知键原样保留。启动读旧文件和壳只读探测不走 PUT 严格校验。
+[配置测试](../../webui/tests/test_config.cpp)、[自动连接测试](../../webui/tests/test_start_coordinator.cpp)和[热更新测试](../../webui/tests/test_tasks.cpp)覆盖首错顺序、未知键透传、旧文件读取与只读探测、校验失败无副作用、写盘失败保留原文和逆序补偿。Linux 下用 GDB 统计单次成功 PUT 的 `validate_task_queue` 调用，空闲时仅新队列一次，运行中新旧队列各一次。常规组、Native 组和 Stub HTTP/WS 冒烟均通过。
 
 #### C12 · Native 符号表重复声明且擦除了槽位类型（等价，风险高）
 
@@ -46,11 +44,11 @@
 | --- | --- | --- | --- |
 | D1 | 中 | 低 | [001 的 Adapter 表](001-architecture.md#maacoreadapter) 和 [接口注释](../../webui/include/core/maa_core_adapter.h) 仍把 extras 名称写成触控模式。按 [extras_name](../../webui/src/tasks/connect_request.cpp) 区分指定模拟器配置名与 MaaFw 等触控模式，具体名单只保留在 [连接参数](001-architecture.md#连接参数)。 |
 | D2 | 中 | 低 | [001 的工具箱说明](001-architecture.md#工具箱一次性任务与识别结果) 泛指所有工具 `task_chain` 都带来源。[TaskChainExtraInfo](../../webui/src/bus/event_normalizer.cpp) 在观察回调前直接返回。明确生命周期事件与 `extra` 的差异，[active_task_id](../../webui/include/tasks/task_run_tracker.h) 也应注明禁用项可经 `once` 获得映射。 |
-| D3 | 中 | 低 | 随 C4、C7、C8、C10、C11 同步 [001](001-architecture.md) 和相应头文件。写清缓存验证与等待边界、停机预算、重启提示和校验归属。当前 `get` 的定时等待未传停止令牌，冷却期间也不会自动预约到期刷新。 |
+| D3 | 中 | 低 | C11 已同步 [001](001-architecture.md) 和相应头文件中的校验归属。随 C4、C7、C8、C10 核对缓存验证与等待边界、停机预算和重启提示。当前 `get` 的定时等待未传停止令牌，冷却期间也不会自动预约到期刷新。 |
 | D4 | 低 | 低 | [AGENTS.md](../../AGENTS.md) 的 Native 子集说明还缺干员和物品目录，测试范围以 [CTest 分组](../../webui/tests/CMakeLists.txt) 和四个 `native` 用例为准。 |
 
 ## 四、实施顺序与完成条件
 
-C11 在队列回归用例稳定后实施。C13–C15 按模块独立提交，C12 单列跨平台验证。T4、D1–D4 随对应模块更新，保留 021 历史记录。
+C13–C15 按模块独立提交，C12 单列跨平台验证。T4、D1–D4 随对应模块更新，保留 021 历史记录。
 
 每批运行 `cmake --build build` 和 `ctest --test-dir build --output-on-failure`。涉及路由、WS 或停机的批次，再用 `--no-gui --skip-core` 冒烟确认启动窗口、任务启停、事件顺序和关停。Native 子集单列结果，未启用时明确标记跳过。保持 HTTP 先于 core 装载、回调只投递、鉴权边界、Stub 降级和配置版本不变。

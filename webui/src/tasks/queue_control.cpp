@@ -4,13 +4,79 @@
 #include "tasks/task_registry.h"
 #include "tasks/task_run_tracker.h"
 
-#include "config/config_store.h"
-
 #include <spdlog/spdlog.h>
 
 #include <utility>
 
+namespace maaweb::webui::config {
+
+// 仅在此处连接整份校验与存储，不向其他调用方提供原始 JSON 写入口。
+struct ConfigCommit {
+    static ApplyResult apply(ConfigStore& store, const tasks::ConfigUpdate& update)
+    {
+        if (!update.validation().ok)
+            return update.validation();
+        return store.replace_document(update.document());
+    }
+};
+
+} // namespace maaweb::webui::config
+
 namespace maaweb::webui::tasks {
+
+namespace {
+
+    config::ApplyResult invalid_entry(std::size_t index, const std::string& field,
+        const std::string& reason)
+    {
+        return { false, 400, "invalid_task_entry",
+            { { "index", index }, { "field", field }, { "reason", reason } },
+            "task_queue 条目无效: index=" + std::to_string(index)
+                + " field=" + field + " reason=" + reason };
+    }
+
+} // namespace
+
+ConfigUpdate::ConfigUpdate(nlohmann::json body, const InfrastPlanResolver& infrast)
+    : document_(std::move(body))
+    , validation_(config::validate_config_fields(document_))
+{
+    if (!validation_.ok)
+        return;
+    context_ = { config::doc_client_type(document_), config::doc_is_pc_connection(document_) };
+    const auto queue = document_.find("task_queue");
+    if (queue == document_.end())
+        return;
+    if (!queue->is_array()) {
+        validation_ = { false, 400, "invalid_task_queue", nlohmann::json::object(),
+            "task_queue 必须为 JSON 数组" };
+        return;
+    }
+
+    // 先检查所有条目，再解析自定义基建方案，保持多处错误时的报告顺序。
+    auto result = validate_task_queue(*queue, context_, UnknownTaskType::Preserve);
+    if (!result.ok) {
+        validation_ = invalid_entry(result.index, result.field, result.reason);
+        return;
+    }
+    if (const auto failure = normalize_infrast_queue(result.normalized, infrast)) {
+        validation_ = invalid_entry(failure->index, failure->failure.field, failure->failure.reason);
+        return;
+    }
+    *queue = std::move(result.normalized);
+}
+
+const nlohmann::json& ConfigUpdate::queue() const
+{
+    static const auto empty = nlohmann::json::array();
+    const auto queue = document_.find("task_queue");
+    return queue == document_.end() ? empty : *queue;
+}
+
+config::ApplyResult ConfigUpdate::apply(config::ConfigStore& store) const
+{
+    return config::ConfigCommit::apply(store, *this);
+}
 
 std::optional<QueueControlError> normalized_current_queue(const nlohmann::json& doc,
     nlohmann::json& out, std::vector<UnknownTaskEntry>* unknown)
