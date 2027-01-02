@@ -1,6 +1,8 @@
 #pragma once
 
+#include <bitset>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -22,5 +24,9 @@ std::int64_t next_yj_day_ms(std::int64_t now_ms, std::string_view client_type); 
 std::string local_date(std::int64_t now_ms); // YYYY-MM-DD
 int local_minute(std::int64_t now_ms); // 0..1439
 int tz_offset_minutes(std::int64_t now_ms); // 本地时间减 UTC
+
+// 严格晚于 now_ms 的下一次墙钟分钟命中。按实际时间线处理夏令时缺失和重复的分钟。
+using LocalMinutes = std::bitset<24 * 60>;
+std::optional<std::int64_t> next_local_minute_ms(std::int64_t now_ms, const LocalMinutes& minutes);
 
 } // namespace maaweb::webui::schedule

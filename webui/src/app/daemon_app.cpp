@@ -143,7 +143,7 @@ struct DaemonApp::Impl {
         stage_catalog = std::make_unique<resources::StageCatalog>(
             resource_dir, client_type, std::function<std::int64_t()> { }, activity_source.get());
         infrast_plan_store = std::make_unique<resources::InfrastPlanStore>(resource_dir, data_dir);
-        // 任务侧只认逻辑 ID：resources 侧解析结果在此适配为 tasks::InfrastPlanTarget。
+        // 任务侧通过解析器取得受控路径与同一份方案的时段快照。
         const tasks::InfrastPlanResolver infrast_resolver
             = [store = infrast_plan_store.get()](std::string_view filename, std::string& code)
             -> std::optional<tasks::InfrastPlanTarget> {
@@ -156,8 +156,7 @@ struct DaemonApp::Impl {
                 code = resolved.error;
                 return std::nullopt;
             }
-            return tasks::InfrastPlanTarget { std::move(resolved.target.id),
-                std::move(resolved.target.path), resolved.target.plan_count };
+            return std::move(resolved.target);
         };
 
         // 运行跟踪与事件归一化（drain 线程更新 tracker；status 只读当前链）

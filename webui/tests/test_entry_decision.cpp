@@ -8,6 +8,7 @@
 #include <doctest/doctest.h>
 
 #include <chrono>
+#include <ctime>
 #include <vector>
 
 namespace {
@@ -89,6 +90,8 @@ TEST_CASE("EntryDecision：基建按客户端游戏日排班，跨 04:00 重新�
     const auto needs = tasks::decision_needs(queue, { });
     CHECK_FALSE(needs.catalog);
     CHECK_FALSE(needs.depot);
+    CHECK(needs.infrast);
+    CHECK_FALSE(tasks::decision_needs(queue, { tasks::StartSelectionKind::Once, 1 }).infrast);
     const auto evaluate = [&](std::int64_t now, std::string_view client) {
         const Json calendar = { { "now", now }, { "client_type", client },
             { "day_of_week", maaweb::webui::schedule::yj_day_of_week(now, client) } };
@@ -124,6 +127,80 @@ TEST_CASE("EntryDecision：基建按客户端游戏日排班，跨 04:00 重新�
     changed["gui"]["infrast"]["use_weekly_schedule"] = false;
     CHECK_FALSE(run.accepts(changed));
     CHECK_FALSE(after.at(5).accepts(queue.at(0)));
+}
+
+TEST_CASE("EntryDecision：基建按本机墙钟命中首个闭区间，下一起点按时间排序")
+{
+    const auto local_ms = [](int day, int hour, int minute) {
+        std::tm date { };
+        date.tm_year = 2027 - 1900;
+        date.tm_mday = day;
+        date.tm_hour = hour;
+        date.tm_min = minute;
+        date.tm_isdst = -1;
+        return static_cast<std::int64_t>(std::mktime(&date)) * 1000;
+    };
+    const Json entry = Json::parse(R"({
+        "type":"Infrast","enabled":true,
+        "params":{"mode":10000,"filename":"builtin/test.json","plan_index":99},
+        "gui":{"infrast":{"plan_auto":true}}
+    })");
+    const tasks::InfrastPlanResolver resolver = [](std::string_view, std::string&) {
+        tasks::InfrastPlanTarget target { "builtin/test.json", "/test.json", 3 };
+        target.plans.resize(3);
+        target.plans[0].name = "默认班";
+        target.plans[1].index = 1;
+        target.plans[1].name = "早班";
+        target.plans[1].period = { { "21:00", "21:00" }, { "08:00", "12:00" } };
+        target.plans[2].index = 2;
+        target.plans[2].name = "午班";
+        target.plans[2].period = { { "12:00", "16:00" } };
+        return target;
+    };
+    const auto evaluate = [&](std::int64_t now) {
+        auto decision = tasks::resolve_infrast(entry, { { "now", now }, { "client_type", "YoStarEN" } });
+        REQUIRE_FALSE(tasks::prepare_infrast_plan(entry, now, resolver, decision));
+        CHECK(decision.skip.empty());
+        CHECK_FALSE(decision.next_due_at);
+        return decision;
+    };
+    const auto morning = evaluate(local_ms(2, 8, 0));
+    CHECK(morning.overrides.at("plan_index") == 1);
+    CHECK(morning.note == "早班 · 08:00–12:00");
+    CHECK(morning.next_change_at == local_ms(2, 12, 0));
+    CHECK(morning.level == "info");
+    CHECK(evaluate(local_ms(2, 12, 1) - 1).overrides.at("plan_index") == 1);
+    const auto afternoon = evaluate(local_ms(2, 12, 1));
+    CHECK(afternoon.overrides.at("plan_index") == 2);
+    CHECK(afternoon.next_change_at == local_ms(2, 21, 0));
+    const auto evening = evaluate(local_ms(2, 21, 0));
+    CHECK(evening.note == "早班 · 21:00–21:00");
+    CHECK(evening.next_change_at == local_ms(3, 8, 0));
+    const auto gap = evaluate(local_ms(2, 21, 1));
+    CHECK(gap.overrides.at("plan_index") == 0);
+    CHECK(gap.note == "默认班");
+    CHECK(gap.level == "warning");
+    CHECK(gap.warning == "infrast_plan_fallback");
+    CHECK(gap.next_change_at == local_ms(3, 8, 0));
+    CHECK(entry.at("params").at("plan_index") == 99);
+
+    CHECK(morning.accepts(entry));
+    for (const auto field : { "mode", "filename", "plan_index" }) {
+        auto changed = entry;
+        changed["params"].erase(field);
+        CHECK_FALSE(morning.accepts(changed));
+    }
+    auto changed = entry;
+    changed["gui"]["infrast"]["plan_auto"] = false;
+    CHECK_FALSE(morning.accepts(changed));
+    CHECK_FALSE(tasks::resolve_infrast(changed, { }).accepts(entry));
+    for (const auto mode : { 0, 20000 }) {
+        changed = entry;
+        changed["params"]["mode"] = mode;
+        auto decision = tasks::resolve_infrast(changed, { });
+        CHECK_FALSE(tasks::prepare_infrast_plan(changed, local_ms(2, 8, 0), { }, decision));
+        CHECK(decision.overrides.empty());
+    }
 }
 
 TEST_CASE("EntryDecision：当前关保留空值或缺席，已过期的主关可显式回退")

@@ -27,8 +27,9 @@ struct DaemonContext {
     const std::function<void()>& request_shutdown;
     resources::StageCatalog& stage_catalog;
     const std::filesystem::path& data_dir;
+    // 启动预检的 subtask 日志，含跳过原因与仍执行的回落告警。
     std::function<void(const nlohmann::json&)> publish_skip;
-    // 自定义基建方案逻辑 ID → 受控目录内绝对路径（由组合根注入 resources 侧实现）。
+    // 自定义基建方案逻辑 ID → 受控目录内绝对路径与时段快照。
     tasks::InfrastPlanResolver infrast_resolver;
 };
 

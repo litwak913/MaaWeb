@@ -70,6 +70,7 @@ struct InfrastPlanResolution {
     std::string id;
     std::string path; // UTF-8 绝对路径，仅供 daemon 下发 core
     std::size_t plan_count = 0;
+    std::vector<InfrastPlanEntry> plans; // 同一次校验得到的名称与归一化时段，保持文件顺序
 };
 
 struct InfrastPlanResolve {
@@ -105,7 +106,7 @@ public:
     // POST /api/resources/infrast-plans：filename 只做展示与扩展名校验，路径由 daemon 分配。
     InfrastPlanImport import_plan(std::string_view filename, std::string_view content) const;
 
-    // 任务参数联动：接受逻辑 ID 或受控目录内的旧绝对路径，返回绝对路径与计划数量。
+    // 任务参数联动：接受逻辑 ID 或受控目录内的旧绝对路径，返回绝对路径与计划快照。
     InfrastPlanResolve resolve(std::string_view filename_or_id) const;
 
 private:

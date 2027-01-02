@@ -3,6 +3,7 @@
 #include "schedule/rule.h"
 
 #include <algorithm>
+#include <format>
 #include <set>
 #include <utility>
 
@@ -21,6 +22,14 @@ namespace {
         for (const auto* key : { "use_weekly_schedule", "weekly_schedule" }) {
             if (gui.contains(key))
                 fields[key] = gui.at(key);
+        }
+        if (infrast_plan_auto(entry)) {
+            // 连同旧配置中下标的有无一并冻结，不能通过热更新改回手动选择。
+            const auto& params = entry.at("params");
+            fields["plan_auto"] = true;
+            fields["filename"] = params.value("filename", "");
+            if (params.contains("plan_index"))
+                fields["plan_index"] = params.at("plan_index");
         }
         return fields;
     }
@@ -62,15 +71,8 @@ namespace {
         return { };
     }
 
-    bool custom_mode(const Json& params)
-    {
-        const auto mode = params.find("mode");
-        return mode != params.end() && mode->is_number_integer()
-            && mode->get<long long>() == kInfrastModeCustom;
-    }
-
-    std::optional<InfrastParamFailure> resolve_params(Json& params,
-        const InfrastPlanResolver& resolver, bool expand)
+    std::optional<InfrastParamFailure> resolve_params(const Json& params,
+        const InfrastPlanResolver& resolver, bool plan_auto, InfrastPlanTarget& out)
     {
         const auto filename = params.find("filename");
         if (filename == params.end() || !filename->is_string()
@@ -78,8 +80,8 @@ namespace {
             return InfrastParamFailure { "params.filename", "missing_field" };
         }
         std::string code;
-        const auto target = resolver ? resolver(filename->get_ref<const std::string&>(), code)
-                                     : std::nullopt;
+        auto target = resolver ? resolver(filename->get_ref<const std::string&>(), code)
+                               : std::nullopt;
         if (!target) {
             return InfrastParamFailure { "params.filename",
                 code.empty() ? std::string("infrast_plan_not_found") : std::move(code) };
@@ -91,14 +93,64 @@ namespace {
             }
             plan_index = index->get<long long>();
         }
-        if (plan_index < 0 || static_cast<std::size_t>(plan_index) >= target->plan_count) {
+        if (!plan_auto && (plan_index < 0 || static_cast<std::size_t>(plan_index) >= target->plan_count)) {
             return InfrastParamFailure { "params.plan_index", "infrast_plan_index_out_of_range" };
         }
-        params["filename"] = expand ? Json(target->path) : Json(target->id);
+        out = std::move(*target);
         return std::nullopt;
     }
 
+    // 方案目录已校验并归一为 HH:mm。
+    int wall_minute(std::string_view hhmm)
+    {
+        const int hours = (hhmm[0] - '0') * 10 + (hhmm[1] - '0');
+        const int minutes = (hhmm[3] - '0') * 10 + (hhmm[4] - '0');
+        return hours * 60 + minutes;
+    }
+
+    void pick_period(const InfrastPlanTarget& target, std::int64_t now_ms, EntryDecision& decision)
+    {
+        const int now = schedule::local_minute(now_ms);
+        schedule::LocalMinutes starts;
+        std::size_t index = 0;
+        const resources::InfrastPlanPeriod* match = nullptr;
+        // 重叠时按文件顺序首个命中。后续时段仍参与下一起点的计算。
+        for (const auto& plan : target.plans) {
+            for (const auto& period : plan.period) {
+                const int start = wall_minute(period.start);
+                starts.set(start);
+                if (!match && start <= now && now <= wall_minute(period.end)) {
+                    index = plan.index;
+                    match = &period;
+                }
+            }
+        }
+        decision.overrides["plan_index"] = index;
+        decision.next_change_at = schedule::next_local_minute_ms(now_ms, starts);
+        const auto& name = target.plans.at(index).name;
+        decision.note = name && !name->empty() ? *name : std::format("Plan {}", static_cast<char>('A' + index % 26));
+        if (match) {
+            decision.note += std::format(" · {}–{}", match->start, match->end);
+        } else {
+            decision.level = "warning";
+            decision.warning = "infrast_plan_fallback";
+        }
+    }
+
 } // namespace
+
+bool is_custom_infrast(const Json& params)
+{
+    // 与描述符的枚举比较一致，JSON 的 10000.0 和 10000 表示同一模式。
+    const auto mode = params.find("mode");
+    return mode != params.end() && *mode == kInfrastModeCustom;
+}
+
+bool infrast_plan_auto(const Json& entry)
+{
+    return is_custom_infrast(entry.at("params")) && entry.contains("gui")
+        && entry.at("gui").contains("infrast") && entry.at("gui").at("infrast").value("plan_auto", false);
+}
 
 ParamFailure normalize_infrast_gui(Json& gui, const Json& params)
 {
@@ -151,21 +203,50 @@ bool accepts_infrast(const Json& locked, const Json& entry)
 }
 
 std::optional<InfrastParamFailure> normalize_infrast_params(nlohmann::json& params,
-    const InfrastPlanResolver& resolver)
+    const InfrastPlanResolver& resolver, bool plan_auto)
 {
-    if (!params.is_object() || !custom_mode(params)) {
+    if (!is_custom_infrast(params)) {
         return std::nullopt;
     }
-    return resolve_params(params, resolver, /*expand=*/false);
+    InfrastPlanTarget target;
+    if (auto failure = resolve_params(params, resolver, plan_auto, target))
+        return failure;
+    params["filename"] = std::move(target.id);
+    return std::nullopt;
+}
+
+std::optional<InfrastParamFailure> prepare_infrast_plan(const Json& entry, std::int64_t now_ms,
+    const InfrastPlanResolver& resolver, EntryDecision& decision)
+{
+    const auto& params = entry.at("params");
+    if (!decision.skip.empty() || !is_custom_infrast(params))
+        return std::nullopt;
+    const bool automatic = infrast_plan_auto(entry);
+    InfrastPlanTarget target;
+    if (auto failure = resolve_params(params, resolver, automatic, target))
+        return failure;
+    if (automatic) {
+        if (target.plans.empty() || target.plans.size() != target.plan_count)
+            return InfrastParamFailure { "params.filename", "invalid_infrast_plan" };
+        // 写入路径会把旧绝对路径规范化成逻辑 ID，运行中按同一身份复核。
+        decision.locked["infrast"]["filename"] = target.id;
+        pick_period(target, now_ms, decision);
+    }
+    return std::nullopt;
 }
 
 std::optional<InfrastParamFailure> expand_infrast_params(nlohmann::json& params,
     const InfrastPlanResolver& resolver)
 {
-    if (!params.is_object() || !custom_mode(params)) {
+    if (!is_custom_infrast(params)) {
         return std::nullopt;
     }
-    return resolve_params(params, resolver, /*expand=*/true);
+    InfrastPlanTarget target;
+    if (auto failure = resolve_params(params, resolver, /*plan_auto=*/false, target))
+        return failure;
+    params["mode"] = kInfrastModeCustom;
+    params["filename"] = std::move(target.path);
+    return std::nullopt;
 }
 
 std::optional<InfrastQueueFailure> normalize_infrast_queue(nlohmann::json& queue,
@@ -188,7 +269,7 @@ std::optional<InfrastQueueFailure> normalize_infrast_queue(nlohmann::json& queue
         if (params == entry.end()) {
             continue;
         }
-        if (auto failure = normalize_infrast_params(*params, resolver)) {
+        if (auto failure = normalize_infrast_params(*params, resolver, infrast_plan_auto(entry))) {
             return InfrastQueueFailure { index, std::move(*failure) };
         }
     }

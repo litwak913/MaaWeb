@@ -1,6 +1,6 @@
 # 027 · 统一日程内核（薄内核 + 门控 / 记录 / 预览）
 
-> 状态：**实施中**。[文档同步](archive/027-schedule-kernel-docs.md)、游戏历与墙钟抽取、决策协议与 Fight 迁移、只读预览与启动决策摘要（M5.0）已完成，后续进度见 [002](002-mvp.md) M5。
+> 状态：**实施中**。[文档同步](archive/027-schedule-kernel-docs.md)、游戏历与墙钟抽取、决策协议与 Fight 迁移、只读预览与启动决策摘要（M5.0）、基建周排班与方案时段（M5.1）已完成，后续进度见 [002](002-mvp.md) M5。
 > 基准：上游 `MaaAssistantArknights@11b8e773f0`（`src/MaaWpfGui`）；MaaWeb 现状 `webui/src/{tasks,resources,bus,config,http,app}`、`front/src/lib/{tasks,api,components/tasks}`。
 > 关联：[000 决策](000-overview.md)、[001 架构](001-architecture.md)、[002 里程碑](002-mvp.md)、[011 长草页对齐](011-taskqueue-parity.md)（P2.5 执行记录 / P3.2 定时任务）、[023 资源接口（二）](023-resource-data-api-parity.md)、[026 表单缺口审计](026-task-form-gap-audit.md)（P1.1 / P1.2 / P1.6）、[018 全局设置](018-global-settings-parity.md)、[019 作战日报](019-daily-report.md)。
 > 本文**推翻** [023](023-resource-data-api-parity.md) 的「daemon 不实现 `-1` 时间轮换、由前端按 `period` 选择」，变更已写入 [000](000-overview.md) 决策表与 [001](001-architecture.md) 契约。
@@ -44,7 +44,7 @@
 | 定时启动队列（8 槽、`IsEnabled` 三态、仅一次、强制启动、提前通知、唤醒） | 触发启动 | 本机墙钟，分钟 `==` + 30s tick | `Configuration/Global/Timer.cs`、`TimerSettings.cs`、`ViewModels/UI/TaskQueueViewModel.cs:890-939,1089-1260` | 未做 |
 | Infrast 每周排班 | 整条跳过 | 游戏历星期 | `InfrastTaskUserControlModel.cs:736-740` | [已实现](../../webui/src/tasks/infrast.cpp) |
 | Fight 每周排班 | 整条跳过 | 游戏历星期 | `FightTaskUserControlModel.cs:1776-1780` | [已实现](../../webui/src/tasks/fight.cpp) |
-| Infrast 方案时段轮换（`PlanSelect == -1`） | 变体选择 | **本机墙钟** | `InfrastTaskUserControlModel.cs:765-789` | 前端按**浏览器**时钟解析（`front/src/lib/tasks/infrast-params.ts:336-406`） |
+| Infrast 方案时段轮换（`PlanSelect == -1`） | 变体选择 | **本机墙钟** | `InfrastTaskUserControlModel.cs:765-789` | [daemon 按本机墙钟解析](../../webui/src/tasks/infrast.cpp) |
 | Infrast 完成后自动轮换 | 事件游标 | 非时间 | `InfrastTaskUserControlModel.cs:645-665`、`Main/AsstProxy.cs:1598-1605` | 未做 |
 | Mall 访好友 / 信用作战一天一次 | **参数门控** + 记录 | 游戏历 date vs `*LastTime` | `MallTask.cs:97-134`、`MallTaskUserControlModel.cs:201-264`、`AsstProxy.cs:2356-2385` | 未做；事件已归一化（`webui/src/bus/event_normalizer.cpp:263-269`） |
 | Award 凭证商店月度兑换 | **参数门控**（6 个 core 键）+ 记录 | 游戏历 year+month | `AwardTask.cs:120-134`、`AwardTaskUserControlModel.cs:239-340` | 未做；`Monthly*Completed` 落 `Filtered` |
@@ -69,9 +69,9 @@
 | Infrast `gui` | [normalize_infrast_gui](../../webui/src/tasks/infrast.cpp) | 已校验开关、周排班和房间表，启用顺序与 `facility` 失配时清除旧表 |
 | 配置写回先例 | `webui/src/config/config_store.cpp:579-603`（`update_third_party_id_if_empty`）、`:628-651`（`apply_task_queue`） | 事件线程写回 / 部分更新范式 |
 | 记录写回范式 | `webui/src/tasks/report_handler.cpp:66-136` | drain 只入槽 + 独立 `jthread` 写盘 |
-| 前端时间依赖 | `front/src/lib/tasks/infrast-params.ts:336-406`、`front/src/lib/api/tasks.svelte.ts:830-832`、`front/src/lib/components/tasks/infrast-plan-field.svelte:64` | 浏览器本地时钟 |
+| 基建方案预览 | [schedule.svelte.ts](../../front/src/lib/api/schedule.svelte.ts)、[方案字段](../../front/src/lib/components/tasks/infrast-plan-field.svelte) | 每分钟读取一次 daemon 对已保存条目的决策 |
 
-M5.0 的只读预览接口与启动决策摘要已完成，后续任务策略和执行记录见 M5.1、M5.2。
+M5.0 与 M5.1 已完成。Mall 和 Award 策略及执行记录见 M5.2。
 
 ### 2.3 上游陷阱（明确不照搬）
 
@@ -94,8 +94,8 @@ M5.0 的只读预览接口与启动决策摘要已完成，后续任务策略和
 webui/include/schedule/ + webui/src/schedule/
 ├── game_calendar   纯函数：client_utc_offset_hours、yj_day_index/of_week、
 │                   yj_date_key / yj_week_key / yj_month_key、next_yj_day_ms、
-│                   墙钟 local_date / local_minute / tz_offset_minutes
-├── rule            原语：weekly_gate(days, iso_day)、period_pick(periods, wall_minute)、
+│                   墙钟 local_date / local_minute / tz_offset_minutes / next_local_minute_ms
+├── rule            原语：weekly_gate(days, iso_day)、
 │                   record_due(record, calendar, policy)
 ├── records         记录 JSON 形态、规范化、清除语义、客户端隔离
 └── preview         聚合为 API 负载（注入 catalog / depot / plan 快照）
@@ -123,13 +123,13 @@ webui/include/schedule/ + webui/src/schedule/
 | 活动窗口 / 资源收集 | 数据 | `StageActivitySource` 解析出的 epoch ms |
 | 预览 `next_due_at` | 游戏历换日时刻 | `next_yj_day_ms`（按客户端偏移换算） |
 
-`next_due_at` 语义：周排班 → 下一个命中的游戏日 04:00；Mall 每日 → 下一游戏日 04:00；Award 月度 → 下一游戏月首日 04:00；period → 下一时段起点（当日剩余区间或次日首个区间）。
+`next_due_at` 表示下一个命中的游戏日 04:00，Mall 每日与 Award 月度记录将分别使用下一游戏日和下一游戏月首日。`next_change_at` 表示严格晚于当前时刻的下一时段起点（Unix 毫秒）。按实际时间线查找，夏令时跳过的分钟不会命中，重复的分钟可以再次命中。没有时段时返回 `null`。
 
 ### 3.3 决策协议
 
 [`EntryDecision`](../../webui/include/tasks/entry_decision.h) 已接入启动预检。`skip` 为空表示执行，非空时作为跳过日志的 kind，`level` 默认为 `info`。`overrides` 是下发给 core 前要覆盖的参数，`locked` 保存本轮复核所需的输入和派生值。`next_due_at` 与 `next_change_at` 分别为下一次可执行和变体切换的 Unix 毫秒时间戳，未知时留空。`note` 用于说明命中的变体。
 
-- [`prepare_decisions`](../../webui/src/http/http_api_control.cpp) 按选区需求在锁外读取关卡和仓库快照，回锁复核后调用 `evaluate_selection`。`StartSelection::decisions` 以原下标为键保存所有选中条目的决策，跳过项沿用 `publish_skip` 和 `skipped_indices`。
+- [`prepare_decisions`](../../webui/src/http/http_api_control.cpp) 按选区需求在锁外读取关卡、仓库和基建方案快照。`StartSelection::decisions` 以原下标为键保存所有选中条目的决策，[基建方案预检](../../webui/src/tasks/infrast.cpp)仅在 `evaluate_selection` 判断周排班命中后才加载自定义方案。回锁复核队列、客户端及连接配置后才使用决策。跳过原因和回落告警通过 `publish_skip` 发布，只有跳过项进入 `skipped_indices`。
 - [`task_executor`](../../webui/src/tasks/task_executor.cpp) 跳过 `skip` 非空的条目，再应用参数覆盖、展开基建文件并追加任务。直接启动与自动连接使用同一份决策。
 - [`queue_control`](../../webui/src/tasks/queue_control.cpp) 从跟踪器同时取得任务 ID 和决策，先调用 `accepts(entry)` 复核，热更新与回滚都调用 `apply(params)`。Fight 冻结活动临期药下限，普通临期药天数仍可修改。
 
@@ -141,7 +141,7 @@ webui/include/schedule/ + webui/src/schedule/
 | --- | --- | --- | --- |
 | Fight | 迁入，行为与 kind 不变 | 游戏历 + 活动窗口 + 库存 | 现有 4 种 skip（`fight_skipped_weekly_schedule` / `fight_skipped_no_open_stage` / `fight_inventory_unavailable` / `fight_inventory_enough`）+ `stage` / `drops` / `medicine_expire_days` |
 | Infrast 周排班 | `gui.infrast.use_weekly_schedule` + `weekly_schedule`（ISO 1–7 数组） | 游戏历星期 | 整条 skip `infrast_skipped_weekly_schedule`（复用 WPF 键 `Infrast.SkippedWeeklySchedule`） |
-| Infrast 方案时段 | `gui.infrast.plan_auto == true` → 用 `InfrastPlanStore` 已解析的 `period`（`webui/include/resources/infrast_plan_store.h:22-32`）求 `plan_index`；命中闭区间，否则回落首项并告警（对齐 `Infrast.Custom.FileHasPlanNoPeriod`） | daemon 本机墙钟 | `overrides.plan_index`；`note` 给方案名与时段；`next_change_at` 给下一时段起点。`InfrastPlanResolver`（`webui/include/tasks/infrast.h:16-25`）需扩展暴露 periods。**`plan_auto` 优先于已写死的 `params.plan_index`**（兼容旧配置）。`start > end` 校验报错（D27c） |
+| Infrast 方案时段 | 自定义模式开启 `gui.infrast.plan_auto` 后，[解析器](../../webui/include/tasks/infrast.h)提供计划名和归一化的时段。按文件顺序取首个命中的闭区间，无匹配时回落首项并发布 `infrast_plan_fallback`。拒绝跨午夜区间（D27c） | daemon 本机墙钟 | `overrides.plan_index` 优先于旧配置中的整数下标。`note` 给出计划名与命中时段，`next_change_at` 给出下一时段起点 |
 | Mall 每日一次 | `gui.mall.credit_fight_once_a_day`（默认 `true`）、`visit_friends_once_a_day`（默认 `false`）+ records | 记录 `yj_day` < 当前游戏日 | `overrides.credit_fight` / `visit_friends` 置 `false` + `locked`；无专门 skip 日志（对齐上游静默降级），但预览 `note` 说明原因 |
 | Award 月度兑换 | `gui.award.{green,yellow,red}_ticket_store` + 子项 + records | 记录 `yj_month` < 当前游戏月 | 门控 **6 个 core 键**：`green_ticket_floor1`、`green_ticket_floor2_headhunting_permit`、`green_ticket_floor2_recruitment_permit`（依赖 floor1）、`yellow_ticket_headhunting_permit`、`yellow_ticket_module_data_block`、`red_ticket_module_data_block`。三个 `*_ticket_store` 是 GUI 开关，**不发送 core**（[026 P2.5](026-task-form-gap-audit.md) 修正）。descriptor 新增 6 键并标 `runtime_editable=false`；改子项清空对应记录 |
 
@@ -188,14 +188,14 @@ Stub 需回放 Award 月度事件，否则 P2 无法在 Stub 下验收。
   "wall": { "local_date": "2027-01-02", "local_minute": 570, "tz_offset_minutes": 480 },
   "entries": [
     { "index": 0, "type": "Infrast", "run": true, "skip": "", "level": "info",
-      "overrides": { "plan_index": 1 }, "note": "方案 B（08:00–12:00）",
+      "overrides": { "plan_index": 1 }, "note": "方案 B · 08:00–11:59",
       "next_due_at": null, "next_change_at": 1798862400000 }
   ],
   "all_skipped": false
 }
 ```
 
-约束：只读、不写配置、不触发 core；取 catalog / depot 快照时**不得持 `runtime_mutex`**（见 [`prepare_decisions`](../../webui/src/http/http_api_control.cpp)）；core 未就绪时库存类决策降级为 `fight_inventory_unavailable`（`503 core_not_ready` 仅在无法判定时返回）。
+约束：只读、不写配置、不触发 core；取 catalog / depot / plan 快照时**不得持 `runtime_mutex`**（见 [`prepare_decisions`](../../webui/src/http/http_api_control.cpp)）；core 未就绪时库存类决策降级为 `fight_inventory_unavailable`（`503 core_not_ready` 仅在无法判定时返回）。
 
 启动响应扩展：`202 {started, skipped_indices, decisions:[{index, skip, level}]}`，保留 `skipped_indices` 兼容现有前端（`front/src/lib/api/tasks.svelte.ts:980`）。
 
@@ -213,11 +213,10 @@ Stub 需回放 Award 月度事件，否则 P2 无法在 Stub 下验收。
 
 ## 4. 前端改动
 
-- 删除 `front/src/lib/tasks/infrast-params.ts:388-406`（`resolveAutoPlans`）与 `front/src/lib/api/tasks.svelte.ts:830-832`、`:839`、`:950` 的保存/启动前写回；`plan_auto` 只存布尔，`params.plan_index` 由 daemon 解析。
-- `front/src/lib/components/tasks/infrast-plan-field.svelte:64` 不再用 `new Date()`，改用 preview 的 `wall` / `note` / `next_change_at`。
-- [基建表单](../../front/src/lib/components/tasks/infrast-form.svelte)已移除「暂未生效」提示并在运行中锁定排班。[运行日志](../../front/src/lib/tasks/subtask-log.ts)使用原队列位置和 `Infrast.SkippedWeeklySchedule` 说明跳过原因。
-- 新增 `front/src/lib/api/schedule.svelte.ts`（preview 客户端）；队列条目展示「本次跳过 + 原因 + 下次可执行」。
-- 新增 `Web.Schedule.*` 文案（`zh-cn` + `en-us`），复用 WPF 键 `TaskQueue.Award.MonthlyExchange.*`、`Infrast.Custom.FileHasPlanNoPeriod`。
+- [基建表单](../../front/src/lib/components/tasks/infrast-form.svelte)在运行中锁定排班与方案。[运行日志](../../front/src/lib/tasks/subtask-log.ts)按原队列位置显示跳过原因或首项回落告警。
+- [自动选择](../../front/src/lib/tasks/infrast-params.ts)只保存布尔开关。原始 JSON 切换文件时清除旧偏好。[保存](../../front/src/lib/api/tasks.svelte.ts)时校验整队，启动已保存的队列时由 daemon 按选区和周排班复核方案。浏览器无需先加载方案目录或预览，也不计算或写回下标。
+- [预览客户端](../../front/src/lib/api/schedule.svelte.ts)对已保存的自动排班请求 `mode=once`，按服务器返回的 `now` 在下一分钟刷新。[方案字段](../../front/src/lib/components/tasks/infrast-plan-field.svelte)显示 `wall`、`note` 与距 `next_change_at` 的时间。排班草稿保存后再预览，切换条目或离开页面时取消请求。
+- 后续可在队列条目展示跳过原因和下次可执行时间。
 
 ## 5. 文档同步清单（先于代码）
 
@@ -228,19 +227,20 @@ Stub 需回放 Award 月度事件，否则 P2 无法在 Stub 下验收。
 | 文件 | 覆盖 |
 | --- | --- |
 | [test_game_calendar.cpp](../../webui/tests/test_game_calendar.cpp)（已实现） | 客户端区服与时区、04:00 换日、负日序号、闰日、跨年 ISO 周、下一换日时刻、墙钟日期与分钟、冬夏 UTC 偏移 |
-| [test_entry_decision.cpp](../../webui/tests/test_entry_decision.cpp) | 已覆盖选区、Fight 四种跳过原因、Infrast 周排班和换日、参数冻结及热更新与回滚。后续补 Infrast 时段、Mall / Award 策略 |
+| [test_entry_decision.cpp](../../webui/tests/test_entry_decision.cpp) | 已覆盖选区、Fight 四种跳过原因、Infrast 周排班和换日、时段边界、重叠、空档与跨日起点、参数冻结及热更新与回滚。后续补 Mall / Award 策略 |
+| [test_start_coordinator.cpp](../../webui/tests/test_start_coordinator.cpp) | 已覆盖 Infrast 三种选区、跳过项缺失文件、预览与启动一致性、锁外读取后复核、三种写入口的自动选班锁定及回滚快照失效 |
 | `webui/tests/test_records.cpp`（新） | due 判定、客户端隔离、形态非法 fail-open、复制清空、PUT 覆盖保护 |
-| `webui/tests/test_http_server.cpp`（补） | preview 只读 / 鉴权 / 不写配置 / `all_skipped` |
+| [test_http_server.cpp](../../webui/tests/test_http_server.cpp) | 预览路由、回环免 token、core 未就绪时的只读访问、`all_skipped` 及配置文件未改写 |
 | `webui/tests/test_event_normalizer.cpp`（补） | Award 月度 kind |
 
-必须原样通过：`test_tasks.cpp:594-630,676-797,891-945`、`test_start_coordinator.cpp:760-824`、`test_stage_catalog.cpp:171-185,268-357`、`test_infrast_plans.cpp`（period 校验）、`test_activity_source.cpp:834-861`。Native 门控子集不涉及（无 core 交互）。
+必须原样通过：`test_tasks.cpp:594-630,676-797,891-945`、`test_start_coordinator.cpp:760-824`、`test_stage_catalog.cpp:171-185,268-357`、`test_infrast_plans.cpp`（period 校验）、`test_activity_source.cpp:834-861`。[Native 基建测试](../../webui/tests/test_infrast_plans.cpp)还覆盖临时导入方案按时段选班后的追加和改参。
 
 ## 7. 分期与验收
 
 | 阶段 | 内容 | 验收 |
 | --- | --- | --- |
 | **P0** 纯重构 | 抽 `schedule/game_calendar`（`resources` 保留别名）；`EntryDecision` 泛化并迁入 Fight；只读 preview 端点 | 现有 ctest 全绿；preview 与启动决策逐条一致（同一 evaluate）；零配置写入；无行为变化 |
-| **P1** 补齐已有字段语义 | Infrast 周排班生效 + 方案时段 daemon 解析 + `normalize_infrast_gui` + 前端去浏览器时钟 | 三模式显隐不变；周排班按游戏历星期跳过并出 `infrast_skipped_weekly_schedule`；period 命中 / 回落对齐上游；浏览器时区 ≠ daemon 时区时结果一致；运行中改 `gui.infrast` 派生值被 `locked` 拒绝；[P1.1](archive/026-task-form-gap-audit-closed.md) 已关闭，待关闭 [P1.2](026-task-form-gap-audit.md) |
+| **P1** 补齐已有字段语义 | Infrast 周排班生效 + 方案时段 daemon 解析 + `normalize_infrast_gui` + 前端去浏览器时钟 | 三模式显隐不变；周排班按游戏历星期跳过并出 `infrast_skipped_weekly_schedule`；period 命中 / 回落对齐上游；浏览器时区 ≠ daemon 时区时结果一致；运行中改 `gui.infrast` 派生值被 `locked` 拒绝；[P1.1、P1.2](archive/026-task-form-gap-audit-closed.md) 均已关闭 |
 | **P2** 执行记录 | Mall 每日 + Award 月度 records + 事件写回 + 复制清空 + 客户端隔离 + Award 归一化 kind + descriptor | 跨游戏日 / 跨游戏月重复启动按记录门控；复制任务与导入配置记录清空；切换客户端不误跳过；运行中 `PUT /api/tasks` 不覆盖并发回写；Award `Underfunded` 不写回；[026](026-task-form-gap-audit.md) P1.6 关闭 |
 
 ## 8. 风险
@@ -248,7 +248,7 @@ Stub 需回放 Award 月度事件，否则 P2 无法在 Stub 下验收。
 1. **记录写回 vs 整份 PUT**（最大风险）：`ConfigStore::replace_document` 整份替换、`apply_task_queue` 只换 `task_queue` 槽位；合并逻辑必须覆盖两条路径，且 `PUT /api/config` 与 `PUT /api/tasks` 都要测。
 2. **Award 无事件信号**：需新增归一化规则并确认 Stub / Native 都会发 `Monthly*Completed`；否则只能退化到 `task_chain(completed)`（会把「凭证不足」误记为已完成）。
 3. **`skipped_indices` / 409 语义**：Mall / Award 是参数门控，不改变是否跳过；Infrast 周排班新增整条 skip，全部跳过仍 409（保持现状）。
-4. **`runtime_mutex` 不得在网络路径持有**：preview 与启动一样要在取 catalog / depot 时解锁。
+4. **`runtime_mutex` 不得在网络路径持有**：preview 与启动一样要在取 catalog / depot / plan 时解锁。
 5. **墙钟 DST**：本机墙钟含夏令时，period 跨 DST 切换日可能出现 23 小时 / 25 小时日；须在 001 写明「按本机墙钟分钟比较，不做时区归一」。
 6. **锁序**：新线程遵守 `runtime → state`（`webui/include/tasks/start_coordinator.h:31-35`）；drain 监听者必须非阻塞（`webui/include/bus/event_bus.h:46-48`）。
 7. **条目键白名单严格**（`task_queue.cpp:86-90`）：records 必须放 `gui` 内，不能新增条目级顶层键。

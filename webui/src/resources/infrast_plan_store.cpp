@@ -301,7 +301,8 @@ std::optional<InfrastPlanDocument> parse_infrast_plan(std::string_view bytes, In
                 }
                 InfrastPlanPeriod slot;
                 if (!valid_hhmm(range[0].get_ref<const std::string&>(), slot.start)
-                    || !valid_hhmm(range[1].get_ref<const std::string&>(), slot.end)) {
+                    || !valid_hhmm(range[1].get_ref<const std::string&>(), slot.end)
+                    || slot.start > slot.end) {
                     error = invalid_field(path);
                     return std::nullopt;
                 }
@@ -576,7 +577,7 @@ InfrastPlanResolve InfrastPlanStore::resolve(std::string_view filename_or_id) co
         }
     }
     InfrastPlanError error;
-    const auto doc = load(id->source, id->filename, error);
+    auto doc = load(id->source, id->filename, error);
     if (!doc) {
         result.error = error.code == kNotFound ? std::string(kNotFound) : std::string(kInvalid);
         return result;
@@ -584,7 +585,8 @@ InfrastPlanResolve InfrastPlanStore::resolve(std::string_view filename_or_id) co
     const auto path = dir_for(id->source) / id->filename;
     std::error_code ec;
     const auto absolute = fs::absolute(path, ec);
-    result.target = { id->id(), util::path_to_utf8(ec ? path : absolute), doc->plans.size() };
+    result.target = { id->id(), util::path_to_utf8(ec ? path : absolute), doc->plans.size(),
+        std::move(doc->plans) };
     return result;
 }
 

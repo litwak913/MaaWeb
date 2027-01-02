@@ -13,7 +13,7 @@
 | 公招 Tag 词典 | `GET /api/resources/recruit-tags` 已落地 | 不新增接口 |
 | 干员目录、头像 | `GET /api/resources/operators` 及头像接口已落地 | 不新增基础目录接口，OperProgress、Fiammetta 和肉鸽候选直接复用 |
 | 动态小游戏目录 | 尚未实现，017 明确依赖 `StageActivityV2.miniGame` | **需要 `GET /api/resources/minigames`** |
-| 内置和已导入基建方案 | [列表、详情和导入](archive/023-resource-data-api-parity-infrast.md)已实现 | [027](027-schedule-kernel.md) 负责后续时段解析 |
+| 内置和已导入基建方案 | [列表、详情和导入](archive/023-resource-data-api-parity-infrast.md)已实现 | [027](027-schedule-kernel.md) 已实现时段解析 |
 | 肉鸽主题、分队、开局干员候选 | 当前前端仅按旧清单静态推导，WPF 从 `resource/roguelike/*` 读取候选 | **需要肉鸽资源聚合接口**，供 P3.3 使用 |
 | 信用作战/ Copilot 编队编号 | WPF 固定提供信用作战 0–4、Copilot 1–4 | 不需要编队列表接口 |
 | `resource/tasks/Copilot/formation.json` | 这是编队识别与点击流程配置，不是玩家可选编队数据 | 不作为 REST 资源暴露 |
@@ -98,7 +98,7 @@
 
 [基建方案接口与任务参数联动](archive/023-resource-data-api-parity-infrast.md)已完成，现行接口见 [001](001-architecture.md#基建方案目录与导入)，前端见 [011 P2.2](011-taskqueue-parity.md#p22-infrast-基建换班)。
 
-> **已重开（2027-01-02，[027](027-schedule-kernel.md) / [000](000-overview.md) D27）**：本节原先决定「daemon 不实现 WPF 的 `plan_index = -1` 时间轮换、由前端按 `period` 选择」。该决定已推翻：统一日程内核落地后由 **daemon 按本机墙钟**解析 `gui.infrast.plan_auto`（命中 `period` 闭区间，否则回落首项并告警），`params.plan_index` 仅在 `plan_auto` 缺省时生效；`start > end` 的跨午夜区间在校验时报错（D27c）。前端不再用浏览器时钟解析、不再在保存或启动前改写 `plan_index`。当前实现仍是前端解析，日程内核的接口与实施计划见 [001](001-architecture.md) 与 [011](011-taskqueue-parity.md) P2.2。
+> [M5.1](002-mvp.md) 已按 [D27](000-overview.md) 将时间轮换迁至 daemon。`gui.infrast.plan_auto` 为真时按本机墙钟匹配 `period` 闭区间，无匹配时回落首项并告警。手动模式校验 `params.plan_index`，两种模式均拒绝 `start > end` 的跨午夜区间。
 
 ## P2 · 肉鸽资源聚合
 

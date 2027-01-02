@@ -158,6 +158,13 @@ export function apiCodeToMessage(
 	params?: Record<string, unknown>,
 	status = 0
 ): Message {
+	if (
+		code === 'invalid_infrast_plan' &&
+		typeof params?.field === 'string' &&
+		/^\/plans\/\d+\/period\/\d+$/.test(params.field)
+	) {
+		return { key: 'Web.Error.InvalidInfrastPeriod', params: { field: params.field } };
+	}
 	if (code === 'invalid_copilot_content') {
 		const field = typeof params?.field === 'string' ? params.field : '';
 		switch (params?.reason) {

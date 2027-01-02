@@ -352,6 +352,24 @@ export interface StartDecision {
 	level: string;
 }
 
+export interface ScheduleEntry extends StartDecision {
+	type: string;
+	run: boolean;
+	overrides: Record<string, unknown>;
+	note: string;
+	next_due_at: number | null;
+	next_change_at: number | null;
+}
+
+export interface SchedulePreview {
+	now: number;
+	client_type: string;
+	yj: { day: string; week: string; month: string; day_of_week: number; next_day_at: number };
+	wall: { local_date: string; local_minute: number; tz_offset_minutes: number };
+	entries: ScheduleEntry[];
+	all_skipped: boolean;
+}
+
 /** POST /api/start 202 响应：同步启动 started=true；自动连接中 connecting=true */
 export interface StartAccepted {
 	skipped_indices?: number[];

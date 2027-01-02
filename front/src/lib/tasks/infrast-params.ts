@@ -291,9 +291,13 @@ export function normalizeFiammetta(values: readonly string[]): string[] {
 
 export function setFiammettaTargets(entry: TaskEntry, values: readonly string[]): void {
 	const normalized = normalizeFiammetta(values);
-	updateInfrast(entry, {}, {
-		fiammetta_targets: normalized.length ? normalized : [...DEFAULT_FIAMMETTA_TARGETS]
-	});
+	updateInfrast(
+		entry,
+		{},
+		{
+			fiammetta_targets: normalized.length ? normalized : [...DEFAULT_FIAMMETTA_TARGETS]
+		}
+	);
 }
 
 export function setFiammettaTarget(entry: TaskEntry, slot: 0 | 1 | 2, value: string): void {
@@ -323,34 +327,6 @@ export function hasMixedPeriod(summary: InfrastPlanSummary): boolean {
 	return hasPeriod(summary) && summary.plans.some((plan) => plan.period.length === 0);
 }
 
-function parseHhmm(text: string): number | null {
-	const match = /^(\d{1,2}):(\d{2})$/.exec(text);
-	if (!match) return null;
-	const hours = Number(match[1]);
-	const minutes = Number(match[2]);
-	if (hours > 23 || minutes > 59) return null;
-	return hours * 60 + minutes;
-}
-
-/** 当前时间命中的计划下标（WPF：p[0] <= now <= p[1]）；无命中返回 null。 */
-export function matchingPlanIndex(summary: InfrastPlanSummary, now: Date): number | null {
-	const current = now.getHours() * 60 + now.getMinutes();
-	for (const plan of summary.plans) {
-		for (const [start, end] of plan.period) {
-			const from = parseHhmm(start);
-			const to = parseHhmm(end);
-			if (from === null || to === null) continue;
-			if (from <= current && current <= to) return plan.index;
-		}
-	}
-	return null;
-}
-
-/** 时间轮换解析：命中当前时间段，否则回落首项（对齐 WPF PlanSelect = -1 的序列化）。 */
-export function resolvePlanIndex(summary: InfrastPlanSummary, now: Date): number {
-	return matchingPlanIndex(summary, now) ?? summary.plans[0]?.index ?? 0;
-}
-
 export function planDisplayName(plan: InfrastPlanRow): string {
 	const name = plan.name?.trim();
 	return name ? name : `Plan ${String.fromCharCode(65 + (plan.index % 26))}`;
@@ -360,49 +336,23 @@ export function planDisplayName(plan: InfrastPlanRow): string {
 export function selectPlanFile(
 	entry: TaskEntry,
 	id: string,
-	summary: InfrastPlanSummary | undefined,
-	now: Date
+	summary: InfrastPlanSummary | undefined
 ): void {
 	const auto = summary ? hasPeriod(summary) : false;
-	const index = summary ? (auto ? resolvePlanIndex(summary, now) : 0) : 0;
-	updateInfrast(entry, { plan_auto: auto || undefined }, { filename: id, plan_index: index });
+	updateInfrast(
+		entry,
+		{ plan_auto: auto || undefined },
+		{ filename: id, plan_index: auto ? undefined : 0 }
+	);
 }
 
-export function selectPlan(
-	entry: TaskEntry,
-	selection: 'auto' | number,
-	summary: InfrastPlanSummary,
-	now: Date
-): void {
-	if (selection === 'auto') {
-		updateInfrast(entry, { plan_auto: true }, { plan_index: resolvePlanIndex(summary, now) });
-		return;
-	}
-	updateInfrast(entry, { plan_auto: undefined }, { plan_index: selection });
-}
-
-/**
- * 保存/启动前把「按时间段自动」解析为具体下标（daemon 只接受 0..n-1）。
- * 返回是否有条目被改写（改写即产生 dirty，由调用方照常保存）。
- */
-export function resolveAutoPlans(
-	queue: readonly TaskEntry[],
-	catalog: InfrastPlanCatalog | null,
-	now: Date
-): boolean {
-	if (!catalog?.available) return false;
-	let changed = false;
-	for (const entry of queue) {
-		if (entry.type !== 'Infrast' || modeOf(entry) !== MODE_CUSTOM || !planAuto(entry)) continue;
-		const summary = catalog.plans.find((plan) => plan.id === planId(entry));
-		if (!summary) continue;
-		const index = resolvePlanIndex(summary, now);
-		if (entry.params.plan_index !== index) {
-			entry.params.plan_index = index;
-			changed = true;
-		}
-	}
-	return changed;
+/** 自动选择只保存开关，实际下标由 daemon 在每轮启动时决定。 */
+export function selectPlan(entry: TaskEntry, selection: 'auto' | number): void {
+	updateInfrast(
+		entry,
+		{ plan_auto: selection === 'auto' || undefined },
+		{ plan_index: selection === 'auto' ? undefined : selection }
+	);
 }
 
 /** 自定义模式的方案校验（目录不可用时交给 daemon 兜底）。 */
@@ -425,7 +375,7 @@ export function infrastIssues(
 	if (typeof index !== 'number' || !Number.isInteger(index)) {
 		return [{ field: 'plan_index', reason: 'Web.Error.TaskReason.InvalidType' }];
 	}
-	if (index < 0 || index >= summary.plan_count) {
+	if (!planAuto(entry) && (index < 0 || index >= summary.plan_count)) {
 		return [{ field: 'plan_index', reason: 'Web.Error.TaskReason.InfrastPlanIndexOutOfRange' }];
 	}
 	return [];

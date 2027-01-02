@@ -1285,8 +1285,7 @@ TEST_CASE("Infrast：写入规范化、启动预检、绝对路径下发与运�
             code = resolved.error;
             return std::nullopt;
         }
-        return tasks::InfrastPlanTarget { resolved.target.id, resolved.target.path,
-            resolved.target.plan_count };
+        return std::move(resolved.target);
     };
     const auto builtin_file
         = h.dir.path / "resource" / "custom_infrast" / "153_layout_3_times_a_day.json";
@@ -1295,7 +1294,9 @@ TEST_CASE("Infrast：写入规范化、启动预检、绝对路径下发与运�
     const auto absolute = maaweb::webui::util::path_to_utf8(builtin_file);
 
     http::HttpServerConfig api;
-    const auto ctx = h.context();
+    auto logs = Json::array();
+    auto ctx = h.context();
+    ctx.publish_skip = [&](const Json& payload) { logs.push_back(payload); };
     http::bind_tasks_api(api, ctx);
     http::bind_control_api(api, ctx);
     http::bind_config_api(api, ctx, { });
@@ -1374,6 +1375,155 @@ TEST_CASE("Infrast：写入规范化、启动预检、绝对路径下发与运�
         CHECK(h.stub->connected());
         CHECK(h.store.document() == before);
     }
+    SUBCASE("自动时段：三种写入口保留过期下标，预览和自动连接仅覆盖下发值")
+    {
+        h.set_connection(connection_doc("127.0.0.1:5555"));
+        maaweb::test::write_text(builtin_file,
+            R"({"plans":[{},{"name":"全天班","period":[["0:00","23:59"]]}]})");
+        auto item = entry(absolute, 99);
+        item["gui"]["infrast"]["plan_auto"] = true;
+        REQUIRE(put(item).status == 200);
+        REQUIRE(api.put_task_params(0, Json { { "params", item.at("params") } }.dump()).status == 200);
+        REQUIRE(api.put_config(h.store.document().dump()).status == 200);
+        const auto before = h.store.document();
+        CHECK(before.at("task_queue")[0].at("params").at("plan_index") == 99);
+        const auto preview = api.get_schedule_preview("once", "0");
+        REQUIRE(preview.status == 200);
+        const auto result = Json::parse(preview.body);
+        const auto& pick = result.at("entries").at(0);
+        CHECK(pick.at("run") == true);
+        CHECK(pick.at("overrides") == Json { { "plan_index", 1 } });
+        CHECK(pick.at("note") == "全天班 · 00:00–23:59");
+        CHECK(pick.at("next_change_at") > result.at("now"));
+        CHECK(h.stub->appended_types().empty());
+        CHECK(h.store.document() == before);
+        h.coordinator->start();
+        const auto reply = api.start(R"({"mode":"once","index":0})");
+        REQUIRE(reply.status == 202);
+        CHECK(Json::parse(reply.body).at("connecting") == true);
+        REQUIRE(eventually_true([&] { return !h.stub->appended_types().empty(); }));
+        const auto params = h.stub->params_snapshot();
+        CHECK(params.at(0).at("filename") == absolute);
+        CHECK(params.at(0).at("plan_index") == pick.at("overrides").at("plan_index"));
+        CHECK(logs.empty());
+        CHECK(h.store.document() == before);
+    }
+    SUBCASE("自定义模式写成 10000.0 时仍校验文件，按时段预览并下发整数枚举")
+    {
+        auto item = entry("builtin/missing.json", 0);
+        item["params"]["mode"] = 10000.0;
+        item["gui"]["infrast"]["plan_auto"] = true;
+        entry_error(put(item), "params.filename", "infrast_plan_not_found");
+        maaweb::test::write_text(builtin_file,
+            R"({"plans":[{},{"name":"B","period":[["00:00","23:59"]]}]})");
+        item["params"]["filename"] = absolute;
+        REQUIRE(put(item).status == 200);
+        const auto before = h.store.document();
+        CHECK(before.at("task_queue")[0].at("params").at("filename")
+            == "builtin/153_layout_3_times_a_day.json");
+        const auto preview = api.get_schedule_preview("all", "");
+        REQUIRE(preview.status == 200);
+        CHECK(Json::parse(preview.body).at("entries")[0].at("overrides").at("plan_index") == 1);
+        REQUIRE(h.stub->async_connect({ "adb", "127.0.0.1:5555" }) > 0);
+        REQUIRE(eventually_true([&] { return h.stub->connected(); }));
+        REQUIRE(api.start("").status == 202);
+        const auto sent = h.stub->params_snapshot().at(0);
+        CHECK(sent.at("mode").is_number_integer());
+        CHECK(sent.at("filename") == absolute);
+        CHECK(sent.at("plan_index") == 1);
+        CHECK(h.store.document() == before);
+    }
+    SUBCASE("自动时段：未设置任何时段时预览静默，启动告警并执行首项")
+    {
+        auto item = entry(absolute, 1);
+        item["gui"]["infrast"]["plan_auto"] = true;
+        REQUIRE(put(item).status == 200);
+        const auto before = h.store.document();
+        const auto preview = api.get_schedule_preview("all", "");
+        REQUIRE(preview.status == 200);
+        const auto pick = Json::parse(preview.body).at("entries").at(0);
+        CHECK(pick.at("overrides").at("plan_index") == 0);
+        CHECK(pick.at("note") == "A");
+        CHECK(pick.at("next_change_at").is_null());
+        CHECK(pick.at("level") == "warning");
+        CHECK(pick.at("run") == true);
+        CHECK(logs.empty());
+        REQUIRE(h.stub->async_connect({ "adb", "127.0.0.1:5555" }) > 0);
+        REQUIRE(eventually_true([&] { return h.stub->connected(); }));
+        const auto reply = api.start(R"({"mode":"from_here","index":0})");
+        REQUIRE(reply.status == 202);
+        const auto result = Json::parse(reply.body);
+        CHECK_FALSE(result.contains("skipped_indices"));
+        CHECK(result.at("decisions").at(0).at("level") == "warning");
+        REQUIRE(logs.size() == 1);
+        CHECK(logs[0].at("kind") == "infrast_plan_fallback");
+        CHECK(logs[0].at("level") == "warning");
+        CHECK(logs[0].at("params").at("index") == 0);
+        CHECK(h.stub->params_snapshot().at(0).at("plan_index") == 0);
+        CHECK(h.store.document() == before);
+    }
+    SUBCASE("自动时段：运行中不能切换方案或补写下标，热更新与回滚沿用本轮结果")
+    {
+        maaweb::test::write_text(builtin_file,
+            R"({"plans":[{},{"name":"B","period":[["00:00","23:59"]]}]})");
+        auto item = entry("builtin/153_layout_3_times_a_day.json", 0);
+        item["params"].erase("plan_index");
+        item["gui"]["infrast"]["plan_auto"] = true;
+        REQUIRE(put(item).status == 200);
+        const auto before = h.store.document();
+        auto decision = tasks::resolve_infrast(item, { });
+        REQUIRE_FALSE(tasks::prepare_infrast_plan(item, 1798853400000LL, h.infrast_resolver, decision));
+        const auto id = h.stub->append_task("Infrast", item.at("params"));
+        REQUIRE(id > 0);
+        tasks::ActiveTaskInfo active { 0, "Infrast", id, "running" };
+        active.decision = decision;
+        h.tracker.register_active_tasks({ active });
+        h.stub->fault = RecordingStub::Fault::Running;
+        auto changed = item;
+        changed["gui"]["infrast"]["plan_auto"] = false;
+        CHECK(put(changed).status == 409);
+        auto config = before;
+        maaweb::test::write_text(builtin_file.parent_path() / "other.json", R"({"plans":[{},{}]})");
+        config["task_queue"][0]["params"]["filename"] = "builtin/other.json";
+        const auto switched = api.put_config(config.dump());
+        CHECK(switched.status == 409);
+        CHECK(Json::parse(switched.body).at("error") == "task_params_rejected");
+        changed = item;
+        changed["params"]["plan_index"] = 1;
+        const auto rejected = api.put_task_params(0, changed.dump());
+        CHECK(rejected.status == 409);
+        CHECK(Json::parse(rejected.body).at("error") == "task_params_rejected");
+        CHECK(h.stub->updated_snapshot().empty());
+        // 模拟时间变化后首项命中，不能重选。
+        maaweb::test::write_text(builtin_file, R"({"plans":[{"period":[["00:00","23:59"]]},{}]})");
+        changed = item;
+        changed["params"]["threshold"] = 0.5;
+        {
+            tasks::LiveParamUpdates updates;
+            REQUIRE_FALSE(updates.apply_one(*h.adapter, h.tracker, 0, changed, item.at("params"),
+                "Official", h.infrast_resolver));
+        }
+        const auto sent = h.stub->updated_snapshot();
+        REQUIRE(sent.size() == 2);
+        for (const auto& params : sent) {
+            CHECK(params.at("plan_index") == 1);
+            CHECK(params.at("filename") == absolute);
+        }
+        CHECK(h.store.document() == before);
+    }
+    SUBCASE("跨午夜时段：手动与自动均拒绝写入，已保存的方案变坏时拒绝预览和启动")
+    {
+        auto item = entry(absolute, 0);
+        item["gui"]["infrast"]["plan_auto"] = true;
+        REQUIRE(put(item).status == 200);
+        maaweb::test::write_text(builtin_file, R"({"plans":[{"period":[["23:00","0:00"]]}]})");
+        entry_error(put(item), "params.filename", "invalid_infrast_plan");
+        entry_error(put(entry(absolute, 0)), "params.filename", "invalid_infrast_plan");
+        CHECK(api.get_schedule_preview("all", "").status == 409);
+        CHECK(api.start("").status == 409);
+        CHECK(logs.empty());
+        CHECK(h.stub->appended_types().empty());
+    }
     SUBCASE("启动：预检通过后按绝对路径追加，配置仍保存逻辑 ID")
     {
         REQUIRE(put(entry("builtin/153_layout_3_times_a_day.json", 1)).status == 200);
@@ -1431,7 +1581,49 @@ TEST_CASE("Infrast：写入规范化、启动预检、绝对路径下发与运�
         CHECK(error->kind == tasks::QueueControlError::Kind::InfrastPlan);
         CHECK(error->index == 0);
         CHECK(h.stub->updated_snapshot().size() == 2);
+
+        // 新参数可用，旧文件失效：没有可用的回滚快照时也不能先下发。
+        auto missing = old_params;
+        missing["filename"] = "builtin/missing.json";
+        const auto no_rollback = rejected.apply_one(*h.adapter, h.tracker, 0,
+            entry("builtin/153_layout_3_times_a_day.json", 0), missing, "Official",
+            h.infrast_resolver);
+        REQUIRE(no_rollback);
+        CHECK(no_rollback->kind == tasks::QueueControlError::Kind::InfrastPlan);
+        CHECK(no_rollback->reason == "infrast_plan_not_found");
+        CHECK(h.stub->updated_snapshot().size() == 2);
     }
+}
+
+TEST_CASE("Infrast：锁外读取时段，预览和启动均拒绝并发修改前的决定")
+{
+    using Json = nlohmann::json;
+    Harness h;
+    REQUIRE(h.store.apply_task_queue(Json::parse(R"([
+        {"type":"Infrast","params":{"mode":10000,"filename":"builtin/test.json","facility":["Mfg"]},
+         "gui":{"infrast":{"plan_auto":true}}}
+    ])"))
+            .ok);
+    h.infrast_resolver = [&](std::string_view, std::string&) {
+        const auto changed = std::async(std::launch::async, [&] {
+            std::unique_lock lock(h.runtime_mutex, std::try_to_lock);
+            return lock.owns_lock() && h.store.apply_task_queue(Json::array()).ok;
+        }).get();
+        REQUIRE(changed);
+        return tasks::InfrastPlanTarget { "builtin/test.json", "/test.json", 1, { { } } };
+    };
+    auto ctx = h.context();
+    ctx.publish_skip = [](const Json&) { FAIL("不能发布已失效的回落告警"); };
+    http::HttpServerConfig api;
+    http::bind_control_api(api, ctx);
+    bool preview = false;
+    SUBCASE("预览") { preview = true; }
+    SUBCASE("启动") { }
+    const auto reply = preview ? api.get_schedule_preview("all", "") : api.start("");
+    CHECK(reply.status == 409);
+    CHECK(Json::parse(reply.body).at("error") == "task_structure_locked");
+    CHECK(h.stub->appended_types().empty());
+    CHECK_FALSE(h.coordinator->pending());
 }
 
 TEST_CASE("EntryDecision：锁外取快照，复核后按原下标发布库存告警")

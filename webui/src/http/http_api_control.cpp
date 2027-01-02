@@ -168,7 +168,7 @@ namespace {
         const auto needs = tasks::decision_needs(queue, selection);
         auto catalog = Json::object();
         auto depot = Json::object();
-        if (needs.catalog || needs.depot) {
+        if (needs.catalog || needs.depot || needs.infrast) {
             // mode 仅标识本地快照目录。core 尚未发布时让库存决策按不可用处理。
             std::string mode;
             if (needs.depot && ctx.core_adapter)
@@ -178,6 +178,33 @@ namespace {
                 catalog = ctx.stage_catalog.snapshot();
             if (!mode.empty())
                 depot = recognition::read_snapshot(ctx.data_dir, client, mode);
+        }
+        if (needs.catalog) {
+            plan.now = catalog.at("now").get<std::int64_t>();
+        } else {
+            // 仅基建排班无需加载关卡或等待活动源，沿用预览与日志的同一时刻。
+            plan.now = util::system_now_ms();
+            catalog = { { "now", plan.now }, { "client_type", client },
+                { "day_of_week", schedule::yj_day_of_week(plan.now, client) } };
+        }
+        selection.decisions = tasks::evaluate_selection(queue, selection, catalog, depot, stones);
+
+        // 周排班通过后才读取方案并冻结下标，追加前再次展开绝对路径并复核。
+        std::optional<tasks::InfrastQueueFailure> invalid_plan;
+        if (needs.infrast) {
+            for (auto& [i, decision] : selection.decisions) {
+                if (queue.at(i).at("type") != "Infrast")
+                    continue;
+                if (auto failure = tasks::prepare_infrast_plan(queue.at(i), plan.now,
+                        ctx.infrast_resolver, decision)) {
+                    invalid_plan = { i, std::move(*failure) };
+                    break;
+                }
+            }
+        }
+
+        // 所有快照都取自锁外。重新核对队列和连接后才能使用本轮决策或报告方案错误。
+        if (!lock.owns_lock()) {
             lock.lock();
             if (action == QueueAction::Start) {
                 if (auto error = check_start_state(ctx))
@@ -190,25 +217,10 @@ namespace {
                 || current.value("connection", Json()) != doc.value("connection", Json()))
                 return error_reply(409, "task_structure_locked");
         }
-        if (needs.catalog) {
-            plan.now = catalog.at("now").get<std::int64_t>();
-        } else {
-            // 仅基建排班无需加载关卡或等待活动源，沿用预览与日志的同一时刻。
-            plan.now = util::system_now_ms();
-            catalog = { { "now", plan.now }, { "client_type", client },
-                { "day_of_week", schedule::yj_day_of_week(plan.now, client) } };
-        }
-        selection.decisions = tasks::evaluate_selection(queue, selection, catalog, depot, stones);
-
-        // 只校验本轮要执行的方案副本，追加前由 start_task_queue 再次解析为绝对路径。
-        for (const auto& [i, decision] : selection.decisions) {
-            if (!decision.skip.empty() || queue.at(i).at("type") != "Infrast")
-                continue;
-            auto params = queue.at(i).at("params");
-            if (const auto failure = tasks::normalize_infrast_params(params, ctx.infrast_resolver)) {
-                spdlog::warn("基建方案无效 index={} field={} reason={}", i, failure->field, failure->reason);
-                return error_reply(409, "infrast_plan_unavailable", { { "index", i } });
-            }
+        if (invalid_plan) {
+            const auto& [index, failure] = *invalid_plan;
+            spdlog::warn("基建方案无效 index={} field={} reason={}", index, failure.field, failure.reason);
+            return error_reply(409, "infrast_plan_unavailable", { { "index", index } });
         }
         return std::nullopt;
     }
@@ -276,17 +288,22 @@ namespace {
         for (const auto& [index, decision] : selection.decisions) {
             if (!selection.tool)
                 decisions.push_back(decision_summary(index, decision));
-            if (decision.skip.empty())
+            const auto& kind = decision.skip.empty() ? decision.warning : decision.skip;
+            if (kind.empty())
                 continue;
-            skipped.push_back(index);
             const auto& type = queue.at(index).at("type").get_ref<const std::string&>();
-            spdlog::info("跳过任务 type={} index={} kind={}", type, index, decision.skip);
+            if (!decision.skip.empty()) {
+                skipped.push_back(index);
+                spdlog::info("跳过任务 type={} index={} kind={}", type, index, kind);
+            } else {
+                spdlog::warn("任务启动告警 type={} index={} kind={}", type, index, kind);
+            }
             if (ctx.publish_skip)
                 ctx.publish_skip({
                     { "ts", plan.now },
                     { "task_chain", type },
                     { "task_id", 0 },
-                    { "kind", decision.skip },
+                    { "kind", kind },
                     { "level", decision.level },
                     { "params", { { "index", index } } },
                 });

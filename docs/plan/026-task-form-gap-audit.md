@@ -4,7 +4,7 @@
 > 现状：MaaWeb `front/src/lib/components/tasks/*`、`front/src/lib/tasks/*`、`front/src/lib/api/tasks.svelte.ts`、`webui/src/tasks/task_registry.cpp`、`webui/src/tasks/task_queue.cpp`、`webui/src/tasks/task_executor.cpp`。
 > 关联：[一键长草页对齐计划](011-taskqueue-parity.md)、[任务配置与设置联动](013-task-settings-linkage.md)、[全局设置](018-global-settings-parity.md)、[资源接口（二）](023-resource-data-api-parity.md)、[日志展示](012-subtask-log-parity.md)、[工具箱](017-toolbox-parity.md)、[架构说明](001-architecture.md)、[统一日程内核](027-schedule-kernel.md)。
 > 本文是 2026 年底至 2027-01-02 实现的逐表单对照审计快照，不改变 [011](011-taskqueue-parity.md) 的优先级裁决；[011](011-taskqueue-parity.md) 已记录为有意取舍的项在此标注「取舍」，其余均为当前代码真实缺口。本文只记录现状与建议排序，落地前仍按 [002](002-mvp.md) 流程移入里程碑并补验收标准。
-> **覆盖说明（2027-01-02）**：P1.2 / P1.6 由 [027](027-schedule-kernel.md) 统一覆盖（方案时段改由 daemon 按本机墙钟解析、Mall 每日与 Award 月度执行记录）。P1.2 的「取舍说明」已随 [023](023-resource-data-api-parity.md) 契约重开而失效（见 [000](000-overview.md) D27）。P1.1（基建周排班）、P1.3（Recruit 加急许可语义）、P1.4（StartUp 客户端/PC 门控）与 P1.7（未知任务类型加载降级）已于 2027-01-02 修复，详见[已关闭问题与对齐摘要](archive/026-task-form-gap-audit-closed.md)。
+> **覆盖说明（2027-01-02）** P1.1 和 P1.2（基建周排班与方案时段）、P1.3（Recruit 加急许可）、P1.4（StartUp 客户端/PC 门控）与 P1.7（未知任务类型）均已修复，详见[已关闭问题与对齐摘要](archive/026-task-form-gap-audit-closed.md)。P1.6 的 Mall 每日与 Award 月度执行记录由 [027](027-schedule-kernel.md) 跟踪。
 
 ## 总览
 
@@ -12,7 +12,7 @@
 | --- | --- | --- | --- |
 | Fight 理智作战 | 主体完整 | 第三方上报全局化、运行中锁定矩阵、目标库存同轮更新、部分联动/默认值/文案 | P2 |
 | Recruit 自动公招 | 主体完整（加急许可已一次性化） | 上报全局化、`expedite_times` 序列化、范围校验 | P2 |
-| Infrast 基建换班 | 表单完整，周排班已生效 | 方案时间轮换可靠性、完成后自动轮换、菲亚梅塔槽位左移 | **P1** |
+| Infrast 基建换班 | 周排班与方案时段已生效 | 完成后自动轮换、菲亚梅塔槽位左移 | P2 |
 | Mall 信用交易所 | 基础字段 | 「仅一次/天」开关与记录、优先/黑名单默认值、编队 0–4 下拉、客户端默认黑名单、跨 Fight 联动 | P1/P2 |
 | Award 领取奖励 | 基础 7 项 | 凭证交易所月度兑换整套缺失、`recruit` 标签错误、危险选项确认、月度记录回写 | P2 |
 | Roguelike 肉鸽 | 仅 descriptor 级 | 开局干员 1/2/3 号位、分队/职业组/收藏品/密文板/黑流结构化表单、条件序列化与默认值 | P1/P2 |
@@ -26,16 +26,6 @@
 | PostAction 后处理 | **整套缺失** | 配置、面板、执行链全无；注意实际持久化为 `Gui.PostActions` 位标志 | P3 |
 
 ## P1 · 行为正确性与不可用问题
-
-### P1.2 Infrast 自定义方案时间轮换不可靠
-
-- 现状：`resolveAutoPlans()` 在方案目录未加载/不可用时直接返回 `false`（`front/src/lib/tasks/infrast-params.ts:388-406`）；目录只在 `infrast-plan-field.svelte:45-47` 挂载时异步加载。若当前选中条目不是 Custom 模式或未等目录加载即点 Start，旧的 `plan_index` 会直接启动，预检也跳过 `filename`/`plan_index` 校验。
-- 附带问题：用浏览器本地时钟解析 `period`（远程访问时区可能不同）；保存/启动前把 `plan_auto` 提前改写为具体 `plan_index` 且可能让配置变 dirty；界面 `matchingPlanIndex(..., new Date())` 非响应式、无每分钟刷新；原始 JSON 修改 `filename` 后未清理 `gui.infrast.plan_auto`。
-- 上游：`InfrastTaskUserControlModel.cs:627-639,768-789`（序列化时用 daemon 本地时间实时解析），`TaskQueueViewModel.cs:929`（每分钟刷新显示），`InfrastTask.cs:138-141`（默认 `-1`）。
-- MaaWeb 依据：`infrast-plan-field.svelte:64,89-93`、`front/src/lib/api/infrast-plans.svelte.ts:14-31`、`front/src/lib/api/tasks.svelte.ts:830-831,839-840,949-960`、`webui/src/http/http_api_control.cpp:214-227`。
-- 验收方向：daemon 侧解析时间轮换（或确保加载/预检不依赖前端懒加载），界面定时刷新显示，原始 JSON 修改方案时同步清理相关状态。
-- 取舍说明：[023](023-resource-data-api-parity.md) 曾决定 daemon 不实现 `-1`、由前端解析；**该契约已于 2027-01-02 重开**（[000](000-overview.md) D27）。
-- **处置（2027-01-02）**：由 [027](027-schedule-kernel.md) P1 覆盖——`gui.infrast.plan_auto` 改由 daemon 按本机墙钟解析 `period`（`plan_auto` 优先于已写死的 `params.plan_index`），前端删除保存/启动前的 `resolveAutoPlans` 写回与浏览器时钟解析，界面改用预览的 `wall` / `note` / `next_change_at`；跨午夜区间（`start > end`）在校验时报错。落地后本条关闭。
 
 ### P1.5 Roguelike 开局干员结构化表单缺失
 
@@ -214,7 +204,6 @@
 
 ## 建议实施顺序
 
-1. **P1 行为修正**：Infrast 方案时间轮换可靠性（027）。
+1. **P1 行为修正**见 [M5.2](002-mvp.md) 的 Mall 每日与 Award 月度记录（P1.6）。
 2. **P2 数据正确性**：Mall 默认优先/黑名单与编队下拉、仅一次/天；Award 标签修正 + 月度兑换全套（含记录）；Infrast 菲亚梅塔槽位与阈值校验；Roguelike 默认值/条件序列化与开局干员表单；Fight/Recruit 第三方上报全局化（[013 S3](013-task-settings-linkage.md)）。
 3. **P2/P3 大块能力**：Roguelike 完整表单、OperProgress/UserDataUpdate/DepotMaintain、PostAction、ClearTaskData/执行记录回写、Roguelike Wait & Stop。
-4. **改由 [027](027-schedule-kernel.md) 统一覆盖**：Infrast 方案时段（P1.2）、Mall 每日与 Award 月度记录（P1.6）不再按单表单逐个实现，统一走日程内核的 M5.0–M5.2（见 [002](002-mvp.md)）；其余条目顺序不变。

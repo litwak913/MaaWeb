@@ -6,12 +6,13 @@
 	import * as Select from '$lib/components/ui/select/index.js';
 	import { Spinner } from '$lib/components/ui/spinner/index.js';
 	import { infrastPlans } from '$lib/api/infrast-plans.svelte.js';
+	import { createInfrastPreview, formatWall } from '$lib/api/schedule.svelte.js';
+	import { tasksSession } from '$lib/api/tasks.svelte.js';
 	import type { InfrastPlanSummary, TaskEntry } from '$lib/api/types.js';
 	import { getLocale, t, type MessageKey } from '$lib/i18n/index.svelte.js';
 	import {
 		hasMixedPeriod,
 		hasPeriod,
-		matchingPlanIndex,
 		planAuto,
 		planDisplayName,
 		planId,
@@ -21,7 +22,7 @@
 	import InfrastImportDialog from './infrast-import-dialog.svelte';
 	import ParamHelp from './param-help.svelte';
 
-	/** 计划下拉里「按时间段自动」的哨兵值（daemon 只接受具体下标）。 */
+	/** 仅供下拉框使用，保存时对应 gui.infrast.plan_auto。 */
 	const AUTO = '__auto__';
 
 	let {
@@ -51,20 +52,25 @@
 	const currentId = $derived(planId(entry));
 	const summary = $derived(plans.find((plan) => plan.id === currentId));
 	const unknown = $derived(currentId !== '' && catalog !== null && summary === undefined);
-	const autoAvailable = $derived(summary ? hasPeriod(summary) : false);
-	const auto = $derived(autoAvailable && planAuto(entry));
+	const auto = $derived(planAuto(entry));
+	const preview = createInfrastPreview(() =>
+		auto ? tasksSession.savedInfrastScheduleIndex : null
+	);
+	const decision = $derived(preview.result?.entries[0]);
+	const untilNext = $derived(
+		preview.result && decision?.next_change_at != null
+			? Math.ceil((decision.next_change_at - preview.result.now) / 60_000)
+			: null
+	);
 	const storedIndex = $derived(
 		typeof entry.params.plan_index === 'number' && Number.isInteger(entry.params.plan_index)
 			? entry.params.plan_index
 			: 0
 	);
 	const indexOutOfRange = $derived(
-		summary !== undefined && (storedIndex < 0 || storedIndex >= summary.plan_count)
+		!auto && summary !== undefined && (storedIndex < 0 || storedIndex >= summary.plan_count)
 	);
-	const matchedIndex = $derived(summary ? matchingPlanIndex(summary, new Date()) : null);
-	const effectiveIndex = $derived(
-		auto ? (matchedIndex ?? summary?.plans[0]?.index ?? 0) : storedIndex
-	);
+	const effectiveIndex = $derived(auto ? decision?.overrides.plan_index : storedIndex);
 	const selectedPlan = $derived(summary?.plans.find((plan) => plan.index === effectiveIndex));
 	const generatorUrl = $derived(
 		`https://docs.maa.plus/${getLocale()}/protocol/base-scheduling-schema.html`
@@ -83,19 +89,20 @@
 	const importedItems = $derived(fileItems.filter((item) => item.value.startsWith('imported/')));
 
 	const planItems = $derived.by(() => {
-		if (!summary) return [];
 		const items: { value: string; label: string }[] = [];
-		if (autoAvailable) {
-			const matched = summary.plans.find((plan) => plan.index === matchedIndex) ?? summary.plans[0];
+		if (auto || (summary && hasPeriod(summary))) {
 			items.push({
 				value: AUTO,
-				label: t('Infrast.Custom.TimeSchedule', [matched ? planDisplayName(matched) : '???'])
+				label: decision?.note
+					? t('Infrast.Custom.TimeSchedule', [decision.note])
+					: t('Web.Schedule.Auto')
 			});
 		}
+		if (!summary) return items;
 		for (const plan of summary.plans) {
 			items.push({ value: String(plan.index), label: planDisplayName(plan) });
 		}
-		if (!auto && indexOutOfRange) {
+		if (indexOutOfRange) {
 			items.push({
 				value: String(storedIndex),
 				label: t('Web.Infrast.PlanOutOfRange', { index: storedIndex })
@@ -107,16 +114,16 @@
 
 	function handleFile(next: string): void {
 		if (disabled || !next || next === currentId) return;
-		selectPlanFile(entry, next, infrastPlans.plan(next), new Date());
+		selectPlanFile(entry, next, infrastPlans.plan(next));
 	}
 
 	function handlePlan(next: string): void {
-		if (disabled || !summary) return;
-		selectPlan(entry, next === AUTO ? 'auto' : Number(next), summary, new Date());
+		if (disabled || !summary || !next || next === planValue) return;
+		selectPlan(entry, next === AUTO ? 'auto' : Number(next));
 	}
 
 	function handleImported(imported: InfrastPlanSummary): void {
-		selectPlanFile(entry, imported.id, infrastPlans.plan(imported.id) ?? imported, new Date());
+		selectPlanFile(entry, imported.id, imported);
 	}
 </script>
 
@@ -201,8 +208,32 @@
 				</Select.Group>
 			</Select.Content>
 		</Select.Root>
+		{#if auto}
+			<Field.FieldDescription>
+				{#if tasksSession.savedInfrastScheduleIndex === null}
+					{t('Web.Schedule.SaveToPreview')}
+				{:else if preview.failed}
+					{t('Web.Schedule.Unavailable')}
+				{:else if preview.result && decision}
+					{t('Web.Schedule.Wall', { time: formatWall(preview.result.wall) })}
+					{#if decision.skip === 'infrast_skipped_weekly_schedule'}
+						<br />{t('Infrast.SkippedWeeklySchedule')}
+					{:else if decision.level === 'warning'}
+						<br />{t('Web.Infrast.PlanFallback')}
+					{/if}
+					{#if untilNext !== null}
+						<br />{t('Web.Schedule.NextPeriod', {
+							hours: Math.floor(untilNext / 60),
+							minutes: untilNext % 60
+						})}
+					{/if}
+				{:else}
+					{t('Web.Tasks.Loading')}
+				{/if}
+			</Field.FieldDescription>
+		{/if}
 		{#if selectedPlan}
-			{#if selectedPlan.period.length}
+			{#if !auto && selectedPlan.period.length}
 				<Field.FieldDescription>
 					{selectedPlan.period.map(([start, end]) => `${start} - ${end}`).join(' / ')}
 				</Field.FieldDescription>
@@ -213,9 +244,6 @@
 			{#if selectedPlan.description_post}
 				<Field.FieldDescription>{selectedPlan.description_post}</Field.FieldDescription>
 			{/if}
-		{/if}
-		{#if auto && matchedIndex === null}
-			<Field.FieldDescription>{t('Web.Infrast.PlanFallback')}</Field.FieldDescription>
 		{/if}
 		{#if summary && hasMixedPeriod(summary)}
 			<Field.FieldDescription>{t('Infrast.Custom.FileHasPlanNoPeriod')}</Field.FieldDescription>

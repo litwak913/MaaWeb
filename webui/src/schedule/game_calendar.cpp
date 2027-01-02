@@ -114,4 +114,18 @@ int tz_offset_minutes(std::int64_t now_ms)
     return static_cast<int>((wall_time(now_ms).time_since_epoch() - utc).count());
 }
 
+std::optional<std::int64_t> next_local_minute_ms(std::int64_t now_ms, const LocalMinutes& starts)
+{
+    if (starts.none())
+        return std::nullopt;
+    // 一般在 24 小时内命中。春季跳时可能越过当天唯一的起点，须继续查到次日。
+    const auto current = floor<minutes>(milliseconds { now_ms });
+    for (auto t = current + minutes { 1 }; t <= current + days { 3 }; t += minutes { 1 }) {
+        const auto ms = duration_cast<milliseconds>(t).count();
+        if (starts.test(local_minute(ms)))
+            return ms;
+    }
+    return std::nullopt;
+}
+
 } // namespace maaweb::webui::schedule

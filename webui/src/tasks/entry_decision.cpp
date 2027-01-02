@@ -45,13 +45,15 @@ DecisionNeeds decision_needs(const Json& queue, const StartSelection& selection)
     DecisionNeeds needs;
     for (std::size_t i = 0; i < queue.size(); ++i) {
         const auto& entry = queue.at(i);
-        if (!in_start_selection(queue, selection, i) || entry.at("type") != "Fight")
+        if (!in_start_selection(queue, selection, i))
             continue;
-        needs.catalog = true;
-        if (entry.contains("gui") && entry.at("gui").contains("fight")
-            && entry.at("gui").at("fight").contains("inventory_target")) {
-            needs.depot = true;
-            break;
+        if (entry.at("type") == "Fight") {
+            needs.catalog = true;
+            if (entry.contains("gui") && entry.at("gui").contains("fight")
+                && entry.at("gui").at("fight").contains("inventory_target"))
+                needs.depot = true;
+        } else if (entry.at("type") == "Infrast" && is_custom_infrast(entry.at("params"))) {
+            needs.infrast = true;
         }
     }
     return needs;

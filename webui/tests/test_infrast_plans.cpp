@@ -84,8 +84,7 @@ struct Fixture {
                 code = resolved.error;
                 return std::nullopt;
             }
-            return tasks::InfrastPlanTarget { resolved.target.id, resolved.target.path,
-                resolved.target.plan_count };
+            return std::move(resolved.target);
         };
     }
 };
@@ -159,6 +158,7 @@ TEST_CASE("基建方案解析：结构、时间段归一、上限与字段定位
     reject(R"({"plans":[{"period":[["08:00","12:00","20:00"]]}]})", "/plans/0/period/0", "invalid_field");
     reject(R"({"plans":[{"period":[["24:00","12:00"]]}]})", "/plans/0/period/0", "invalid_field");
     reject(R"({"plans":[{"period":[["08:00","12:60"]]}]})", "/plans/0/period/0", "invalid_field");
+    reject(R"({"plans":[{"period":[["10:00","9:59"]]}]})", "/plans/0/period/0", "invalid_field");
     reject(R"({"plans":[{"period":[[8,"12:00"]]}]})", "/plans/0/period/0", "invalid_field");
     reject(R"({"plans":[{"period":[["08:00","12:00"],[]]}]})", "/plans/0/period/1", "invalid_field");
 
@@ -271,6 +271,7 @@ TEST_CASE("基建方案导入：文件名规则、稳定错误码、原子落盘
     };
     reject("bad", "", "invalid_json");
     reject(R"({"plans":[]})", "/plans", "invalid_field");
+    reject(R"({"plans":[{},{"period":[["23:00","1:00"]]}]})", "/plans/1/period/0", "invalid_field");
     reject(R"({"plans":[{"period":[["24:00","12:00"]]}]})", "/plans/0/period/0", "invalid_field");
     CHECK_FALSE(fs::exists(fx.data_dir / "infrast"));
 
@@ -278,6 +279,15 @@ TEST_CASE("基建方案导入：文件名规则、稳定错误码、原子落盘
     REQUIRE(first.ok());
     const auto first_id = first.summary.at("id").get<std::string>();
     REQUIRE(first_id.starts_with("imported/"));
+    std::string code;
+    const auto target = fx.resolver()(first_id, code);
+    REQUIRE(target);
+    REQUIRE(target->plans.size() == 2);
+    CHECK(target->plans[0].name == "A");
+    REQUIRE(target->plans[0].period.size() == 1);
+    CHECK(target->plans[0].period[0].start == "08:00");
+    CHECK(target->plans[0].period[0].end == "12:00");
+    CHECK(target->plans[1].period.empty());
     const auto name = first_id.substr(9);
     CHECK(name.size() == 37);
     CHECK(name.ends_with(".json"));
@@ -695,5 +705,27 @@ TEST_CASE("基建方案目录：真实 core 资源枚举与自定义基建追加
     // 越界 plan_index 由 core 兜底拒绝（daemon 侧同样会在写入与启动预检拦截）。
     params["plan_index"] = static_cast<int>(resolved.target.plan_count);
     CHECK(native.append_task("Infrast", params) == core::kInvalidTaskId);
+    REQUIRE(native.clear_tasks());
+
+    // 只给临时导入的副本设置时段，不改发布目录。旧下标越界仍应按时段选中第二班。
+    Fixture fx;
+    const auto detail = store.detail(resolved.target.id);
+    REQUIRE(detail);
+    auto document = detail->at("document");
+    for (auto& plan : document.at("plans"))
+        plan.erase("period");
+    document["plans"][1]["period"] = Json::array({ Json::array({ "00:00", "23:59" }) });
+    const auto imported = fx.store.import_plan("timed.json", document.dump());
+    REQUIRE(imported.ok());
+    params["filename"] = imported.summary.at("id");
+    const Json entry = { { "params", params }, { "gui", { { "infrast", { { "plan_auto", true } } } } } };
+    auto decision = tasks::resolve_infrast(entry, { });
+    REQUIRE_FALSE(tasks::prepare_infrast_plan(entry, 1798853400000LL, fx.resolver(), decision));
+    decision.apply(params);
+    REQUIRE_FALSE(tasks::expand_infrast_params(params, fx.resolver()));
+    CHECK(params.at("plan_index") == 1);
+    const auto automatic = native.append_task("Infrast", params);
+    REQUIRE(automatic > core::kInvalidTaskId);
+    CHECK(native.set_task_params(automatic, params));
     REQUIRE(native.clear_tasks());
 }

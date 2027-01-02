@@ -21,6 +21,7 @@ struct EntryDecision {
     std::optional<std::int64_t> next_due_at; // Unix 毫秒
     std::optional<std::int64_t> next_change_at;
     std::string note;
+    std::string warning; // 继续执行但须在启动时发布的告警 kind，预览不发事件
 
     bool accepts(const nlohmann::json& entry) const;
     void apply(nlohmann::json& params) const;
@@ -48,6 +49,7 @@ bool in_start_selection(const nlohmann::json& queue, const StartSelection& selec
 struct DecisionNeeds {
     bool catalog = false;
     bool depot = false;
+    bool infrast = false; // 自定义方案可能需要读盘，先按周排班过滤
 };
 
 DecisionNeeds decision_needs(const nlohmann::json& queue, const StartSelection& selection);

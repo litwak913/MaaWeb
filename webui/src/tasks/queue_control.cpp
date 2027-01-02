@@ -177,9 +177,11 @@ std::optional<QueueControlError> LiveParamUpdates::dispatch(core::MaaCoreAdapter
                 failure->field, failure->reason, type };
         }
         if (const auto failure = expand_infrast_params(old_params, infrast)) {
-            // 回滚只恢复 core 已受理的旧参数；core 运行中不重读自定义配置，保留原值即可。
-            spdlog::warn("基建方案旧参数无法展开，回滚将使用已保存值: index={} field={} reason={}",
+            // 先备好可下发的回滚快照，避免后续写盘失败时把逻辑 ID 发给 core。
+            spdlog::warn("基建方案旧参数无法展开，取消热更新: index={} field={} reason={}",
                 index, failure->field, failure->reason);
+            return QueueControlError { QueueControlError::Kind::InfrastPlan, index,
+                failure->field, failure->reason, type };
         }
     }
     const nlohmann::json* gui = entry.contains("gui") ? &entry.at("gui") : nullptr;

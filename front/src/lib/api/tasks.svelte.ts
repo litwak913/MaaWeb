@@ -12,7 +12,7 @@ import {
 	ensureInfrastDefaults,
 	newInfrast,
 	reconcileInfrastRooms,
-	resolveAutoPlans,
+	updateInfrast,
 	validateInfrastEntry
 } from '$lib/tasks/infrast-params.js';
 import { newRecruit, reconcileRecruitCache } from '$lib/tasks/recruit-params.js';
@@ -244,6 +244,24 @@ class TasksSession {
 			return null;
 		}
 		return this.queue[index] ?? null;
+	}
+
+	/** 单项预览按已保存下标读取。其他参数或队列项的草稿不影响这项排班。 */
+	get savedInfrastScheduleIndex(): number | null {
+		const index = this.selectedIndex;
+		if (index === null) return null;
+		const current = this.queue[index];
+		const saved = this.#baseline[index];
+		if (current?.type !== 'Infrast' || saved?.type !== 'Infrast') return null;
+		const a = current.gui?.infrast;
+		const b = saved.gui?.infrast;
+		return current.params.mode === saved.params.mode &&
+			current.params.filename === saved.params.filename &&
+			a?.plan_auto === b?.plan_auto &&
+			a?.use_weekly_schedule === b?.use_weekly_schedule &&
+			jsonEqual(a?.weekly_schedule, b?.weekly_schedule)
+			? index
+			: null;
 	}
 
 	/** 已有开始唤醒条目（StartUp 至多一个，前端编排约束） */
@@ -629,6 +647,8 @@ class TasksSession {
 			}
 			this.queue[index] = next;
 		} else if (entry.type === 'Infrast') {
+			// 原始 JSON 切换文件时不继承上一份方案的自动选班偏好。
+			if (entry.params.filename !== params.filename) updateInfrast(entry, { plan_auto: undefined });
 			entry.params = params;
 			// 原始 JSON 改了 facility 后重建已存房间表，避免 gui 与参数不一致。
 			reconcileInfrastRooms(entry);
@@ -907,10 +927,9 @@ class TasksSession {
 			) {
 				return { key: 'Web.Fight.StoneConfirm' };
 			}
-			// 已保存的周排班由 daemon 先判定游戏日，跳过项无需打开方案文件。
-			const checkPlan = action === 'save' || !entry.gui?.infrast?.use_weekly_schedule;
+			// 保存校验整队。启动时由 daemon 按选区和周排班复核文件，避免旧目录或未选项阻塞启动。
 			const issues =
-				entry.type === 'Infrast' && checkPlan
+				entry.type === 'Infrast' && action === 'save'
 					? validateInfrastEntry(descriptor, entry, infrastPlans.catalog)
 					: validateTaskEntry(descriptor, entry.params);
 			const issue = issues[0];
@@ -930,17 +949,11 @@ class TasksSession {
 		return null;
 	}
 
-	/** 自定义基建「按时间段自动」在保存/启动前解析为具体计划下标（daemon 只接受 0..n-1）。 */
-	#resolveInfrastPlans(): void {
-		resolveAutoPlans(this.queue, infrastPlans.catalog, new Date());
-	}
-
 	/** PUT /api/tasks 是队列页唯一保存通道：成功清 dirty；错误 toast + 必要时重拉对齐 */
 	async save(): Promise<boolean> {
 		if (this.saving) {
 			return false;
 		}
-		this.#resolveInfrastPlans();
 		const preflight = this.#preflightError('save');
 		if (preflight) {
 			toast.error(tm(preflight));
@@ -1081,8 +1094,6 @@ class TasksSession {
 		this.starting = true;
 		this.#startFailedBeforeAccepted = false;
 		try {
-			// 自动计划按当前时间解析；解析结果变化即产生 dirty，随后照常保存。
-			this.#resolveInfrastPlans();
 			if (!this.dirty) {
 				const error = this.#preflightError('start');
 				if (error) {

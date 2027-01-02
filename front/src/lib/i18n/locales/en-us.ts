@@ -669,6 +669,8 @@ export const enUs = {
 	'Web.Error.InvalidInfrastFilename':
 		'Invalid infrast plan filename (must be a single .json file name)',
 	'Web.Error.InvalidInfrastPlan': 'Infrast plan content validation failed',
+	'Web.Error.InvalidInfrastPeriod':
+		'Invalid period at {field}. Use HH:mm for both times and split periods that cross midnight into two.',
 	'Web.Error.InfrastPlanTooLarge': 'Infrast plan file is too large (limit 1 MiB)',
 	'Web.Error.InfrastPlanWriteFailed':
 		'Failed to write the infrast plan; check write permissions and disk space',
@@ -832,8 +834,12 @@ export const enUs = {
 	'Web.Infrast.Imported': 'Imported',
 	'Web.Infrast.UnknownPlan': 'Unknown plan (no longer in the catalog)',
 	'Web.Infrast.PlanOutOfRange': 'Out-of-range index {index}',
-	'Web.Infrast.PlanFallback':
-		'No time period matches the current time; the first plan is used when saving and starting.',
+	'Web.Infrast.PlanFallback': 'No period matches the current server time. Using the first plan.',
+	'Web.Schedule.Auto': 'Select by time period',
+	'Web.Schedule.Wall': 'Preview at {time} server time',
+	'Web.Schedule.NextPeriod': 'Next period in about {hours} h {minutes} min',
+	'Web.Schedule.SaveToPreview': 'Save to preview the plan selected by the server.',
+	'Web.Schedule.Unavailable': 'Preview unavailable. The server will check the schedule at startup.',
 	'Web.Infrast.Import': 'Import',
 	'Web.Infrast.ImportTitle': 'Import base plan',
 	'Web.Infrast.ImportHint':
@@ -898,6 +904,8 @@ export const enUs = {
 	'Web.Log.Infrast.Product.Money': 'LMD',
 	'Web.Log.Infrast.Product.SyntheticJade': 'Orundum',
 	'Web.Log.Infrast.Skipped': 'Skipped base shift at position {position}. {reason}.',
+	'Web.Log.Infrast.Fallback':
+		'No period matched the base shift at position {position}. Using the first plan.',
 	'Web.Log.Infrast.ProductMismatch': 'Current product ({product}) does not match the configuration',
 	'Web.Log.Infrast.ProductChanged': 'Switched production to {product}',
 	'Web.Log.Infrast.ProductError': '{message} ({product})',

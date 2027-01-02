@@ -127,7 +127,7 @@
 - [x] **模式联动**：按 `mode`（Normal/Rotation/Custom）切换方案区块、无人机、阈值、菲亚梅塔与跨设施组合；Rotation 补要求提示与被 core 跳过的房间标注。
 - [x] **设施选择增强**：全选 / 清空；Normal 固定顺序且不提供排序（core 只看启用集合），Rotation/Custom 整表顺序编辑（每行上移/下移 + 执行顺序徽章）。完整房间表存 `gui.infrast.rooms`，`params.facility` 由其启用项按序投影，模式切换不丢自定义顺序；拖拽排序未做（保留按钮，触屏可用）。
 - [x] **Fiammetta 目标**：三个槽位下拉镜像 WPF，第一槽必选、后两槽含「无」（`Infrast.Fiammetta.Target.None`），候选固定为 core `SupportedFiammettaTargets` 的 12 人，未知存量值原样回显；阈值改为 0–100 百分比滑块（params 仍存小数）。未接干员目录头像：core 只认这 12 个名字，目录筛选无收益。
-- [x] **每周排班**：前端表单 + `gui.infrast.use_weekly_schedule` / `weekly_schedule` 存储，界面明示「暂未在启动时生效」；daemon 侧按星期跳过与日志仍待做（见[日程内核](../027-schedule-kernel.md)）。
+- [x] **每周排班**：前端表单与 `gui.infrast.use_weekly_schedule` / `weekly_schedule` 存储。[M5.1](../002-mvp.md) 已接入按游戏日跳过与日志，并将自定义方案的时段选择迁至 daemon。
 - [x] 高级项说明与仅 Normal 生效提示：非常规模式隐藏菲亚梅塔与四个跨设施组合，并给出「仅常规模式生效」说明。
 
 **验收**：三种模式切换下字段正确显隐；自定义方案可从列表选择并回显；设施顺序保存/回读不变；未知/错误方案名有明确校验错误。

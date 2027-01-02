@@ -169,7 +169,8 @@ void bind_tasks_api(HttpServerConfig& config, app::DaemonContext ctx)
         entry = std::move(validation.normalized);
         if (entry.at("type") == "Infrast") {
             if (const auto failure
-                = tasks::normalize_infrast_params(entry.at("params"), ctx.infrast_resolver)) {
+                = tasks::normalize_infrast_params(entry.at("params"), ctx.infrast_resolver,
+                    tasks::infrast_plan_auto(entry))) {
                 spdlog::warn("PUT /api/tasks/{}/params 基建方案无效: field={} reason={}", index,
                     failure->field, failure->reason);
                 return invalid_entry_reply(400, index, failure->field, failure->reason);

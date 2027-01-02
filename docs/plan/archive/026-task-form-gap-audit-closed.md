@@ -14,6 +14,18 @@
 - **验证** [决策测试](../../../webui/tests/test_entry_decision.cpp)覆盖跨区服、换日边界、缺省全选与空数组。[启动测试](../../../webui/tests/test_start_coordinator.cpp)覆盖三种入口、直接启动、自动连接和跳过项缺失方案文件。Stub 浏览器冒烟确认浏览器与游戏历星期不同时按游戏历跳过，中英文日志均显示原队列位置。
 - **Native 冒烟** Linux 加载 MaaCore v6.24.0，在日服配置下用空星期数组分别测试整队、单次和从此处运行。三次预览均为全部跳过，启动均返回 `409 no_runnable_tasks`，各记录一次跳过事件，未连接设备或改写配置。
 
+### P1.2 Infrast 自定义方案时间轮换不可靠
+
+- 现状：`resolveAutoPlans()` 在方案目录未加载/不可用时直接返回 `false`（`front/src/lib/tasks/infrast-params.ts:388-406`）；目录只在 `infrast-plan-field.svelte:45-47` 挂载时异步加载。若当前选中条目不是 Custom 模式或未等目录加载即点 Start，旧的 `plan_index` 会直接启动，预检也跳过 `filename`/`plan_index` 校验。
+- 附带问题：用浏览器本地时钟解析 `period`（远程访问时区可能不同）；保存/启动前把 `plan_auto` 提前改写为具体 `plan_index` 且可能让配置变 dirty；界面 `matchingPlanIndex(..., new Date())` 非响应式、无每分钟刷新；原始 JSON 修改 `filename` 后未清理 `gui.infrast.plan_auto`。
+- 上游：`InfrastTaskUserControlModel.cs:627-639,768-789`（序列化时用 daemon 本地时间实时解析），`TaskQueueViewModel.cs:929`（每分钟刷新显示），`InfrastTask.cs:138-141`（默认 `-1`）。
+- MaaWeb 依据：`infrast-plan-field.svelte:64,89-93`、`front/src/lib/api/infrast-plans.svelte.ts:14-31`、`front/src/lib/api/tasks.svelte.ts:830-831,839-840,949-960`、`webui/src/http/http_api_control.cpp:214-227`。
+- 验收方向：daemon 侧解析时间轮换（或确保加载/预检不依赖前端懒加载），界面定时刷新显示，原始 JSON 修改方案时同步清理相关状态。
+- **处置（2027-01-02，已关闭）** [M5.1](../002-mvp.md) 已将自动选班迁至 daemon。周排班通过后按本机墙钟解析时段，未命中时告警并执行首项。运行中冻结选择。表单按分钟刷新已保存方案的预览，原始 JSON 切换文件会清除旧的自动选班偏好。
+- **验证** [决策测试](../../../webui/tests/test_entry_decision.cpp)和[启动测试](../../../webui/tests/test_start_coordinator.cpp)覆盖闭区间、重叠时段、次日起点、旧下标、自动连接、热更新与回滚。Stub 浏览器冒烟使用加德满都服务器与洛杉矶浏览器，确认三模式显隐、分钟刷新、回落日志、切换文件和启动无额外写入。英文移动端验证了跨午夜导入错误提示。
+- **收尾复验** 自定义模式的 JSON 数值 `10000.0` 与 `10000` 均校验文件并按时段选班。浏览器已有目录快照且禁用项文件丢失，或浏览器无法加载目录和预览时，已保存的启用项均能启动。另以 `America/New_York` 核对 2027 年夏令时切换，下一起点会跳过春季不存在的 02:30，也能再次命中秋季重复的 01:30。
+- **Native 验证** Linux 上 MaaCore v6.24.0 的六份内置方案均无时段，预览均回落首项。[Native 测试](../../../webui/tests/test_infrast_plans.cpp)在内置方案的临时副本上为第二班添加全天时段，验证自动选班后追加和改参。未连接设备或启动游戏任务。
+
 ### P1.3 Recruit 加急许可语义与上游相反
 
 - 现状：MaaWeb `params.expedite` 是持久化布尔值，开启后每次启动都生效；tooltip 已改写为「每次执行都会尝试使用加急许可，直到手动关闭」。
@@ -46,7 +58,7 @@
 
 - **Fight**：关卡目录/活动状态接入、备选关卡与周计划跳过、临期药与 48h 公式、指定掉落与目标库存跳过、剿灭/自定义关卡、源石一次性确认、常规/高级分区与原始 JSON 逃生口。
 - **Recruit**：星级/时间/策略/两类 Tag 多选与词典、GUI 偏好缓存、`server` 派生、基础序列化键与默认值、运行中可热更标记。
-- **Infrast**：三模式显隐与联动、方案目录/导入/逻辑 ID、房间表投影与顺序、菲亚梅塔三槽位（除压缩数组问题外）、跨设施组合、周计划表单、默认值补齐与 tooltip、运行中锁定。
+- **Infrast**：三模式显隐与联动、方案目录/导入/逻辑 ID、房间表投影与顺序、菲亚梅塔三槽位（除压缩数组问题外）、跨设施组合、游戏日周排班、按服务器时间自动选班、默认值补齐与 tooltip、运行中锁定。
 - **Mall/Award**：现有基础字段键名/默认值、常规/高级分组、Mall 购物/信用作战禁用联动、现有 tooltip、Award 基础 7 字段与 core 对齐。
 - **Roguelike**：descriptor 已覆盖当前 WPF 发送的全部直接 core 键、主题/难度上限表、模式候选主体、主要显隐规则、常规/高级分区、后端通用类型/枚举/范围校验基础。
 - **StartUp/CloseDown/SwitchTheme**：`client_type` 派生注入与剥离、StartUp 唯一性、SwitchTheme 主题列表与运行中锁定、CloseDown 客户端派生。

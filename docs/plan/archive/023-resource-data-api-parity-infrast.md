@@ -1,6 +1,6 @@
 # 023 · 基建方案目录、详情与导入完成记录
 
-> 归档自[资源与数据接口（二）](../023-resource-data-api-parity.md)。接口契约见 [001](../001-architecture.md#基建方案目录与导入)。方案时段交由 daemon 解析的工作仍在 [027](../027-schedule-kernel.md) 跟踪。
+> 归档自[资源与数据接口（二）](../023-resource-data-api-parity.md)。接口契约见 [001](../001-architecture.md#基建方案目录与导入)。[M5.1](../002-mvp.md) 已将方案时段解析迁至 daemon，规则见[日程内核](../027-schedule-kernel.md)。
 
 ## P1 · 基建方案目录与导入
 
