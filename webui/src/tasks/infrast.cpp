@@ -1,7 +1,9 @@
 #include "tasks/infrast.h"
 
-#include <nlohmann/json.hpp>
+#include "schedule/rule.h"
 
+#include <algorithm>
+#include <set>
 #include <utility>
 
 namespace maaweb::webui::tasks {
@@ -9,6 +11,43 @@ namespace maaweb::webui::tasks {
 namespace {
 
     using Json = nlohmann::json;
+
+    ParamFailure normalize_rooms(Json& infrast, const Json& params)
+    {
+        const auto rooms = infrast.find("rooms");
+        if (rooms == infrast.end()) {
+            return { };
+        }
+        if (!rooms->is_array()) {
+            return { false, "gui.infrast.rooms", "invalid_type" };
+        }
+        std::set<std::string_view> seen;
+        Json enabled = Json::array();
+        for (const auto& item : *rooms) {
+            const auto room = item.find("room");
+            const auto on = item.find("enabled");
+            if (room == item.end() || !room->is_string() || on == item.end() || !on->is_boolean()) {
+                return { false, "gui.infrast.rooms", "invalid_type" };
+            }
+            const auto& name = room->get_ref<const std::string&>();
+            if (name.empty() || !seen.insert(name).second) {
+                return { false, "gui.infrast.rooms", "invalid_field" };
+            }
+            if (on->get<bool>()) {
+                enabled.push_back(*room);
+            }
+        }
+        // 与前端 storedConsistent 一致，必须含全部已知房间，允许保留新增设施。
+        constexpr std::string_view required[] = { "Power", "Office", "Control", "Mfg", "Trade",
+            "Reception", "Recycle", "Dorm", "Processing", "Training", "AssistantChange" };
+        if (!std::ranges::all_of(required, [&](auto name) { return seen.contains(name); })) {
+            return { false, "gui.infrast.rooms", "invalid_field" };
+        }
+        if (enabled != params.at("facility")) {
+            infrast.erase(rooms);
+        }
+        return { };
+    }
 
     bool custom_mode(const Json& params)
     {
@@ -47,6 +86,33 @@ namespace {
     }
 
 } // namespace
+
+ParamFailure normalize_infrast_gui(Json& gui, const Json& params)
+{
+    const auto infrast = gui.find("infrast");
+    if (infrast == gui.end()) {
+        return { };
+    }
+    if (!infrast->is_object()) {
+        return { false, "gui.infrast", "invalid_type" };
+    }
+    for (const auto* key : { "use_weekly_schedule", "plan_auto" }) {
+        if (const auto flag = infrast->find(key); flag != infrast->end() && !flag->is_boolean()) {
+            return { false, std::string("gui.infrast.") + key, "invalid_type" };
+        }
+    }
+    if (const auto days = infrast->find("weekly_schedule");
+        days != infrast->end() && !schedule::valid_weekly_schedule(*days)) {
+        return { false, "gui.infrast.weekly_schedule", "invalid_field" };
+    }
+    if (auto result = normalize_rooms(*infrast, params); !result.ok) {
+        return result;
+    }
+    if (infrast->empty()) {
+        gui.erase(infrast);
+    }
+    return { };
+}
 
 std::optional<InfrastParamFailure> normalize_infrast_params(nlohmann::json& params,
     const InfrastPlanResolver& resolver)

@@ -66,7 +66,7 @@
 | 活动窗口状态 / stale | `webui/src/resources/activity_source.cpp:177-186,351-360` | 纯函数 + 缓存新鲜度 |
 | 选区评估 | [tasks/entry_decision](../../webui/src/tasks/entry_decision.cpp)、[Fight 策略](../../webui/src/tasks/fight.cpp) | 已接入 Fight，其他选中条目默认执行 |
 | 追加与热更新 | [task_executor](../../webui/src/tasks/task_executor.cpp)、[queue_control](../../webui/src/tasks/queue_control.cpp) | 共享本轮决策，跳过项不进入运行映射 |
-| Infrast `gui` | `webui/src/tasks/task_queue.cpp:142-161` | 只对 Fight / Recruit 归一化，Infrast 零校验 |
+| Infrast `gui` | [normalize_infrast_gui](../../webui/src/tasks/infrast.cpp) | 已校验开关、周排班和房间表，启用顺序与 `facility` 失配时清除旧表 |
 | 配置写回先例 | `webui/src/config/config_store.cpp:579-603`（`update_third_party_id_if_empty`）、`:628-651`（`apply_task_queue`） | 事件线程写回 / 部分更新范式 |
 | 记录写回范式 | `webui/src/tasks/report_handler.cpp:66-136` | drain 只入槽 + 独立 `jthread` 写盘 |
 | 前端时间依赖 | `front/src/lib/tasks/infrast-params.ts:336-406`、`front/src/lib/api/tasks.svelte.ts:830-832`、`front/src/lib/components/tasks/infrast-plan-field.svelte:64` | 浏览器本地时钟 |
@@ -140,7 +140,7 @@ webui/include/schedule/ + webui/src/schedule/
 | 任务 | 规则 | 基准 | 产出 |
 | --- | --- | --- | --- |
 | Fight | 迁入，行为与 kind 不变 | 游戏历 + 活动窗口 + 库存 | 现有 4 种 skip（`fight_skipped_weekly_schedule` / `fight_skipped_no_open_stage` / `fight_inventory_unavailable` / `fight_inventory_enough`）+ `stage` / `drops` / `medicine_expire_days` |
-| Infrast 周排班 | `gui.infrast.use_weekly_schedule` + `weekly_schedule`（ISO 1–7 数组） | 游戏历星期 | 整条 skip `infrast_skipped_weekly_schedule`（复用 WPF 键 `Infrast.SkippedWeeklySchedule`）；新增 `normalize_infrast_gui`（`task_queue.cpp:142-161` 目前对 Infrast 零校验） |
+| Infrast 周排班 | `gui.infrast.use_weekly_schedule` + `weekly_schedule`（ISO 1–7 数组） | 游戏历星期 | 整条 skip `infrast_skipped_weekly_schedule`（复用 WPF 键 `Infrast.SkippedWeeklySchedule`） |
 | Infrast 方案时段 | `gui.infrast.plan_auto == true` → 用 `InfrastPlanStore` 已解析的 `period`（`webui/include/resources/infrast_plan_store.h:22-32`）求 `plan_index`；命中闭区间，否则回落首项并告警（对齐 `Infrast.Custom.FileHasPlanNoPeriod`） | daemon 本机墙钟 | `overrides.plan_index`；`note` 给方案名与时段；`next_change_at` 给下一时段起点。`InfrastPlanResolver`（`webui/include/tasks/infrast.h:16-25`）需扩展暴露 periods。**`plan_auto` 优先于已写死的 `params.plan_index`**（兼容旧配置）。`start > end` 校验报错（D27c） |
 | Mall 每日一次 | `gui.mall.credit_fight_once_a_day`（默认 `true`）、`visit_friends_once_a_day`（默认 `false`）+ records | 记录 `yj_day` < 当前游戏日 | `overrides.credit_fight` / `visit_friends` 置 `false` + `locked`；无专门 skip 日志（对齐上游静默降级），但预览 `note` 说明原因 |
 | Award 月度兑换 | `gui.award.{green,yellow,red}_ticket_store` + 子项 + records | 记录 `yj_month` < 当前游戏月 | 门控 **6 个 core 键**：`green_ticket_floor1`、`green_ticket_floor2_headhunting_permit`、`green_ticket_floor2_recruitment_permit`（依赖 floor1）、`yellow_ticket_headhunting_permit`、`yellow_ticket_module_data_block`、`red_ticket_module_data_block`。三个 `*_ticket_store` 是 GUI 开关，**不发送 core**（[026 P2.5](026-task-form-gap-audit.md) 修正）。descriptor 新增 6 键并标 `runtime_editable=false`；改子项清空对应记录 |
@@ -209,7 +209,7 @@ Stub 需回放 Award 月度事件，否则 P2 无法在 Stub 下验收。
 | `gui.mall` | `credit_fight_once_a_day`(bool, 默认 true)、`visit_friends_once_a_day`(bool, 默认 false)、`records.{credit_fight,visit_friends}` |
 | `gui.award` | `{green,yellow,red}_ticket_store`(bool)、`green_ticket_floor1`、`green_ticket_floor2_headhunting_permit`、`green_ticket_floor2_recruitment_permit`、`yellow_ticket_headhunting_permit`、`yellow_ticket_module_data_block`(bool)、`records.{green,yellow,red}` |
 
-`webui/src/tasks/task_queue.cpp:142-161` 的 gui 分支新增 Infrast / Mall / Award 归一化（范式 `normalize_fight` / `normalize_recruit_gui`）；`gui` 未知键继续透传。
+[`validate_task_entry`](../../webui/src/tasks/task_queue.cpp) 已接入 [Infrast 偏好校验](001-architecture.md#任务级-gui-状态与自动公招)，保留 `gui` 未知键。Mall 和 Award 的归一化留待 M5.2。
 
 ## 4. 前端改动
 

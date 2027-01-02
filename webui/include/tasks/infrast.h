@@ -1,14 +1,17 @@
 #pragma once
 
+#include "tasks/task_registry.h"
+
 #include <cstddef>
 #include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
 
-#include <nlohmann/json_fwd.hpp>
-
 namespace maaweb::webui::tasks {
+
+// params 已通过任务描述符校验。房间表与 facility 失配时清除旧表，前端按参数重新派生。
+ParamFailure normalize_infrast_gui(nlohmann::json& gui, const nlohmann::json& params);
 
 // core InfrastTask::Mode::Custom；其余模式 core 忽略 filename / plan_index，不做校验。
 inline constexpr long long kInfrastModeCustom = 10000;

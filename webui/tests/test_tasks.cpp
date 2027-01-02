@@ -171,6 +171,131 @@ TEST_CASE("条目结构错误：定位字段和拒绝原因")
     }
 }
 
+TEST_CASE("Infrast GUI 保留可选偏好和未知字段，周排班沿用 Fight 的 ISO 星期范围")
+{
+    using nlohmann::json;
+    json entry = { { "type", "Infrast" }, { "enabled", true },
+        { "params", { { "facility", { "Trade", "Mfg" } } } } };
+    CHECK(tasks::validate_task_entry(entry).normalized == entry);
+    entry["gui"]["infrast"] = json::object();
+    CHECK_FALSE(tasks::validate_task_entry(entry).normalized.contains("gui"));
+
+    entry["gui"]["future"] = true;
+    auto& gui = entry["gui"]["infrast"];
+    gui = { { "use_weekly_schedule", true }, { "plan_auto", false }, { "future", 42 } };
+    CHECK(tasks::validate_task_entry(entry).normalized == entry);
+    gui["weekly_schedule"] = json::array();
+    CHECK(tasks::validate_task_entry(entry).normalized == entry);
+    gui["use_weekly_schedule"] = false;
+    gui["weekly_schedule"] = { 7, 3, 1 };
+    gui["plan_auto"] = true;
+    CHECK(tasks::validate_task_entry(entry).normalized == entry);
+
+    for (const std::string field : { "use_weekly_schedule", "plan_auto", "weekly_schedule" }) {
+        CAPTURE(field);
+        auto bad = entry;
+        bad["gui"]["infrast"][field] = 1;
+        const auto result = tasks::validate_task_entry(bad);
+        CHECK_FALSE(result.ok);
+        CHECK(result.field == "gui.infrast." + field);
+        CHECK(result.reason == (field == "weekly_schedule" ? "invalid_field" : "invalid_type"));
+    }
+    for (const std::string bad : { "[0]", "[1,8]", "[1.0]", "[true]", "[\"1\"]", "[null]" }) {
+        CAPTURE(bad);
+        gui["weekly_schedule"] = json::parse(bad);
+        const auto result = tasks::validate_task_entry(entry);
+        CHECK_FALSE(result.ok);
+        CHECK(result.field == "gui.infrast.weekly_schedule");
+        CHECK(result.reason == "invalid_field");
+    }
+    gui = nullptr;
+    CHECK(tasks::validate_task_entry(entry).field == "gui.infrast");
+    entry["type"] = "Award";
+    CHECK(tasks::validate_task_entry(entry).normalized == entry);
+}
+
+TEST_CASE("Infrast GUI 校验完整房间表，只有启用顺序与 facility 一致才保留")
+{
+    using nlohmann::json;
+    json entry = { { "type", "Infrast" }, { "enabled", true },
+        { "params", { { "facility", { "Trade", "Mfg" } } } } };
+    auto& rooms = entry["gui"]["infrast"]["rooms"];
+    for (const std::string room : { "Trade", "Power", "Mfg", "Office", "Control", "Reception",
+             "Recycle", "Dorm", "Processing", "Training", "AssistantChange" }) {
+        rooms.push_back({ { "room", room }, { "enabled", room == "Trade" || room == "Mfg" } });
+    }
+    rooms[0]["future"] = 42;
+    CHECK(tasks::validate_task_entry(entry).normalized == entry);
+
+    SUBCASE("拒绝结构错误、空名、重复及缺失的房间")
+    {
+        const auto invalid_items = json::array({ nullptr, "Power", { { "room", "Power" } },
+            { { "room", 1 }, { "enabled", true } }, { { "room", "Power" }, { "enabled", 1 } },
+            { { "room", "" }, { "enabled", false } }, rooms[0] });
+        for (const auto& bad : invalid_items) {
+            CAPTURE(bad);
+            rooms.push_back(bad);
+            const auto result = tasks::validate_task_entry(entry);
+            CHECK_FALSE(result.ok);
+            CHECK(result.field == "gui.infrast.rooms");
+            rooms.erase(rooms.size() - 1);
+        }
+        rooms.erase(1);
+        CHECK(tasks::validate_task_entry(entry).reason == "invalid_field");
+        rooms = json::object();
+        CHECK(tasks::validate_task_entry(entry).reason == "invalid_type");
+    }
+    SUBCASE("保留扩展房间和额外字段，启用顺序变化时清除空偏好")
+    {
+        rooms.push_back({ { "room", "Future" }, { "enabled", false } });
+        CHECK(tasks::validate_task_entry(entry).normalized == entry);
+        entry["params"]["facility"] = { "Mfg", "Trade" };
+        const auto result = tasks::validate_task_entry(entry);
+        REQUIRE(result.ok);
+        CHECK_FALSE(result.normalized.contains("gui"));
+        CHECK(result.normalized.at("params") == entry.at("params"));
+    }
+    SUBCASE("单项改参清除失配的房间表，整队和整份配置拒绝无效偏好且不写盘")
+    {
+        TempDir tmp;
+        const auto file = tmp.path / "maaweb.json";
+        cfg::ConfigStore store { file };
+        REQUIRE(store.load_and_init().ok);
+        std::unique_ptr<core::MaaCoreAdapter> adapter;
+        tasks::TaskRunTracker tracker;
+        TaskApiFixture fixture(tmp.path, store, adapter, tracker);
+        auto& api = fixture.api;
+        entry["gui"]["infrast"]["weekly_schedule"] = { 1, 7 };
+        const json award = { { "type", "Award" }, { "enabled", true }, { "params", json::object() } };
+        json queue = json::array({ award, entry });
+        REQUIRE(api.put_tasks(json { { "queue", queue } }.dump()).status == 200);
+        CHECK(json::parse(api.get_tasks().body).at("queue") == queue);
+
+        const auto single = api.put_task_params(1, R"({"params":{"facility":["Mfg"]}})");
+        REQUIRE(single.status == 200);
+        queue[1]["params"]["facility"] = { "Mfg" };
+        queue[1]["gui"]["infrast"].erase("rooms");
+        CHECK(json::parse(single.body).at("entry") == queue[1]);
+        CHECK(json::parse(api.get_tasks().body).at("queue") == queue);
+        const auto before = read_text(file);
+        CHECK(json::parse(before).at("task_queue") == queue);
+
+        queue[1]["gui"]["infrast"]["plan_auto"] = "true";
+        auto doc = store.document();
+        doc["task_queue"] = queue;
+        const json error_params = { { "index", 1 }, { "field", "gui.infrast.plan_auto" },
+            { "reason", "invalid_type" } };
+        const auto check_error = [&](const http::ApiReply& reply) {
+            REQUIRE(reply.status == 400);
+            CHECK(json::parse(reply.body) == json { { "error", "invalid_task_entry" }, { "params", error_params } });
+            CHECK(read_text(file) == before);
+            CHECK(store.document() == json::parse(before));
+        };
+        check_error(api.put_tasks(json { { "queue", queue } }.dump()));
+        check_error(api.put_config(doc.dump()));
+    }
+}
+
 TEST_CASE("Recruit：空星级数组、停用缓存校验、旧支援机械参数优先级")
 {
     using nlohmann::json;

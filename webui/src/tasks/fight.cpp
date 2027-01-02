@@ -2,6 +2,7 @@
 
 #include "resources/stage_catalog.h"
 #include "schedule/game_calendar.h"
+#include "schedule/rule.h"
 
 #include <algorithm>
 #include <chrono>
@@ -138,10 +139,9 @@ ParamFailure normalize_fight(Json& params, Json& gui)
         return { false, "gui.fight.stage_reset_mode", "invalid_field" };
     if (fight.contains("annihilation_stage") && !annihilation(fight["annihilation_stage"]))
         return { false, "gui.fight.annihilation_stage", "invalid_field" };
-    if (const auto days = fight.find("weekly_schedule"); days != fight.end()) {
-        if (!days->is_array() || !std::ranges::all_of(*days, [](const Json& d) { return in_range(d, 1, 7); }))
-            return { false, "gui.fight.weekly_schedule", "invalid_field" };
-    }
+    if (const auto days = fight.find("weekly_schedule");
+        days != fight.end() && !schedule::valid_weekly_schedule(*days))
+        return { false, "gui.fight.weekly_schedule", "invalid_field" };
     const bool manual = fight.value("is_stage_manually", false);
     if (params.contains("stage") && !manual)
         params["stage"] = resources::migrate_legacy_resource_stage(params.at("stage").get<std::string>());

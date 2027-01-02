@@ -12,7 +12,7 @@
 | --- | --- | --- | --- |
 | Fight 理智作战 | 主体完整 | 第三方上报全局化、运行中锁定矩阵、目标库存同轮更新、部分联动/默认值/文案 | P2 |
 | Recruit 自动公招 | 主体完整（加急许可已一次性化） | 上报全局化、`expedite_times` 序列化、范围校验 | P2 |
-| Infrast 基建换班 | 表单完整 | 周排班不生效、方案时间轮换可靠性、完成后自动轮换、菲亚梅塔槽位左移、gui 无后端校验 | **P1** |
+| Infrast 基建换班 | 表单完整，已接入 GUI 后端校验 | 周排班不生效、方案时间轮换可靠性、完成后自动轮换、菲亚梅塔槽位左移 | **P1** |
 | Mall 信用交易所 | 基础字段 | 「仅一次/天」开关与记录、优先/黑名单默认值、编队 0–4 下拉、客户端默认黑名单、跨 Fight 联动 | P1/P2 |
 | Award 领取奖励 | 基础 7 项 | 凭证交易所月度兑换整套缺失、`recruit` 标签错误、危险选项确认、月度记录回写 | P2 |
 | Roguelike 肉鸽 | 仅 descriptor 级 | 开局干员 1/2/3 号位、分队/职业组/收藏品/密文板/黑流结构化表单、条件序列化与默认值 | P1/P2 |
@@ -104,7 +104,6 @@
 | 自定义方案完成后不轮换 | 上游 `TaskChainCompleted(Infrast)` 时 `IncreaseCustomInfrastPlanIndex` 自增/循环并输出计划日志；MaaWeb 无完成回写与 `PlanIndexAutoSwitch` 日志 | `AsstProxy.cs:1597-1606`、`InfrastTaskUserControlModel.cs:641-693` | `infrast-params.ts:388-406`、`webui/src/tasks/infrast.cpp:1-96`、`run-log.svelte.ts:65-90` |
 | 菲亚梅塔槽位左移 | 配置为压缩数组；把 2 号位设为「无」后 3 号位值前移，无法保留中间空槽位 | `InfrastTask.cs:86-95`、`InfrastTaskUserControlModel.cs:308-324,744-762`、`AsstInfrastTask.cs:121-124,137` | `infrast-params.ts:268-304`、`infrast-fiammetta-field.svelte:19-45` |
 | `threshold` 无范围校验/归一化 | 原始 JSON/API 写入 `30` 时界面显示 30%，但保存/启动仍把 `30` 发给 core（core 读 0–1 比例）；负数/极大值不拦截 | `InfrastTask.cs:47-49`、`InfrastTaskUserControlModel.cs:744-749` | `infrast-params.ts:253-264`、`task_registry.cpp:135`、`tasks.svelte.ts:551-555,808-811` |
-| `gui.infrast` 无 daemon 校验/规范化 | Fight/Recruit 有 `normalize_*_gui`，Infrast 的 `rooms/plan_auto/use_weekly_schedule/weekly_schedule` 不做类型/结构/范围校验；加载队列时只补默认不重建 rooms | `InfrastTask.cs:120-194`、`InfrastTaskUserControlModel.cs:98-142,371-397` | `task_queue.cpp:142-160`、`tasks.svelte.ts:551-555,642-643` |
 | `facility` 未限制合法房间 | 任意字符串可通过原始 JSON/API 保存，启动时 core 因未知设施拒绝 | `InfrastRoomType.cs:16-72`、`InfrastTaskUserControlModel.cs:742-746`、`AsstInfrastDef.h:82-85` | `task_registry.cpp:129-130`、`param-schema.ts:398-409`、`infrast-params.ts:153-160,187-195` |
 
 其他细节：

@@ -1,5 +1,6 @@
 #include "tasks/task_queue.h"
 #include "tasks/fight.h"
+#include "tasks/infrast.h"
 
 #include <algorithm>
 #include <string>
@@ -192,22 +193,19 @@ EntryValidation validate_task_entry(const nlohmann::json& entry, const TaskConte
         if (!gui.is_object()) {
             return { false, "gui", "invalid_type", nlohmann::json() };
         }
+        auto& normalized_params = normalized.at("params");
+        ParamFailure result;
         if (type == "Fight") {
-            const auto result = normalize_fight(normalized.at("params"), gui);
-            if (!result.ok)
-                return { false, result.field, result.reason, nlohmann::json() };
+            result = normalize_fight(normalized_params, gui);
+        } else if (type == "Infrast") {
+            result = normalize_infrast_gui(gui, normalized_params);
+        } else if (type == "Recruit") {
+            result = normalize_recruit_gui(gui, normalized_params);
+        } else if (type == "StartUp") {
+            result = normalize_startup_gui(gui, normalized_params);
         }
-        if (type == "Recruit") {
-            const auto result = normalize_recruit_gui(gui, normalized.at("params"));
-            if (!result.ok) {
-                return { false, result.field, result.reason, nlohmann::json() };
-            }
-        }
-        if (type == "StartUp") {
-            const auto result = normalize_startup_gui(gui, normalized.at("params"));
-            if (!result.ok) {
-                return { false, result.field, result.reason, nlohmann::json() };
-            }
+        if (!result.ok) {
+            return { false, result.field, result.reason, nlohmann::json() };
         }
         if (!gui.empty()) {
             normalized["gui"] = std::move(gui);
