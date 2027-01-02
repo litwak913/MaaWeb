@@ -1,8 +1,10 @@
 #include "resources/item_catalog.h"
+#include "catalog_png.h"
 #include "test_util.h"
 
 namespace {
 using maaweb::test::TempDir;
+using maaweb::test::kTestPng;
 using maaweb::test::write_text;
 using maaweb::webui::resources::ItemCatalog;
 using Json = nlohmann::json;
@@ -56,19 +58,19 @@ TEST_CASE("物品目录：图标只按已收录 ID 读取并验证 PNG")
     write_text(tmp.path / "item_index.json", R"({"30012":{"name":"固源岩","icon":"../bad.png"}})");
     CHECK(catalog.snapshot().at("items").at(0).at("has_icon") == false);
     const auto file = tmp.path / "template/items/30012.png";
-    const std::string png = "\x89PNG\r\n\x1a\nsample";
-    write_text(file, png);
+    const auto target = file.parent_path() / "4001.png";
+    write_text(file, kTestPng);
     CHECK(catalog.snapshot().at("items").at(0).at("has_icon") == true);
-    CHECK(catalog.icon("30012") == png);
+    REQUIRE(catalog.icon("30012") == kTestPng);
     CHECK_FALSE(catalog.icon("../30012"));
-    write_text(file.parent_path() / "4001.png", png);
+    write_text(target, kTestPng);
     CHECK_FALSE(catalog.icon("4001"));
     write_text(file, "bad");
     CHECK_FALSE(catalog.icon("30012"));
-    std::filesystem::remove(file);
-    std::error_code ec;
-    std::filesystem::create_symlink("4001.png", file, ec);
-    CHECK_FALSE(catalog.icon("30012"));
+    REQUIRE(std::filesystem::remove(file));
+    if (maaweb::test::create_png_symlink(target, file)) {
+        CHECK_FALSE(catalog.icon("30012"));
+    }
 }
 
 TEST_CASE("物品目录：真实 core 的固源岩与 PNG" * doctest::test_suite("native"))

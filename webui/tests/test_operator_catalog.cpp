@@ -1,4 +1,5 @@
 #include "resources/operator_catalog.h"
+#include "catalog_png.h"
 #include "test_util.h"
 
 #include <algorithm>
@@ -6,10 +7,10 @@
 #include <chrono>
 #include <filesystem>
 #include <string>
-#include <string_view>
 
 namespace {
 using maaweb::test::TempDir;
+using maaweb::test::kTestPng;
 using maaweb::test::write_text;
 using maaweb::webui::resources::OperatorCatalog;
 using Json = nlohmann::json;
@@ -137,32 +138,29 @@ TEST_CASE("干员头像：独立取图、文件变化、只允许目录收录的
     const std::string id = "char_002_amiya";
     const auto dir = tmp.path / "template/avatar";
     const auto file = dir / (id + ".png");
-    constexpr std::string_view bytes = "\x89PNG\r\n\x1a\n"
-                                       "abc";
+    const auto target = dir / "char_unknown.png";
     write_chars(tmp.path, { { id, amiya() } });
-    write_text(file, bytes);
-    write_text(dir / "char_unknown.png", bytes);
+    write_text(file, kTestPng);
+    write_text(target, kTestPng);
     OperatorCatalog catalog(tmp.path, official);
-    REQUIRE(catalog.avatar(id).value() == bytes);
+    REQUIRE(catalog.avatar(id) == kTestPng);
     CHECK_FALSE(catalog.avatar("char_unknown"));
     CHECK_FALSE(catalog.avatar("../char_002_amiya"));
     CHECK(catalog.snapshot().at("operators").at(0).at("has_avatar") == true);
     write_text(file, "invalid PNG");
     CHECK_FALSE(catalog.avatar(id));
-    write_text(file, bytes);
+    write_text(file, kTestPng);
     std::filesystem::resize_file(file, 4 * 1024 * 1024 + 1);
     CHECK_FALSE(catalog.avatar(id));
-    std::filesystem::remove(file);
+    REQUIRE(std::filesystem::remove(file));
     std::filesystem::last_write_time(dir, std::filesystem::file_time_type::clock::now() + std::chrono::seconds(5));
     CHECK(catalog.snapshot().at("operators").at(0).at("has_avatar") == false);
     CHECK_FALSE(catalog.avatar(id));
-    std::error_code ec;
-    std::filesystem::create_symlink(dir / "char_unknown.png", file, ec);
-    if (!ec) {
+    if (maaweb::test::create_png_symlink(target, file)) {
         CHECK_FALSE(catalog.avatar(id));
-        std::filesystem::remove(file);
+        REQUIRE(std::filesystem::remove(file));
     }
-    write_text(file, bytes);
+    write_text(file, kTestPng);
     CHECK(catalog.snapshot().at("operators").at(0).at("has_avatar") == true);
     write_text(tmp.path / "battle_data.json", "{}");
     CHECK_FALSE(catalog.avatar(id));

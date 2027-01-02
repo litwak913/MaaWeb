@@ -36,7 +36,7 @@
 
 | 编号 | 影响 | 风险 | 现状与改法 |
 | --- | --- | --- | --- |
-| T4 | 低 | 低 | [test_item_catalog.cpp](../../webui/tests/test_item_catalog.cpp) 删除图标后未检查 `create_symlink` 的错误，建链失败时缺文件也能通过。检查前置条件，允许建链的平台验证指向合法 PNG 的链接被拒绝，缺权限时明确报告该分支未执行。同步核对干员头像用例。 |
+| T4 | 低 | 低 | 已完成。[物品图标](../../webui/tests/test_item_catalog.cpp)和[干员头像](../../webui/tests/test_operator_catalog.cpp)共用 [PNG 夹具](../../webui/tests/catalog_png.h)。先确认普通文件可读、建链成功且通过链接能读到相同的有效 PNG，再验证目录拒绝读取。缺少权限或文件系统不支持建链时明确报告跳过该分支，其他建链错误使测试失败。 |
 
 ## 三、文档与注释问题
 
