@@ -1,6 +1,6 @@
 # 023 · webui 第二轮重构计划
 
-> 待实施。2026-12-31 按 `remove-shit` 审查 `9f32f6a` 的 [webui](../../webui/)，覆盖自有实现、头文件、构建、测试和相关现行文档。[021](archive/021-refactor-1.md) 已归档，接口与分层以 [001](001-architecture.md) 为准。
+> 实施中。2026-12-31 按 `remove-shit` 审查 `9f32f6a` 的 [webui](../../webui/)，覆盖自有实现、头文件、构建、测试和相关现行文档。[021](archive/021-refactor-1.md) 已归档，接口与分层以 [001](001-architecture.md) 为准。
 
 建议先修持久化、活动缓存和 Fight 状态不一致，再合并重复校验与派发逻辑。**修错与等价重构分开提交**，避免同时改动接口语义和内部结构。
 
@@ -15,11 +15,11 @@
 
 ### 高影响
 
-#### C10 · 连续保存时重启提示与运行值脱节（语义待明确，风险中）
+#### C10 · 连续保存时重启提示与运行值脱节（已修复，风险中）
 
-[restart_hint](../../webui/src/config/config_store.cpp) 比较前后两份文档，[头文件](../../webui/include/config/config_store.h) 描述的是与运行值比较。用初始端口 9527、无 CLI 覆盖的配置，依次保存 9528、9528、9527，得到 `true / false / true`。
+[配置接口](../../webui/src/http/http_api_config.cpp) 在绑定时保存启动生效的监听地址、token 和各自的 CLI 覆盖标记。[restart_hint](../../webui/src/config/config_store.cpp) 按 [001](001-architecture.md) 与启动值比较，仅在判断 CLI 覆盖警告时比较本次保存前后的文档。
 
-建议按头文件定义，以 [启动时生效的监听地址和 token](../../webui/src/app/daemon_app.cpp) 为基准，预期为 `true / true / false`。CLI 覆盖警告仍比较本次修改前后，清空 token 后重启会重新生成。先在 001 明确语义，再修改实现和 `test_config.cpp`。若确定只提示本次修改，则仅校正注释并保留现有结果。
+[回归测试](../../webui/tests/test_config.cpp) 验证无 CLI 覆盖、初始端口为 9527 时，连续保存 9528、9528、9527 的结果由 `true / false / true` 修正为 `true / true / false`，并覆盖 host 变化、token 修改或清空、字段缺省及 CLI 覆盖。
 
 #### C11 · 整份配置保存重复遍历队列并反向依赖任务层（等价，风险中）
 
@@ -65,7 +65,7 @@
 
 ## 四、实施顺序与完成条件
 
-1. **运行时行为**。C10 单独确认接口含义，其他批次可以独立推进。
+1. **运行时行为**。C10 已按启动时生效的值修复，其他批次可以独立推进。
 2. **等价简化**。C11 在队列回归用例稳定后实施。C13–C15 按模块独立提交，C12 单列跨平台验证。T4、D1–D4 随对应模块更新，保留 021 历史记录。
 
 每批运行 `cmake --build build` 和 `ctest --test-dir build --output-on-failure`。涉及路由、WS 或停机的批次，再用 `--no-gui --skip-core` 冒烟确认启动窗口、任务启停、事件顺序和关停。Native 子集单列结果，未启用时明确标记跳过。保持 HTTP 先于 core 装载、回调只投递、鉴权边界、Stub 降级和配置版本不变。

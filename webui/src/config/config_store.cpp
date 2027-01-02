@@ -402,25 +402,24 @@ std::string resolve_token(const std::string& cli, const nlohmann::json& doc)
     return doc_token(doc);
 }
 
-RestartHint restart_hint(const std::optional<ListenSpec>& cli_listen, const std::string& cli_token,
+RestartHint restart_hint(const RestartBaseline& running,
     const nlohmann::json& before, const nlohmann::json& after)
 {
-    // 有效值变化 → 需重启。CLI 覆盖时新旧有效值相同，该部分天然为 false
+    const auto listen = doc_listen(after);
+    const auto token = doc_token(after);
+    // 缺失或清空的 token 将在下次启动时重新生成，运行中的 token 恒非空。
     RestartHint hint;
-    hint.restart_required = resolve_listen(cli_listen, before) != resolve_listen(cli_listen, after)
-        || resolve_token(cli_token, before) != resolve_token(cli_token, after);
+    hint.restart_required = (!running.listen_from_cli && listen != running.listen)
+        || (!running.token_from_cli && token != running.token);
 
-    // CLI 覆盖 + 文档字段被改 → 提示"改了也不生效"
-    std::string warning;
-    if (cli_listen && doc_listen(before) != doc_listen(after)) {
-        warning = "listen 由 --listen 参数覆盖，配置文件中的修改不生效";
+    if (running.listen_from_cli && doc_listen(before) != listen) {
+        hint.warning = "listen 由 --listen 参数覆盖，配置文件中的修改不生效";
     }
-    if (!cli_token.empty() && doc_token(before) != doc_token(after)) {
-        if (!warning.empty())
-            warning += "；";
-        warning += "token 由 --token 参数覆盖，配置文件中的修改不生效";
+    if (running.token_from_cli && doc_token(before) != token) {
+        if (!hint.warning.empty())
+            hint.warning += "；";
+        hint.warning += "token 由 --token 参数覆盖，配置文件中的修改不生效";
     }
-    hint.warning = std::move(warning);
     return hint;
 }
 

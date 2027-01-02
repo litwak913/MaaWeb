@@ -42,13 +42,22 @@ ListenSpec resolve_listen(const std::optional<ListenSpec>& cli, const nlohmann::
 std::string resolve_token(const std::string& cli, const nlohmann::json& doc);
 
 // ---- PUT 后的重启提示 ----
+// daemon 启动时生效的值及其来源，保存配置不会改变这份快照。
+struct RestartBaseline {
+    ListenSpec listen;
+    std::string token;
+    bool listen_from_cli = false;
+    bool token_from_cli = false;
+};
+
 struct RestartHint {
-    // 有效 listen/token 与运行值不同 → 需重启才生效
+    // 保存后仍有未被 CLI 覆盖的 listen/token 与启动值不同。
     bool restart_required = false;
-    // CLI 覆盖使配置修改不生效时的提示（空 = 无）
+    // 仅提示本次保存改动且被 CLI 覆盖的字段（空 = 无）。
     std::string warning;
 };
-RestartHint restart_hint(const std::optional<ListenSpec>& cli_listen, const std::string& cli_token,
+// after 为通过 PUT 校验并成功保存的文档。
+RestartHint restart_hint(const RestartBaseline& running,
     const nlohmann::json& before, const nlohmann::json& after);
 
 // ---- 启动装载结果（!ok = 拒启，结构化原因走 stderr/日志）----

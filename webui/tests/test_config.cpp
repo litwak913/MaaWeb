@@ -1,6 +1,7 @@
 // 磁盘用例一律走临时目录注入，不碰真实 config/。
 #include "config/config_store.h"
 
+#include "http/http_api.h"
 #include "main/options.h"
 #include "test_util.h"
 
@@ -8,6 +9,9 @@
 #include <nlohmann/json.hpp>
 
 #include <filesystem>
+#include <functional>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -495,7 +499,7 @@ TEST_CASE("写盘失败：启动不拒启、PUT 500 且内存不变")
     CHECK(store.document() == before); // 内存不接受未落盘的修改
 }
 
-// ---- 纯逻辑：三层优先级与重启提示 ----
+// ---- 三层优先级与重启提示 ----
 
 TEST_CASE("三层优先级：CLI > 配置文件 > 内置默认")
 {
@@ -515,38 +519,78 @@ TEST_CASE("三层优先级：CLI > 配置文件 > 内置默认")
     CHECK(cfg::resolve_token("", nlohmann::json::object()).empty());
 }
 
-TEST_CASE("restart_hint：无 CLI 时按有效值变化判定")
+TEST_CASE("PUT /api/config：连续保存以启动端口为准，改回后清除重启提示")
 {
-    const auto before = make_doc("127.0.0.1", 9527, "aaa");
+    namespace webui = maaweb::webui;
+    TempDir tmp;
+    cfg::ConfigStore store { tmp.path / "maaweb.json" };
+    REQUIRE(store.load_and_init().ok);
+    std::mutex mutex;
+    std::unique_ptr<webui::core::MaaCoreAdapter> adapter;
+    webui::tasks::TaskRunTracker tracker;
+    webui::tasks::StartCoordinator coordinator(store, adapter, tracker, mutex);
+    const std::function<void()> shutdown;
+    webui::http::HttpServerConfig api;
+    const auto initial = store.document();
+    api.listen = cfg::resolve_listen(std::nullopt, initial);
+    api.token = cfg::doc_token(initial);
+    webui::http::bind_config_api(api, { mutex, store, adapter, tracker, coordinator, shutdown }, { });
 
-    CHECK(cfg::restart_hint(std::nullopt, "", before, make_doc("127.0.0.1", 9528, "aaa"))
-            .restart_required); // listen 变
-    CHECK(cfg::restart_hint(std::nullopt, "", before, make_doc("127.0.0.1", 9527, "bbb"))
-            .restart_required); // token 变
-
-    const auto unchanged = cfg::restart_hint(std::nullopt, "", before, before);
-    CHECK_FALSE(unchanged.restart_required);
-    CHECK(unchanged.warning.empty());
+    const auto save_port = [&](int port) {
+        auto doc = store.document();
+        doc["listen"]["port"] = port;
+        const auto reply = api.put_config(doc.dump());
+        REQUIRE(reply.status == 200);
+        const auto body = nlohmann::json::parse(reply.body);
+        CHECK_FALSE(body.contains("warning"));
+        return body.at("restart_required").get<bool>();
+    };
+    CHECK(save_port(9528));
+    CHECK(save_port(9528));
+    CHECK_FALSE(save_port(9527));
 }
 
-TEST_CASE("restart_hint：CLI 覆盖 → 不生效提示")
+TEST_CASE("restart_hint：地址或 token 与启动值不同，重复保存仍需重启")
+{
+    const cfg::RestartBaseline running { default_listen(), "aaa" };
+    const auto initial = make_doc("127.0.0.1", 9527, "aaa");
+    auto missing_token = initial;
+    missing_token["listen"].erase("token");
+    for (const auto& changed : { make_doc("0.0.0.0", 9527, "aaa"),
+             make_doc("127.0.0.1", 9527, "bbb"), make_doc("127.0.0.1", 9527, ""), missing_token }) {
+        CAPTURE(changed);
+        CHECK(cfg::restart_hint(running, initial, changed).restart_required);
+        CHECK(cfg::restart_hint(running, changed, changed).restart_required);
+        CHECK_FALSE(cfg::restart_hint(running, changed, initial).restart_required);
+    }
+}
+
+TEST_CASE("restart_hint：CLI 覆盖只警告本次修改，未覆盖的字段仍与启动值比较")
 {
     const auto before = make_doc("127.0.0.1", 9527, "aaa");
     const auto after = make_doc("0.0.0.0", 80, "bbb");
 
-    // CLI listen 覆盖：listen 改动不生效 → 提示；token 无覆盖仍变 → 仍需重启
-    const auto hint = cfg::restart_hint(ListenSpec { "9.9.9.9", 1 }, "", before, after);
+    const cfg::RestartBaseline listen_cli { { "9.9.9.9", 1 }, "aaa", true, false };
+    const auto hint = cfg::restart_hint(listen_cli, before, after);
     CHECK(hint.restart_required);
     CHECK(hint.warning.find("--listen") != std::string::npos);
+    const auto repeated = cfg::restart_hint(listen_cli, after, after);
+    CHECK(repeated.restart_required);
+    CHECK(repeated.warning.empty());
 
-    // CLI token 同时覆盖 → 全部不生效
-    const auto both = cfg::restart_hint(ListenSpec { "9.9.9.9", 1 }, "cli-token", before, after);
+    const cfg::RestartBaseline token_cli { default_listen(), "cli-token", false, true };
+    const auto cleared = cfg::restart_hint(token_cli, before, make_doc("127.0.0.1", 9527, ""));
+    CHECK_FALSE(cleared.restart_required);
+    CHECK(cleared.warning.find("--token") != std::string::npos);
+    CHECK(cfg::restart_hint(token_cli, after, after).restart_required);
+
+    const cfg::RestartBaseline both_cli { { "9.9.9.9", 1 }, "cli-token", true, true };
+    const auto both = cfg::restart_hint(both_cli, before, after);
     CHECK_FALSE(both.restart_required);
     CHECK(both.warning.find("--listen") != std::string::npos);
     CHECK(both.warning.find("--token") != std::string::npos);
 
-    // CLI 覆盖存在但相关字段未改 → 无提示
-    const auto untouched = cfg::restart_hint(ListenSpec { "9.9.9.9", 1 }, "cli-token", before, before);
+    const auto untouched = cfg::restart_hint(both_cli, after, after);
     CHECK_FALSE(untouched.restart_required);
     CHECK(untouched.warning.empty());
 }

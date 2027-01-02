@@ -18,7 +18,10 @@ void bind_config_api(HttpServerConfig& config, app::DaemonContext ctx,
     config.get_config = [ctx] {
         return json_reply(200, ctx.config_store.document());
     };
-    config.put_config = [ctx, options](const std::string& body) -> ApiReply {
+    const config::RestartBaseline running {
+        config.listen, config.token, options.listen.has_value(), !options.token.empty()
+    };
+    config.put_config = [ctx, running](const std::string& body) -> ApiReply {
         std::lock_guard lock(ctx.runtime_mutex);
         // 外层包装（"config" 键）：避免 restart 提示混入文档、经"GET→PUT 回传"
         // 被未知字段透传策略持久化
@@ -103,10 +106,7 @@ void bind_config_api(HttpServerConfig& config, app::DaemonContext ctx,
             return error_reply(applied.status, applied.code, applied.params);
         }
         const auto live_indices = updates.commit();
-        // 有效值变化 → restart_required；CLI 覆盖 → 不生效提示。
-        // after = 落盘文档（apply 成功时即传入 body 本身）
-        const config::RestartHint hint
-            = config::restart_hint(options.listen, options.token, before, parsed);
+        const config::RestartHint hint = config::restart_hint(running, before, parsed);
         nlohmann::json response = {
             { "config", parsed },
             { "restart_required", hint.restart_required },

@@ -146,7 +146,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 | `POST /api/shutdown` | `202 {shutting_down:true}` | 可选头 `X-MaaWeb-Expected-Pid` 不匹配时返回 `409 pid_mismatch`，省略时兼容旧客户端。先响应再触发 `ShutdownSignal`，重复请求幂等 |
 | `GET /api/screenshot` | 同步刷新，返回 `image/png`，`Cache-Control: no-store` | 运行中可用，慢截图不阻塞状态查询或停止。刷新失败可能返回旧帧或黑帧。`409 not_connected`、`502 screenshot_failed` |
 | `GET /api/config` | 原始配置文档，含监听地址与 token | 结构见配置 schema |
-| `PUT /api/config` | 整份配置 → `{config, restart_required, warning?, live_indices}` | 先完整校验再断连或改参；CLI 覆盖时提示 `warning`。400 见错误码目录；`409 client_type_locked` / `task_structure_locked`、`502 disconnect_failed` |
+| `PUT /api/config` | 整份配置 → `{config, restart_required, warning?, live_indices}` | 先完整校验再断连或改参。重启提示以 daemon 启动时的生效值为准，`warning` 仅提示本次改动且受 CLI 覆盖的字段。400 见错误码目录，另有 `409 client_type_locked` / `task_structure_locked`、`502 disconnect_failed` |
 | `GET /api/resources/recruit-tags` | 无参数 → `{available, source, client_type, tags:[{id, client_name, labels}], prefer_tag_ids}` | 无可用词典仍返回 200，`available:false`、`source:"none"`，两个数组均为空 |
 | `GET /api/resources/operators` | 无参数 → `{available, source, client_type, operators:[…]}` | 基础资源 `source:"base"`，无有效目录时 200、`available:false`、`source:"none"`、`operators:[]` |
 | `GET /api/resources/operators/{id}/avatar` | `image/png`，按 ID 读取本地原图 | ID 非法、目录未收录、头像文件缺失或不可读均为 `404 not_found` |
@@ -332,6 +332,8 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 }
 ```
 
+- `PUT /api/config` 保存成功后，按当前 CLI 参数解析新配置。监听地址（host、port）或 token 与本次 daemon 启动时的生效值有任一差异，`restart_required` 就为 `true`。重复保存仍提示重启，全部改回运行值后返回 `false`。清空或省略 `listen.token` 时，下次启动会重新生成 token。
+- `--listen` 和 `--token` 各自覆盖对应字段。被覆盖的字段不影响 `restart_required`，只有本次保存改动了这些字段时才返回 `warning`。
 - `connection`：连接页显式提交成功后合并保存，保留未知字段。上述新增字段均可缺席，版本仍为 1。PUT 校验配置名为字符串、历史为最多 5 项的字符串数组、五个高级选项为布尔值。历史按最近成功地址优先去重。高级选项仅存储，实例选项与重连行为分别见 [004](004-connection-settings.md) C2/C3。自动连接时按上方连接参数规则解析。MaaFw 的 `control_unit` / wlr socket 等依赖 `extras`；前端清空 extras 时删除该键。
 - `third_party`：可选对象，四个字段均可缺省，默认值见上；不升级 `version`，旧文件不强制补写。PUT 校验开关为布尔值、ID 为字符串，未知字段透传。企鹅投递成功时，仅在最新配置的 `penguin_id` 缺失或空白时原子写回；整份 PUT 仍按提交顺序替换，可能覆盖之前写回的值。全局字段暂不注入任务；`Fight` / `Recruit` 仍按逐任务开关和 ID 执行，见 [013 S3](013-task-settings-linkage.md)。
 - `task_queue[].gui` 为可选扩展，保持 `version: 1`，无需迁移旧配置。降级到尚未支持该字段的 daemon 前需移除条目级 `gui`，否则旧版队列校验会拒绝该键。[027](027-schedule-kernel.md) 在 `gui` 内新增 `infrast` / `mall` / `award` 段（含 `records`），全部可选、同样保持 `version: 1`（[000](000-overview.md) D27d）；`records` 由 daemon 独占写，PUT 提交的值被 daemon 现有值覆盖。
