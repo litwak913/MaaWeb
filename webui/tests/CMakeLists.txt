@@ -17,6 +17,7 @@ add_executable(
     test_core_adapter.cpp
     test_operator_catalog.cpp
     test_item_catalog.cpp
+    test_game_calendar.cpp
     test_stage_catalog.cpp
     test_activity_source.cpp
     test_infrast_plans.cpp

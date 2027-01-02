@@ -28,7 +28,7 @@
 
 | 编号 | 风险 | 等价简化与验收 |
 | --- | --- | --- |
-| C13 | 低 | [关卡目录](../../webui/src/resources/stage_catalog.cpp) 的 `client_server` 与 [任务注册表](../../webui/src/tasks/task_registry.cpp) 的 `server_for_client_type` 重复。提取无业务依赖的纯映射，核对六种客户端的目录、Fight 和 Recruit 结果及未知值回落。各资源目录保留自己的译名回退规则。 |
+| C13 | 低 | 已随 [M5.0](002-mvp.md) 完成。关卡目录和任务注册表共用 `schedule::server_for_client_type`，[回归测试](../../webui/tests/test_game_calendar.cpp)覆盖六种客户端的目录、Fight 和 Recruit 结果及未知值回落。各资源目录保留自己的译名回退规则。 |
 | C14 | 低 | [EventNormalizer](../../webui/src/bus/event_normalizer.cpp) 的非精选 `SubError` 和未知 `SubExtra` 重复组装 `subtask/what/why` 和 `details`。只合并共同构造，核对空字段省略、原始详情、各自级别、精选事件和 OperBox 内部事件。 |
 | C15 | 中 | [DaemonContext](../../webui/include/app/daemon_context.h) 已带数据目录，Copilot 和识别绑定又单独接收路径，统一从上下文取值。[prepare_fights](../../webui/src/http/http_api_control.cpp) 在缺少关卡目录时临时构造 `StageCatalog`，生产装配始终提供该对象。测试显式注入本地关卡目录和可控时钟，再移除临时构造。保持锁外读取资源、回锁复核，验证读取期间换队列返回 `409 task_structure_locked` 且没有追加任务。 |
 

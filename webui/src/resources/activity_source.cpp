@@ -1,7 +1,8 @@
 #include "resources/activity_source.h"
-#include "resources/stage_catalog.h"
 
 #include "net/http_client.h"
+#include "schedule/game_calendar.h"
+#include "util/clock.h"
 #include "util/file_io.h"
 #include "util/path_encoding.h"
 
@@ -336,11 +337,7 @@ struct StageActivitySource::Impl {
         std::function<std::int64_t()> clock)
         : transport(http_transport)
         , options(std::move(opts))
-        , now_ms(clock ? std::move(clock) : std::function<std::int64_t()>([] {
-            return std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::system_clock::now().time_since_epoch())
-                .count();
-        }))
+        , now_ms(clock ? std::move(clock) : util::system_now_ms)
         , body_path(options.cache_dir / "StageActivityV2.json")
         , meta_path(options.cache_dir / "StageActivityV2.meta.json")
     {
@@ -356,7 +353,7 @@ struct StageActivitySource::Impl {
         if (now - *fetched_at >= options.ttl.count()) {
             return true;
         }
-        return yj_day_index(now, client_type) != yj_day_index(*fetched_at, client_type);
+        return schedule::yj_day_index(now, client_type) != schedule::yj_day_index(*fetched_at, client_type);
     }
 
     ActivityDataView make_view_locked(std::int64_t now, std::string_view client_type) const

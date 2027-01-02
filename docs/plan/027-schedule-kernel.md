@@ -1,6 +1,6 @@
 # 027 · 统一日程内核（薄内核 + 门控 / 记录 / 预览）
 
-> 状态：**草案，文档已同步、代码未落地**（[2027-01-02 同步记录](archive/027-schedule-kernel-docs.md)）。动工前按 [002](002-mvp.md) M5 流程推进。
+> 状态：**实施中**。[文档同步](archive/027-schedule-kernel-docs.md)与游戏历、墙钟抽取已完成，后续进度见 [002](002-mvp.md) M5。
 > 基准：上游 `MaaAssistantArknights@11b8e773f0`（`src/MaaWpfGui`）；MaaWeb 现状 `webui/src/{tasks,resources,bus,config,http,app}`、`front/src/lib/{tasks,api,components/tasks}`。
 > 关联：[000 决策](000-overview.md)、[001 架构](001-architecture.md)、[002 里程碑](002-mvp.md)、[011 长草页对齐](011-taskqueue-parity.md)（P2.5 执行记录 / P3.2 定时任务）、[023 资源接口（二）](023-resource-data-api-parity.md)、[026 表单缺口审计](026-task-form-gap-audit.md)（P1.1 / P1.2 / P1.6）、[018 全局设置](018-global-settings-parity.md)、[019 作战日报](019-daily-report.md)。
 > 本文**推翻** [023](023-resource-data-api-parity.md) 的「daemon 不实现 `-1` 时间轮换、由前端按 `period` 选择」，变更已写入 [000](000-overview.md) 决策表与 [001](001-architecture.md) 契约。
@@ -62,7 +62,7 @@
 
 | 能力 | 位置 | 性质 |
 | --- | --- | --- |
-| 鹰历纯函数 | `webui/include/resources/stage_catalog.h:19,51-53`；`webui/src/resources/stage_catalog.cpp:241-250,353-369` | 独立自由函数，可直接复用 |
+| 游戏历与本机墙钟 | [schedule/game_calendar.h](../../webui/include/schedule/game_calendar.h)、[实现](../../webui/src/schedule/game_calendar.cpp) | 传入 Unix 毫秒，游戏历另指定客户端 |
 | 活动窗口状态 / stale | `webui/src/resources/activity_source.cpp:177-186,351-360` | 纯函数 + 缓存新鲜度 |
 | 唯一 per-entry gate | `webui/src/tasks/fight.cpp:194-248`，宿主 `webui/src/http/http_api_control.cpp:47-121` | 只覆盖 Fight |
 | 编排层 skip 判据 | `webui/src/tasks/task_executor.cpp:128-130` | 只认 `StartSelection::fights` |
@@ -71,7 +71,7 @@
 | 记录写回范式 | `webui/src/tasks/report_handler.cpp:66-136` | drain 只入槽 + 独立 `jthread` 写盘 |
 | 前端时间依赖 | `front/src/lib/tasks/infrast-params.ts:336-406`、`front/src/lib/api/tasks.svelte.ts:830-832`、`front/src/lib/components/tasks/infrast-plan-field.svelte:64` | 浏览器本地时钟 |
 
-**结论**：仓库目前**没有**任何定时器 / 调度器 / 执行记录实现。
+目前已抽出时间计算，定时触发器与执行记录尚未实现。
 
 ### 2.3 上游陷阱（明确不照搬）
 
@@ -112,7 +112,7 @@ webui/include/schedule/ + webui/src/schedule/
 └── record_writer   bus 监听者（drain 只入槽）+ 独立 jthread 写盘
 ```
 
-顺带收敛重复实现：`server_for_client_type`（`webui/src/resources/stage_catalog.cpp:78-93` 与 `webui/src/tasks/task_registry.cpp:242-253`）、`system_now_ms`（`webui/src/resources/stage_catalog.cpp:95-100` 与 `webui/src/bus/event_normalizer.cpp:294-299`）。`resources/stage_catalog.h` 保留 `resources::yj_day_*` 兼容别名，避免一次性改所有调用点。
+关卡目录与任务注册表共用 `schedule::server_for_client_type`，区服和固定时区偏移取自同一份映射。`resources/stage_catalog.h` 保留 `resources::client_utc_offset_hours` 与 `resources::yj_day_*` 兼容别名。关卡目录、活动缓存和事件时间戳共用 [`util::system_now_ms`](../../webui/include/util/clock.h)。
 
 ### 3.2 时间基准
 
@@ -165,7 +165,7 @@ struct EntryDecision {
   "mall": {
     "credit_fight_once_a_day": true,
     "records": {
-      "credit_fight": { "client_type": "Official", "yj_day": "2027-01-02", "at_ms": 1767408000000 }
+      "credit_fight": { "client_type": "Official", "yj_day": "2027-01-02", "at_ms": 1798853400000 }
     }
   }
 }
@@ -195,14 +195,14 @@ Stub 需回放 Award 月度事件，否则 P2 无法在 Stub 下验收。
 
 ```json
 {
-  "now": 1767408000000,
+  "now": 1798853400000,
   "client_type": "Official",
-  "yj": { "day": "2027-01-02", "week": "2027-W01", "month": "2027-01", "day_of_week": 5, "next_day_at": 1767494400000 },
+  "yj": { "day": "2027-01-02", "week": "2026-W53", "month": "2027-01", "day_of_week": 6, "next_day_at": 1798920000000 },
   "wall": { "local_date": "2027-01-02", "local_minute": 570, "tz_offset_minutes": 480 },
   "entries": [
     { "index": 0, "type": "Infrast", "run": true, "skip": "", "level": "info",
       "overrides": { "plan_index": 1 }, "note": "方案 B（08:00–12:00）",
-      "next_due_at": null, "next_change_at": 1767422400000 }
+      "next_due_at": null, "next_change_at": 1798862400000 }
   ],
   "all_skipped": false
 }
@@ -240,7 +240,7 @@ Stub 需回放 Award 月度事件，否则 P2 无法在 Stub 下验收。
 
 | 文件 | 覆盖 |
 | --- | --- |
-| `webui/tests/test_game_calendar.cpp`（新） | 各客户端时区、跨 04:00、`yj_date/week/month` 键、`next_yj_day_ms`、墙钟分钟 |
+| [test_game_calendar.cpp](../../webui/tests/test_game_calendar.cpp)（已实现） | 客户端区服与时区、04:00 换日、负日序号、闰日、跨年 ISO 周、下一换日时刻、墙钟日期与分钟、冬夏 UTC 偏移 |
 | `webui/tests/test_entry_decision.cpp`（新） | Fight 迁移后行为不变；Infrast 周排班 skip；period 命中 / 回落 / `start > end` 拒绝；Mall / Award 参数门控与 `locked` |
 | `webui/tests/test_records.cpp`（新） | due 判定、客户端隔离、形态非法 fail-open、复制清空、PUT 覆盖保护 |
 | `webui/tests/test_http_server.cpp`（补） | preview 只读 / 鉴权 / 不写配置 / `all_skipped` |
@@ -265,7 +265,7 @@ Stub 需回放 Award 月度事件，否则 P2 无法在 Stub 下验收。
 5. **墙钟 DST**：本机墙钟含夏令时，period 跨 DST 切换日可能出现 23 小时 / 25 小时日；须在 001 写明「按本机墙钟分钟比较，不做时区归一」。
 6. **锁序**：新线程遵守 `runtime → state`（`webui/include/tasks/start_coordinator.h:31-35`）；drain 监听者必须非阻塞（`webui/include/bus/event_bus.h:46-48`）。
 7. **条目键白名单严格**（`task_queue.cpp:86-90`）：records 必须放 `gui` 内，不能新增条目级顶层键。
-8. **两份 server 映射 / `system_now_ms`**：内核收敛为一份时需回归 `stage_catalog` 与 `task_registry` 的派生注入。
+8. **区服映射与系统时钟**已合并，`test_game_calendar.cpp` 同时核对关卡目录与 Fight、Recruit 的派生区服。
 
 ## 9. 待决
 

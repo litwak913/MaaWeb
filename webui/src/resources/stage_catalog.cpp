@@ -1,6 +1,8 @@
 #include "resources/stage_catalog.h"
 #include "resources/activity_source.h"
 
+#include "schedule/game_calendar.h"
+#include "util/clock.h"
 #include "util/file_io.h"
 #include "util/path_encoding.h"
 
@@ -9,7 +11,6 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <limits>
 #include <mutex>
 #include <unordered_set>
@@ -22,7 +23,6 @@ namespace {
     namespace fs = std::filesystem;
 
     constexpr std::array<std::string_view, 5> kResourceAutoPrefixes { "CE", "LS", "CA", "AP", "SK" };
-    constexpr std::int64_t kDayMs = 86'400'000;
 
     struct PermanentStage {
         const char* value;
@@ -75,30 +75,6 @@ namespace {
         return out;
     }
 
-    const char* client_server(std::string_view client_type)
-    {
-        if (client_type == "txwy") {
-            return "ZH_TW";
-        }
-        if (client_type == "YoStarEN") {
-            return "US";
-        }
-        if (client_type == "YoStarJP") {
-            return "JP";
-        }
-        if (client_type == "YoStarKR") {
-            return "KR";
-        }
-        return "CN"; // Official / Bilibili / 未知回落
-    }
-
-    std::int64_t system_now_ms()
-    {
-        return std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::system_clock::now().time_since_epoch())
-            .count();
-    }
-
     Json json_or_null(const char* str)
     {
         return str == nullptr ? Json(nullptr) : Json(str);
@@ -139,8 +115,8 @@ namespace {
         const StageFileData& data, const ActivityDataView& activity)
     {
         const std::string effective_client = client_type.empty() ? "Official" : client_type;
-        const char* const server = client_server(effective_client);
-        const int day_of_week = yj_day_of_week(now_ms, effective_client);
+        const auto server = schedule::server_for_client_type(effective_client);
+        const int day_of_week = schedule::yj_day_of_week(now_ms, effective_client);
         const ActivityClientSection* section = activity.document
             ? activity.document->find_section(effective_client)
             : nullptr;
@@ -237,17 +213,6 @@ namespace {
         };
     }
 } // namespace
-
-int client_utc_offset_hours(std::string_view client_type)
-{
-    if (client_type == "YoStarEN") {
-        return -7;
-    }
-    if (client_type == "YoStarJP" || client_type == "YoStarKR") {
-        return 9;
-    }
-    return 8; // Official / Bilibili / txwy / 未知
-}
 
 std::string migrate_legacy_resource_stage(std::string_view stage)
 {
@@ -350,24 +315,6 @@ std::optional<int> lookup_ap_cost(const StageFileData& data, std::string_view st
     return it == data.ap_costs.end() ? std::nullopt : std::optional<int>(it->second);
 }
 
-std::int64_t yj_day_index(std::int64_t now_ms, std::string_view client_type)
-{
-    const std::int64_t tz_ms = static_cast<std::int64_t>(client_utc_offset_hours(client_type)) * 3'600'000;
-    const std::int64_t shifted = now_ms + tz_ms - std::int64_t { 4 } * 3'600'000;
-    std::int64_t days = shifted / kDayMs;
-    if (shifted % kDayMs < 0) {
-        --days;
-    }
-    return days;
-}
-
-int yj_day_of_week(std::int64_t now_ms, std::string_view client_type)
-{
-    const std::int64_t days = yj_day_index(now_ms, client_type);
-    // 1970-01-01（epoch day 0）为周四（ISO 4）。
-    return static_cast<int>(((days + 3) % 7 + 7) % 7) + 1;
-}
-
 struct StageCatalog::Impl {
     fs::path root;
     std::function<std::string()> client_type;
@@ -383,7 +330,7 @@ struct StageCatalog::Impl {
         StageActivitySource* source)
         : root(std::move(dir))
         , client_type(std::move(ct))
-        , now_ms(clock ? std::move(clock) : std::function<std::int64_t()>(system_now_ms))
+        , now_ms(clock ? std::move(clock) : util::system_now_ms)
         , activity_source(source)
     {
     }

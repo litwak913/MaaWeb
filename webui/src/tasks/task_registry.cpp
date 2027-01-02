@@ -1,6 +1,7 @@
 #include "tasks/task_registry.h"
 
 #include "core/task_contract.h"
+#include "schedule/game_calendar.h"
 
 #include <spdlog/spdlog.h>
 
@@ -275,19 +276,6 @@ namespace {
         return false;
     }
 
-    const char* server_for_client_type(std::string_view client_type)
-    {
-        if (client_type == "YoStarEN")
-            return "US";
-        if (client_type == "YoStarJP")
-            return "JP";
-        if (client_type == "YoStarKR")
-            return "KR";
-        if (client_type == "txwy")
-            return "ZH_TW";
-        return "CN";
-    }
-
     const char* field_kind_name(FieldKind kind)
     {
         switch (kind) {
@@ -462,7 +450,7 @@ void apply_derived_task_params(std::string_view type, nlohmann::json& params,
         params["client_type"] = context.client_type;
     }
     if (has_derived_server(type)) {
-        params["server"] = server_for_client_type(context.client_type);
+        params["server"] = schedule::server_for_client_type(context.client_type);
     }
     if (type == "StartUp") {
         const bool can_switch = !context.pc_connection

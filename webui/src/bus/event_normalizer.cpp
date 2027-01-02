@@ -4,7 +4,6 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
-#include <chrono>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -290,13 +289,6 @@ namespace {
     }
 
 } // namespace
-
-std::int64_t system_now_ms()
-{
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch())
-        .count();
-}
 
 EventNormalizer::EventNormalizer(TaskEventObserver observe, NormalizerClock clock)
     : observe_(std::move(observe))

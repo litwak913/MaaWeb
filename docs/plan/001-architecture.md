@@ -41,13 +41,13 @@ webui/
     ├── config/      # config/maaweb.json 同步原子落盘、.bak 滚动备份与恢复、version 校验
     ├── resources/   # 本地资源目录与活动数据（RecruitTag/Operator/Item/StageCatalog、StageActivitySource、InfrastPlanStore）；本地目录不访问 core 运行时或网络，联网活动数据仅经 net::HttpTransport
     ├── recognition/ # 公招、干员、仓库识别事件处理与分客户端快照
-    ├── util/        # 通用文件工具（util/file_io）：限长读取、JSON 读取、跨平台原子写（tmp+rename/0600/可选 .bak）、文件指纹与 mtime
+    ├── util/        # 系统时钟（util/clock，Unix 毫秒）与文件工具（util/file_io），含限长读取、JSON 读取、跨平台原子写（tmp+rename/0600/可选 .bak）、文件指纹与 mtime
     └── app/         # 组合根 / 运行时所有者：装载配置与 core、持有全部组件、安装端点、固定启动/停机顺序
 ```
 
 顶层 `common/` 同样是不依赖业务模块的叶子模块：`MaaWebCrash` 提供固定缓冲崩溃日志格式化与平台崩溃处理器，只使用系统接口，由 `entry` 与 `MaaWebUIInternal` 静态链接。它不依赖 spdlog、`std::filesystem` 或 webui；处理器内不分配内存、不加锁，安装入口接收平台原生路径。同一链接副本首次成功的非空路径固定落盘目标，后续安装只重新挂接系统处理器；entry 与 webui 各自持有副本，系统层面后安装者生效。
 
-依赖方向：`util` 是不依赖业务模块的底层叶子工具，供各模块共用（配置 `.bak` 恢复与 token 语义仍留在 `config`）。`schedule`（[027](027-schedule-kernel.md)）是只依赖 `util` 与 nlohmann 的叶子模块，由 `tasks` 与 `http` 依赖，自身不触碰 core、不落盘、不起线程；`resources/stage_catalog` 保留 `resources::yj_day_*` 兼容别名指向同一实现。`app` 是唯一装配点与运行时所有者，依赖并持有 `{ http, bus, tasks, core, config, resources, recognition }`（027 落地后追加持有 `tasks/record_writer` 写回线程）；启动装配拆在 `app/daemon_boot`（配置/监听解析、core 探测、静态资源来源）。`DaemonApp` 通过 `app/daemon_context` 的非拥有视图调用各 `http::bind_*_api`，只读目录通过 `bind_resources_api` 单独注入，不持有任务运行锁。
+依赖方向：`util` 是不依赖业务模块的底层叶子工具，供各模块共用（配置 `.bak` 恢复与 token 语义仍留在 `config`）。`schedule`（[027](027-schedule-kernel.md)）是只依赖 `util` 与 nlohmann 的叶子模块，供 `resources`、`tasks` 与 `http` 使用，自身不触碰 core、不落盘、不起线程。`resources/stage_catalog` 保留 `resources::yj_day_*` 兼容别名指向同一实现。`app` 是唯一装配点与运行时所有者，依赖并持有 `{ http, bus, tasks, core, config, resources, recognition }`（027 落地后追加持有 `tasks/record_writer` 写回线程）；启动装配拆在 `app/daemon_boot`（配置/监听解析、core 探测、静态资源来源）。`DaemonApp` 通过 `app/daemon_context` 的非拥有视图调用各 `http::bind_*_api`，只读目录通过 `bind_resources_api` 单独注入，不持有任务运行锁。
 
 `http/http_server` 不依赖业务模块，统一按 `ApiReply` 写入状态码、响应体和 Content-Type。停机请求由服务器返回 202，再由延时线程触发停机回调。`http/http_api_*` 负责请求解析、操作编排与稳定错误码映射，通过注入的 `runtime_mutex` 串行化运行态操作。队列校验/热更新的共享策略在 `tasks/queue_control`，返回结构化 `QueueControlError`，不依赖 HTTP；HTTP 层负责将其映射为错误体。
 
@@ -222,7 +222,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 
 ### 日程内核、决策协议与执行记录（027）
 
-统一处理"按时间轮换"任务的薄内核，计划见 [027](027-schedule-kernel.md)，决策见 [000](000-overview.md) D27 / D27a–D27f。**尚未落地**，以下为目标契约。
+统一处理"按时间轮换"任务的薄内核，计划见 [027](027-schedule-kernel.md)，决策见 [000](000-overview.md) D27 / D27a–D27f。[游戏历与墙钟](../../webui/include/schedule/game_calendar.h)已实现，其余为目标契约。
 
 - **时间基准**：游戏历（客户端固定时区偏移 + 每日 04:00 换日）用于周排班、每日 / 每月 / 每周记录与关卡 `open_days`；**daemon 本机墙钟仅用于 Infrast 自定义方案时段**（含 DST，按分钟比较，不做时区归一）；活动窗口与资源收集是 `StageActivitySource` 解析出的 epoch ms，不是时钟。每次评估实时计算，不缓存星期（不照搬上游惰性 `CurDayOfWeek`）。
 - **模块**：`webui/src/schedule/`（`game_calendar` / `rule` / `records` / `preview`）是只依赖 `util` 与 nlohmann 的叶子模块，`resources/stage_catalog` 保留 `resources::yj_day_*` 兼容别名；`tasks/entry_decision` 按 type 分派各任务策略，`tasks/record_writer` 负责事件写回。

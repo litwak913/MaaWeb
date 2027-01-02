@@ -1,6 +1,6 @@
 #include "main/heartbeat.h"
 
-#include "bus/event_normalizer.h"
+#include "util/clock.h"
 
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
@@ -19,7 +19,7 @@ std::jthread start_heartbeat_producer(bus::EventBus& bus, std::chrono::milliseco
         std::unique_lock<std::mutex> lock(mutex);
         spdlog::debug("心跳生产者已启动: 间隔 {}ms", interval.count());
         for (;;) {
-            bus.publish("heartbeat", nlohmann::json { { "ts", bus::system_now_ms() } });
+            bus.publish("heartbeat", nlohmann::json { { "ts", util::system_now_ms() } });
             // 返回 true = 停机请求（谓词命中）；false = 超时，进入下一周期
             if (cv.wait_for(lock, stop, interval, [&stop] { return stop.stop_requested(); })) {
                 spdlog::debug("心跳生产者已停止");

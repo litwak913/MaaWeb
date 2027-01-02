@@ -1,8 +1,8 @@
 #include "tasks/report_handler.h"
 
-#include "bus/event_normalizer.h"
 #include "config/config_store.h"
 #include "net/http_queue.h"
+#include "util/clock.h"
 
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
@@ -108,7 +108,7 @@ struct ReportHandler::Impl {
             return;
         if (!result.ok) {
             // HttpQueue 已统一记录失败 warning；WS 仅暴露状态和固定的错误分类。
-            Json event = { { "ts", bus::system_now_ms() }, { "subtask", kPenguin },
+            Json event = { { "ts", util::system_now_ms() }, { "subtask", kPenguin },
                 { "host", host }, { "attempts", result.attempts } };
             if (result.status)
                 event["status"] = result.status;

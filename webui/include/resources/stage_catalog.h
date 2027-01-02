@@ -1,5 +1,7 @@
 #pragma once
 
+#include "schedule/game_calendar.h"
+
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -15,8 +17,10 @@ namespace maaweb::webui::resources {
 
 class StageActivitySource;
 
-// 客户端时区小时偏移（Official/Bilibili/txwy=+8、YoStarJP/KR=+9、YoStarEN=-7，未知回落 +8）。
-int client_utc_offset_hours(std::string_view client_type);
+// 兼容原关卡目录的游戏历接口。
+using schedule::client_utc_offset_hours;
+using schedule::yj_day_index;
+using schedule::yj_day_of_week;
 
 // 对齐 MaaWpfGui ResourceStageMigrationConverter：仅映射 5 个无编号顶关旧代号，
 // 区分大小写精确匹配，其余输入原样返回（纯函数，不修改配置）。
@@ -47,10 +51,6 @@ std::optional<StageFileData> parse_stages_json(std::string_view content);
 // 对齐 WPF StageApCostHelper.GetApCost 的纯查询：大小写不敏感、去末尾 -Hard/-Normal，
 // 未编号 CE/LS/CA/AP/SK 命中合成下界，查不到返回 nullopt。
 std::optional<int> lookup_ap_cost(const StageFileData& data, std::string_view stage);
-
-// 鹰历（服务器时区每日 04:00 换日）日序号（epoch 起算向下取整）与 ISO 星期 1=Mon..7=Sun（纯函数）。
-std::int64_t yj_day_index(std::int64_t now_ms, std::string_view client_type);
-int yj_day_of_week(std::int64_t now_ms, std::string_view client_type);
 
 class StageCatalog {
 public:

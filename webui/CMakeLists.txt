@@ -40,6 +40,7 @@ add_library(
     src/resources/item_catalog.cpp
     src/resources/recruit_tag_catalog.cpp
     src/resources/stage_catalog.cpp
+    src/schedule/game_calendar.cpp
     src/tasks/connect_request.cpp
     src/tasks/fight.cpp
     src/tasks/infrast.cpp
