@@ -49,6 +49,7 @@ struct HttpServerConfig {
     std::function<ApiReply(const std::string& body)> put_config;
     std::function<ApiReply()> get_status;
     std::function<ApiReply(const std::string& body)> connect;
+    std::function<ApiReply(const std::string& mode, const std::string& index)> get_schedule_preview;
     std::function<ApiReply(const std::string& body)> start;
     std::function<ApiReply()> stop;
     std::function<ApiReply()> disconnect;

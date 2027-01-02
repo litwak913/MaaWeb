@@ -1,6 +1,6 @@
 # 027 · 统一日程内核（薄内核 + 门控 / 记录 / 预览）
 
-> 状态：**实施中**。[文档同步](archive/027-schedule-kernel-docs.md)、游戏历与墙钟抽取、决策协议与 Fight 迁移已完成，后续进度见 [002](002-mvp.md) M5。
+> 状态：**实施中**。[文档同步](archive/027-schedule-kernel-docs.md)、游戏历与墙钟抽取、决策协议与 Fight 迁移、只读预览与启动决策摘要（M5.0）已完成，后续进度见 [002](002-mvp.md) M5。
 > 基准：上游 `MaaAssistantArknights@11b8e773f0`（`src/MaaWpfGui`）；MaaWeb 现状 `webui/src/{tasks,resources,bus,config,http,app}`、`front/src/lib/{tasks,api,components/tasks}`。
 > 关联：[000 决策](000-overview.md)、[001 架构](001-architecture.md)、[002 里程碑](002-mvp.md)、[011 长草页对齐](011-taskqueue-parity.md)（P2.5 执行记录 / P3.2 定时任务）、[023 资源接口（二）](023-resource-data-api-parity.md)、[026 表单缺口审计](026-task-form-gap-audit.md)（P1.1 / P1.2 / P1.6）、[018 全局设置](018-global-settings-parity.md)、[019 作战日报](019-daily-report.md)。
 > 本文**推翻** [023](023-resource-data-api-parity.md) 的「daemon 不实现 `-1` 时间轮换、由前端按 `period` 选择」，变更已写入 [000](000-overview.md) 决策表与 [001](001-architecture.md) 契约。
@@ -71,7 +71,7 @@
 | 记录写回范式 | `webui/src/tasks/report_handler.cpp:66-136` | drain 只入槽 + 独立 `jthread` 写盘 |
 | 前端时间依赖 | `front/src/lib/tasks/infrast-params.ts:336-406`、`front/src/lib/api/tasks.svelte.ts:830-832`、`front/src/lib/components/tasks/infrast-plan-field.svelte:64` | 浏览器本地时钟 |
 
-M5.0 剩余预览接口与启动响应摘要，后续任务策略和执行记录见 M5.1、M5.2。
+M5.0 的只读预览接口与启动决策摘要已完成，后续任务策略和执行记录见 M5.1、M5.2。
 
 ### 2.3 上游陷阱（明确不照搬）
 

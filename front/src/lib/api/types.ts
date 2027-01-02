@@ -345,9 +345,17 @@ export interface CopilotStartRequest {
 	task_type?: CopilotTaskType;
 }
 
+/** POST /api/start 响应中的单条决策摘要（日程内核，027） */
+export interface StartDecision {
+	index: number;
+	skip: string;
+	level: string;
+}
+
 /** POST /api/start 202 响应：同步启动 started=true；自动连接中 connecting=true */
 export interface StartAccepted {
 	skipped_indices?: number[];
+	decisions?: StartDecision[];
 	started: boolean;
 	connecting?: boolean;
 	call_id?: number;

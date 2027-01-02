@@ -226,7 +226,7 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 
 ### 日程内核、决策协议与执行记录（027）
 
-统一处理"按时间轮换"任务的薄内核，计划见 [027](027-schedule-kernel.md)，决策见 [000](000-overview.md) D27 / D27a–D27f。[游戏历与墙钟](../../webui/include/schedule/game_calendar.h)、[决策协议](../../webui/include/tasks/entry_decision.h)和 Fight 策略已实现。预览接口、启动响应中的 `decisions` 摘要及其他任务策略仍为目标契约。
+统一处理"按时间轮换"任务的薄内核，计划见 [027](027-schedule-kernel.md)，决策见 [000](000-overview.md) D27 / D27a–D27f。[游戏历与墙钟](../../webui/include/schedule/game_calendar.h)、[决策协议](../../webui/include/tasks/entry_decision.h)、Fight 策略、只读预览接口与启动响应中的 `decisions` 摘要已实现；Infrast / Mall / Award 等任务策略仍为目标契约。
 
 - **时间基准**：游戏历（客户端固定时区偏移 + 每日 04:00 换日）用于周排班、每日 / 每月 / 每周记录与关卡 `open_days`；**daemon 本机墙钟仅用于 Infrast 自定义方案时段**（含 DST，按分钟比较，不做时区归一）；活动窗口与资源收集是 `StageActivitySource` 解析出的 epoch ms，不是时钟。每次评估实时计算，不缓存星期（不照搬上游惰性 `CurDayOfWeek`）。
 - **模块**：`webui/src/schedule/`（`game_calendar` / `rule` / `records` / `preview`）是只依赖 `util` 与 nlohmann 的叶子模块，`resources/stage_catalog` 保留 `resources::yj_day_*` 兼容别名；`tasks/entry_decision` 按 type 分派各任务策略，`tasks/record_writer` 负责事件写回。

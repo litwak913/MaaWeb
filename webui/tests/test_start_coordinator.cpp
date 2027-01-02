@@ -44,7 +44,15 @@ struct RecordingStub : public core::CoreStub {
     using CoreStub::CoreStub;
 
     enum class Fault {
-        None, Extras, Connect, PauseConnect, Running, Disconnected, AppendAward, AppendCopilot, Start
+        None,
+        Extras,
+        Connect,
+        PauseConnect,
+        Running,
+        Disconnected,
+        AppendAward,
+        AppendCopilot,
+        Start
     };
     Fault fault = Fault::None;
     mutable std::mutex mutex;
@@ -269,7 +277,7 @@ TEST_CASE("saved_connect_request：缺失/不完整返回 nullopt，全局客户
 {
     CHECK_FALSE(tasks::saved_connect_request(nlohmann::json::object()).has_value());
     CHECK_FALSE(tasks::saved_connect_request(nlohmann::json { { "connection", { { "adb_path", "adb" } } } })
-                    .has_value());
+            .has_value());
 
     const nlohmann::json doc = {
         { "game", { { "client_type", "YoStarEN" } } },
@@ -434,7 +442,7 @@ TEST_CASE("StartCoordinator：未配置或 core 拒绝提交时 begin 同步报�
     const auto check_rejected = [&](tasks::ConnectSubmitError expected) {
         std::lock_guard lock(harness.runtime_mutex);
         core::AsyncCallId call_id = 42;
-        CHECK(harness.coordinator->begin(enabled_queue(), {}, call_id) == expected);
+        CHECK(harness.coordinator->begin(enabled_queue(), { }, call_id) == expected);
         CHECK(call_id == core::kInvalidAsyncCallId);
         CHECK_FALSE(harness.coordinator->pending());
         CHECK(harness.stub->appended_types().empty());
@@ -540,12 +548,12 @@ TEST_CASE("StartCoordinator：连接成功后队列启动失败，广播 start_f
         std::string code;
         nlohmann::json params;
     } cases[] = {
-        { Fault::Running, {}, "task_running", nullptr },
-        { Fault::Disconnected, {}, "not_connected", nullptr },
+        { Fault::Running, { }, "task_running", nullptr },
+        { Fault::Disconnected, { }, "not_connected", nullptr },
         { Fault::None, { Kind::FromHere, 3 }, "no_enabled_tasks", nullptr },
         { Fault::None, { Kind::Once, 5 }, "task_not_found", { { "index", 5 } } },
-        { Fault::AppendAward, {}, "task_append_failed", { { "index", 2 }, { "type", "Award" } } },
-        { Fault::Start, {}, "start_failed", nullptr },
+        { Fault::AppendAward, { }, "task_append_failed", { { "index", 2 }, { "type", "Award" } } },
+        { Fault::Start, { }, "start_failed", nullptr },
     };
     for (const auto& [fault, selection, code, params] : cases) {
         CAPTURE(code);
@@ -693,7 +701,7 @@ TEST_CASE("Copilot API：原始作业上传、类型选择、临时任务与自�
         CHECK(Json::parse(invalid.body).at("params").at("field") == "/stage_name");
         check_error(api.start_copilot(R"({"filename":"../a.json"})"), 400, "invalid_copilot_filename");
         check_error(api.start_copilot(R"({"filename":"00000000000000000000000000000000.json"})"), 404, "copilot_not_found");
-        check_error(api.start_copilot(Json { { "filename", filename }, { "params", {} } }.dump()),
+        check_error(api.start_copilot(Json { { "filename", filename }, { "params", { } } }.dump()),
             400, "invalid_copilot_request");
         for (const auto* type : { "SSSCopilot", "Fight", "" }) {
             check_error(api.start_copilot(Json { { "filename", filename }, { "task_type", type } }.dump()),
@@ -768,6 +776,102 @@ TEST_CASE("Copilot API：原始作业上传、类型选择、临时任务与自�
         REQUIRE(eventually_true([&] { return h.log.by_type("task_chain").size() >= 2; }));
         CHECK(h.log.by_type("task_chain").back().at("action") == "stopped");
     }
+}
+
+TEST_CASE("日程预览与直接启动、自动连接启动共用评估，只有启动发布跳过事件")
+{
+    using Json = nlohmann::json;
+    Harness h;
+    h.set_connection(connection_doc("127.0.0.1:5555"));
+    REQUIRE(h.store.apply_task_queue(Json::parse(R"([
+        {"type":"Award","enabled":false},
+        {"type":"Fight","gui":{"fight":{"use_weekly_schedule":true,"weekly_schedule":[2]}}},
+        {"type":"Fight","params":{"stage":"1-7"},"gui":{"fight":{"inventory_target":{"id":"30013","count":5}}}},
+        {"type":"Award"}
+    ])"))
+            .ok);
+    const auto before = h.store.document();
+    Json logs = Json::array();
+    auto ctx = h.context();
+    ctx.publish_skip = [&](const Json& payload) { logs.push_back(payload); };
+    http::HttpServerConfig api;
+    http::bind_control_api(api, ctx);
+    const auto monday = h.now_ms();
+    h.now_ms = [&] {
+        const bool unlocked = std::async(std::launch::async, [&] {
+            return std::unique_lock(h.runtime_mutex, std::try_to_lock).owns_lock();
+        }).get();
+        REQUIRE(unlocked);
+        return monday;
+    };
+
+    SUBCASE("已连接，按库存差额下发")
+    {
+        maaweb::test::write_text(h.dir.path / "data/depot/stub/Official.json",
+            R"({"synced_at":"2026-12-27T20:00:00Z","items":{"30013":2}})");
+        REQUIRE(h.stub->async_connect({ "adb", "127.0.0.1:5555" }) > 0);
+        REQUIRE(eventually_true([&] { return h.stub->connected(); }));
+    }
+    SUBCASE("自动连接，库存缺失保留 warning")
+    {
+        h.stub->fault = RecordingStub::Fault::PauseConnect;
+    }
+    SUBCASE("只预览，运行中仍可查看；全部跳过时启动保留 409")
+    {
+        h.stub->fault = RecordingStub::Fault::Running;
+        const auto preview = api.get_schedule_preview("once", "2");
+        REQUIRE(preview.status == 200);
+        const auto result = Json::parse(preview.body);
+        CHECK(result.at("all_skipped") == true);
+        CHECK(result.at("entries").at(0).at("skip") == "fight_inventory_unavailable");
+        CHECK(logs.empty());
+        h.stub->fault = RecordingStub::Fault::None;
+        const auto start = api.start(R"({"mode":"once","index":2})");
+        CHECK(start.status == 409);
+        CHECK(Json::parse(start.body).at("error") == "no_runnable_tasks");
+        REQUIRE(logs.size() == 1);
+        CHECK(logs.at(0).at("kind") == "fight_inventory_unavailable");
+        CHECK_FALSE(h.coordinator->pending());
+        CHECK(h.stub->appended_types().empty());
+        return;
+    }
+    const bool connected = h.stub->connected();
+    const auto preview = api.get_schedule_preview("all", "");
+    REQUIRE(preview.status == 200);
+    const auto result = Json::parse(preview.body);
+    CHECK(result.at("all_skipped") == false);
+    const auto& entries = result.at("entries");
+    REQUIRE(entries.size() == 3);
+    CHECK(entries.at(0).at("skip") == "fight_skipped_weekly_schedule");
+    CHECK(entries.at(0).at("index") == 1);
+    CHECK(entries.at(1).at("run") == connected);
+    CHECK(entries.at(2).at("type") == "Award");
+    CHECK(logs.empty());
+    CHECK_FALSE(h.coordinator->pending());
+    CHECK(h.stub->appended_types().empty());
+    const auto start = api.start("");
+    REQUIRE(start.status == 202);
+    const auto accepted = Json::parse(start.body);
+    CHECK(accepted.at("started") == connected);
+    auto expected = Json::array();
+    for (const auto& entry : entries) {
+        expected.push_back({ { "index", entry.at("index") }, { "skip", entry.at("skip") },
+            { "level", entry.at("level") } });
+    }
+    CHECK(accepted.at("decisions") == expected);
+    if (connected) {
+        CHECK(accepted.at("skipped_indices") == Json::array({ 1 }));
+        CHECK(entries.at(1).at("overrides").at("drops") == Json { { "30013", 3 } });
+        CHECK(h.stub->params_snapshot().at(0).at("drops") == entries.at(1).at("overrides").at("drops"));
+    } else {
+        CHECK(accepted.at("connecting") == true);
+        CHECK(accepted.at("skipped_indices") == Json::array({ 1, 2 }));
+        CHECK(entries.at(1).at("level") == "warning");
+        CHECK(api.get_schedule_preview("all", "").body == preview.body);
+        CHECK(h.coordinator->pending());
+    }
+    CHECK(logs.size() == accepted.at("skipped_indices").size());
+    CHECK(h.store.document() == before);
 }
 
 TEST_CASE("Fight：直接与自动连接启动遵守选区、周计划、一次性碎石和原下标")
@@ -1121,8 +1225,7 @@ TEST_CASE("Infrast：写入规范化、启动预检、绝对路径下发与运�
     const auto entry = [](const Json& filename, int plan_index) {
         return Json { { "type", "Infrast" },
             { "enabled", true },
-            { "params", { { "mode", tasks::kInfrastModeCustom }, { "facility", { "Mfg" } },
-                { "filename", filename }, { "plan_index", plan_index } } } };
+            { "params", { { "mode", tasks::kInfrastModeCustom }, { "facility", { "Mfg" } }, { "filename", filename }, { "plan_index", plan_index } } } };
     };
     const auto put = [&](const Json& item) {
         return api.put_tasks(Json { { "queue", Json::array({ item }) } }.dump());
@@ -1166,8 +1269,7 @@ TEST_CASE("Infrast：写入规范化、启动预检、绝对路径下发与运�
         entry_error(put(entry("builtin/153_layout_3_times_a_day.json", 2)), "params.plan_index",
             "infrast_plan_index_out_of_range");
         entry_error(put(Json { { "type", "Infrast" },
-                             { "params", { { "mode", tasks::kInfrastModeCustom },
-                                 { "facility", { "Mfg" } } } } }),
+                        { "params", { { "mode", tasks::kInfrastModeCustom }, { "facility", { "Mfg" } } } } }),
             "params.filename", "missing_field");
         CHECK(h.store.document() == before);
     }
@@ -1187,8 +1289,7 @@ TEST_CASE("Infrast：写入规范化、启动预检、绝对路径下发与运�
         doc["task_queue"].push_back({ { "type", "Award" }, { "params", false } });
         const auto invalid = api.put_config(doc.dump());
         CHECK(invalid.status == 400);
-        CHECK(Json::parse(invalid.body).at("params") == Json {
-            { "index", 1 }, { "field", "params" }, { "reason", "invalid_params_type" } });
+        CHECK(Json::parse(invalid.body).at("params") == Json { { "index", 1 }, { "field", "params" }, { "reason", "invalid_params_type" } });
         doc["task_queue"].erase(1);
         entry_error(api.put_config(doc.dump()), "params.plan_index",
             "infrast_plan_index_out_of_range");
@@ -1313,10 +1414,13 @@ TEST_CASE("EntryDecision：锁外取快照，复核后按原下标发布库存�
         CHECK(h.stub->appended_types() == std::vector<std::string> { "Award" });
         REQUIRE(logs.size() == 1);
         CHECK(logs[0] == Json {
-            { "task_chain", "Fight" }, { "task_id", 0 }, { "ts", now },
-            { "kind", "fight_inventory_unavailable" }, { "level", "warning" },
-            { "params", { { "index", 1 } } },
-        });
+                  { "task_chain", "Fight" },
+                  { "task_id", 0 },
+                  { "ts", now },
+                  { "kind", "fight_inventory_unavailable" },
+                  { "level", "warning" },
+                  { "params", { { "index", 1 } } },
+              });
         CHECK(h.store.document() == before);
     }
 }

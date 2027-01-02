@@ -293,6 +293,14 @@ void HttpServer::Impl::configure()
     server.Put("/api/config", api_handler(config.put_config));
     server.Post("/api/connect", api_handler(config.connect));
     server.Post("/api/disconnect", api_handler(config.disconnect));
+    server.Get("/api/schedule/preview", [this](const httplib::Request& req, httplib::Response& res) {
+        res.set_header("Cache-Control", "no-store");
+        if (req.get_param_value_count("mode") > 1 || req.get_param_value_count("index") > 1) {
+            respond(res, error_reply(400, "invalid_start_request"));
+            return;
+        }
+        respond(res, config.get_schedule_preview(req.has_param("mode") ? req.get_param_value("mode") : "all", req.get_param_value("index")));
+    });
     server.Post("/api/start", api_handler(config.start));
     server.Post("/api/tools/recruit/start", api_handler(config.start_recruit));
     server.Get("/api/recruit", api_handler(config.get_recruit));
@@ -346,7 +354,8 @@ void HttpServer::Impl::configure()
 
     server.Post("/api/shutdown", [this, pid](const httplib::Request& req, httplib::Response& res) {
         const auto expected_pid = req.has_header("X-MaaWeb-Expected-Pid")
-            ? req.get_header_value("X-MaaWeb-Expected-Pid") : std::string { };
+            ? req.get_header_value("X-MaaWeb-Expected-Pid")
+            : std::string { };
         spdlog::info("POST /api/shutdown 请求 remote={} user_agent=\"{}\" expected_pid={}",
             req.remote_addr, req.get_header_value("User-Agent"),
             expected_pid.empty() ? std::string { "<absent>" } : expected_pid);

@@ -1,4 +1,7 @@
+#include "http/http_api.h"
 #include "http/http_server.h"
+#include "schedule/game_calendar.h"
+#include "test_util.h"
 
 #include <doctest/doctest.h>
 #include <httplib.h>
@@ -87,6 +90,88 @@ TEST_CASE("HTTP 路由透传钩子的状态码、响应体和 Content-Type")
     CHECK(result->status == 202);
     CHECK(result->body == data);
     CHECK(result->get_header_value("Content-Type") == "application/octet-stream");
+}
+
+TEST_CASE("GET /api/schedule/preview：回环免 token，core 未就绪仍可只读预览")
+{
+    namespace webui = maaweb::webui;
+    using Json = nlohmann::json;
+    maaweb::test::TempDir dir;
+    const auto file = dir.path / "maaweb.json";
+    auto doc = maaweb::test::make_doc("127.0.0.1", 9527, "token");
+    doc["game"]["client_type"] = "YoStarEN";
+    doc["task_queue"] = Json::parse(R"([
+        {"type":"Fight","enabled":false,"params":{"stage":"1-7"}},
+        {"type":"Fight","gui":{"fight":{"use_weekly_schedule":true,"weekly_schedule":[1]}}},
+        {"type":"Fight","gui":{"fight":{"inventory_target":{"id":"30013","count":5}}}}
+    ])");
+    maaweb::test::write_text(file, doc.dump());
+    webui::config::ConfigStore store(file);
+    REQUIRE(store.load_and_init().ok);
+    std::mutex mutex;
+    std::unique_ptr<webui::core::MaaCoreAdapter> adapter;
+    webui::tasks::TaskRunTracker tracker;
+    webui::tasks::StartCoordinator coordinator(store, adapter, tracker, mutex);
+    const std::function<void()> shutdown;
+    // 美服 2027-01-04 04:00 换日前一毫秒。
+    constexpr std::int64_t now = 1799060400000LL - 1;
+    webui::resources::StageCatalog stages({ }, [] { return "YoStarEN"; }, [] { return now; });
+    std::atomic<int> skips { 0 };
+    HttpServerConfig config;
+    config.token = "token";
+    webui::http::bind_control_api(config, { mutex, store, adapter, tracker, coordinator, shutdown, stages, dir.path, [&](const Json&) { ++skips; }, { } });
+    int port = 0;
+    auto server = start_server(std::move(config), port);
+    REQUIRE(server != nullptr);
+    httplib::Client client { "127.0.0.1", port };
+    const auto preview = [&](const std::string& query, int status = 200) {
+        CAPTURE(query);
+        const auto res = client.Get("/api/schedule/preview" + query);
+        REQUIRE(res);
+        REQUIRE(res->status == status);
+        CHECK(res->get_header_value("Cache-Control") == "no-store");
+        return Json::parse(res->body);
+    };
+    const auto all = preview("");
+    CHECK(all.at("now") == now);
+    CHECK(all.at("client_type") == "YoStarEN");
+    CHECK(all.at("yj") == Json {
+              { "day", "2027-01-03" },
+              { "week", "2026-W53" },
+              { "month", "2027-01" },
+              { "day_of_week", 7 },
+              { "next_day_at", now + 1 },
+          });
+    CHECK(all.at("wall") == Json {
+              { "local_date", webui::schedule::local_date(now) },
+              { "local_minute", webui::schedule::local_minute(now) },
+              { "tz_offset_minutes", webui::schedule::tz_offset_minutes(now) },
+          });
+    CHECK(all.at("all_skipped") == true);
+    const auto& entries = all.at("entries");
+    REQUIRE(entries.size() == 2);
+    CHECK(entries.at(0).at("index") == 1);
+    CHECK(entries.at(0).at("skip") == "fight_skipped_weekly_schedule");
+    CHECK(entries.at(0).at("next_due_at") == now + 1);
+    CHECK(entries.at(1).at("skip") == "fight_inventory_unavailable");
+    CHECK(entries.at(1).at("level") == "warning");
+    CHECK(preview("?mode=from_here&index=2").at("entries") == Json::array({ entries.at(1) }));
+    const auto once = preview("?mode=once&index=0");
+    CHECK(once.at("all_skipped") == false);
+    CHECK(once.at("entries") == Json::parse(R"([{
+        "index":0,"type":"Fight","run":true,"skip":"","level":"info","overrides":{"stage":"1-7"},
+        "note":"","next_due_at":null,"next_change_at":null
+    }])"));
+    for (const auto* query : { "?mode=", "?mode=bad", "?mode=once", "?mode=from_here&index=-1",
+             "?mode=once&index=1.5", "?mode=once&index=18446744073709551616",
+             "?mode=once&index=1&index=2", "?mode=all&mode=once" })
+        CHECK(preview(query, 400).at("error") == "invalid_start_request");
+    CHECK(preview("?mode=once&index=3", 404) == Json::parse(R"({"error":"task_not_found","params":{"index":3}})"));
+    CHECK(skips == 0);
+    CHECK_FALSE(coordinator.pending());
+    CHECK(store.document() == doc);
+    CHECK(maaweb::test::read_text(file) == doc.dump());
+    CHECK_FALSE(std::filesystem::exists(dir.path / "maaweb.json.bak"));
 }
 
 TEST_CASE("POST /api/shutdown 并发重复请求返回 202 且停机回调只执行一次")

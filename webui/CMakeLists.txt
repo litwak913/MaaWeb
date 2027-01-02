@@ -41,6 +41,7 @@ add_library(
     src/resources/recruit_tag_catalog.cpp
     src/resources/stage_catalog.cpp
     src/schedule/game_calendar.cpp
+    src/schedule/preview.cpp
     src/tasks/connect_request.cpp
     src/tasks/entry_decision.cpp
     src/tasks/fight.cpp
