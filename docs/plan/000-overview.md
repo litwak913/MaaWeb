@@ -60,7 +60,7 @@ MaaWeb 以 **C++ + Web** 两种语言收敛全部前端职责：
 | D12 | MVP 边界 | 四件套 + Copilot；Win32 连接不进首批 | 见 [002](002-mvp.md) |
 | D13 | C++ 基建 | 全 vcpkg（spdlog、doctest）；不链 MaaUtils | 与 MAA 构建生态解耦；重复成本可控 |
 | D14 | 更新分发 | MVP 完全不做 | 防范围蠕变，写死边界 |
-| D15 | 安全模型 | 默认绑定 `127.0.0.1`；非回环绑定须配置 token。`/api` 与 `/ws` 按请求来源鉴权，回环来源免验，静态页面开放 | 允许本机直接访问和远程打开 token 输入页 |
+| D15 | 安全模型 | 默认绑定 `127.0.0.1`；非回环绑定须配置 token。`/api` 与 `/ws` 按请求来源鉴权，回环来源免验，静态页面开放。**仅 Debug 构建**（未定义 `NDEBUG`）支持环境变量 `MAAWEB_DEBUG_NO_AUTH=1` 临时跳过 `/api` 与 `/ws` 的 token 校验（构造 `HttpServer` 时快照并打启动告警）；Release/RelWithDebInfo/MinSizeRel 编译后恒不生效 | 允许本机直接访问和远程打开 token 输入页；调试期免凭据冒烟，但不把后门带入发布构建 |
 | D16 | 测试 | doctest；只测 Adapter 契约 + 配置 + 队列逻辑 | 最小骨架，不为覆盖率立 KPI |
 | D17 | 文档语言 | 中文（命令/路径/术语英文） | 与 MAA 主仓库一致 |
 | D18 | 前端 UI 基建 | Tailwind CSS 4 + shadcn-svelte（nova 风格、bits-ui 底座、lucide 图标）+ sv-router 文件路由；不引入 SvelteKit | 组件源码按需拷入仓库、无运行时库锁定；保持纯 Vite SPA，与 D4 无 SSR 一致 |

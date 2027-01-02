@@ -307,6 +307,8 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
 
 鉴权（M1 httplib 装配已实现；M1 前端收尾轮修订）：`set_pre_routing_handler` 单点校验，覆盖 REST（`/api`）与 WS 升级（`/ws`），**静态 SPA 壳放开**——前端产物开源无机密，数据全在 API/WS 鉴权后，远程无凭据冷开由前端门页引导输入 token，而非裸 401；loopback 免验按**请求来源**（`remote_addr` 为回环）而非监听地址；非 loopback 校验 `Authorization: Bearer <token>` **或** `?token=` 查询参数（两者等价——浏览器导航带不了 Authorization 头，desktop 壳与远程页面靠后者）。token 融入三层优先级（CLI `--token` 最高）并首次启动生成写入配置；非回环监听且 token 为空时拒绝启动。
 
+调试免鉴权逃生口（[D15](000-overview.md)）：仅 Debug 构建（未定义 `NDEBUG`）识别环境变量 `MAAWEB_DEBUG_NO_AUTH`（严格等于 `"1"`）；`HttpServer` 构造时快照开关，`/api` 与 `/ws` 跳过 token 校验并在启动日志输出 warning。Release/RelWithDebInfo/MinSizeRel 编译后恒为 `false`；该开关不改变 token 生成/保存、配置 API 明文语义、非回环监听启动检查与静态壳策略。用于无凭据本地 HTTP/WS 冒烟与自动化测试，发布构建禁止依赖。
+
 错误体（M3 code 化，全套 REST 端点统一）：`{"error":"<stable_code>","params":{...}}`（无参数时省略 `params`；`params` 只承载下标/类型/版本等动态数据，不承载已渲染文案或 OS 错误详情；人读详情只写 daemon 日志）。错误码目录：
 - 通用 / HTTP：`invalid_json` / `invalid_start_request` / `unauthorized` / `not_found` / `payload_too_large` / `invalid_task_index` / `internal` / `core_not_ready`
 - Copilot 上传与执行见 [Copilot 单作业](#copilot-单作业)。

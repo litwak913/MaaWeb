@@ -19,6 +19,7 @@ add_library(
     src/core/core_paths.cpp
     src/core/core_stub.cpp
     src/recognition/recognition_store.cpp
+    src/http/debug_auth_bypass.cpp
     src/http/embedded_front.cpp
     src/http/http_api_config.cpp
     src/http/http_api_control.cpp

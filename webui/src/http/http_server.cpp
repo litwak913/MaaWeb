@@ -1,5 +1,6 @@
 #include "http/http_server.h"
 
+#include "http/debug_auth_bypass.h"
 #include "http/embedded_front.h"
 #include "http/http_reply.h"
 #include "http/mime_types.h"
@@ -102,12 +103,15 @@ struct HttpServer::Impl {
 
     explicit Impl(HttpServerConfig cfg)
         : config(std::move(cfg))
+        , debug_auth_bypass(debug_auth_bypass_enabled())
     {
     }
 
     ~Impl() { join_shutdown_worker(); }
 
     HttpServerConfig config;
+    // 构造时快照：Debug 构建且 MAAWEB_DEBUG_NO_AUTH=1 时 /api 与 /ws 跳过 token 校验
+    const bool debug_auth_bypass = false;
 
     httplib::Server server;
     std::thread accept_thread;
@@ -416,6 +420,12 @@ httplib::Server::HandlerResponse HttpServer::Impl::auth_filter(
         return httplib::Server::HandlerResponse::Unhandled;
     }
 
+    // Debug 构建专用免鉴权逃生口（环境变量在服务构造时快照；Release/RelWithDebInfo
+    // 编译后恒 false）。仅关闭 token 校验，REST/WS 路由与静态开放策略不变。
+    if (debug_auth_bypass) {
+        return httplib::Server::HandlerResponse::Unhandled;
+    }
+
     // 即使 daemon 启动检查通过，非回环且无 token 一律拒绝
     if (config.token.empty()) {
         spdlog::warn("拒绝访问 {} {}：来源 {} 非回环且服务端 token 为空",
@@ -579,6 +589,10 @@ bool HttpServer::start()
     }
 
     impl_->accept_thread = std::thread([this] { impl_->server.listen_after_bind(); });
+    if (impl_->debug_auth_bypass) {
+        spdlog::warn("调试免鉴权模式已开启（MAAWEB_DEBUG_NO_AUTH=1）："
+                     "/api 与 /ws 跳过 token 校验，仅限 Debug 构建");
+    }
     spdlog::info("HTTP/WS 服务就绪: http://{}:{}", impl_->config.listen.host,
         impl_->config.listen.port);
     return true;

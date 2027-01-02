@@ -64,7 +64,7 @@ Linux 需安装 `libayatana-appindicator3.so.1` 或 `libappindicator3.so.1`，GN
 ./build/entry/MaaWeb --no-gui                           # 自动探测 core（失败降级 Stub）
 ```
 
-默认监听 `http://127.0.0.1:9527`（loopback 免 token），浏览器打开该地址即可。其他参数：`--listen host:port|port|host`、`--token`、`--config`、`--log-level`。首次启动会在可执行文件同目录生成 `config/maaweb.json` 并写入随机 token；数据根目录（配置、`logs/` 主日志、`debug/events.log` 事件日志、`cache/`）均位于可执行文件同目录。监听非回环地址时须提供 token（`?token=` 或 `Authorization: Bearer <token>`，前端远程冷开由门页引导输入）。
+默认监听 `http://127.0.0.1:9527`（loopback 免 token），浏览器打开该地址即可。其他参数：`--listen host:port|port|host`、`--token`、`--config`、`--log-level`。首次启动会在可执行文件同目录生成 `config/maaweb.json` 并写入随机 token；数据根目录（配置、`logs/` 主日志、`debug/events.log` 事件日志、`cache/`）均位于可执行文件同目录。监听非回环地址时须提供 token（`?token=` 或 `Authorization: Bearer <token>`，前端远程冷开由门页引导输入）。Debug 构建可设 `MAAWEB_DEBUG_NO_AUTH=1` 临时跳过 `/api` 与 `/ws` 鉴权（启动日志告警；发布构建忽略该变量），仅用于本地调试。
 
 `maaweb-native-tests` 使用真实 MaaCore 验证 Adapter 安全子集、公招词典、干员目录、物品目录和基建方案，无需连接设备。将 `MAAWEB_TEST_CORE_DIR` 指向包含平台动态库、运行依赖和完整 `resource/` 的发布目录即可启用。未设置或为空时，CTest 将该组标为 `Skipped`。
 

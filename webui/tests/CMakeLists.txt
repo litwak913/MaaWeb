@@ -33,6 +33,7 @@ add_executable(
     test_http_client.cpp
     test_http_queue.cpp
     test_report_handler.cpp
+    test_debug_auth_bypass.cpp
     test_http_server.cpp
 )
 target_compile_definitions(maaweb-tests PRIVATE MAAWEB_UI_STATIC)
