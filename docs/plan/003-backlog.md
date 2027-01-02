@@ -1,29 +1,41 @@
 # 003 · Backlog（P1 / P2）、独立计划索引与显式非目标
 
 > MVP（见 [002](002-mvp.md)）之外的一切。入列不承诺排期；动工前先把条目移入 [002](002-mvp.md) 立验收标准。
->
-> 已拆出的独立计划（不在此重复立项，按对应文档推进）：
-> - `004-connection-settings.md`：连接设置页对齐（C1–C4，含 Win32/PC 连接、结构化 extras、模拟器探测、重连策略）
-> - `011-taskqueue-parity.md`：一键长草页对齐（P0–P3，含任务队列、参数表单、任务级 GUI 状态、后处理、定时任务、Roguelike/其余任务类型）
-> - `026-task-form-gap-audit.md`：一键长草各任务表单逐项缺口审计快照（2027-01-02，按任务类型列出现状/上游依据/建议优先级）
-> - `023-resource-data-api-parity.md`：任务队列与工具箱候选数据接口（小游戏、基建方案、肉鸽资源聚合）
-> - `013-task-settings-linkage.md`：任务配置与设置页联动收敛（全局客户端类型、第三方上报、派生展示）
-> - 资源/数据接口：[关卡与活动切片](archive/014-resource-data-api.md) 已完成并归档，材料/干员/公招接口已落地（契约见 [001](001-architecture.md)）；剩余动态小游戏、基建方案和肉鸽候选数据见 [023](023-resource-data-api-parity.md)。编队编号与 SwitchTheme 主题名经审计无需列表接口
-> - `015-outbound-http-queue.md`：出站 HTTP 与第三方数据上报。外部通知、远程控制状态上报复用 `net::HttpQueue`；拉取任务等需要立即响应的请求使用 `net::HttpTransport` / `CurlHttpClient`。
-> - `016-copilot-parity.md`：Copilot 自动战斗对齐
-> - `017-toolbox-parity.md`：工具箱对齐（7 Tab：识别三页、牛牛、牛杂/MiniGame/生息演算/卫戍协议、教程关与牛牛币商城）
-> - `018-global-settings-parity.md`：全局设置与运行时对齐（设置壳层/配置管理、启动/运行时/脚本、通知/停滞、第三方扩展、远程控制、成就、反馈/关于/公告、性能/GPU/OCR、界面个性化/引导）
-> - `019-daily-report.md`：作战日报对齐
-> - `020-update-parity.md`：更新与版本管理（资源更新器 P1、webui 自更新 P2）
->
-> 以下只列**尚未被独立计划覆盖**的条目；已由独立计划覆盖的旧条目已移出或收敛为指针。
+
+## 独立计划与归档
+
+各计划保留原编号。已完成的实现和验收记录见 [archive/](archive/)，现行契约以 [001](001-architecture.md) 为准。
+
+| 主题 | 现行计划与待办 | 已归档 |
+| --- | --- | --- |
+| MVP | [002 里程碑](002-mvp.md) · 真机验证、M4 平台验收与 M5 | [M0–M3 与 M4 已完成项](archive/002-mvp-completed.md)、[M3 前端](archive/005-m3-frontend.md)、[024 SDL3 托盘](archive/024-sdl3-tray.md) |
+| 连接设置 | [004](004-connection-settings.md) · C2–C4 截图测试、结构化 extras、模拟器探测、Win32/PC 与重连 | [C1 表单与配置](archive/004-connection-settings-c1.md) |
+| 一键长草 | [011](011-taskqueue-parity.md) · 表单、执行记录、后处理、定时任务及剩余任务类型 | [日志、队列操作和已实现表单](archive/011-taskqueue-parity-completed.md) |
+| 日志展示 | [012](012-subtask-log-parity.md) · P2.3 作战上下文 | [核心六链、掉落和公招详情](archive/012-subtask-log-parity-completed.md) |
+| 任务与设置联动 | [013](013-task-settings-linkage.md) · S3–S4 第三方上报与客户端适配 | [全局客户端、开始唤醒等](archive/013-task-settings-linkage-completed.md) |
+| 资源与数据 | [023 资源接口（二）](023-resource-data-api-parity.md) · 动态小游戏、肉鸽候选数据 | [014 关卡与活动](archive/014-resource-data-api.md)、[023 基建方案](archive/023-resource-data-api-parity-infrast.md) |
+| 出站 HTTP | [macOS 验证](#平台与分发) | [015 传输、队列与第三方上报](archive/015-outbound-http-queue.md) |
+| Copilot | [016](016-copilot-parity.md) · 作业库、协议与编队辅助 | [P0 单作业](archive/016-copilot-parity-p0.md) |
+| 工具箱 | [017](017-toolbox-parity.md) · 公招与干员识别页面、小游戏、抽卡及监控等 | [路由、结果回流和仓库识别](archive/017-toolbox-parity-completed.md) |
+| 全局设置与运行时 | [018](018-global-settings-parity.md) · 配置管理、启动、脚本、通知、第三方服务、远程控制、成就、反馈、性能及界面 | — |
+| 作战日报 | [019](019-daily-report.md) · 采集、存储与展示 | — |
+| 更新与版本管理 | [020](020-update-parity.md) · 资源更新器 P1、webui 自更新 P2 | — |
+| 共享库装载 | [022](022-library-loading-checks.md) · 装载诊断、依赖与启动检查 | [已有检查与 Linux 验证](archive/022-library-loading-checks-completed.md) |
+| webui 重构 | [023 第二轮重构](023-refactor-2.md) · C11–C15、T4、D1–D4 | [021 第一轮](archive/021-refactor-1.md)、[第二轮 C10 与 T1–T3](archive/023-refactor-2-completed.md) |
+| 触屏拖拽 | [025](025-dnd-kit-sortable.md) · dnd-kit 排序与验证 | — |
+| 任务表单审计 | [026](026-task-form-gap-audit.md) · 各任务缺口与建议优先级 | [P1.3、P1.4、P1.7 与对齐摘要](archive/026-task-form-gap-audit-closed.md) |
+| 日程内核 | [027](027-schedule-kernel.md) · M5 决策、记录与预览，代码待实施 | [文档同步](archive/027-schedule-kernel-docs.md) |
+
+以下只列尚未被独立计划覆盖的条目。
 
 ## P1
 
 ### 平台与分发
 
-- **Linux 桌面达标**：桌面壳托盘由 [000](000-overview.md) D24 的 SDL3 统一承担（GTK3 动态加载 libayatana-appindicator3 或 libappindicator3，见 [024](024-sdl3-tray.md)），不再另建 win32/gtk/mac 三套原生托盘或第二套 libappindicator 抽象；KDE 原生支持，GNOME 需 AppIndicator/SNI 扩展，无 watcher、Host 或本进程托盘项时恢复窗口并禁用隐藏。本机系统通知（libnotify，或 [018](018-global-settings-parity.md) G3 统一的壳侧 provider）与 XDG autostart 按平台能力补齐；整体降级链参考 MAAUnified `Platform/`，与 018 启动设置/通知模块对接。
+- **Linux 桌面达标**：桌面壳托盘由 [000](000-overview.md) D24 的 SDL3 统一承担（GTK3 动态加载 libayatana-appindicator3 或 libappindicator3，见 [024](archive/024-sdl3-tray.md)），不再另建 win32/gtk/mac 三套原生托盘或第二套 libappindicator 抽象；KDE 原生支持，GNOME 需 AppIndicator/SNI 扩展，无 watcher、Host 或本进程托盘项时恢复窗口并禁用隐藏。本机系统通知（libnotify，或 [018](018-global-settings-parity.md) G3 统一的壳侧 provider）与 XDG autostart 按平台能力补齐；整体降级链参考 MAAUnified `Platform/`，与 018 启动设置/通知模块对接。
 - **macOS 支持**：WKWebView、托盘（优先复用 D24 SDL 托盘实现并验证 `NSStatusItem` 交互，未达标前保留原生实现回退）、UserNotifications（非 `.app` bundle 不支持，必须显式降级而非伪装成功；注意 `MAA_PLATFORM_ENABLE_MAC_STATUS_ITEM` 先例仅作交互参考）。
+- [ ] macOS 构建与 TLS 信任链验证。参照 [015 的 Linux 和 Windows 验证记录](archive/015-outbound-http-queue.md#测试清单)。
+- **托盘后续**：补正式图标。KDE 实机验收和慢装载复测见 [002 M4](002-mvp.md#m4--desktop-壳--copilot)，关窗常驻设置入口见 [018](018-global-settings-parity.md)。
 
 ### 功能补齐
 
@@ -38,6 +50,8 @@
 
 > 连接设置页对齐、结构化 extras、模拟器探测、Win32 连接等见 [004](004-connection-settings.md)；长草页缺口见 [011](011-taskqueue-parity.md)；资源接口契约见 [001](001-architecture.md)；工具箱见 [017](017-toolbox-parity.md)；设置域见 [018](018-global-settings-parity.md)；日报见 [019](019-daily-report.md)；资源更新器见 [020](020-update-parity.md)。
 > 出站数据源补充（014，2026-12-30 落地）：`StageActivitySource` 仅从 `https://api.maa.plus/.../gui/StageActivityV2.json`（备用 `api2.maa.plus`）拉取活动时效 JSON 到 `cache/gui/`，经 D23 的 `net::HttpTransport` 直连（带 ETag/304 与失败缓存回落）；这属于数据接口而非被排除的资源包下载/解压更新器。后续 `miniGame` 接口复用同一 `StageActivitySource` 缓存模型。
+
+> [015 出站 HTTP](archive/015-outbound-http-queue.md) 已完成。外部通知、远程控制状态上报复用 `net::HttpQueue`。拉取任务等需要立即响应的请求使用 `net::HttpTransport` / `CurlHttpClient`。
 
 ## P2
 

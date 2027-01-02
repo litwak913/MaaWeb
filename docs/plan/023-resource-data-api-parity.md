@@ -13,16 +13,16 @@
 | 公招 Tag 词典 | `GET /api/resources/recruit-tags` 已落地 | 不新增接口 |
 | 干员目录、头像 | `GET /api/resources/operators` 及头像接口已落地 | 不新增基础目录接口，OperProgress、Fiammetta 和肉鸽候选直接复用 |
 | 动态小游戏目录 | 尚未实现，017 明确依赖 `StageActivityV2.miniGame` | **需要 `GET /api/resources/minigames`** |
-| 内置和已导入基建方案 | 当前前端只能填写路径，daemon 没有安全的文件目录/校验接口 | **需要列表、详情和导入接口** |
+| 内置和已导入基建方案 | [列表、详情和导入](archive/023-resource-data-api-parity-infrast.md)已实现 | [027](027-schedule-kernel.md) 负责后续时段解析 |
 | 肉鸽主题、分队、开局干员候选 | 当前前端仅按旧清单静态推导，WPF 从 `resource/roguelike/*` 读取候选 | **需要肉鸽资源聚合接口**，供 P3.3 使用 |
 | 信用作战/ Copilot 编队编号 | WPF 固定提供信用作战 0–4、Copilot 1–4 | 不需要编队列表接口 |
 | `resource/tasks/Copilot/formation.json` | 这是编队识别与点击流程配置，不是玩家可选编队数据 | 不作为 REST 资源暴露 |
 | SwitchTheme 主题名 | WPF 允许用户输入任意游戏内主题名，没有可靠的本地枚举源 | 不需要主题列表接口，保留字符串数组和 core 结果 |
 | App 亮暗主题 | 属于 Web/桌面界面偏好，归 [018](018-global-settings-parity.md) | 不属于游戏资源接口 |
-| 一图流干员练度 | WPF 通过第三方 OpenAPI 获取，归 [017](017-toolbox-parity.md)、[018](018-global-settings-parity.md) 和 [015](015-outbound-http-queue.md) | 不放入 `/api/resources` |
+| 一图流干员练度 | WPF 通过第三方 OpenAPI 获取，归 [017](017-toolbox-parity.md)、[018](018-global-settings-parity.md) 和 [015](archive/015-outbound-http-queue.md) | 不放入 `/api/resources` |
 | 资源版本和更新包 | 归 [020](020-update-parity.md) | 不在本计划重复实现下载或更新接口 |
 
-结论是本计划只新增三组资源接口。它们都由 daemon 读取或聚合数据，浏览器不直接访问 core、资源文件或第三方服务。
+三组资源接口中，基建方案已完成，动态小游戏和肉鸽资源聚合待实施。它们都由 daemon 读取或聚合数据，浏览器不直接访问 core、资源文件或第三方服务。
 
 审计依据集中在以下 WPF 代码路径。
 
@@ -96,78 +96,9 @@
 
 ## P1 · 基建方案目录与导入
 
-> 状态（2027-01-02）：本节三接口与任务参数联动已在 daemon 落地（仅后端），契约见 [001 基建方案目录与导入](001-architecture.md#基建方案目录与导入)，doctest 见 `webui/tests/test_infrast_plans.cpp`，Stub HTTP 冒烟见 `test_http_server.cpp` 与 `test_start_coordinator.cpp`。落地时的取舍：存在性校验覆盖全部队列写入口（`PUT /api/tasks`、`PUT /api/tasks/{index}/params`、`PUT /api/config`）与启动预检；`plan_index` 严格校验 `0 ≤ plan_index < plan_count`；受控目录内的旧绝对路径在保存时改写为逻辑 ID，追加与热更新时两种形式都能解析。导入原始上传名旁存于 `<data_dir>/infrast/.meta/` 供列表与详情展示，缺失时回退生成名；前端 `Infrast.mode` 常量已修正为 `10000 = Custom` / `20000 = Rotation` 并登记错误码文案。前端方案下拉、导入入口与按 `period` 自动选择已于 2027-01-02 落地，见 [011 P2.2](011-taskqueue-parity.md#p22-infrast-基建换班)。
->
-> **已重开（2027-01-02，[027](027-schedule-kernel.md) / [000](000-overview.md) D27）**：本节原先决定「daemon 不实现 WPF 的 `plan_index = -1` 时间轮换、由前端按 `period` 选择」。该决定已推翻：统一日程内核落地后由 **daemon 按本机墙钟**解析 `gui.infrast.plan_auto`（命中 `period` 闭区间，否则回落首项并告警），`params.plan_index` 仅在 `plan_auto` 缺省时生效；`start > end` 的跨午夜区间在校验时报错（D27c）。前端不再用浏览器时钟解析、不再在保存或启动前改写 `plan_index`。当前实现仍是前端解析，落地前需同步 [001](001-architecture.md) 与 [011](011-taskqueue-parity.md) P2.2。
+[基建方案接口与任务参数联动](archive/023-resource-data-api-parity-infrast.md)已完成，现行接口见 [001](001-architecture.md#基建方案目录与导入)，前端见 [011 P2.2](011-taskqueue-parity.md#p22-infrast-基建换班)。
 
-WPF 的 `InfrastTaskUserControlModel` 从 `resource/custom_infrast/` 读取内置 JSON，也允许通过文件选择器使用任意本地 JSON。Web 客户端无法读取 daemon 主机的文件选择结果，因此必须提供受控的服务端目录和导入路径。不能把绝对路径直接暴露给远程浏览器，也不能允许通过任务参数读取任意文件。
-
-### `GET /api/resources/infrast-plans`
-
-返回内置方案和用户导入方案的摘要。
-
-```json
-{
-  "available": true,
-  "resource_dir": true,
-  "plans": [
-    {
-      "id": "builtin/153_layout_3_times_a_day.json",
-      "name": "153 三班",
-      "source": "builtin",
-      "filename": "153_layout_3_times_a_day.json",
-      "title": "153",
-      "description": null,
-      "plan_count": 3,
-      "plans": [
-        {
-          "index": 0,
-          "name": "默认",
-          "description": null,
-          "description_post": null,
-          "period": []
-        }
-      ]
-    }
-  ]
-}
-```
-
-接口约定如下。
-
-- `id` 是 daemon 分配的逻辑 ID，不是操作系统路径。
-- `source` 使用 `builtin` 或 `imported`。内置文件来自 `resource/custom_infrast/`，导入文件来自 `<data_dir>/infrast/`。
-- `plans` 只返回 WPF 方案选择器需要的 `index`、名称、描述和时间段。时间段统一为 `HH:mm` 字符串数组。
-- 目录缺失或文件损坏时返回 200、`available:false` 或部分可用列表，并把细节写入 daemon 日志。
-- 读取时必须限制文件大小、JSON 深度、计划数量和每个时间段的数量。时间段必须是合法的 `HH:mm`，不接受路径穿越和符号链接逃逸。
-
-### `GET /api/resources/infrast-plans/{id}`
-
-返回已验证的完整 `CustomInfrastConfig`，用于编辑器回显和诊断。只接受接口返回的逻辑 ID。未知 ID、内置文件缺失和导入文件缺失统一返回 `404 not_found`。
-
-### `POST /api/resources/infrast-plans`
-
-接收 JSON 对象 `{ "filename": "...", "content": "..." }`，语义对齐已落地的 `POST /api/copilot/upload`。
-
-- `filename` 只用于展示和扩展名校验，不参与路径拼接。
-- `content` 是 UTF-8 JSON 文本，服务端验证 `title`、`description`、`plans`、`period` 的类型和上限。
-- 服务端生成独立逻辑 ID，原子写入 `<data_dir>/infrast/`，成功返回 `201` 和完整摘要。
-- 非法 JSON、超限、时间段非法、计划为空分别返回稳定错误码。建议使用 `invalid_json`、`infrast_plan_too_large`、`invalid_infrast_plan`、`infrast_plan_write_failed`。
-- 导入文件不得覆盖内置文件。是否允许删除导入方案由后续 UI 需求决定，首版不提供删除接口，避免任务仍引用文件时产生悬空路径。
-
-### 任务参数联动
-
-`Infrast.filename` 不再直接要求前端填写绝对路径。建议保存逻辑 ID 或受控相对名，daemon 在追加任务前解析为绝对路径并再次校验。`plan_index` 继续保存整数，服务端在 `PUT /api/tasks` 和启动预检阶段检查其是否存在。旧配置中的绝对路径只允许在受控目录内迁移，目录外路径返回明确校验错误。
-
-`plan_index` 的时间轮换语义按 [027](027-schedule-kernel.md) 重开（[000](000-overview.md) D27）：`gui.infrast.plan_auto` 为真时由 daemon 按本机墙钟解析 `period`，此时 `params.plan_index` 不生效；`plan_auto` 缺省时仍按 `0 ≤ plan_index < plan_count` 严格校验。本节只提供方案目录、详情与导入接口，不实现时段解析。
-
-验收要求如下。
-
-- 内置方案列表与 WPF 当前五个内置预设文件一致，同时允许资源包新增文件出现在列表中。
-- 导入后可回读标题、计划数量、时间段和计划索引。
-- 任务保存、复制、运行和重启后均不丢失逻辑 ID。
-- 绝对路径、`..`、符号链接、超大文件和坏 JSON 均无法越过受控目录。
-- Stub doctest 覆盖目录枚举、导入校验、时间段解析、旧路径迁移和并发读取。
+> **已重开（2027-01-02，[027](027-schedule-kernel.md) / [000](000-overview.md) D27）**：本节原先决定「daemon 不实现 WPF 的 `plan_index = -1` 时间轮换、由前端按 `period` 选择」。该决定已推翻：统一日程内核落地后由 **daemon 按本机墙钟**解析 `gui.infrast.plan_auto`（命中 `period` 闭区间，否则回落首项并告警），`params.plan_index` 仅在 `plan_auto` 缺省时生效；`start > end` 的跨午夜区间在校验时报错（D27c）。前端不再用浏览器时钟解析、不再在保存或启动前改写 `plan_index`。当前实现仍是前端解析，日程内核的接口与实施计划见 [001](001-architecture.md) 与 [011](011-taskqueue-parity.md) P2.2。
 
 ## P2 · 肉鸽资源聚合
 
@@ -241,16 +172,12 @@ WPF 的 `InfrastTaskUserControlModel` 从 `resource/custom_infrast/` 读取内�
 ## 实施顺序与同步清单
 
 1. 先实现 `GET /api/resources/minigames`，复用 `StageActivitySource`，同步 001 的 REST 表和活动数据段落。
-2. 再实现基建方案目录、详情和导入，更新 `Infrast.filename` 的保存与启动校验规则。
-3. 最后实现 `GET /api/resources/roguelike`，再推进 011 P3.3 的完整表单。
-4. 每个接口都加入 `bind_resources_api` 和 `DaemonApp` 装配，头文件放在 `webui/include/resources/`，实现放在对应 `webui/src/resources/`。
-5. 所有资源读取都采用快照语义。请求期间不持有任务运行锁，不调用 MaaCore，不在 HTTP 线程执行长时间联网操作。
-6. 非回环访问继续使用现有 D15 鉴权。资源缺失优先返回可降级的 200，输入错误和越权访问返回稳定错误码。
+2. 最后实现 `GET /api/resources/roguelike`，再推进 011 P3.3 的完整表单。
+3. 每个接口都加入 `bind_resources_api` 和 `DaemonApp` 装配，头文件放在 `webui/include/resources/`，实现放在对应 `webui/src/resources/`。
+4. 所有资源读取都采用快照语义。请求期间不持有任务运行锁，不调用 MaaCore，不在 HTTP 线程执行长时间联网操作。
+5. 非回环访问继续使用现有 D15 鉴权。资源缺失优先返回可降级的 200，输入错误和越权访问返回稳定错误码。
 
 ## 需要同步的文档
 
-- [x] 将本文件加入 `docs/plan/003-backlog.md` 的独立计划索引。
-- [x] 在 [011](011-taskqueue-parity.md) P2.0 的资源接口条目中改为链接本文件，并保留已落地接口清单。
-- [x] 在 [017](017-toolbox-parity.md) 中把 `GET /api/resources/minigames` 的契约引用改为本文件。
-- [ ] 动工前把三组接口加入 [001](001-architecture.md) REST 表、错误码目录和资源模块结构。（基建方案一组已于 2027-01-02 同步；小游戏与肉鸽待做）
-- [ ] 为每组接口补 doctest 和 Stub HTTP 冒烟。联网活动数据继续使用假 `HttpTransport`，不依赖真实公网。（基建方案一组已补：纯解析/枚举/导入/迁移/并发 doctest、`bind_resources_api` 钩子冒烟、路由与 413 冒烟、任务参数联动冒烟，以及 `MAAWEB_TEST_CORE_DIR` 下的真实 core 枚举与追加）
+- [ ] 动工前把小游戏与肉鸽两组接口加入 [001](001-architecture.md) REST 表、错误码目录和资源模块结构。
+- [ ] 为这两组接口补 doctest 和 Stub HTTP 冒烟。联网活动数据继续使用假 `HttpTransport`，不依赖真实公网。

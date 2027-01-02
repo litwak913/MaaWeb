@@ -2,7 +2,7 @@
 
 本文件是 MaaWeb 仓库的 AI agent / 协作者操作手册。改代码前先读完本文；架构分歧以 `docs/plan/001-architecture.md` 为准。
 
-当前进度：M0–M3 已完成，剩余 Native 真机验证见 [MVP 里程碑](docs/plan/002-mvp.md)。M4 已实现 entry 双模式、WebView 窗口、DevTools 与 `/api/shutdown`；已接入 Windows/Linux 托盘、关窗常驻和 Copilot 单作业流程，平台验收见 [024](docs/plan/024-sdl3-tray.md)。
+当前进度：M0–M3 已完成，剩余 Native 真机验证见 [MVP 里程碑](docs/plan/002-mvp.md)。M4 已实现 entry 双模式、WebView 窗口、DevTools 与 `/api/shutdown`；已接入 Windows/Linux 托盘、关窗常驻和 Copilot 单作业流程，平台验收见 [024](docs/plan/archive/024-sdl3-tray.md)。
 
 ## 项目是什么
 

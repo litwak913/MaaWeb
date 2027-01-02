@@ -7,7 +7,7 @@
 
 ## 当前进度
 
-C1 已实现。客户端类型由运行设置页持有（`game.client_type`），连接与所有任务共用。五个高级选项仅随成功连接保存，实际下发与重连分别在 C2、C3 实现。平台判断使用 daemon 的 `/api/status.platform`。Linux 保留 MaaFw 控制器，MaaLinuxControlUnit 不使用 adb，兼容已有非空路径占位值。
+[C1 表单与配置对齐](archive/004-connection-settings-c1.md)已完成。客户端类型由运行设置页持有（`game.client_type`），连接与所有任务共用。五个高级选项仅随成功连接保存，实际下发与重连分别在 C2、C3 实现。平台判断使用 daemon 的 `/api/status.platform`。Linux 保留 MaaFw 控制器，MaaLinuxControlUnit 不使用 adb，兼容已有非空路径占位值。
 
 原始 extras 支持 MaaCore 的 `root`（ModAVD）、`path` / `touch`（MuMu）以及下文所列设置字段别名。配置名与下发规则见 [001](001-architecture.md) 连接参数。
 
@@ -15,12 +15,6 @@ C1 已实现。客户端类型由运行设置页持有（`game.client_type`）�
 
 | 优先级 | 功能 | 主要改动面 | 说明 |
 | --- | --- | --- | --- |
-| C1 | `ConnectConfig` 下拉 | 前端 + 配置 schema | 后端 `config` 已透传，成本最低、缺口最大 |
-| C1 | 地址规范化 + 地址历史 | 前端 + 配置 schema | 纯字符串处理与配置持久化 |
-| C1 | 高级选项 UI 与持久化 | 前端为主；两个实例选项需后端 | 重连策略先存配置，行为后续里程碑实现 |
-| C1 | 触控模式修正与确认 | 前端 | 动态列表、Adb/LDPlayer 确认、说明文案 |
-| C1 | 运行中锁定表单 | 前端 | 读 `status.running`，对齐 `Run.Idle` |
-| C1 | adb 路径校验 | 后端轻量校验 + 前端提示 | 存在且可执行 |
 | C2 | 截图测试（TestLink） | 后端 `/api/screenshot` + 前端 | 后端已落地（M3）：强制刷新返回 `image/png` 二进制；前端待做 |
 | C2 | `AdbLiteEnabled` / `KillAdbOnExit` 下发 | 后端 `InstanceOptionKey` | core 键值 4 / 5，connect 前设置 |
 | C2 | 结构化 extras 表单 | 前端序列化到现有 extras JSON | ModAVD / MuMu12 / LDPlayer / WSA / ARPS / Win32 / BlueStacks 按配置与平台展示 |
@@ -29,19 +23,6 @@ C1 已实现。客户端类型由运行设置页持有（`game.client_type`）�
 | C3 | PC / Win32 附加窗口配置 | 前端分支 + extras 通道 | 仅 Windows；窗口操作另列 |
 | C3 | 重连状态机 | 后端连接管理 | RetryOnDisconnected / AllowAdbRestart / HardRestart 行为 |
 | C4 | MuMuArm 检测、BlueStacks 配置、强制替换 adb、窗口恢复/最小化、触控演示视频 | 平台相关 | 按需，不承诺排期 |
-
-## C1 · 表单与配置对齐（纯前端 + 小改）
-
-- [x] **配置 schema 扩展**（同步 `docs/plan/001-architecture.md` 配置节）：
-  `connection` 增 `config`（默认 `"General"`）、`address_history`（字符串数组，上限对齐 WPF `MaxHistoryCount`）、`retry_on_disconnected`、`allow_adb_restart`、`allow_adb_hard_restart`、`adb_lite`、`kill_adb_on_exit`。字段均缺席可容忍，保持现有未知字段透传语义。
-- [x] **`ConnectConfig` 下拉**：候选与顺序对齐 WPF `ConnectSettingsUserControlModel.ConnectConfigList`；提交时带 `config`，`loadForm` 预填，成功后随连接持久化。旧值/未知值回退到 `General` 并允许重新选择。
-- [x] **地址规范化**：去空格、全角冒号/分号、半角分号统一为 `:`、trim（对齐 WPF `ConnectAddress` setter）。历史记录去重并移到最前、超限淘汰；UI 提供历史下拉/列表与逐条删除。
-- [x] **高级选项区**：折叠面板内放 `RetryOnDisconnected`、`AllowAdbRestart`、`AllowAdbHardRestart`、`KillAdbOnExit`、`AdbLiteEnabled` 复选框（带说明）。`RetryOnDisconnected` 默认 true、`AllowAdbRestart` 默认 true、`AllowAdbHardRestart` 默认 true、后两项默认 false。
-- [x] **触控模式**：完整取值对齐 WPF `TouchMode`：`MiniTouch`（默认）/ `MaaTouch` / `Adb` / `MumuExtras` / `ModAvdExtras` / `WsaExtras`（对应 core 数值 0/1/2/4/5/6）。`MumuExtras` 仅在 MuMu extras 启用时可选（从 `extras` JSON 解析开关/路径判定），`ModAvdExtras`/`WsaExtras` 按对应 extras/平台能力显隐；切到 `Adb` 弹确认；LDPlayer + `MaaTouch` 弹确认；补齐各模式说明与降级提示。
-- [x] **运行中锁定**：`status.running` 时禁用表单与提交按钮（后端 409 仍保留为兜底）。
-- [x] **adb 路径校验**：提交前由后端校验路径存在且可执行（新增错误码如 `invalid_adb_path`，或独立 `POST /api/connect/validate`）；前端显示字段级错误。
-
-**验收**：配置里保存/重载后所有新字段与下拉回填正确；地址输入 `127.0.0.1：5555；` 归一化为 `127.0.0.1:5555` 并进入历史；切触控模式触发确认；运行中控件不可编辑；非法 adb 路径给出明确错误。
 
 ## C2 · 后端能力补齐
 
@@ -80,7 +61,7 @@ C1 已实现。客户端类型由运行设置页持有（`game.client_type`）�
 
 ## 决策与约束（需同步 [001](001-architecture.md)）
 
-1. **不移植即时保存模型**：保持「提交连接 → 成功后持久化」；避免多客户端并发写配置冲突。高级选项等表单字段随连接成功一起保存。全局客户端类型另由运行设置页持有（`game.client_type`，见 [013](013-task-settings-linkage.md) S1），不属于连接表单。
+1. **不移植即时保存模型**：保持「提交连接 → 成功后持久化」；避免多客户端并发写配置冲突。高级选项等表单字段随连接成功一起保存。全局客户端类型另由运行设置页持有（`game.client_type`，见 [013](archive/013-task-settings-linkage-completed.md) S1），不属于连接表单。
 2. **不移植强制自动探测；连接页保持显式连接**：连接页仍由用户显式触发；**M3.5 已单开决策并落地「开始时自动连接」**——`POST /api/start` 未连接时按已保存 `connection` 配置提交一次连接（与 `/api/connect` 共用 `connect_request`），成功后 daemon 侧 `StartCoordinator` 自动启动原队列；首版仅单次尝试 + 明确失败，不包含 `RetryOnDisconnected` / adb 重启等 C3 策略。连接页按钮、截图测试、牛牛监控仍走显式 `/api/connect`。
 3. **`config` 字段解禁**：前端允许选择并持久化，`General` 不再是唯一值。
 4. **extras 仍是唯一透传通道**：结构化表单只是前端到 `extras` JSON 的转换，不新增后端字段。

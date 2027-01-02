@@ -1,6 +1,6 @@
 # 014 · 资源/数据接口（一）：关卡清单、今日开放状态与活动到期
 
-> 归档状态：本切片（关卡 + 活动 daemon 接口、测试与文档）已于 2026-12-30 完成，归档保留为实施记录。现行 API 契约见 [001](../001-architecture.md)；前端关卡选择器接入归 [011](../011-taskqueue-parity.md) P2.3，`minigames` 接口归 [017](../017-toolbox-parity.md)，Windows/macOS 验证归 [015](../015-outbound-http-queue.md)。
+> 归档状态：本切片（关卡 + 活动 daemon 接口、测试与文档）已于 2026-12-30 完成，归档保留为实施记录。现行 API 契约见 [001](../001-architecture.md)；前端关卡选择器接入归 [011](../011-taskqueue-parity.md) P2.3，`minigames` 接口归 [017](../017-toolbox-parity.md)，Windows 验证见 [015](015-outbound-http-queue.md)，macOS 待验项见 [003](../003-backlog.md#平台与分发)。
 
 > 基准：`MaaWpfGui/Services/StageManager.cs`、`Models/StageInfo.cs`、`Models/StageActivityInfo.cs`、`Models/MaaApi/SideStoryActivity.cs`、`Extensions/DateTimeExtension.cs`、`Services/Web/MaaApiService.cs`、`ViewModels/UserControl/TaskQueue/FightTaskUserControlModel.cs`；本地资源样本 `resource/stages.json`、`resource/item_index.json`。
 > 现状：`front/src/lib/tasks/param-schema.ts`（硬编码 `STAGE_GROUPS`）、`front/src/lib/components/tasks/param-stage-field.svelte`、`webui/src/app/daemon_boot.cpp`（`core_probe.dir` 可定位 `resource/`）、`webui/include/config/config_store.h`（`doc_client_type` 单一客户端类型读取口）。
@@ -62,13 +62,13 @@
 ### MaaWeb 当前状态
 
 - 前端 `STAGE_GROUPS` 硬编码常用关卡；无开放状态、活动信息、资源热更。
-- `webui/{include,src}/resources/` 已有 `RecruitTagCatalog`、`OperatorCatalog` 和 `ItemCatalog`，提供本地公招词典、干员目录与头像、物品目录与图标。关卡目录与活动数据下载待实现，出站请求方案见 [015](../015-outbound-http-queue.md)。
+- `webui/{include,src}/resources/` 已有 `RecruitTagCatalog`、`OperatorCatalog` 和 `ItemCatalog`，提供本地公招词典、干员目录与头像、物品目录与图标。关卡目录与活动数据下载待实现，出站请求方案见 [015](015-outbound-http-queue.md)。
 - `game.client_type` 已是全局单一事实来源，`config::doc_client_type` 可直接读取；`core_probe.dir` 在 `daemon_boot` 中已定位，可派生 `resource/` 目录（即使 `--skip-core`，只要探测命中目录也可用于只读数据）。
 
 ## 待决事项（已于 2026-12-30 全部确认）
 
 1. **活动数据是否联网拉取？——已选 A**
-   - **A（推荐，对齐 WPF，已落地）**：daemon 主动拉取 `StageActivityV2.json`，ETag + 磁盘缓存 + 主备域名；出站传输统一走 [015](../015-outbound-http-queue.md) 的 `net::CurlHttpClient`（libcurl），Linux HTTPS 证书链已实测，Windows/macOS 证书链随 015 平台验证待做。数据源事实已记录到 [001](../001-architecture.md)/[003](../003-backlog.md)。
+   - **A（推荐，对齐 WPF，已落地）**：daemon 主动拉取 `StageActivityV2.json`，ETag + 磁盘缓存 + 主备域名；出站传输统一走 [015](015-outbound-http-queue.md) 的 `net::CurlHttpClient`（libcurl），Linux HTTPS 证书链已实测，Windows/macOS 证书链随 015 平台验证待做。数据源事实已记录到 [001](../001-architecture.md)/[003](../003-backlog.md)。
    - **B**：首版不引入联网与 OpenSSL，只读取本地已有的 `cache/gui/StageActivityV2.json`（缺文件时活动数据不可用，仅返回常驻关卡）；联网刷新另行立项。
    - **C**：前端直接 fetch MAA API（不推荐：破坏 daemon 单一数据源，远程/手机客户端各自联网且无共享缓存）。
 2. **关卡列表范围**
@@ -174,7 +174,7 @@
   - 常驻骨架表（对齐 WPF `AddPermanentStages`：value、label/tip key、分组、开放星期、隐藏、resourceCollection 关联）；
   - `stages.json` 读取与 `version.json` + mtime 指纹缓存（`stage_id/ap_cost` 补全）；
   - 注入 `StageActivitySource*`（非拥有指针），在 `snapshot()` 中合并 `resource_collection`、`activities` 与有序活动关；时间与数据源可注入，便于单测；另导出 `client_utc_offset_hours` / `yj_day_index` 供跨鹰历日判断复用。
-- 新增 `webui/include/resources/activity_source.h`、`webui/src/resources/activity_source.cpp`：承载 `StageActivityV2` 全客户端分节解析模型（`MinimumRequired`、`mini_game` 原始节点）、`parse_stage_activity` 纯函数、`StageActivitySource`（HTTPS 拉取、ETag/304、主备切换、sidecar 校验、原子字节写盘、TTL/跨鹰历日 stale 判定与单 worker 刷新线程）。不依赖 `http` 模块，出站直接调用 [015](../015-outbound-http-queue.md) 的 `net::HttpTransport` / `CurlHttpClient`，不进 `HttpQueue`。
+- 新增 `webui/include/resources/activity_source.h`、`webui/src/resources/activity_source.cpp`：承载 `StageActivityV2` 全客户端分节解析模型（`MinimumRequired`、`mini_game` 原始节点）、`parse_stage_activity` 纯函数、`StageActivitySource`（HTTPS 拉取、ETag/304、主备切换、sidecar 校验、原子字节写盘、TTL/跨鹰历日 stale 判定与单 worker 刷新线程）。不依赖 `http` 模块，出站直接调用 [015](015-outbound-http-queue.md) 的 `net::HttpTransport` / `CurlHttpClient`，不进 `HttpQueue`。
 - `HttpServerConfig.get_resource_stages` 与 `GET /api/resources/stages` 沿用前序切片接线，`bind_resources_api` 无需改签名；扩展的是 `StageCatalog::snapshot()` 返回内容。
 - `webui/src/app/daemon_app.cpp`：`DaemonApp::Impl` 持有 `activity_source` 与 `stage_catalog`（声明在 `http_client` 之后、`http_server` 之前，保证析构顺序安全）；注入 `cache_dir = data_dir / "cache" / "gui"`，在 `curl_available` 时注入 `&http_client` 并 `activity_source->start()`，否则仅本地缓存；`stop()` 在停入站 HTTP 后首先 `activity_source->stop()`。
 - `webui/CMakeLists.txt` 加入 `src/resources/activity_source.cpp`；curl 依赖在 015 已接入 `MaaWebUIInternal`，本切片无新增第三方依赖。
@@ -207,7 +207,7 @@
 - 真实公网 HTTPS + Stub daemon 冒烟（二进制复制到临时目录避免污染 `build/entry/`）：`./MaaWeb --no-gui --skip-core --listen 127.0.0.1:19527` 首次 `GET /api/resources/stages` 约 0.87s 拉取线上 `StageActivityV2.json` 成功，返回 200、`available:true, source:"network"`、`activities` 2 组、关卡 27 项并落盘正文与 sidecar；随后 `POST /api/shutdown` 返回 202、进程退出码 0。
 - 断网（`HTTPS_PROXY` 指向不可达回环端口）冒烟：已有磁盘缓存时返回 200 `available:true, source:"cache"`；人为损坏磁盘缓存时返回 200 `available:false, source:"none"`、19 个常驻关、`activities:[]`、`resource_collection:null`，停机正常。
 - 非回环鉴权冒烟：`--listen 0.0.0.0:<port> --token <token>` 下经本机非回环 IPv4 访问，无 token 返回 401，带 `Authorization: Bearer <token>` 返回 200。
-- CTest 内所有出站请求均用假 `HttpTransport` 或 `127.0.0.1` 回环 `httplib::Server`，不访问外网。Windows/macOS 构建与真实 TLS 信任链验证仍随 [015](../015-outbound-http-queue.md) 待做项跟踪。
+- CTest 内所有出站请求均用假 `HttpTransport` 或 `127.0.0.1` 回环 `httplib::Server`，不访问外网。Windows/macOS 构建与真实 TLS 信任链验证仍随 [015](015-outbound-http-queue.md) 待做项跟踪。
 
 ## 后续资源接口（同族，按需另立项）
 

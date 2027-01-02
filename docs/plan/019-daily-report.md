@@ -43,6 +43,6 @@
 ## 边界与依赖
 
 - 依赖 [011](011-taskqueue-parity.md) 的 Fight 事件字段与 [012](012-subtask-log-parity.md) 的 normalizer 详情选择性；若某些子任务事件当前被有意过滤，需在 daemon 内部采集路径补字段，而不是向 WS 广播噪声。
-- 与 [015](015-outbound-http-queue.md) 无直接依赖（离线本地数据）；不访问外部服务。
+- 与 [015](archive/015-outbound-http-queue.md) 无直接依赖（离线本地数据）；不访问外部服务。
 - 与 [003](003-backlog.md) 的关系：原 [003](003-backlog.md) 无独立日报条目；本文覆盖 [011](011-taskqueue-parity.md) P3.5 中的「每日简报」条目，落地时同步把该行改为引用本文。
 - 非目标：不做云端同步、不做跨设备合并去重、不做 WPF 完全一致的像素级图表样式；不为日报单独建用户体系。

@@ -1,6 +1,6 @@
 # MaaWeb
 
-MAA（明日方舟小助手）的 C++ + Web 跨平台前端。M0–M3 已完成，支持设备连接、任务编排与执行。M4 已实现桌面窗口、DevTools、双模式启动和 `/api/shutdown`，已接入 Windows/Linux 托盘、关窗常驻和 Copilot 单作业流程，平台验收见 [024](docs/plan/024-sdl3-tray.md)。剩余真机验证见 [MVP 里程碑](docs/plan/002-mvp.md)。
+MAA（明日方舟小助手）的 C++ + Web 跨平台前端。M0–M3 已完成，支持设备连接、任务编排与执行。M4 已实现桌面窗口、DevTools、双模式启动和 `/api/shutdown`，已接入 Windows/Linux 托盘、关窗常驻和 Copilot 单作业流程，平台验收见 [024](docs/plan/archive/024-sdl3-tray.md)。剩余真机验证见 [MVP 里程碑](docs/plan/002-mvp.md)。
 
 ## 定位
 

@@ -1,11 +1,11 @@
 # 027 · 统一日程内核（薄内核 + 门控 / 记录 / 预览）
 
-> 状态：**草案，文档已同步、代码未落地**（2027-01-02 已按 §5 同步 000 / 001 / 011 / 023 / 026 / 002）。动工前按 [002](002-mvp.md) M5 流程推进。
+> 状态：**草案，文档已同步、代码未落地**（[2027-01-02 同步记录](archive/027-schedule-kernel-docs.md)）。动工前按 [002](002-mvp.md) M5 流程推进。
 > 基准：上游 `MaaAssistantArknights@11b8e773f0`（`src/MaaWpfGui`）；MaaWeb 现状 `webui/src/{tasks,resources,bus,config,http,app}`、`front/src/lib/{tasks,api,components/tasks}`。
 > 关联：[000 决策](000-overview.md)、[001 架构](001-architecture.md)、[002 里程碑](002-mvp.md)、[011 长草页对齐](011-taskqueue-parity.md)（P2.5 执行记录 / P3.2 定时任务）、[023 资源接口（二）](023-resource-data-api-parity.md)、[026 表单缺口审计](026-task-form-gap-audit.md)（P1.1 / P1.2 / P1.6）、[018 全局设置](018-global-settings-parity.md)、[019 作战日报](019-daily-report.md)。
-> 本文**推翻** [023](023-resource-data-api-parity.md) 的「daemon 不实现 `-1` 时间轮换、由前端按 `period` 选择」，落地前必须先改 [000](000-overview.md) 决策表与 [001](001-architecture.md) 契约。
+> 本文**推翻** [023](023-resource-data-api-parity.md) 的「daemon 不实现 `-1` 时间轮换、由前端按 `period` 选择」，变更已写入 [000](000-overview.md) 决策表与 [001](001-architecture.md) 契约。
 
-## 0. 决策摘要（拟写入 000 决策表）
+## 0. 决策摘要（见 000 决策表）
 
 | # | 决策 | 结论 | 关键理由 |
 | --- | --- | --- | --- |
@@ -234,17 +234,7 @@ Stub 需回放 Award 月度事件，否则 P2 无法在 Stub 下验收。
 
 ## 5. 文档同步清单（先于代码）
 
-| 文档 | 改动 |
-| --- | --- |
-| `000-overview.md` | 决策表新增 D27 / D27a–D27f（见 §0）；修改规程要求先改表再动代码 |
-| `001-architecture.md` | 分层表加 `schedule/`；REST 表加 `GET /api/schedule/preview`；状态与启停补 `decisions`；任务级 GUI 状态补 `gui.infrast` / `gui.mall` / `gui.award` 契约；事件流补 Award kind 与记录写回；配置 schema 补字段并写明「records 由 daemon 独占写」与「`version` 不 bump」；写明 Infrast 同一任务两套时间基是有意为之 |
-| `023-resource-data-api-parity.md` | **推翻**「daemon 不实现 `-1`、由前端解析」：改为 daemon 按本机墙钟解析 `gui.infrast.plan_auto`；`params.plan_index` 仅在 `plan_auto` 缺省时生效；`start > end` 校验报错 |
-| `011-taskqueue-parity.md` | P2.5 指向本文；P3.2 标注「复用本文内核，触发器后置」；P2.2 实施记录补「周排班与时段已由 daemon 生效」；P2.4 Award 修正「core 只读 6 键」 |
-| `026-task-form-gap-audit.md` | P1.1 / P1.2 / P1.6 标记「由 027 覆盖」；P1.2 的「取舍说明」改为「已重开 023 契约」 |
-| `002-mvp.md` | 新增里程碑（如 M5 · 日程内核）P0 / P1 / P2 条目与验收标准 |
-| `003-backlog.md` | 无需改动（定时器仍在 011 P3.2） |
-
-**同步状态（2027-01-02）：上表六项已全部落地**（000 决策表 D27 / D27a–D27f；001 分层、REST 表、状态与启停、任务级 GUI 状态、事件流、基建方案联动、配置 schema 与新增「日程内核、决策协议与执行记录」小节；023 契约重开；011 P2.2 / P2.4 / P2.5 / P3.2；026 覆盖说明与 P1.1 / P1.2 / P1.6 处置；002 M5.0–M5.2 里程碑）。`003-backlog.md` 的独立计划索引尚未加入本文，需要时单独补一行。
+[六份计划的文档同步记录](archive/027-schedule-kernel-docs.md)已归档。代码实施与验收见 §7。
 
 ## 6. 测试计划（doctest）
 

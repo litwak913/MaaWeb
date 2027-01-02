@@ -1,6 +1,8 @@
 # 024 · M4 SDL3 托盘和关窗常驻
 
-2026-12-31 · [D24](000-overview.md) · [架构](001-architecture.md) · [里程碑](002-mvp.md)
+> Windows/Linux 托盘实现与已执行的平台验证归档于此。KDE 实机验收与真实慢装载复测仍由 [M4](../002-mvp.md#m4--desktop-壳--copilot) 跟踪。
+
+2026-12-31 · [D24](../000-overview.md) · [架构](../001-architecture.md) · [里程碑](../002-mvp.md)
 
 Windows、Linux 已接入。默认关窗退出，系统最小化行为不变。现有配置可在顶层 `gui` 中加入 `"close_to_tray": true`，下次启动桌面壳生效。保留 version 1，旧配置无需迁移。手动隐藏与此开关独立。隐藏期间保留原 WebView、页面和 WS。
 
@@ -29,4 +31,4 @@ GIO 监听 `org.kde.StatusNotifierWatcher`，同时检查 Host 注册和包含�
 - CTest：普通和 Native 两组均通过，Native 使用 `MAAWEB_TEST_CORE_DIR=$HOME/maarel`。未执行真实游戏任务。
 - Windows：2027-01-01 `windows-release` 构建、安装和 ZIP 打包通过，包内仅有 `MaaWeb.exe`、`MaaWebUI.dll`、`MaaWebDesktop.dll`，第三方依赖仅系统库与 MSVC 运行时。解包到无 core 的隔离目录启动：默认 GUI 正常开窗并由子进程监听 daemon，`--no-gui` 启停及 `POST /api/shutdown` 正常，stderr 为空。实机确认托盘图标与菜单、空队列禁用状态、默认关窗退出、`close_to_tray` 下 Alt+F4 隐藏与恢复、最小化后隐藏/显示还原、Explorer 重启后重新注册、注销会话结束、托盘不可用时禁止隐藏及退出清理（含隐藏状态退出）通过。SDL 通过 TaskbarCreated 重注册，当前版本仍无法程序化查询图标是否可见。
 
-正式图标、macOS 和 [018 设置入口](018-global-settings-parity.md) 后续处理。系统通知和 Overlay 不在本轮范围内。
+正式图标、macOS 和 [018 设置入口](../018-global-settings-parity.md) 后续处理。系统通知和 Overlay 不在本轮范围内。
