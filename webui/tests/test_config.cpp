@@ -3,6 +3,7 @@
 
 #include "http/http_api.h"
 #include "main/options.h"
+#include "resources/stage_catalog.h"
 #include "tasks/queue_control.h"
 #include "test_util.h"
 
@@ -562,11 +563,14 @@ TEST_CASE("PUT /api/config：连续保存以启动端口为准，改回后清除
     webui::tasks::TaskRunTracker tracker;
     webui::tasks::StartCoordinator coordinator(store, adapter, tracker, mutex);
     const std::function<void()> shutdown;
+    webui::resources::StageCatalog stages({ }, [&] { return cfg::doc_client_type(store.document()); },
+        [] { return 0; });
     webui::http::HttpServerConfig api;
     const auto initial = store.document();
     api.listen = cfg::resolve_listen(std::nullopt, initial);
     api.token = cfg::doc_token(initial);
-    webui::http::bind_config_api(api, { mutex, store, adapter, tracker, coordinator, shutdown }, { });
+    webui::http::bind_config_api(api,
+        { mutex, store, adapter, tracker, coordinator, shutdown, stages, tmp.path }, { });
 
     const auto save_port = [&](int port) {
         auto doc = store.document();

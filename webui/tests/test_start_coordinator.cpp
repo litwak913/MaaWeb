@@ -7,6 +7,7 @@
 #include "http/http_api.h"
 #include "main/paths.h"
 #include "resources/infrast_plan_store.h"
+#include "resources/stage_catalog.h"
 #include "tasks/connect_request.h"
 #include "tasks/queue_control.h"
 #include "tasks/start_coordinator.h"
@@ -19,6 +20,7 @@
 #include <nlohmann/json.hpp>
 
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <future>
 #include <memory>
@@ -157,6 +159,11 @@ struct Harness {
     tasks::TaskRunTracker tracker;
     EventLog log;
     std::mutex runtime_mutex;
+    const std::function<void()> shutdown;
+    // 只用本地常驻关卡，默认固定在国服鹰历周一。可在快照取时处模拟并发保存。
+    std::function<std::int64_t()> now_ms = [] { return 1798401600000LL; };
+    maaweb::webui::resources::StageCatalog stages { { },
+        [this] { return cfg::doc_client_type(store.document()); }, [this] { return now_ms(); } };
     // 由测试在构造后注入（基建方案目录依赖 TempDir 路径）；未注入时自定义基建一律拒绝。
     tasks::InfrastPlanResolver infrast_resolver;
     std::unique_ptr<bus::EventBus> event_bus;
@@ -224,6 +231,12 @@ struct Harness {
             event_bus.reset();
         }
         coordinator.reset();
+    }
+
+    maaweb::webui::app::DaemonContext context()
+    {
+        return { runtime_mutex, store, adapter, tracker, *coordinator, shutdown, stages, dir.path,
+            { }, infrast_resolver };
     }
 
     void set_connection(const nlohmann::json& conn)
@@ -294,9 +307,8 @@ TEST_CASE("saved_connect_request：缺失/不完整返回 nullopt，全局客户
 TEST_CASE("手动与自动连接共用字段校验和默认值")
 {
     Harness h;
-    const std::function<void()> shutdown;
     http::HttpServerConfig api;
-    http::bind_control_api(api, { h.runtime_mutex, h.store, h.adapter, h.tracker, *h.coordinator, shutdown });
+    http::bind_control_api(api, h.context());
     const struct {
         const char* key;
         nlohmann::json value;
@@ -384,9 +396,8 @@ TEST_CASE("手动与自动连接共用字段校验和默认值")
 TEST_CASE("POST /api/start：自动连接预检与直接启动的错误响应一致，失败定位保留原下标")
 {
     Harness h;
-    const std::function<void()> shutdown;
     http::HttpServerConfig api;
-    http::bind_control_api(api, { h.runtime_mutex, h.store, h.adapter, h.tracker, *h.coordinator, shutdown });
+    http::bind_control_api(api, h.context());
     auto doc = h.store.document();
     doc["task_queue"] = enabled_queue();
     doc["task_queue"][1]["enabled"] = false;
@@ -650,12 +661,9 @@ TEST_CASE("Copilot API：原始作业上传、类型选择、临时任务与自�
     using Fault = RecordingStub::Fault;
     Harness h(std::chrono::milliseconds(50));
     http::HttpServerConfig api;
-    const std::function<void()> shutdown;
-    const maaweb::webui::app::DaemonContext ctx {
-        h.runtime_mutex, h.store, h.adapter, h.tracker, *h.coordinator, shutdown
-    };
+    const auto ctx = h.context();
     http::bind_control_api(api, ctx);
-    http::bind_copilot_api(api, ctx, h.dir.path);
+    http::bind_copilot_api(api, ctx);
     auto doc = h.store.document();
     doc["task_queue"] = enabled_queue();
     REQUIRE(tasks::ConfigUpdate(doc).apply(h.store).ok);
@@ -767,10 +775,9 @@ TEST_CASE("Fight：直接与自动连接启动遵守选区、周计划、一次�
     using Json = nlohmann::json;
     Harness h;
     h.set_connection(connection_doc("127.0.0.1:5555"));
-    const std::function<void()> shutdown;
     http::HttpServerConfig api;
     Json logs = Json::array();
-    maaweb::webui::app::DaemonContext ctx { h.runtime_mutex, h.store, h.adapter, h.tracker, *h.coordinator, shutdown };
+    auto ctx = h.context();
     ctx.publish_skip = [&](const Json& payload) { logs.push_back(payload); };
     http::bind_control_api(api, ctx);
     auto doc = h.store.document();
@@ -788,6 +795,7 @@ TEST_CASE("Fight：直接与自动连接启动遵守选区、周计划、一次�
         CHECK_FALSE(h.coordinator->pending());
         REQUIRE(logs.size() == 1);
         CHECK(logs[0].at("kind") == "fight_skipped_weekly_schedule");
+        CHECK(logs[0].at("ts") == h.now_ms());
         return;
     }
     SUBCASE("快照不一致、重复、越界与选区外不允许临时启用")
@@ -837,11 +845,8 @@ TEST_CASE("Recruit：一次性加急许可按选区注入、校验快照且不�
         {"type":"Recruit","enabled":true,"params":{"select":[4],"confirm":[4]}}
     ])");
     Harness h(std::chrono::milliseconds(30), true, legacy_queue);
-    const std::function<void()> shutdown;
     http::HttpServerConfig api;
-    const maaweb::webui::app::DaemonContext ctx {
-        h.runtime_mutex, h.store, h.adapter, h.tracker, *h.coordinator, shutdown
-    };
+    const auto ctx = h.context();
     http::bind_control_api(api, ctx);
     http::bind_tasks_api(api, ctx);
     const auto before = h.store.document();
@@ -930,15 +935,13 @@ TEST_CASE("PUT /api/config：空闲时能修复损坏的旧队列，响应和落
     CHECK_FALSE(h.store.snapshot_for_update(false).contains("task_queue"));
 
     http::HttpServerConfig api;
-    const std::function<void()> shutdown;
     int resolutions = 0;
-    const tasks::InfrastPlanResolver resolve = [&](std::string_view name, std::string&) {
+    h.infrast_resolver = [&](std::string_view name, std::string&) {
         ++resolutions;
         CHECK(name == "/old/plan.json");
         return tasks::InfrastPlanTarget { "builtin/plan.json", "/old/plan.json", 1 };
     };
-    http::bind_config_api(api, { h.runtime_mutex, h.store, h.adapter, h.tracker, *h.coordinator,
-        shutdown, nullptr, h.dir.path, { }, resolve }, { });
+    http::bind_config_api(api, h.context(), { });
 
     auto request = before;
     request["future"] = { { "key", 7 } };
@@ -966,11 +969,7 @@ TEST_CASE("配置保存：自动连接期间按规范化队列判断改动")
     const auto legacy_queue = Json::parse(R"([{"type":"Award"},{"type":"StartUp"}])");
     Harness h(std::chrono::milliseconds(20), true, legacy_queue);
     http::HttpServerConfig api;
-    const std::function<void()> shutdown;
-    const maaweb::webui::app::DaemonContext ctx {
-        h.runtime_mutex, h.store, h.adapter, h.tracker, *h.coordinator, shutdown
-    };
-    http::bind_config_api(api, ctx, { });
+    http::bind_config_api(api, h.context(), { });
     h.stub->fault = RecordingStub::Fault::PauseConnect;
     REQUIRE(h.store.document().at("task_queue") == legacy_queue);
     const auto validated = tasks::validate_task_queue(legacy_queue);
@@ -1037,12 +1036,9 @@ TEST_CASE("识别工具：自动连接期间保留身份、互斥，固定公招
     using Json = nlohmann::json;
     Harness h;
     http::HttpServerConfig api;
-    const std::function<void()> shutdown;
-    const maaweb::webui::app::DaemonContext ctx {
-        h.runtime_mutex, h.store, h.adapter, h.tracker, *h.coordinator, shutdown
-    };
+    const auto ctx = h.context();
     http::bind_control_api(api, ctx);
-    http::bind_recognition_api(api, ctx, h.dir.path);
+    http::bind_recognition_api(api, ctx);
     h.set_connection(connection_doc("127.0.0.1:5555"));
     const auto before = h.store.document();
     const auto status = [&] { return Json::parse(api.get_status().body); };
@@ -1117,11 +1113,7 @@ TEST_CASE("Infrast：写入规范化、启动预检、绝对路径下发与运�
     const auto absolute = maaweb::webui::util::path_to_utf8(builtin_file);
 
     http::HttpServerConfig api;
-    const std::function<void()> shutdown;
-    const maaweb::webui::app::DaemonContext ctx {
-        h.runtime_mutex, h.store, h.adapter, h.tracker, *h.coordinator, shutdown,
-        nullptr, h.dir.path, { }, h.infrast_resolver
-    };
+    const auto ctx = h.context();
     http::bind_tasks_api(api, ctx);
     http::bind_control_api(api, ctx);
     http::bind_config_api(api, ctx, { });
@@ -1275,36 +1267,43 @@ TEST_CASE("EntryDecision：锁外取快照，复核后按原下标发布库存�
     ])");
     REQUIRE(h.store.apply_task_queue(queue).ok);
     const auto before = h.store.document();
-    bool change_queue = false;
-    constexpr std::int64_t now = 1798853400000;
-    maaweb::webui::resources::StageCatalog catalog({ }, [] { return "Official"; }, [&] {
-        // 模拟另一请求在读取目录期间保存队列。若仍持有 runtime_mutex，测试直接失败而不死锁。
-        if (change_queue) {
-            const auto saved = std::async(std::launch::async, [&] {
-                std::unique_lock lock(h.runtime_mutex, std::try_to_lock);
-                return lock.owns_lock() && h.store.apply_task_queue(Json::array()).ok;
-            }).get();
-            REQUIRE(saved);
-        }
-        return now;
-    });
+    const auto now = h.now_ms();
     Json logs = Json::array();
-    const std::function<void()> shutdown;
-    maaweb::webui::app::DaemonContext ctx {
-        h.runtime_mutex, h.store, h.adapter, h.tracker, *h.coordinator, shutdown, &catalog, h.dir.path
-    };
+    auto ctx = h.context();
     ctx.publish_skip = [&](const Json& payload) { logs.push_back(payload); };
     http::HttpServerConfig api;
     http::bind_control_api(api, ctx);
 
     SUBCASE("队列变化时不发布旧决策，也不追加任务")
     {
-        change_queue = true;
+        h.now_ms = [&] {
+            // 模拟另一请求在读取目录期间保存队列。若仍持有 runtime_mutex，测试直接失败而不死锁。
+            const auto saved = std::async(std::launch::async, [&] {
+                std::unique_lock lock(h.runtime_mutex, std::try_to_lock);
+                return lock.owns_lock() && h.store.apply_task_queue(Json::array()).ok;
+            }).get();
+            REQUIRE(saved);
+            return now;
+        };
         const auto reply = api.start("");
         CHECK(reply.status == 409);
         CHECK(Json::parse(reply.body).at("error") == "task_structure_locked");
+        CHECK(h.store.document().at("task_queue").empty());
         CHECK(logs.empty());
         CHECK(h.stub->appended_types().empty());
+    }
+    SUBCASE("识别接口与启动预检使用同一份库存快照")
+    {
+        http::bind_recognition_api(api, ctx);
+        maaweb::test::write_text(h.dir.path / "data/depot/stub/Official.json",
+            R"({"synced_at":"2026-12-27T20:00:00Z","items":{"30013":2}})");
+        const auto depot = api.get_depot();
+        REQUIRE(depot.status == 200);
+        CHECK(Json::parse(depot.body).at("items").at("30013") == 2);
+        REQUIRE(api.start("").status == 202);
+        CHECK(logs.empty());
+        REQUIRE(h.stub->appended_types() == std::vector<std::string> { "Award", "Fight" });
+        CHECK(h.stub->params_snapshot().at(1).at("drops") == Json { { "30013", 3 } });
     }
     SUBCASE("部分跳过仍执行其他类型，库存不可用保留 warning 与快照时间")
     {

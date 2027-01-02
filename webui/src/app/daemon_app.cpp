@@ -173,7 +173,7 @@ struct DaemonApp::Impl {
             *task_tracker,
             *start_coordinator,
             request_shutdown,
-            stage_catalog.get(),
+            *stage_catalog,
             data_dir,
             [this](const nlohmann::json& payload) { event_bus->publish("subtask", payload); },
             infrast_resolver,
@@ -181,10 +181,10 @@ struct DaemonApp::Impl {
         http::bind_config_api(http_config, context, options);
         http::bind_tasks_api(http_config, context);
         http::bind_control_api(http_config, context);
-        http::bind_copilot_api(http_config, context, data_dir);
+        http::bind_copilot_api(http_config, context);
         http::bind_resources_api(http_config, *recruit_tag_catalog, *operator_catalog, *item_catalog,
             *stage_catalog, *infrast_plan_store);
-        http::bind_recognition_api(http_config, context, data_dir);
+        http::bind_recognition_api(http_config, context);
 
         http_server = std::make_unique<http::HttpServer>(std::move(http_config));
         if (!http_server->start()) {

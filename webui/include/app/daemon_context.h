@@ -2,11 +2,11 @@
 
 #include "config/config_store.h"
 #include "core/maa_core_adapter.h"
+#include "resources/stage_catalog.h"
 #include "tasks/infrast.h"
 #include "tasks/start_coordinator.h"
 #include "tasks/task_run_tracker.h"
 
-#include "resources/stage_catalog.h"
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -25,8 +25,8 @@ struct DaemonContext {
     tasks::StartCoordinator& start_coordinator;
     // POST /api/shutdown 触发的优雅停机请求（由 run_daemon 注入 ShutdownSignal）
     const std::function<void()>& request_shutdown;
-    resources::StageCatalog* stage_catalog = nullptr;
-    std::filesystem::path data_dir;
+    resources::StageCatalog& stage_catalog;
+    const std::filesystem::path& data_dir;
     std::function<void(const nlohmann::json&)> publish_skip;
     // 自定义基建方案逻辑 ID → 受控目录内绝对路径（由组合根注入 resources 侧实现）。
     tasks::InfrastPlanResolver infrast_resolver;

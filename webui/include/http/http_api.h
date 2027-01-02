@@ -25,8 +25,7 @@ void bind_tasks_api(HttpServerConfig& config, app::DaemonContext ctx);
 
 void bind_control_api(HttpServerConfig& config, app::DaemonContext ctx);
 
-void bind_copilot_api(HttpServerConfig& config, const app::DaemonContext& ctx,
-    const std::filesystem::path& data_dir);
+void bind_copilot_api(HttpServerConfig& config, const app::DaemonContext& ctx);
 
 // 仅供后端构造的单次任务使用，调用前不持有 runtime_mutex。
 ApiReply start_tool(app::DaemonContext ctx, std::string_view type, nlohmann::json params);
@@ -35,7 +34,6 @@ void bind_resources_api(HttpServerConfig& config, resources::RecruitTagCatalog& 
     resources::OperatorCatalog& operators, resources::ItemCatalog& items,
     resources::StageCatalog& stages, resources::InfrastPlanStore& infrast_plans);
 
-void bind_recognition_api(HttpServerConfig& config, app::DaemonContext ctx,
-    const std::filesystem::path& data_dir);
+void bind_recognition_api(HttpServerConfig& config, const app::DaemonContext& ctx);
 
 } // namespace maaweb::webui::http

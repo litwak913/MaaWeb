@@ -22,10 +22,9 @@
 
 namespace maaweb::webui::http {
 
-void bind_recognition_api(HttpServerConfig& config, app::DaemonContext ctx,
-    const std::filesystem::path& data_dir)
+void bind_recognition_api(HttpServerConfig& config, const app::DaemonContext& ctx)
 {
-    const auto get = [ctx, data_dir](recognition::Kind kind) -> ApiReply {
+    const auto get = [ctx](recognition::Kind kind) -> ApiReply {
         std::string client;
         std::string mode;
         {
@@ -35,7 +34,7 @@ void bind_recognition_api(HttpServerConfig& config, app::DaemonContext ctx,
             mode = ctx.core_adapter->mode();
             client = config::doc_client_type(ctx.config_store.document());
         }
-        return json_reply(200, recognition::read_snapshot(data_dir, client, mode, kind));
+        return json_reply(200, recognition::read_snapshot(ctx.data_dir, client, mode, kind));
     };
     config.get_recruit = std::bind_front(get, recognition::Kind::Recruit);
     config.get_operbox = std::bind_front(get, recognition::Kind::OperBox);
@@ -71,10 +70,8 @@ namespace {
             const std::string mode(ctx.core_adapter->mode());
             // 活动源冷启动可能等待网络。重新加锁后验证配置、客户端和启动互斥。
             lock.unlock();
-            if (needs.catalog) {
-                catalog = ctx.stage_catalog ? ctx.stage_catalog->snapshot()
-                                            : resources::StageCatalog({ }, [client] { return client; }).snapshot();
-            }
+            if (needs.catalog)
+                catalog = ctx.stage_catalog.snapshot();
             if (needs.depot)
                 depot = recognition::read_snapshot(ctx.data_dir, client, mode);
             lock.lock();

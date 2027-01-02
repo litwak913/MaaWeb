@@ -2,6 +2,7 @@
 #include "config/config_store.h"
 #include "core/core_stub.h"
 #include "http/http_api.h"
+#include "resources/stage_catalog.h"
 #include "tasks/fight.h"
 #include "tasks/queue_control.h"
 #include "tasks/task_queue.h"
@@ -31,6 +32,26 @@ namespace http = maaweb::webui::http;
 using maaweb::test::read_text;
 using maaweb::test::TempDir;
 using maaweb::test::write_text;
+
+struct TaskApiFixture {
+    std::mutex mutex;
+    tasks::StartCoordinator coordinator;
+    const std::function<void()> shutdown;
+    maaweb::webui::resources::StageCatalog stages;
+    http::HttpServerConfig api;
+
+    TaskApiFixture(const std::filesystem::path& data_dir, cfg::ConfigStore& store,
+        std::unique_ptr<core::MaaCoreAdapter>& adapter, tasks::TaskRunTracker& tracker)
+        : coordinator(store, adapter, tracker, mutex)
+        , stages({ }, [&store] { return cfg::doc_client_type(store.document()); }, [] { return 0; })
+    {
+        const maaweb::webui::app::DaemonContext ctx {
+            mutex, store, adapter, tracker, coordinator, shutdown, stages, data_dir
+        };
+        http::bind_tasks_api(api, ctx);
+        http::bind_config_api(api, ctx, { });
+    }
+};
 
 const nlohmann::json* find_field_in_desc(
     const nlohmann::json& desc, const std::string& type, const std::string& field_name)
@@ -672,15 +693,9 @@ TEST_CASE("未登记任务类型：GET 降级上报、整份保存保留、单�
     REQUIRE(store.load_and_init().ok);
     std::unique_ptr<core::MaaCoreAdapter> adapter
         = std::make_unique<core::CoreStub>(core::CoreCallbacks { });
-    std::mutex mutex;
     tasks::TaskRunTracker tracker;
-    tasks::StartCoordinator coordinator(store, adapter, tracker, mutex);
-    const std::function<void()> shutdown;
-    const maaweb::webui::app::DaemonContext ctx { mutex, store, adapter, tracker, coordinator,
-        shutdown };
-    http::HttpServerConfig api;
-    http::bind_tasks_api(api, ctx);
-    http::bind_config_api(api, ctx, { });
+    TaskApiFixture fixture(tmp.path, store, adapter, tracker);
+    auto& api = fixture.api;
 
     const json unknown_entry = json {
         { "type", "UserDataUpdate" },
@@ -763,15 +778,10 @@ TEST_CASE("Recruit：队列和配置保存 GUI，单项热更新仅下发参数�
     REQUIRE(store.apply_task_queue(queue).ok);
     std::unique_ptr<core::MaaCoreAdapter> adapter = std::make_unique<ParamStub>(core::CoreCallbacks { });
     auto& stub = static_cast<ParamStub&>(*adapter);
-    std::mutex mutex;
     tasks::TaskRunTracker tracker;
     tracker.register_active_tasks({ { 0, "Recruit", 11, "running" } });
-    tasks::StartCoordinator coordinator(store, adapter, tracker, mutex);
-    const std::function<void()> shutdown;
-    const maaweb::webui::app::DaemonContext ctx { mutex, store, adapter, tracker, coordinator, shutdown };
-    http::HttpServerConfig api;
-    http::bind_tasks_api(api, ctx);
-    http::bind_config_api(api, ctx, { });
+    TaskApiFixture fixture(tmp.path, store, adapter, tracker);
+    auto& api = fixture.api;
 
     auto& cache = queue[0]["gui"]["recruit"];
     cache["disabled_first_tags"] = { "输出" };
@@ -818,7 +828,6 @@ TEST_CASE("Recruit：本轮一次性加急在热更新与回滚中保持，不�
     REQUIRE(store.apply_task_queue(queue).ok);
     std::unique_ptr<core::MaaCoreAdapter> adapter = std::make_unique<ParamStub>(core::CoreCallbacks { });
     auto& stub = static_cast<ParamStub&>(*adapter);
-    std::mutex mutex;
     tasks::TaskRunTracker tracker;
     tasks::ActiveTaskInfo info;
     info.index = 0;
@@ -827,12 +836,8 @@ TEST_CASE("Recruit：本轮一次性加急在热更新与回滚中保持，不�
     info.status = "running";
     info.expedite_once = true;
     tracker.register_active_tasks({ info });
-    tasks::StartCoordinator coordinator(store, adapter, tracker, mutex);
-    const std::function<void()> shutdown;
-    const maaweb::webui::app::DaemonContext ctx { mutex, store, adapter, tracker, coordinator, shutdown };
-    http::HttpServerConfig api;
-    http::bind_tasks_api(api, ctx);
-    http::bind_config_api(api, ctx, { });
+    TaskApiFixture fixture(tmp.path, store, adapter, tracker);
+    auto& api = fixture.api;
 
     const auto reply = api.put_task_params(0, R"({"params":{"select":[4],"confirm":[3,4],"times":2}})");
     REQUIRE(reply.status == 200);
@@ -886,16 +891,11 @@ TEST_CASE("队列热更新：下发被拒或写盘失败时补偿已受理的改
 
     std::unique_ptr<core::MaaCoreAdapter> adapter = std::make_unique<ParamStub>(core::CoreCallbacks { });
     auto& stub = static_cast<ParamStub&>(*adapter);
-    std::mutex mutex;
     tasks::TaskRunTracker tracker;
     tracker.register_active_tasks({ { 0, "Fight", 11 }, { 1, "Fight", 17, "running" },
         { 2, "Fight", 21 }, { 3, "Fight", 23 }, { 4, "Fight", 25 } });
-    tasks::StartCoordinator coordinator(store, adapter, tracker, mutex);
-    const std::function<void()> shutdown;
-    const maaweb::webui::app::DaemonContext ctx { mutex, store, adapter, tracker, coordinator, shutdown };
-    http::HttpServerConfig api;
-    http::bind_tasks_api(api, ctx);
-    http::bind_config_api(api, ctx, { });
+    TaskApiFixture fixture(tmp.path, store, adapter, tracker);
+    auto& api = fixture.api;
 
     auto incoming = before;
     auto& next = incoming["task_queue"];
@@ -1043,18 +1043,13 @@ TEST_CASE("禁用项单次运行：三条改参路径共用锁定检查，普通
 
     std::unique_ptr<core::MaaCoreAdapter> adapter = std::make_unique<ParamStub>(core::CoreCallbacks { });
     auto& stub = static_cast<ParamStub&>(*adapter);
-    std::mutex mutex;
     tasks::TaskRunTracker tracker;
     tasks::FightRun run;
     run.stage = "1-7";
     run.locked = { { "stage", "1-7" }, { "weekly_schedule", { 1 } } };
     tracker.register_active_tasks({ { 0, "Fight", 17, "running", run.decision(stored_queue[0].at("params")) } });
-    tasks::StartCoordinator coordinator(store, adapter, tracker, mutex);
-    const std::function<void()> shutdown;
-    const maaweb::webui::app::DaemonContext ctx { mutex, store, adapter, tracker, coordinator, shutdown };
-    http::HttpServerConfig api;
-    http::bind_tasks_api(api, ctx);
-    http::bind_config_api(api, ctx, { });
+    TaskApiFixture fixture(tmp.path, store, adapter, tracker);
+    auto& api = fixture.api;
 
     const json before = store.document();
     const auto rejected = [&](const http::ApiReply& reply) {
@@ -1197,14 +1192,9 @@ TEST_CASE("Fight：整队和整份配置保存规范化结果并稳定回读")
     cfg::ConfigStore store { file };
     REQUIRE(store.load_and_init().ok);
     std::unique_ptr<core::MaaCoreAdapter> adapter = std::make_unique<core::CoreStub>(core::CoreCallbacks { });
-    std::mutex mutex;
     tasks::TaskRunTracker tracker;
-    tasks::StartCoordinator coordinator(store, adapter, tracker, mutex);
-    const std::function<void()> shutdown;
-    const maaweb::webui::app::DaemonContext ctx { mutex, store, adapter, tracker, coordinator, shutdown };
-    http::HttpServerConfig api;
-    http::bind_tasks_api(api, ctx);
-    http::bind_config_api(api, ctx, { });
+    TaskApiFixture fixture(tmp.path, store, adapter, tracker);
+    auto& api = fixture.api;
 
     const json raw_queue = json::parse(R"([{
         "type":"Fight","enabled":true,
@@ -1247,14 +1237,9 @@ TEST_CASE("StartUp：任务队列 API 按全局连接模式与客户端清理账
     cfg::ConfigStore store { file };
     REQUIRE(store.load_and_init().ok);
     std::unique_ptr<core::MaaCoreAdapter> adapter = std::make_unique<core::CoreStub>(core::CoreCallbacks { });
-    std::mutex mutex;
     tasks::TaskRunTracker tracker;
-    tasks::StartCoordinator coordinator(store, adapter, tracker, mutex);
-    const std::function<void()> shutdown;
-    const maaweb::webui::app::DaemonContext ctx { mutex, store, adapter, tracker, coordinator, shutdown };
-    http::HttpServerConfig api;
-    http::bind_tasks_api(api, ctx);
-    http::bind_config_api(api, ctx, { });
+    TaskApiFixture fixture(tmp.path, store, adapter, tracker);
+    auto& api = fixture.api;
 
     // GET 按当前全局设置清理旧配置，不改写原文。
     const auto read = json::parse(api.get_tasks().body).at("queue").at(0).at("params");

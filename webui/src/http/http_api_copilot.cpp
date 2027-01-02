@@ -29,10 +29,9 @@ namespace {
     }
 } // namespace
 
-void bind_copilot_api(HttpServerConfig& config, const app::DaemonContext& ctx,
-    const std::filesystem::path& data_dir)
+void bind_copilot_api(HttpServerConfig& config, const app::DaemonContext& ctx)
 {
-    config.upload_copilot = [data_dir](const std::string& body) {
+    config.upload_copilot = [data_dir = ctx.data_dir](const std::string& body) {
         const auto request = Json::parse(body, nullptr, false);
         if (request.is_discarded())
             return error_reply(400, "invalid_json");
@@ -49,14 +48,14 @@ void bind_copilot_api(HttpServerConfig& config, const app::DaemonContext& ctx,
                                });
     };
 
-    config.start_copilot = [ctx, data_dir](const std::string& body) {
+    config.start_copilot = [ctx](const std::string& body) {
         const auto request = Json::parse(body, nullptr, false);
         if (request.is_discarded())
             return error_reply(400, "invalid_json");
         const bool explicit_type = request.contains("task_type");
         if (!has_string(request, "filename") || request.size() != (explicit_type ? 2u : 1u))
             return error_reply(400, "invalid_copilot_request");
-        const auto result = copilot::load(data_dir, request.at("filename").get_ref<const std::string&>());
+        const auto result = copilot::load(ctx.data_dir, request.at("filename").get_ref<const std::string&>());
         if (!result.ok())
             return job_error(result);
         const auto& job = result.job;
