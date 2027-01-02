@@ -3,12 +3,63 @@
 #include "tasks/infrast.h"
 
 #include <algorithm>
+#include <span>
 #include <string>
 #include <utility>
 
 namespace maaweb::webui::tasks {
 
 namespace {
+
+    // 对齐 WPF MallTask / AwardTask。兑换目标的偏好默认开启，商店默认关闭。
+    using GuiSwitch = std::pair<const char*, bool>;
+    constexpr GuiSwitch mall_defaults[] = {
+        { "credit_fight_once_a_day", true },
+        { "visit_friends_once_a_day", false },
+    };
+    constexpr GuiSwitch award_defaults[] = {
+        { "green_ticket_store", false },
+        { "green_ticket_floor1", true },
+        { "green_ticket_floor2_headhunting_permit", true },
+        { "green_ticket_floor2_recruitment_permit", true },
+        { "yellow_ticket_store", false },
+        { "yellow_ticket_headhunting_permit", true },
+        { "yellow_ticket_module_data_block", true },
+        { "red_ticket_store", false },
+    };
+
+    ParamFailure normalize_gui_switches(nlohmann::json& gui, const std::string& section,
+        std::span<const GuiSwitch> defaults)
+    {
+        const auto prefs = gui.find(section);
+        if (prefs == gui.end()) {
+            return { };
+        }
+        if (!prefs->is_object()) {
+            return { false, "gui." + section, "invalid_type" };
+        }
+        for (const auto& [key, _] : defaults) {
+            if (const auto flag = prefs->find(key); flag != prefs->end() && !flag->is_boolean()) {
+                return { false, "gui." + section + "." + key, "invalid_type" };
+            }
+        }
+        if (prefs->empty()) {
+            gui.erase(prefs);
+        }
+        return { };
+    }
+
+    nlohmann::json gui_switches(const nlohmann::json& entry, const char* section,
+        std::span<const GuiSwitch> defaults)
+    {
+        const auto gui = entry.find("gui");
+        const auto* prefs = gui != entry.end() && gui->contains(section) ? &gui->at(section) : nullptr;
+        auto switches = nlohmann::json::object();
+        for (const auto& [key, fallback] : defaults) {
+            switches[key] = prefs ? prefs->value(key, fallback) : fallback;
+        }
+        return switches;
+    }
 
     // 去 CR/LF 并 trim；空结果表示未设置自定义名称（对齐 WPF RenameTask 处理）。
     std::string normalize_task_name(const std::string& raw)
@@ -100,6 +151,16 @@ namespace {
     }
 
 } // namespace
+
+nlohmann::json mall_gui_switches(const nlohmann::json& entry)
+{
+    return gui_switches(entry, "mall", mall_defaults);
+}
+
+nlohmann::json award_gui_switches(const nlohmann::json& entry)
+{
+    return gui_switches(entry, "award", award_defaults);
+}
 
 EntryValidation validate_task_entry(const nlohmann::json& entry, const TaskContext& context,
     UnknownTaskType unknown)
@@ -199,6 +260,10 @@ EntryValidation validate_task_entry(const nlohmann::json& entry, const TaskConte
             result = normalize_fight(normalized_params, gui);
         } else if (type == "Infrast") {
             result = normalize_infrast_gui(gui, normalized_params);
+        } else if (type == "Mall") {
+            result = normalize_gui_switches(gui, "mall", mall_defaults);
+        } else if (type == "Award") {
+            result = normalize_gui_switches(gui, "award", award_defaults);
         } else if (type == "Recruit") {
             result = normalize_recruit_gui(gui, normalized_params);
         } else if (type == "StartUp") {

@@ -8,6 +8,7 @@
 #include "recognition/recognition_store.h"
 #include "resources/stage_catalog.h"
 #include "tasks/fight.h"
+#include "tasks/task_queue.h"
 #include "test_util.h"
 #include "util/path_encoding.h"
 
@@ -78,6 +79,21 @@ void check_task_params_contract(core::MaaCoreAdapter& adapter)
     }
     recruit["level3_recruitment_permit_reserve"] = 0;
     CHECK(adapter.set_task_params(recruit_id, recruit));
+
+    // 月度兑换依赖专用商店资源。只追加和修改未启动的任务，不执行兑换。
+    const auto award = maaweb::webui::tasks::validate_task_entry(json::parse(R"({
+        "type":"Award","params":{
+            "green_ticket_floor1":true,"green_ticket_floor2_headhunting_permit":true,
+            "green_ticket_floor2_recruitment_permit":true,"yellow_ticket_headhunting_permit":true,
+            "yellow_ticket_module_data_block":true,"red_ticket_module_data_block":true
+        }
+    })"));
+    REQUIRE(award.ok);
+    auto tickets = award.normalized.at("params");
+    const auto award_id = adapter.append_task("Award", tickets);
+    REQUIRE(award_id > 0);
+    tickets["yellow_ticket_headhunting_permit"] = false;
+    CHECK(adapter.set_task_params(award_id, tickets));
 
     // 使用真实的选关与库存换算路径，仅追加、改参，不连接设备。
     const json fight = json::parse(R"({"params":{"stage":"1-7","series":0,"times":1},

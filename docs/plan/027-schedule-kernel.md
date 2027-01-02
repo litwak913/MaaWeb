@@ -207,12 +207,13 @@ Stub 需回放 Award 月度事件，否则 P2 无法在 Stub 下验收。
 | --- | --- |
 | `gui.infrast` | `use_weekly_schedule`(bool)、`weekly_schedule`(int[]，1–7)、`plan_auto`(bool)、`rooms`(现有) |
 | `gui.mall` | `credit_fight_once_a_day`(bool, 默认 true)、`visit_friends_once_a_day`(bool, 默认 false)、`records.{credit_fight,visit_friends}` |
-| `gui.award` | `{green,yellow,red}_ticket_store`(bool)、`green_ticket_floor1`、`green_ticket_floor2_headhunting_permit`、`green_ticket_floor2_recruitment_permit`、`yellow_ticket_headhunting_permit`、`yellow_ticket_module_data_block`(bool)、`records.{green,yellow,red}` |
+| `gui.award` | `{green,yellow,red}_ticket_store`（布尔，默认关闭）、`green_ticket_floor1`、`green_ticket_floor2_headhunting_permit`、`green_ticket_floor2_recruitment_permit`、`yellow_ticket_headhunting_permit`、`yellow_ticket_module_data_block`（五个布尔子项默认开启）、`records.{green,yellow,red}` |
 
-[`validate_task_entry`](../../webui/src/tasks/task_queue.cpp) 已接入 [Infrast 偏好校验](001-architecture.md#任务级-gui-状态与自动公招)，保留 `gui` 未知键。Mall 和 Award 的归一化留待 M5.2。
+[`validate_task_entry`](../../webui/src/tasks/task_queue.cpp) 已接入 [Infrast、Mall 与 Award 偏好校验](001-architecture.md#任务级-gui-状态与自动公招)。`mall_gui_switches` 和 `award_gui_switches` 读取开关时补齐默认值，保存时保留未知字段与缺省状态。红票商店只有模组数据块，`red_ticket_module_data_block` 仅在 core 参数中出现。§3.5 的记录管理和 Mall、Award 的时间门控尚未接入。
 
 ## 4. 前端改动
 
+- [任务条目类型](../../front/src/lib/api/types.ts)已声明 Mall 与 Award 偏好。[通用表单](../../front/src/lib/tasks/param-layout.ts)不展示六个底层兑换参数，原始 JSON 仍按描述符校验。商店开关和子项表单见 [026 P2.5](026-task-form-gap-audit.md)。
 - [基建表单](../../front/src/lib/components/tasks/infrast-form.svelte)在运行中锁定排班与方案。[运行日志](../../front/src/lib/tasks/subtask-log.ts)按原队列位置显示跳过原因或首项回落告警。
 - [自动选择](../../front/src/lib/tasks/infrast-params.ts)只保存布尔开关。原始 JSON 切换文件时清除旧偏好。[保存](../../front/src/lib/api/tasks.svelte.ts)时校验整队，启动已保存的队列时由 daemon 按选区和周排班复核方案。浏览器无需先加载方案目录或预览，也不计算或写回下标。
 - [预览客户端](../../front/src/lib/api/schedule.svelte.ts)对已保存的自动排班请求 `mode=once`，按服务器返回的 `now` 在下一分钟刷新。[方案字段](../../front/src/lib/components/tasks/infrast-plan-field.svelte)显示 `wall`、`note` 与距 `next_change_at` 的时间。排班草稿保存后再预览，切换条目或离开页面时取消请求。
@@ -228,6 +229,7 @@ Stub 需回放 Award 月度事件，否则 P2 无法在 Stub 下验收。
 | --- | --- |
 | [test_game_calendar.cpp](../../webui/tests/test_game_calendar.cpp)（已实现） | 客户端区服与时区、04:00 换日、负日序号、闰日、跨年 ISO 周、下一换日时刻、墙钟日期与分钟、冬夏 UTC 偏移 |
 | [test_entry_decision.cpp](../../webui/tests/test_entry_decision.cpp) | 已覆盖选区、Fight 四种跳过原因、Infrast 周排班和换日、时段边界、重叠、空档与跨日起点、参数冻结及热更新与回滚。后续补 Mall / Award 策略 |
+| [test_tasks.cpp](../../webui/tests/test_tasks.cpp)、[test_core_adapter.cpp](../../webui/tests/test_core_adapter.cpp) | Mall 与 Award 偏好默认值、类型校验、未知键透传、错误定位与拒绝写盘。Stub 和 Native 在未连接时验证 Award 六个购买参数的追加及改参 |
 | [test_start_coordinator.cpp](../../webui/tests/test_start_coordinator.cpp) | 已覆盖 Infrast 三种选区、跳过项缺失文件、预览与启动一致性、锁外读取后复核、三种写入口的自动选班锁定及回滚快照失效 |
 | `webui/tests/test_records.cpp`（新） | due 判定、客户端隔离、形态非法 fail-open、复制清空、PUT 覆盖保护 |
 | [test_http_server.cpp](../../webui/tests/test_http_server.cpp) | 预览路由、回环免 token、core 未就绪时的只读访问、`all_skipped` 及配置文件未改写 |

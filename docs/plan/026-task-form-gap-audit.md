@@ -13,8 +13,8 @@
 | Fight 理智作战 | 主体完整 | 第三方上报全局化、运行中锁定矩阵、目标库存同轮更新、部分联动/默认值/文案 | P2 |
 | Recruit 自动公招 | 主体完整（加急许可已一次性化） | 上报全局化、`expedite_times` 序列化、范围校验 | P2 |
 | Infrast 基建换班 | 周排班与方案时段已生效 | 完成后自动轮换、菲亚梅塔槽位左移 | P2 |
-| Mall 信用交易所 | 基础字段 | 「仅一次/天」开关与记录、优先/黑名单默认值、编队 0–4 下拉、客户端默认黑名单、跨 Fight 联动 | P1/P2 |
-| Award 领取奖励 | 基础 7 项 | 凭证交易所月度兑换整套缺失、`recruit` 标签错误、危险选项确认、月度记录回写 | P2 |
+| Mall 信用交易所 | 基础字段、每日偏好校验 | 「仅一次/天」表单与记录、优先/黑名单默认值、编队 0–4 下拉、客户端默认黑名单、跨 Fight 联动 | P1/P2 |
+| Award 领取奖励 | 基础 7 项、商店偏好和 6 个兑换参数校验 | 月度兑换表单与门控、`recruit` 标签错误、危险选项确认、月度记录回写 | P2 |
 | Roguelike 肉鸽 | 仅 descriptor 级 | 开局干员 1/2/3 号位、分队/职业组/收藏品/密文板/黑流结构化表单、条件序列化与默认值 | P1/P2 |
 | StartUp 开始唤醒 | 表单/门控完整 | 手动「立即切换」入口、运行中编辑性与上游差异 | P2 |
 | CloseDown 关闭游戏 | 已注册、仅原始 JSON | 无字段却展示原始 JSON；应由后处理/定时触发 | P3 |
@@ -36,12 +36,12 @@
 
 ### P1.6 Mall / Award 任务级每日/月度执行记录缺失
 
-- 现状：没有 `CreditFightLastTime` / `VisitFriendsLastTime` 与 `Green/Yellow/RedTicketStoreLastDate` 的存储、回写、跨日/当月跳过判断、复制清空（`ClearTaskData`）；`TaskEntry.gui` 仅支持 fight/recruit/infrast。
+- 现状：[M5.2](002-mvp.md) 已实现 `gui.mall` 与 `gui.award` 偏好归一化。尚缺记录存储、事件回写、跨日/当月跳过判断和复制清空（`ClearTaskData`）。
 - 上游：
   - Mall：`MallTask.cs:50,70,100-134`、`MallTaskUserControlModel.cs:240-242`、`AsstProxy.cs:2357-2382`。
   - Award：`AwardTask.cs:63-133`、`AwardTaskUserControlModel.cs:137-159,194-229,239-334`、`AsstAwardTask.cs:73-104`。
-- MaaWeb 依据：`front/src/lib/api/types.ts:294`、`webui/src/tasks/task_queue.cpp:32-75,142-161`、`webui/src/tasks/event_normalizer.cpp:222-274,479-522`、`front/src/lib/api/tasks.svelte.ts:374-397`。
-- 影响：Mall 信用作战每次启动都会重新执行；Award 月度兑换即使补了字段也会每月重复花凭证。需按 [011 P2.5](011-taskqueue-parity.md#p25-任务级-gui-状态与执行记录cleartaskdata) 统一设计 `gui.mall` / `gui.award`、回写、并发与复制语义。
+- MaaWeb 依据：[任务类型](../../front/src/lib/api/types.ts)、[队列校验](../../webui/src/tasks/task_queue.cpp)、[事件归一化](../../webui/src/bus/event_normalizer.cpp)、[队列编辑](../../front/src/lib/api/tasks.svelte.ts)。
+- 影响：同一游戏日内启动 Mall 仍可重复执行信用作战。直接在 Award 的 `params` 启用购买时，daemon 尚未按当月完成记录跳过兑换。
 - **处置（2027-01-02）**：由 [027](027-schedule-kernel.md) P2 覆盖——记录存游戏历键 + `client_type`、daemon 独占写、复制/导入清空、事件写回（Mall 复用已有 `credit_fight_completed` / `visit_completed`，Award 需新增 `Monthly*Completed` 归一化）；与上游的差异是上游 Mall 无 `ClearTaskData`（复制继承「今天已完成」）而本项目复制即清空。落地后本条关闭。
 
 ## P2 · 各任务表单功能缺口
@@ -101,7 +101,7 @@
 
 | 缺口 | 说明 | 上游依据 | MaaWeb 依据 |
 | --- | --- | --- | --- |
-| 缺「仅一次/天」开关与记录 | 访好友、信用作战各有 `*OnceADay` 开关（信用作战默认 true），仅 GUI 字段不发送 core，并以 `LastTime` 判定当日是否跳过；MaaWeb 无字段、无记录，每次 Start 都重新 `credit_fight` | `MallTaskUserControl.xaml:24-38,54-68`、`MallTask.cs:50-70,100-134`、`MallTaskUserControlModel.cs:62-66,107-111,240-242`、`AsstProxy.cs:2357-2382` | `task_registry.cpp:113-125`、`param-schema.ts:37-47`、`param-layout.ts:173-179` |
+| 缺「仅一次/天」表单与记录 | `gui.mall` 已支持信用作战（默认开启）和访好友（默认关闭）两项每日偏好。待接入表单和执行记录 | `MallTaskUserControl.xaml:24-38,54-68`、`MallTask.cs:50-70,100-134`、`MallTaskUserControlModel.cs:62-66,107-111,240-242`、`AsstProxy.cs:2357-2382` | [偏好校验](../../webui/src/tasks/task_queue.cpp)、[字段联动](../../front/src/lib/tasks/param-layout.ts) |
 | 优先/黑名单默认值缺失 | WPF 默认 `招聘许可` 与 `碳;家具;加急许可`，新任务会携带；MaaWeb descriptor 默认空数组、新建写 `{}`，不填就发送空参数 | `MallTask.cs:75,80`、`AsstMallTask.cs:56-63`、`Res/zh-cn.xaml:1467,1477` | `task_registry.cpp:118-119,217-221,303-305`、`tasks.svelte.ts:340`、`param-field.svelte:161-173` |
 | `formation_index` 仍为裸数字 | 应为 0（当前编队）+ 1–4 下拉，`credit_fight` 关闭时隐藏；MaaWeb 无 min/max，可保存任意整数，仅禁用不禁隐藏 | `MallTaskUserControl.xaml:69-85`、`MallTaskUserControlModel.cs:80-87` | `task_registry.cpp:124`、`param-schema.ts:46`、`param-layout.ts:179`、`param-field.svelte:282-291` |
 | 缺客户端默认黑名单 | 按客户端类型并入 3 名干员（Official/Bilibili 讯使/嘉维尔/坚雷等）；MaaWeb 无派生 | `MallTaskUserControlModel.cs:43-51,245` | `task_registry.cpp:232-253,378-396` |
@@ -116,17 +116,15 @@
 
 | 缺口 | 说明 | 上游依据 | MaaWeb 依据 |
 | --- | --- | --- | --- |
-| 凭证交易所月度兑换整套缺失 | 绿/黄/红票商店与子选项（默认值见 `AwardTask.cs:63-108`）；实际发送 core 的仅 6 个键：`green_ticket_floor1`、`green_ticket_floor2_headhunting_permit`、`green_ticket_floor2_recruitment_permit`、`yellow_ticket_headhunting_permit`、`yellow_ticket_module_data_block`、`red_ticket_module_data_block`；三个 `*_ticket_store` 开关和三个 `*LastDate` 属 GUI，不发送 core | `AwardTaskUserControl.xaml:47-114`、`AwardTask.cs:63-133`、`AsstAwardTask.cs:73-104`、`AwardTaskUserControlModel.cs:297-334` | `task_registry.cpp:102-112`、`param-schema.ts:28-36`、`param-layout.ts:58`、`zh-cn.ts`/`en-us.ts` 无相关键 |
+| 缺凭证交易所月度兑换表单 | 三个 `*_ticket_store` 开关和绿票、黄票的五个子项已有 [GUI 配置契约](001-architecture.md#任务级-gui-状态与自动公招)。待接入商店开关、子项联动和译文 | `AwardTaskUserControl.xaml:47-114`、`AwardTask.cs:63-133`、`AsstAwardTask.cs:73-104`、`AwardTaskUserControlModel.cs:297-334` | [偏好校验](../../webui/src/tasks/task_queue.cpp)、[字段联动](../../front/src/lib/tasks/param-layout.ts) |
 | `recruit` 标签错误且缺 Tooltip | 实际是「每日免费单抽」（`Gacha.ReceiveFreeGacha`），MaaWeb 标成「领取公开招募奖励」 | `AwardTaskUserControl.xaml:25-30`、`Res/zh-cn.xaml:1289-1290` | `param-schema.ts:31`、`zh-cn.ts:680`、`en-us.ts:742`、`param-layout.ts:374-376` |
 | 缺危险选项二次确认 | 开启免费单抽弹 `Gacha.Warning`，开启黄票商店弹 `YellowTicketStore.Warning`，取消需回退开关 | `AwardTaskUserControlModel.cs:64-87,164-189`、`Res/zh-cn.xaml:1309,2119` | `param-field.svelte:233-245` |
-| 月度兑换条件序列化与跳过缺失 | 按 `Store && !IsExchangedThisMonth(LastDate)` 生成 `due`，由 `due` 门控 6 个 core 键；新追加任务已兑换时打印 `MonthlyExchange.Skipped`；修改绿/黄票子项清空对应 LastDate | `AwardTaskUserControlModel.cs:137-159,194-229,297-334`、`AwardTask.cs:120-134` | 无 LastDate/gui.award，`tasks.svelte.ts:527-557` |
+| 月度兑换条件序列化与跳过缺失 | 按 `Store && !IsExchangedThisMonth(LastDate)` 生成 `due`，由 `due` 门控 6 个 core 键；新追加任务已兑换时打印 `MonthlyExchange.Skipped`；修改绿/黄票子项清空对应 LastDate | `AwardTaskUserControlModel.cs:137-159,194-229,297-334`、`AwardTask.cs:120-134` | [启动决策](../../webui/src/tasks/entry_decision.cpp)尚未读取 `gui.award` |
 | 月度子任务事件未接入 | `MonthlyGreen/Yellow/RedTicketCompleted` 回写 LastDate；`*Underfunded`、`YellowTicketBalanceUnrecognized` 日志；当前全部落入 `Filtered` | `AwardTaskUserControlModel.cs:239-279`、`Res/zh-cn.xaml:2097-2107` | `event_normalizer.cpp:222-274,479-522` |
 
 其他细节：
-- 月度字段仅在运行中不处理（core `AwardTask.cpp:57-102`），新增 descriptor 必须标 `runtime_editable=false`。
-- 旧/导入配置里的月度键目前作为未知 params 透传，既不可编辑也不校验。
+- [描述符](../../webui/src/tasks/task_registry.cpp)已将六个 core 购买参数标为 `runtime_editable=false`（core `AwardTask.cpp:57-102`）。原始 JSON 和导入配置按布尔值校验，通用表单隐藏底层参数。
 - 复制任务未清空执行记录（随 [011 P2.5](011-taskqueue-parity.md#p25-任务级-gui-状态与执行记录cleartaskdata)）。
-- 注意：011 P2.4 文字把三个 store 开关列进「序列化」清单不准确，实际 core 只读取上述 6 个键；落地前需同步修正文档与 descriptor。
 
 ### P2.6 Roguelike 肉鸽
 
@@ -180,7 +178,7 @@
 ## P2.8 跨任务共性问题
 
 1. **全局设置未注入任务**：`third_party` 配置已有但未注入 Fight/Recruit；Mall 客户端默认黑名单同样缺失（[013](archive/013-task-settings-linkage-completed.md) S1 完成 `client_type/server` 派生，S2 完成 StartUp 门控）。
-2. **任务级 `gui` 与 `ClearTaskData`**：仅 fight/recruit/infrast/startup；复制任务深拷贝 `gui`，无清空执行记录机制；缺 mall/award/roguelike 状态（[011 P2.5](011-taskqueue-parity.md#p25-任务级-gui-状态与执行记录cleartaskdata)）。
+2. **任务级 `gui` 与 `ClearTaskData`**：复制任务深拷贝 `gui`，尚缺执行记录清空机制和 Roguelike 状态（[011 P2.5](011-taskqueue-parity.md#p25-任务级-gui-状态与执行记录cleartaskdata)）。
 3. **条件序列化/规范化层缺失**：WPF 构造 `Asst*Task` 时按模式/主题/开关裁剪隐藏字段并做派生；MaaWeb 多数原样下发 `params`，隐藏字段旧值会残留。
 4. **默认值未写回 params**：新任务只创建 `{}`，descriptor 默认值仅用于展示，导致缺省行为与 WPF 不一致（Mall 黑名单、Roguelike 多项、Fight `series` 等）。
 5. **校验不完整**：前端依赖 descriptor min/max/enum，后端仅通用类型 + Recruit 特例；原始 JSON/外部 API 可写入大量非法/越界值。

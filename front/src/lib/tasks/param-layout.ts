@@ -178,6 +178,14 @@ const RULES: Record<string, FieldRule> = {
 	'Mall.force_shopping_if_credit_full': { disabled: (ctx) => !ctx.bool('shopping') },
 	'Mall.formation_index': { disabled: (ctx) => !ctx.bool('credit_fight') },
 
+	// 月度兑换需要 gui.award 的商店开关。通用表单不直接编辑底层购买参数。
+	'Award.green_ticket_floor1': { visible: () => false },
+	'Award.green_ticket_floor2_headhunting_permit': { visible: () => false },
+	'Award.green_ticket_floor2_recruitment_permit': { visible: () => false },
+	'Award.yellow_ticket_headhunting_permit': { visible: () => false },
+	'Award.yellow_ticket_module_data_block': { visible: () => false },
+	'Award.red_ticket_module_data_block': { visible: () => false },
+
 	// ---- Infrast ----
 	'Infrast.filename': {
 		visible: (ctx) => ctx.number('mode') === MODE_INFRAST_CUSTOM

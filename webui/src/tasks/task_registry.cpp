@@ -112,6 +112,13 @@ namespace {
                     f_bool("mining", false, false, true),
                     f_bool("specialaccess", false, false, true),
                     f_bool("signinevent", false, false, true),
+                    // AwardTask::set_params 在运行中只更新上面的基础任务。
+                    f_bool("green_ticket_floor1", false),
+                    f_bool("green_ticket_floor2_headhunting_permit", false),
+                    f_bool("green_ticket_floor2_recruitment_permit", false),
+                    f_bool("yellow_ticket_headhunting_permit", false),
+                    f_bool("yellow_ticket_module_data_block", false),
+                    f_bool("red_ticket_module_data_block", false),
                 };
             } else if (type == "Mall") {
                 spec.runtime_params_supported = true;
@@ -406,6 +413,20 @@ ParamFailure normalize_task_params(
                 spdlog::debug("丢弃持久化的 Recruit expedite：加急许可仅本轮有效");
             }
             params.erase(expedite);
+        }
+    }
+    // 原始 JSON 也可能混入任务偏好或 WPF 执行时间。仅保留 core 参数和未知扩展。
+    if (spec.type == "Mall") {
+        for (const auto* key : { "gui", "records", "credit_fight_once_a_day", "visit_friends_once_a_day",
+                 "CreditFightOnceADay", "VisitFriendsOnceADay", "CreditFightLastTime", "VisitFriendsLastTime" }) {
+            params.erase(key);
+        }
+    }
+    if (spec.type == "Award") {
+        for (const auto* key : { "gui", "records", "green_ticket_store", "yellow_ticket_store", "red_ticket_store",
+                 "GreenTicketStore", "YellowTicketStore", "RedTicketStore", "GreenTicketStoreLastDate",
+                 "YellowTicketStoreLastDate", "RedTicketStoreLastDate" }) {
+            params.erase(key);
         }
     }
     if (spec.type == "StartUp") {

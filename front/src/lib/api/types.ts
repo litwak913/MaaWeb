@@ -142,6 +142,23 @@ export interface StartupGui {
 	account_switch_enabled?: boolean;
 }
 
+export interface MallGui {
+	credit_fight_once_a_day?: boolean;
+	visit_friends_once_a_day?: boolean;
+}
+
+/** 商店开关与购买偏好。红票商店只有模组数据块，由总开关控制。 */
+export interface AwardGui {
+	green_ticket_store?: boolean;
+	green_ticket_floor1?: boolean;
+	green_ticket_floor2_headhunting_permit?: boolean;
+	green_ticket_floor2_recruitment_permit?: boolean;
+	yellow_ticket_store?: boolean;
+	yellow_ticket_headhunting_permit?: boolean;
+	yellow_ticket_module_data_block?: boolean;
+	red_ticket_store?: boolean;
+}
+
 /** 基建房间表条目：完整 11 间（含未启用），顺序即自定义/轮换模式的执行顺序。 */
 export interface InfrastRoom {
 	room: string;
@@ -303,6 +320,8 @@ export interface TaskEntry {
 		recruit?: RecruitGui;
 		infrast?: InfrastGui;
 		startup?: StartupGui;
+		mall?: MallGui;
+		award?: AwardGui;
 		[key: string]: unknown;
 	};
 }

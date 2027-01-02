@@ -108,6 +108,35 @@ TEST_CASE("describe_task_types：类型唯一，数字枚举保留 JSON 类型�
     CHECK(find_field_in_desc(desc, "Recruit", "expedite") == nullptr);
 }
 
+TEST_CASE("Award 月度兑换：仅六个可选 core 布尔参数，默认关闭且运行中不可编辑")
+{
+    using nlohmann::json;
+    const auto desc = tasks::describe_task_types();
+    for (const std::string key : { "green_ticket_floor1", "green_ticket_floor2_headhunting_permit",
+             "green_ticket_floor2_recruitment_permit", "yellow_ticket_headhunting_permit",
+             "yellow_ticket_module_data_block", "red_ticket_module_data_block" }) {
+        CAPTURE(key);
+        const auto* field = find_field_in_desc(desc, "Award", key);
+        REQUIRE(field != nullptr);
+        CHECK(field->at("kind") == "bool");
+        CHECK(field->at("default") == false);
+        CHECK_FALSE(field->value("required", false));
+        CHECK(field->at("runtime_editable") == false);
+
+        json entry = { { "type", "Award" }, { "params", { { key, true } } } };
+        CHECK(tasks::validate_task_entry(entry).normalized.at("params") == entry.at("params"));
+        entry["params"][key] = 1;
+        const auto bad = tasks::validate_task_entry(entry);
+        CHECK_FALSE(bad.ok);
+        CHECK(bad.field == "params." + key);
+        CHECK(bad.reason == "invalid_type");
+    }
+    for (const auto* key : { "green_ticket_store", "yellow_ticket_store", "red_ticket_store" })
+        CHECK(find_field_in_desc(desc, "Award", key) == nullptr);
+    CHECK(find_field_in_desc(desc, "Mall", "credit_fight_once_a_day") == nullptr);
+    CHECK(find_field_in_desc(desc, "Mall", "visit_friends_once_a_day") == nullptr);
+}
+
 // ---- 条目校验与规范化 ----
 
 TEST_CASE("有效条目：缺省 enabled=true / params={}，输出规范化为三字段且不注入字段默认值")
@@ -169,6 +198,107 @@ TEST_CASE("条目结构错误：定位字段和拒绝原因")
         CHECK(r.field == field);
         CHECK(r.reason == reason);
     }
+}
+
+TEST_CASE("Mall / Award GUI 按任务校验布尔开关，读取默认值不补写旧队列")
+{
+    using nlohmann::json;
+    const auto check = [](const char* type, const std::string& section, const json& defaults, auto read) {
+        CAPTURE(type);
+        json entry = { { "type", type }, { "enabled", true }, { "params", json::object() } };
+        CHECK(tasks::validate_task_entry(entry).normalized == entry);
+        CHECK(read(entry) == defaults);
+        entry["gui"][section] = json::object();
+        CHECK_FALSE(tasks::validate_task_entry(entry).normalized.contains("gui"));
+        entry["gui"][section] = nullptr;
+        const auto bad = tasks::validate_task_entry(entry);
+        CHECK_FALSE(bad.ok);
+        CHECK(bad.field == "gui." + section);
+        CHECK(bad.reason == "invalid_type");
+
+        entry["gui"]["future"] = 42;
+        entry["gui"][section] = { { "future", { 1, 2 } } };
+        for (const auto& [key, value] : defaults.items()) {
+            CAPTURE(key);
+            auto edited = entry;
+            auto& flag = edited["gui"][section][key];
+            flag = !value.get<bool>();
+            const auto valid = tasks::validate_task_entry(edited);
+            REQUIRE(valid.ok);
+            CHECK(valid.normalized == edited);
+            auto effective = defaults;
+            effective[key] = flag;
+            CHECK(read(valid.normalized) == effective);
+
+            // 总开关缺省关闭时也要校验购买目标。
+            flag = "true";
+            const auto invalid = tasks::validate_task_entry(edited);
+            CHECK_FALSE(invalid.ok);
+            CHECK(invalid.field == "gui." + section + "." + key);
+            CHECK(invalid.reason == "invalid_type");
+            edited["type"] = "Fight";
+            CHECK(tasks::validate_task_entry(edited).normalized == edited);
+        }
+    };
+    check("Mall", "mall", { { "credit_fight_once_a_day", true }, { "visit_friends_once_a_day", false } },
+        tasks::mall_gui_switches);
+    const json award_defaults = json::parse(R"({
+        "green_ticket_store":false,"green_ticket_floor1":true,
+        "green_ticket_floor2_headhunting_permit":true,"green_ticket_floor2_recruitment_permit":true,
+        "yellow_ticket_store":false,"yellow_ticket_headhunting_permit":true,
+        "yellow_ticket_module_data_block":true,"red_ticket_store":false
+    })");
+    check("Award", "award", award_defaults, tasks::award_gui_switches);
+}
+
+TEST_CASE("Mall / Award GUI 整队、单项与配置读写：清除误填的 GUI 参数，错误不落盘")
+{
+    using nlohmann::json;
+    TempDir tmp;
+    const auto file = tmp.path / "maaweb.json";
+    cfg::ConfigStore store { file };
+    REQUIRE(store.load_and_init().ok);
+    std::unique_ptr<core::MaaCoreAdapter> adapter;
+    tasks::TaskRunTracker tracker;
+    TaskApiFixture fixture(tmp.path, store, adapter, tracker);
+    auto& api = fixture.api;
+    auto queue = json::parse(R"([
+        {"type":"Mall","enabled":true,"params":{"credit_fight":true,"future":1},
+         "gui":{"mall":{"credit_fight_once_a_day":false,"future":2}}},
+        {"type":"Award","enabled":true,"params":{"mail":true,"green_ticket_floor1":true,"future":3},
+         "gui":{"award":{"green_ticket_floor1":false,"green_ticket_floor2_recruitment_permit":true},"future":4}}
+    ])");
+    auto incoming = queue;
+    incoming[0]["params"].update(json::parse(R"({"gui":{},"records":{},"visit_friends_once_a_day":true,
+        "credit_fight_once_a_day":true,"CreditFightLastTime":"old","VisitFriendsOnceADay":false})"));
+    incoming[1]["params"].update(json::parse(R"({"gui":{},"records":{},"green_ticket_store":true,
+        "yellow_ticket_store":true,"red_ticket_store":true,"YellowTicketStoreLastDate":"old","RedTicketStore":true})"));
+    REQUIRE(api.put_tasks(json { { "queue", incoming } }.dump()).status == 200);
+    CHECK(json::parse(api.get_tasks().body).at("queue") == queue);
+    CHECK(json::parse(read_text(file)).at("task_queue") == queue);
+
+    const auto single = api.put_task_params(1,
+        R"({"params":{"red_ticket_store":true,"red_ticket_module_data_block":false}})");
+    REQUIRE(single.status == 200);
+    queue[1]["params"] = { { "red_ticket_module_data_block", false } };
+    CHECK(json::parse(single.body).at("entry") == queue[1]);
+    const auto before = read_text(file);
+    CHECK(json::parse(before).at("task_queue") == queue);
+
+    const auto rejected = [&](const http::ApiReply& reply, int index, const char* field) {
+        REQUIRE(reply.status == 400);
+        const json params = { { "index", index }, { "field", field }, { "reason", "invalid_type" } };
+        CHECK(json::parse(reply.body) == json { { "error", "invalid_task_entry" }, { "params", params } });
+        CHECK(read_text(file) == before);
+        CHECK(store.document() == json::parse(before));
+    };
+    rejected(api.put_task_params(1, R"({"params":{"red_ticket_module_data_block":null}})"),
+        1, "params.red_ticket_module_data_block");
+    queue[1]["gui"]["award"]["yellow_ticket_store"] = 0;
+    rejected(api.put_tasks(json { { "queue", queue } }.dump()), 1, "gui.award.yellow_ticket_store");
+    auto doc = store.document();
+    doc["task_queue"][0]["gui"]["mall"]["visit_friends_once_a_day"] = nullptr;
+    rejected(api.put_config(doc.dump()), 0, "gui.mall.visit_friends_once_a_day");
 }
 
 TEST_CASE("Infrast GUI 保留可选偏好和未知字段，周排班沿用 Fight 的 ISO 星期范围")

@@ -39,6 +39,10 @@ EntryValidation validate_task_entry(const nlohmann::json& entry,
     const TaskContext& context = TaskContext { },
     UnknownTaskType unknown = UnknownTaskType::Reject);
 
+// 读取已规范化条目的有效偏好，仅返回已知开关。默认值不写回配置或 core 参数。
+nlohmann::json mall_gui_switches(const nlohmann::json& entry);
+nlohmann::json award_gui_switches(const nlohmann::json& entry);
+
 // 整队列校验：输入须为数组；允许空、允许重复 type、保留顺序。
 struct QueueValidation {
     bool ok = true;

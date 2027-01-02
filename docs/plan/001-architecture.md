@@ -219,7 +219,10 @@ core 回调只调用 `EventBus::publish_raw(msg, details_json)` 拷贝并无锁�
   - 开启周排班后，常规、轮换、自定义模式均按客户端游戏历星期判断。整队、单次、从此处启动以及预览先判断排班，仅对本次执行的条目解析方案文件。启动时跳过整条任务会发布 `info` 级 `subtask`，`kind` 为 `infrast_skipped_weekly_schedule`，`params.index` 保留原下标。运行中修改活动条目的排班开关或星期数组返回 `409 task_params_rejected`。
   - 自定义模式下，`plan_auto: true` 由 [daemon](../../webui/src/tasks/infrast.cpp) 按本机墙钟分钟匹配 `plans[].period`。起止分钟均含在内，重叠时按文件顺序取首个命中。若无时段或全部未命中，仍执行首项，启动时发布 `warning` 级 `infrast_plan_fallback`，含原队列下标。预览只返回决策。
   - 自动选班时忽略已有的整数 `params.plan_index`，只在本轮 `overrides.plan_index` 中记录所选下标。运行中锁定自动选班状态、方案文件及原下标（含缺省），热更新和回滚沿用启动时的选择。手动模式（`plan_auto` 缺省或为假）仍校验下标范围，缺省下标为 0。
-- Mall 的 `gui.mall` 与 Award 的 `gui.award`（[027](027-schedule-kernel.md) P2）：`credit_fight_once_a_day`（默认 `true`）、`visit_friends_once_a_day`（默认 `false`）与 `{green,yellow,red}_ticket_store` 及子项只是门控输入，不直接下发 core；`records` 存游戏历键（`yj_day` / `yj_month` / `iso_week`）+ `client_type` + `at_ms`，由 daemon 独占写。
+- Mall 的 `gui.mall` 与 Award 的 `gui.award` 均为可选对象。[队列校验](../../webui/src/tasks/task_queue.cpp)只检查本任务的已知开关，要求布尔值。空段省略，未知字段透传，读取偏好时才应用默认值。
+  - Mall 的 `credit_fight_once_a_day` 默认 `true`，`visit_friends_once_a_day` 默认 `false`。
+  - Award 的 `green_ticket_store`、`yellow_ticket_store`、`red_ticket_store` 默认关闭。绿票的 `green_ticket_floor1`、`green_ticket_floor2_headhunting_permit`、`green_ticket_floor2_recruitment_permit` 和黄票的 `yellow_ticket_headhunting_permit`、`yellow_ticket_module_data_block` 默认开启。关闭商店或第一层仍保留子项偏好。红票没有独立子项。
+  - [参数描述符](../../webui/src/tasks/task_registry.cpp)中的五个同名购买键与 `red_ticket_module_data_block` 均为可选布尔值，core 默认 `false`，`runtime_editable=false`。规范化会移除误填到 `params` 的 `gui`、`records`、每日开关、商店总开关和对应 WPF 时间字段。当前仅显式写入 `params` 的购买参数会传给 core，GUI 偏好不触发兑换。每日与月度门控、执行记录仍待 [M5.2](002-mvp.md) 后续实现。
 - `Recruit.select`、`confirm` 必填、允许空数字数组；`times` 为非负整数；`recruitment_time` 的 `"3"` 至 `"6"` 键如存在必须是整数分钟。新建任务的 WPF 初值由前端设置，旧条目不补写。误填到 Recruit `params` 的 `gui`、`PreferTagEnabled`、`PreserveTagEnabled`、`Level3RecruitmentPermitReserveEnabled` 在规范化时移除。`params.expedite` 仅本轮有效、不落盘，规范化时移除（旧配置持久化值不生效）；`POST /api/start` 可带 `recruit_expedite_once:[{index,entry}]`，仅接受本次选区内匹配已保存条目快照的 Recruit，追加时注入 `expedite:true`，自动连接沿用启动时的选区快照，运行中热更新与回滚继续携带本轮值，取消或失败后需重新勾选。序列化对账见 [011 P2.1](archive/011-taskqueue-parity-completed.md#p21-recruit-自动公招)。
 
 ### 理智作战（011 P2.3）
