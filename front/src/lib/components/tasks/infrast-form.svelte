@@ -51,7 +51,7 @@
 
 	const descriptor = $derived(tasksSession.descriptorFor(entry.type));
 	const mode = $derived(modeOf(entry));
-	/** mode / facility / filename / plan_index 运行中不可热更，core 只在非运行态读取。 */
+	/** 模式、设施、方案和周排班在启动时确定。 */
 	const nextRunLocked = $derived(running);
 
 	function withCurrent(values: readonly unknown[], current: unknown): unknown[] {
@@ -305,18 +305,22 @@
 		{/if}
 
 		<Field.FieldSeparator />
-		<Field.FieldSet class="gap-2">
-			{@render check(
-				'TaskQueue.UseWeeklySchedule',
-				weekly,
-				toggleWeekly,
-				'TaskQueue.UseWeeklySchedule.Tip'
-			)}
+		<Field.FieldSet class="gap-2" data-disabled={nextRunLocked}>
+			<Field.FieldLegend variant="label">
+				{@render check(
+					'TaskQueue.UseWeeklySchedule',
+					weekly,
+					toggleWeekly,
+					'TaskQueue.UseWeeklySchedule.Tip',
+					nextRunLocked
+				)}
+			</Field.FieldLegend>
 			{#if weekly}
 				<div class="flex flex-wrap gap-3">
 					{#each WEEK as day (day)}
 						<Field.FieldLabel>
 							<Checkbox
+								disabled={nextRunLocked}
 								checked={days.includes(day)}
 								onCheckedChange={(on: boolean) => toggleDay(day, on)}
 							/>{weekday(day)}
@@ -324,7 +328,6 @@
 					{/each}
 				</div>
 			{/if}
-			<Field.FieldDescription>{t('Web.Infrast.WeeklyNotEnforced')}</Field.FieldDescription>
 		</Field.FieldSet>
 	{/if}
 </Field.FieldGroup>

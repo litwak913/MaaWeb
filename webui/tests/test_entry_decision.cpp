@@ -1,4 +1,5 @@
 #include "core/core_stub.h"
+#include "schedule/game_calendar.h"
 #include "tasks/entry_decision.h"
 #include "tasks/queue_control.h"
 #include "tasks/task_executor.h"
@@ -65,6 +66,64 @@ TEST_CASE("EntryDecision：按选区请求资源，保留原下标、跳过原�
     const auto enough = tasks::evaluate_selection(queue, selection, catalog, depot);
     CHECK(enough.at(0).skip == "fight_inventory_enough");
     CHECK(enough.at(0).level == "info");
+}
+
+TEST_CASE("EntryDecision：基建按客户端游戏日排班，跨 04:00 重新评估并只锁定排班输入")
+{
+    using namespace std::chrono;
+    const sys_time<milliseconds> reset = sys_days { 2027y / January / 4 } + 11h;
+    const auto monday = reset.time_since_epoch().count();
+    const Json queue = Json::parse(R"([
+        {"type":"Infrast","enabled":true,"params":{"facility":["Mfg"]},
+         "gui":{"infrast":{"use_weekly_schedule":true,"weekly_schedule":[3,1]}}},
+        {"type":"Infrast","enabled":true,"params":{"facility":["Mfg"],"mode":20000},
+         "gui":{"infrast":{"use_weekly_schedule":true,"weekly_schedule":[7]}}},
+        {"type":"Infrast","enabled":true,"params":{"facility":["Mfg"],"mode":10000,"filename":"missing"},
+         "gui":{"infrast":{"use_weekly_schedule":true,"weekly_schedule":[]}}},
+        {"type":"Infrast","enabled":true,"params":{"facility":["Mfg"]},
+         "gui":{"infrast":{"use_weekly_schedule":true}}},
+        {"type":"Infrast","enabled":true,"params":{"facility":["Mfg"]},
+         "gui":{"infrast":{"use_weekly_schedule":false,"weekly_schedule":[]}}},
+        {"type":"Infrast","enabled":true,"params":{"facility":["Mfg"]}}
+    ])");
+    const auto needs = tasks::decision_needs(queue, { });
+    CHECK_FALSE(needs.catalog);
+    CHECK_FALSE(needs.depot);
+    const auto evaluate = [&](std::int64_t now, std::string_view client) {
+        const Json calendar = { { "now", now }, { "client_type", client },
+            { "day_of_week", maaweb::webui::schedule::yj_day_of_week(now, client) } };
+        return tasks::evaluate_selection(queue, { }, calendar, { });
+    };
+    const auto before = evaluate(monday - 1, "YoStarEN");
+    CHECK(before.at(0).skip == "infrast_skipped_weekly_schedule");
+    CHECK(before.at(0).next_due_at == monday);
+    CHECK(before.at(1).skip.empty());
+    CHECK(before.at(1).next_due_at == (reset + days { 6 }).time_since_epoch().count());
+    CHECK(before.at(2).skip == "infrast_skipped_weekly_schedule");
+    CHECK_FALSE(before.at(2).next_due_at);
+    CHECK(before.at(3).skip.empty());
+    CHECK(before.at(3).next_due_at == monday);
+    for (const auto i : { 4, 5 }) {
+        CHECK(before.at(i).skip.empty());
+        CHECK_FALSE(before.at(i).next_due_at);
+    }
+    CHECK(evaluate(monday - 1, "Official").at(0).skip.empty());
+    const auto after = evaluate(monday, "YoStarEN");
+    CHECK(after.at(1).skip == "infrast_skipped_weekly_schedule");
+    const auto& run = after.at(0);
+    CHECK(run.skip.empty());
+    CHECK(run.next_due_at == (reset + days { 2 }).time_since_epoch().count());
+    CHECK(run.overrides.empty());
+    auto changed = queue.at(0);
+    changed["gui"]["infrast"]["future"] = true;
+    changed["params"]["threshold"] = 0.5;
+    CHECK(run.accepts(changed));
+    changed["gui"]["infrast"]["weekly_schedule"] = { 1 };
+    CHECK_FALSE(run.accepts(changed));
+    changed = queue.at(0);
+    changed["gui"]["infrast"]["use_weekly_schedule"] = false;
+    CHECK_FALSE(run.accepts(changed));
+    CHECK_FALSE(after.at(5).accepts(queue.at(0)));
 }
 
 TEST_CASE("EntryDecision：当前关保留空值或缺席，已过期的主关可显式回退")

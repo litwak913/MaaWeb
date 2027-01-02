@@ -152,7 +152,7 @@ export interface InfrastRoom {
  * 基建界面偏好（不发送给 core）：
  * - rooms：完整房间表，params.facility 由其启用项按序投影；
  * - plan_auto：自定义方案按 period 自动选择（对齐 WPF PlanSelect = -1）；
- * - use_weekly_schedule / weekly_schedule：每周排班，目前仅存储（daemon 跳过逻辑未实现）。
+ * - use_weekly_schedule / weekly_schedule：按游戏日执行，ISO 周一至周日为 1–7，缺省全选。
  */
 export interface InfrastGui {
 	rooms?: InfrastRoom[];

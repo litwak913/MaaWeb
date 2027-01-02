@@ -5,6 +5,7 @@
 #include "http/http_reply.h"
 #include "main/version.h"
 #include "recognition/recognition_store.h"
+#include "schedule/game_calendar.h"
 #include "schedule/preview.h"
 #include "tasks/connect_request.h"
 #include "tasks/entry_decision.h"
@@ -162,16 +163,6 @@ namespace {
         if (!parse_overrides(request, queue, selection, stones))
             return error_reply(400, "invalid_start_request");
 
-        // 只校验副本，追加前由 start_task_queue 再次解析为绝对路径。
-        for (std::size_t i = 0; i < queue.size(); ++i) {
-            if (!tasks::in_start_selection(queue, selection, i) || queue.at(i).at("type") != "Infrast")
-                continue;
-            auto params = queue.at(i).at("params");
-            if (const auto failure = tasks::normalize_infrast_params(params, ctx.infrast_resolver)) {
-                spdlog::warn("基建方案无效 index={} field={} reason={}", i, failure->field, failure->reason);
-                return error_reply(409, "infrast_plan_unavailable", { { "index", i } });
-            }
-        }
         plan.context = { config::doc_client_type(doc), config::doc_is_pc_connection(doc) };
         const auto& client = plan.context.client_type;
         const auto needs = tasks::decision_needs(queue, selection);
@@ -199,8 +190,26 @@ namespace {
                 || current.value("connection", Json()) != doc.value("connection", Json()))
                 return error_reply(409, "task_structure_locked");
         }
-        plan.now = needs.catalog ? catalog.at("now").get<std::int64_t>() : util::system_now_ms();
+        if (needs.catalog) {
+            plan.now = catalog.at("now").get<std::int64_t>();
+        } else {
+            // 仅基建排班无需加载关卡或等待活动源，沿用预览与日志的同一时刻。
+            plan.now = util::system_now_ms();
+            catalog = { { "now", plan.now }, { "client_type", client },
+                { "day_of_week", schedule::yj_day_of_week(plan.now, client) } };
+        }
         selection.decisions = tasks::evaluate_selection(queue, selection, catalog, depot, stones);
+
+        // 只校验本轮要执行的方案副本，追加前由 start_task_queue 再次解析为绝对路径。
+        for (const auto& [i, decision] : selection.decisions) {
+            if (!decision.skip.empty() || queue.at(i).at("type") != "Infrast")
+                continue;
+            auto params = queue.at(i).at("params");
+            if (const auto failure = tasks::normalize_infrast_params(params, ctx.infrast_resolver)) {
+                spdlog::warn("基建方案无效 index={} field={} reason={}", i, failure->field, failure->reason);
+                return error_reply(409, "infrast_plan_unavailable", { { "index", i } });
+            }
+        }
         return std::nullopt;
     }
 

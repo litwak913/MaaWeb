@@ -1195,6 +1195,84 @@ TEST_CASE("识别工具：自动连接期间保留身份、互斥，固定公招
     CHECK(h.store.document() == before);
 }
 
+TEST_CASE("Infrast：整队、单次和从此处均按周排班跳过，预览静默且不解析跳过项的方案")
+{
+    using Json = nlohmann::json;
+    Harness h;
+    h.set_connection(connection_doc("127.0.0.1:5555"));
+    // 模拟已保存的文件后来被移走。无 Fight 时不应加载关卡目录。
+    h.now_ms = [] {
+        FAIL("基建周排班不需要关卡快照");
+        return 0LL;
+    };
+    auto queue = Json::parse(R"([
+        {"type":"Award"},
+        {"type":"Infrast","params":{"mode":10000,"facility":["Mfg"],"filename":"builtin/missing.json"},
+         "gui":{"infrast":{"use_weekly_schedule":true,"weekly_schedule":[]}}},
+        {"type":"Infrast","params":{"facility":["Mfg"]},"gui":{"infrast":{"use_weekly_schedule":true}}}
+    ])");
+    auto logs = Json::array();
+    auto ctx = h.context();
+    ctx.publish_skip = [&](const Json& payload) { logs.push_back(payload); };
+    http::HttpServerConfig api;
+    http::bind_control_api(api, ctx);
+    std::string mode = "all";
+    SUBCASE("整队自动连接") { h.coordinator->start(); }
+    SUBCASE("已连接，从此处运行")
+    {
+        mode = "from_here";
+        REQUIRE(h.stub->async_connect({ "adb", "127.0.0.1:5555" }) > 0);
+        REQUIRE(eventually_true([&] { return h.stub->connected(); }));
+    }
+    SUBCASE("单次运行忽略禁用状态，仍遵守排班，全部跳过不发起连接")
+    {
+        mode = "once";
+        queue[1]["enabled"] = false;
+    }
+    REQUIRE(h.store.apply_task_queue(queue).ok);
+    const auto before = h.store.document();
+    const auto preview = api.get_schedule_preview(mode, mode == "all" ? "" : "1");
+    REQUIRE(preview.status == 200);
+    const auto result = Json::parse(preview.body);
+    CHECK(result.at("all_skipped") == (mode == "once"));
+    const auto& entries = result.at("entries");
+    const auto position = mode == "all" ? 1 : 0;
+    const auto& skipped = entries.at(position);
+    CHECK(skipped.at("index") == 1);
+    CHECK(skipped.at("run") == false);
+    CHECK(skipped.at("skip") == "infrast_skipped_weekly_schedule");
+    CHECK(skipped.at("level") == "info");
+    CHECK(skipped.at("next_due_at").is_null());
+    CHECK(logs.empty());
+
+    const auto start = api.start(mode == "all" ? "" : Json { { "mode", mode }, { "index", 1 } }.dump());
+    REQUIRE(logs.size() == 1);
+    CHECK(logs[0].at("task_chain") == "Infrast");
+    CHECK(logs[0].at("task_id") == 0);
+    CHECK(logs[0].at("kind") == skipped.at("skip"));
+    CHECK(logs[0].at("level") == skipped.at("level"));
+    CHECK(logs[0].at("params") == Json { { "index", 1 } });
+    CHECK(h.store.document() == before);
+    const auto body = Json::parse(start.body);
+    if (mode == "once") {
+        CHECK(start.status == 409);
+        CHECK(body.at("error") == "no_runnable_tasks");
+        CHECK_FALSE(h.coordinator->pending());
+        CHECK(h.stub->appended_types().empty());
+        return;
+    }
+    REQUIRE(start.status == 202);
+    CHECK(body.at("started") == (mode == "from_here"));
+    CHECK(body.at("skipped_indices") == Json::array({ 1 }));
+    CHECK(body.at("decisions").at(position).at("skip") == skipped.at("skip"));
+    CHECK(entries.back().at("next_due_at") == result.at("yj").at("next_day_at"));
+    REQUIRE(eventually_true([&] { return !h.log.by_type("completed").empty(); }));
+    const auto expected = mode == "all" ? std::vector<std::string> { "Award", "Infrast" }
+                                        : std::vector<std::string> { "Infrast" };
+    CHECK(h.stub->appended_types() == expected);
+    CHECK(h.log.by_type("task_chain").back().at("index") == 2);
+}
+
 TEST_CASE("Infrast：写入规范化、启动预检、绝对路径下发与运行中改参")
 {
     using Json = nlohmann::json;

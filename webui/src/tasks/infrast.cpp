@@ -12,6 +12,19 @@ namespace {
 
     using Json = nlohmann::json;
 
+    Json locked_fields(const Json& entry)
+    {
+        auto fields = Json::object();
+        if (!entry.contains("gui") || !entry.at("gui").contains("infrast"))
+            return fields;
+        const auto& gui = entry.at("gui").at("infrast");
+        for (const auto* key : { "use_weekly_schedule", "weekly_schedule" }) {
+            if (gui.contains(key))
+                fields[key] = gui.at(key);
+        }
+        return fields;
+    }
+
     ParamFailure normalize_rooms(Json& infrast, const Json& params)
     {
         const auto rooms = infrast.find("rooms");
@@ -112,6 +125,29 @@ ParamFailure normalize_infrast_gui(Json& gui, const Json& params)
         gui.erase(infrast);
     }
     return { };
+}
+
+EntryDecision resolve_infrast(const Json& entry, const Json& calendar)
+{
+    EntryDecision decision;
+    auto fields = locked_fields(entry);
+    if (fields.value("use_weekly_schedule", false)) {
+        static const Json every_day = { 1, 2, 3, 4, 5, 6, 7 };
+        const auto& days = fields.contains("weekly_schedule") ? fields.at("weekly_schedule") : every_day;
+        const auto gate = schedule::weekly_gate(days, calendar);
+        decision.next_due_at = gate.next_due_at;
+        if (!gate.run) {
+            decision.skip = "infrast_skipped_weekly_schedule";
+            return decision;
+        }
+    }
+    decision.locked["infrast"] = std::move(fields);
+    return decision;
+}
+
+bool accepts_infrast(const Json& locked, const Json& entry)
+{
+    return locked == locked_fields(entry);
 }
 
 std::optional<InfrastParamFailure> normalize_infrast_params(nlohmann::json& params,

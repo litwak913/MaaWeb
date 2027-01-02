@@ -1,11 +1,9 @@
 #include "tasks/fight.h"
 
 #include "resources/stage_catalog.h"
-#include "schedule/game_calendar.h"
 #include "schedule/rule.h"
 
 #include <algorithm>
-#include <chrono>
 #include <climits>
 #include <regex>
 
@@ -52,22 +50,6 @@ namespace {
             result["allow_use_stone_save"] = gui.value("allow_use_stone_save", false);
         }
         return result;
-    }
-
-    // 从明天开始计算，若仅勾选今天，则下一次命中是下周同一天。
-    std::optional<std::int64_t> next_weekly_day(const Json& weekdays, int today, const Json& catalog)
-    {
-        using namespace std::chrono;
-        if (weekdays.empty() || !catalog.contains("now"))
-            return std::nullopt;
-        const auto tomorrow = schedule::next_yj_day_ms(
-            catalog.at("now").get<std::int64_t>(), catalog.value("client_type", "Official"));
-        for (int offset = 0; offset < 7; ++offset) {
-            const int day = (today + offset) % 7 + 1;
-            if (std::find(weekdays.begin(), weekdays.end(), day) != weekdays.end())
-                return tomorrow + duration_cast<milliseconds>(days { offset }).count();
-        }
-        return std::nullopt;
     }
 
     std::string upper(std::string s)
@@ -218,9 +200,9 @@ FightRun resolve_fight(const Json& entry, const Json& catalog, const Json& depot
     const auto& params = entry.at("params");
     const int day = catalog.at("day_of_week");
     if (gui.value("use_weekly_schedule", false) && gui.contains("weekly_schedule")) {
-        const auto& days = gui.at("weekly_schedule");
-        run.next_due_at = next_weekly_day(days, day, catalog);
-        if (std::find(days.begin(), days.end(), day) == days.end()) {
+        const auto gate = schedule::weekly_gate(gui.at("weekly_schedule"), catalog);
+        run.next_due_at = gate.next_due_at;
+        if (!gate.run) {
             run.skip = "fight_skipped_weekly_schedule";
             return run;
         }

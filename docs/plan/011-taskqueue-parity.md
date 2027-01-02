@@ -52,9 +52,9 @@
 
 ### P2.2 Infrast 基建换班
 
-[基建表单与验收记录](archive/011-taskqueue-parity-completed.md#p22-infrast-基建换班)已归档。当前周排班只保存配置，方案时段仍由前端解析。
+[基建表单与验收记录](archive/011-taskqueue-parity-completed.md#p22-infrast-基建换班)已归档。[周排班](002-mvp.md)已按游戏日生效，运行中锁定，跳过原因见 `Infrast.SkippedWeeklySchedule` 日志。
 
-> 待办：daemon 侧每周排班跳过与 `Infrast.SkippedWeeklySchedule` 日志（需任务级 GUI 字段 + 启动预检 + 运行中锁定）；方案完成后自动轮换与远程控制回写（[P2.5](#p25-任务级-gui-状态与执行记录cleartaskdata)）；设施拖拽排序（可选）。其中每周排班跳过与方案时段 daemon 解析由 [027](027-schedule-kernel.md) P1 覆盖（已推翻 [023](023-resource-data-api-parity.md) 的前端解析决定，见 [000](000-overview.md) D27）。
+> 待办：方案时段由前端解析迁至 daemon（[027](027-schedule-kernel.md) P1，见 [000](000-overview.md) D27）；方案完成后自动轮换与远程控制回写（[P2.5](#p25-任务级-gui-状态与执行记录cleartaskdata)）；设施拖拽排序（可选）。
 
 ### P2.3 Fight 理智作战
 

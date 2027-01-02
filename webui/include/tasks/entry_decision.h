@@ -16,7 +16,7 @@ struct EntryDecision {
     std::string skip; // 非空时不追加，值为稳定的日志 kind
     std::string level = "info";
     nlohmann::json overrides = nlohmann::json::object();
-    // locked.params 保存被门控参数的配置值，locked.fight 保存选关、排班等输入。
+    // locked.params 保存被门控参数的配置值，locked.fight / infrast 保存选关、排班等输入。
     nlohmann::json locked = nlohmann::json::object();
     std::optional<std::int64_t> next_due_at; // Unix 毫秒
     std::optional<std::int64_t> next_change_at;
@@ -53,6 +53,7 @@ struct DecisionNeeds {
 DecisionNeeds decision_needs(const nlohmann::json& queue, const StartSelection& selection);
 
 // 仅使用规范化队列与传入的快照，按原下标返回选区内每一项的决策，不读取资源或修改配置。
+// 无 Fight 时 catalog 只需游戏历字段 now、client_type 和 day_of_week。
 EntryDecisions evaluate_selection(const nlohmann::json& queue, const StartSelection& selection,
     const nlohmann::json& catalog, const nlohmann::json& depot,
     const std::map<std::size_t, int>& stone_once = { });

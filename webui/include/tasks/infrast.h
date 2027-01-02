@@ -1,5 +1,6 @@
 #pragma once
 
+#include "tasks/entry_decision.h"
 #include "tasks/task_registry.h"
 
 #include <cstddef>
@@ -12,6 +13,10 @@ namespace maaweb::webui::tasks {
 
 // params 已通过任务描述符校验。房间表与 facility 失配时清除旧表，前端按参数重新派生。
 ParamFailure normalize_infrast_gui(nlohmann::json& gui, const nlohmann::json& params);
+
+// 三种基建模式都先按游戏日判断是否执行，方案文件仅在命中后解析。
+EntryDecision resolve_infrast(const nlohmann::json& entry, const nlohmann::json& calendar);
+bool accepts_infrast(const nlohmann::json& locked, const nlohmann::json& entry);
 
 // core InfrastTask::Mode::Custom；其余模式 core 忽略 filename / plan_index，不做校验。
 inline constexpr long long kInfrastModeCustom = 10000;

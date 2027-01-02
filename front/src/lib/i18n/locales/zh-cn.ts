@@ -376,6 +376,7 @@ export const zhCn = {
 	'Mall.ForceShoppingIfCreditFull': '信用溢出时无视黑名单',
 	'Mall.CreditFight': '借助战打 OF-1 赚信用',
 	'Infrast.Mode': '基建模式',
+	'Infrast.SkippedWeeklySchedule': '周计划今日未勾选',
 	'Infrast.FacilitySelection': '换班设施',
 	'Infrast.DroneUsage': '无人机用途',
 	'Infrast.DormThreshold': '基建工作心情阈值',
@@ -780,7 +781,6 @@ export const zhCn = {
 	'Web.Infrast.FacilityOrderHint': '数字为执行顺序，可用上下按钮调整；至少选择一项。',
 	'Web.Infrast.RotationSkipped': '轮换模式不执行',
 	'Web.Infrast.NormalOnlyHint': '菲亚梅塔心情恢复与跨设施组合仅在常规模式下生效，当前模式已隐藏。',
-	'Web.Infrast.WeeklyNotEnforced': '每周排班当前仅保存配置，尚未在启动时按星期跳过任务。',
 	'Web.Task.Field.SquadPlaceholder': '分队名称（如 特勤分队、高规格分队）',
 	'Web.Tasks.StructureLockedTitle': '队列结构已锁定',
 	'Web.Tasks.StructureLockedDescription':
@@ -823,6 +823,7 @@ export const zhCn = {
 	'Web.Log.Infrast.Product.Chip': '双芯片',
 	'Web.Log.Infrast.Product.Money': '龙门币',
 	'Web.Log.Infrast.Product.SyntheticJade': '合成玉',
+	'Web.Log.Infrast.Skipped': '跳过第 {position} 项基建换班，{reason}',
 	'Web.Log.Infrast.ProductMismatch': '当前产物「{product}」与配置不符',
 	'Web.Log.Infrast.ProductChanged': '产物已切换为「{product}」',
 	'Web.Log.Infrast.ProductError': '{message}（{product}）',

@@ -1,6 +1,7 @@
 #include "tasks/entry_decision.h"
 
 #include "tasks/fight.h"
+#include "tasks/infrast.h"
 
 namespace maaweb::webui::tasks {
 using Json = nlohmann::json;
@@ -8,6 +9,8 @@ using Json = nlohmann::json;
 bool EntryDecision::accepts(const Json& entry) const
 {
     if (const auto fight = locked.find("fight"); fight != locked.end() && !accepts_fight(*fight, entry))
+        return false;
+    if (const auto infrast = locked.find("infrast"); infrast != locked.end() && !accepts_infrast(*infrast, entry))
         return false;
     if (const auto fields = locked.find("params"); fields != locked.end()) {
         const auto& params = entry.at("params");
@@ -66,6 +69,8 @@ EntryDecisions evaluate_selection(const Json& queue, const StartSelection& selec
             const auto stone = stone_once.find(i);
             const auto run = resolve_fight(entry, catalog, depot, stone == stone_once.end() ? 0 : stone->second);
             decisions.emplace(i, run.decision(entry.at("params")));
+        } else if (entry.at("type") == "Infrast") {
+            decisions.emplace(i, resolve_infrast(entry, catalog));
         } else {
             decisions.try_emplace(i);
         }

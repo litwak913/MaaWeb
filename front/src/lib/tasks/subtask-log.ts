@@ -297,6 +297,10 @@ export function formatSubtask(entry: LogEntry): string {
 			return formatProduct(entry);
 		case 'infrast_recycle_product':
 			return formatRecycleProducts(entry);
+		case 'infrast_skipped_weekly_schedule':
+			return isCount(params.index)
+				? t('Web.Log.Infrast.Skipped', { position: params.index + 1, reason: tm(message) })
+				: tm(message);
 		case 'infrast_training_completed':
 		case 'infrast_training_time_left':
 			return formatTraining(entry);

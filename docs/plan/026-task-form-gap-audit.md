@@ -4,7 +4,7 @@
 > 现状：MaaWeb `front/src/lib/components/tasks/*`、`front/src/lib/tasks/*`、`front/src/lib/api/tasks.svelte.ts`、`webui/src/tasks/task_registry.cpp`、`webui/src/tasks/task_queue.cpp`、`webui/src/tasks/task_executor.cpp`。
 > 关联：[一键长草页对齐计划](011-taskqueue-parity.md)、[任务配置与设置联动](013-task-settings-linkage.md)、[全局设置](018-global-settings-parity.md)、[资源接口（二）](023-resource-data-api-parity.md)、[日志展示](012-subtask-log-parity.md)、[工具箱](017-toolbox-parity.md)、[架构说明](001-architecture.md)、[统一日程内核](027-schedule-kernel.md)。
 > 本文是 2026 年底至 2027-01-02 实现的逐表单对照审计快照，不改变 [011](011-taskqueue-parity.md) 的优先级裁决；[011](011-taskqueue-parity.md) 已记录为有意取舍的项在此标注「取舍」，其余均为当前代码真实缺口。本文只记录现状与建议排序，落地前仍按 [002](002-mvp.md) 流程移入里程碑并补验收标准。
-> **覆盖说明（2027-01-02）**：P1.1 / P1.2 / P1.6 由 [027](027-schedule-kernel.md) 统一覆盖（基建周排班生效、方案时段改由 daemon 按本机墙钟解析、Mall 每日与 Award 月度执行记录），落地后这三条改为已关闭；P1.2 的「取舍说明」已随 [023](023-resource-data-api-parity.md) 契约重开而失效（见 [000](000-overview.md) D27）。P1.3（Recruit 加急许可语义）、P1.4（StartUp 客户端/PC 门控）与 P1.7（未知任务类型加载降级）已于 2027-01-02 修复，详见[已关闭问题与对齐摘要](archive/026-task-form-gap-audit-closed.md)。
+> **覆盖说明（2027-01-02）**：P1.2 / P1.6 由 [027](027-schedule-kernel.md) 统一覆盖（方案时段改由 daemon 按本机墙钟解析、Mall 每日与 Award 月度执行记录）。P1.2 的「取舍说明」已随 [023](023-resource-data-api-parity.md) 契约重开而失效（见 [000](000-overview.md) D27）。P1.1（基建周排班）、P1.3（Recruit 加急许可语义）、P1.4（StartUp 客户端/PC 门控）与 P1.7（未知任务类型加载降级）已于 2027-01-02 修复，详见[已关闭问题与对齐摘要](archive/026-task-form-gap-audit-closed.md)。
 
 ## 总览
 
@@ -12,7 +12,7 @@
 | --- | --- | --- | --- |
 | Fight 理智作战 | 主体完整 | 第三方上报全局化、运行中锁定矩阵、目标库存同轮更新、部分联动/默认值/文案 | P2 |
 | Recruit 自动公招 | 主体完整（加急许可已一次性化） | 上报全局化、`expedite_times` 序列化、范围校验 | P2 |
-| Infrast 基建换班 | 表单完整，已接入 GUI 后端校验 | 周排班不生效、方案时间轮换可靠性、完成后自动轮换、菲亚梅塔槽位左移 | **P1** |
+| Infrast 基建换班 | 表单完整，周排班已生效 | 方案时间轮换可靠性、完成后自动轮换、菲亚梅塔槽位左移 | **P1** |
 | Mall 信用交易所 | 基础字段 | 「仅一次/天」开关与记录、优先/黑名单默认值、编队 0–4 下拉、客户端默认黑名单、跨 Fight 联动 | P1/P2 |
 | Award 领取奖励 | 基础 7 项 | 凭证交易所月度兑换整套缺失、`recruit` 标签错误、危险选项确认、月度记录回写 | P2 |
 | Roguelike 肉鸽 | 仅 descriptor 级 | 开局干员 1/2/3 号位、分队/职业组/收藏品/密文板/黑流结构化表单、条件序列化与默认值 | P1/P2 |
@@ -26,14 +26,6 @@
 | PostAction 后处理 | **整套缺失** | 配置、面板、执行链全无；注意实际持久化为 `Gui.PostActions` 位标志 | P3 |
 
 ## P1 · 行为正确性与不可用问题
-
-### P1.1 Infrast 周排班不生效
-
-- 现状：`gui.infrast.use_weekly_schedule` / `weekly_schedule` 仅存储；`infrast-form.svelte:307-328` 明示「暂未在启动时生效」；`task_executor.cpp:102-149` 只有 Fight 的周计划跳过分支，没有 Infrast 跳过与 `Infrast.SkippedWeeklySchedule` 日志。
-- 上游：`InfrastTaskUserControlModel.cs:363-397,736-740`；`Res/Localizations/zh-cn.xaml:1446`。
-- MaaWeb 依据：`front/src/lib/api/types.ts:144-155`、`front/src/lib/tasks/infrast-params.ts`、`webui/src/tasks/task_queue.cpp:142-160`、`webui/src/tasks/task_executor.cpp:102-149`。
-- 验收方向：启动/单次/从此处运行均遵守周计划，按客户端游戏日判断，跳过原因写入日志；条目状态映射沿用原队列下标。
-- **处置（2027-01-02）**：由 [027](027-schedule-kernel.md) P1 覆盖——`EntryDecision` 整条 skip、`normalize_infrast_gui` 后端校验、`infrast_skipped_weekly_schedule` 日志，并移除界面「暂未生效」提示；落地后本条关闭。
 
 ### P1.2 Infrast 自定义方案时间轮换不可靠
 
@@ -110,7 +102,7 @@
 - 缺 `facility` 时默认全不选，上游默认 11 个房间全选。（`InfrastTask.cs:143-144` vs `infrast-params.ts:94-114,162-168`）
 - 关闭周计划仍保留 `weekly_schedule` 数组；星期顺序按周一开始 vs 上游周日开始；星期展示用 `Intl short` vs 本地化全称。（`infrast-form.svelte:108-122,315-327`、`infrast-params.ts:51` vs `InfrastTask.cs:120-148`、`WeeklyScheduleItem.cs:22`）
 - 非 Custom 模式仍下发旧 `filename`/`plan_index`；原始 JSON 写入的 `fiammetta_targets` 未过滤空白/去重/截断；Normal 模式 `facility` 顺序与 WPF 不同（core 不敏感）。（`AsstInfrastTask.cs:121-150` vs `infrast-params.ts:84,162-168,283-297`）
-- 不展示方案根标题/描述、上传原文件名、解析失败日志；缺 `Infrast.Custom.FileParseFailed`/`PlanIndexAutoSwitch`/`PlanSelectOutOfIndex`/`Title`/`SkippedWeeklySchedule` 等文案。（P3）
+- 不展示方案根标题/描述、上传原文件名、解析失败日志；缺 `Infrast.Custom.FileParseFailed`/`PlanIndexAutoSwitch`/`PlanSelectOutOfIndex`/`Title` 等文案。（P3）
 - 设施拖拽排序未做（仅上下移），[011](011-taskqueue-parity.md) 已记为可选；[025](025-dnd-kit-sortable.md) 已纳入 S3。
 - 方案导入无删除/覆盖入口，[023](023-resource-data-api-parity.md) 已记为取舍，不算缺口。
 - 低优先 tooltip/标签差异：Custom/Rotation 仍显示「列表顺序不生效」提示、缺 `Infrast.Preset.UserDefined` 展示、缺少拖动提示等。（P3）
@@ -222,7 +214,7 @@
 
 ## 建议实施顺序
 
-1. **P1 行为修正**：Infrast 周排班与方案时间轮换可靠性（027）。
+1. **P1 行为修正**：Infrast 方案时间轮换可靠性（027）。
 2. **P2 数据正确性**：Mall 默认优先/黑名单与编队下拉、仅一次/天；Award 标签修正 + 月度兑换全套（含记录）；Infrast 菲亚梅塔槽位与阈值校验；Roguelike 默认值/条件序列化与开局干员表单；Fight/Recruit 第三方上报全局化（[013 S3](013-task-settings-linkage.md)）。
 3. **P2/P3 大块能力**：Roguelike 完整表单、OperProgress/UserDataUpdate/DepotMaintain、PostAction、ClearTaskData/执行记录回写、Roguelike Wait & Stop。
-4. **改由 [027](027-schedule-kernel.md) 统一覆盖**：Infrast 周排班与方案时段（P1.1 / P1.2）、Mall 每日与 Award 月度记录（P1.6）不再按单表单逐个实现，统一走日程内核的 M5.0–M5.2（见 [002](002-mvp.md)）；其余条目顺序不变。
+4. **改由 [027](027-schedule-kernel.md) 统一覆盖**：Infrast 方案时段（P1.2）、Mall 每日与 Award 月度记录（P1.6）不再按单表单逐个实现，统一走日程内核的 M5.0–M5.2（见 [002](002-mvp.md)）；其余条目顺序不变。

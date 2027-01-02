@@ -408,6 +408,7 @@ export const enUs = {
 	'Mall.ForceShoppingIfCreditFull': 'Ignore blacklist if credits overflow',
 	'Mall.CreditFight': 'Combat with Support to earn Credits',
 	'Infrast.Mode': 'Base Mode',
+	'Infrast.SkippedWeeklySchedule': 'Today is not selected in the weekly schedule',
 	'Infrast.FacilitySelection': 'Facilities',
 	'Infrast.DroneUsage': 'Drone Usage',
 	'Infrast.DormThreshold': 'Morale Threshold',
@@ -852,8 +853,6 @@ export const enUs = {
 	'Web.Infrast.RotationSkipped': 'Skipped in rotation mode',
 	'Web.Infrast.NormalOnlyHint':
 		'Fiammetta morale recovery and cross-facility teams only apply in Normal Mode and are hidden here.',
-	'Web.Infrast.WeeklyNotEnforced':
-		'The weekly schedule is only stored for now; tasks are not yet skipped by weekday when starting.',
 	'Web.Task.Field.SquadPlaceholder': 'Squad name (e.g. Special Force, First Class)',
 	'Web.Tasks.StructureLockedTitle': 'Queue structure locked',
 	'Web.Tasks.StructureLockedDescription':
@@ -898,6 +897,7 @@ export const enUs = {
 	'Web.Log.Infrast.Product.Chip': 'Dualchip',
 	'Web.Log.Infrast.Product.Money': 'LMD',
 	'Web.Log.Infrast.Product.SyntheticJade': 'Orundum',
+	'Web.Log.Infrast.Skipped': 'Skipped base shift at position {position}. {reason}.',
 	'Web.Log.Infrast.ProductMismatch': 'Current product ({product}) does not match the configuration',
 	'Web.Log.Infrast.ProductChanged': 'Switched production to {product}',
 	'Web.Log.Infrast.ProductError': '{message} ({product})',

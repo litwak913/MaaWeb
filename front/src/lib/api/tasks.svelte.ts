@@ -888,8 +888,8 @@ class TasksSession {
 		});
 	}
 
-	/** 保存前前端预检：本地非法草稿 + descriptor 已知字段校验；未知 params 键放行 */
-	#preflightError(): Message | null {
+	/** 保存或启动前检查本地草稿和 descriptor 已知字段，未知 params 键放行。 */
+	#preflightError(action: 'save' | 'start'): Message | null {
 		const draftError = getParamDraftError();
 		if (draftError) {
 			return { key: draftError };
@@ -907,8 +907,10 @@ class TasksSession {
 			) {
 				return { key: 'Web.Fight.StoneConfirm' };
 			}
+			// 已保存的周排班由 daemon 先判定游戏日，跳过项无需打开方案文件。
+			const checkPlan = action === 'save' || !entry.gui?.infrast?.use_weekly_schedule;
 			const issues =
-				entry.type === 'Infrast'
+				entry.type === 'Infrast' && checkPlan
 					? validateInfrastEntry(descriptor, entry, infrastPlans.catalog)
 					: validateTaskEntry(descriptor, entry.params);
 			const issue = issues[0];
@@ -939,7 +941,7 @@ class TasksSession {
 			return false;
 		}
 		this.#resolveInfrastPlans();
-		const preflight = this.#preflightError();
+		const preflight = this.#preflightError('save');
 		if (preflight) {
 			toast.error(tm(preflight));
 			return false;
@@ -1082,7 +1084,7 @@ class TasksSession {
 			// 自动计划按当前时间解析；解析结果变化即产生 dirty，随后照常保存。
 			this.#resolveInfrastPlans();
 			if (!this.dirty) {
-				const error = this.#preflightError();
+				const error = this.#preflightError('start');
 				if (error) {
 					toast.error(tm(error));
 					return false;

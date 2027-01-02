@@ -4,6 +4,16 @@
 
 ## 已关闭的 P1 问题
 
+### P1.1 Infrast 周排班不生效
+
+- 现状：`gui.infrast.use_weekly_schedule` / `weekly_schedule` 仅存储；`infrast-form.svelte:307-328` 明示「暂未在启动时生效」；`task_executor.cpp:102-149` 只有 Fight 的周计划跳过分支，没有 Infrast 跳过与 `Infrast.SkippedWeeklySchedule` 日志。
+- 上游：`InfrastTaskUserControlModel.cs:363-397,736-740`；`Res/Localizations/zh-cn.xaml:1446`。
+- MaaWeb 依据：`front/src/lib/api/types.ts:144-155`、`front/src/lib/tasks/infrast-params.ts`、`webui/src/tasks/task_queue.cpp:142-160`、`webui/src/tasks/task_executor.cpp:102-149`。
+- 验收方向：启动/单次/从此处运行均遵守周计划，按客户端游戏日判断，跳过原因写入日志；条目状态映射沿用原队列下标。
+- **处置（2027-01-02，已关闭）** [M5.1](../002-mvp.md) 已通过 `EntryDecision` 统一基建与理智作战的周排班判断。基建按客户端时间 04:00 换日，跳过时保留原下标并发布 `infrast_skipped_weekly_schedule`，预览返回下一次命中的换日时刻。运行中锁定活动条目的排班开关和星期数组。
+- **验证** [决策测试](../../../webui/tests/test_entry_decision.cpp)覆盖跨区服、换日边界、缺省全选与空数组。[启动测试](../../../webui/tests/test_start_coordinator.cpp)覆盖三种入口、直接启动、自动连接和跳过项缺失方案文件。Stub 浏览器冒烟确认浏览器与游戏历星期不同时按游戏历跳过，中英文日志均显示原队列位置。
+- **Native 冒烟** Linux 加载 MaaCore v6.24.0，在日服配置下用空星期数组分别测试整队、单次和从此处运行。三次预览均为全部跳过，启动均返回 `409 no_runnable_tasks`，各记录一次跳过事件，未连接设备或改写配置。
+
 ### P1.3 Recruit 加急许可语义与上游相反
 
 - 现状：MaaWeb `params.expedite` 是持久化布尔值，开启后每次启动都生效；tooltip 已改写为「每次执行都会尝试使用加急许可，直到手动关闭」。

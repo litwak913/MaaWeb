@@ -28,6 +28,7 @@ export const SUBTASK_KIND_KEYS = {
 	infrast_training_completed: 'Asst.Infrast.TrainingCompleted',
 	infrast_training_time_left: 'Web.Log.Kind.infrast_training_time_left',
 	infrast_rooms_not_configured: 'Web.Log.Kind.infrast_rooms_not_configured',
+	infrast_skipped_weekly_schedule: 'Infrast.SkippedWeeklySchedule',
 	credit_full_only_buy_discount: 'Web.Log.Kind.credit_full_only_buy_discount',
 	unknown_task: 'Web.Log.Kind.unknown_task',
 	dorm_double_confirmed: 'Asst.Infrast.DormDoubleConfirmed',
